@@ -4,7 +4,15 @@ The workspace has three packages: `rondi` owns data-source semantics and storage
 
 ## First format decision
 
-The first format is versioned JSON with the distinct `.rondi` extension. It records the format version, step, heartbeat, retention bound, last update, pending PDP accumulator, and retained AVERAGE points. A write serializes to a temporary file, syncs it, atomically renames it, and syncs the storage directory. This keeps the first format inspectable and easy to validate while semantics are under differential test. It is not an `.rrd` file and must never be named `.rrd`.
+The first format was versioned JSON with the distinct `.rondi` extension. It records the format version, step, heartbeat, retention bound, last update, pending PDP accumulator, and retained AVERAGE points, and it remains the snapshot format for export and import. It is not an `.rrd` file and must never be named `.rrd`.
+
+Version 2 of the `.rondi` file is an append-only log of CRC-32C-framed records after an 8-byte `RONDILOG` magic and a version word; `crates/rondi/src/native_log.rs` documents the byte layout. The first frame is a checkpoint holding the JSON snapshot. Each later frame is one accepted update in 17 bytes, applied to the checkpoint on read:
+
+- An update writes one frame at the end of the last complete frame and calls `fdatasync`. There is no temporary file, rename, or directory sync.
+- After 64 appended updates, the next update rewrites the file as a single checkpoint: it writes a temporary file, syncs it, atomically renames it, and syncs the storage directory. Creating and importing a database also write a checkpoint this way.
+- A crash can leave at most one unacknowledged frame at the end. An incomplete frame, a failing last frame, or a zero-filled tail reads as the state before it, and the next append overwrites it. A failing frame with further data after it is damage to acknowledged data: reads and updates report it and leave the file unchanged.
+- Appends happen in place, so they first check that the file is a regular file owned by the store's account, unshared, and not group or world writable. A file that fails the check, such as a planted hard link, is replaced by a checkpoint rewrite instead of written through.
+- A version 1 JSON file is still read, and its next update rewrites it in version 2. Older builds cannot read version 2 files; `export_snapshot` still produces the version 1 JSON they can import. Unknown versions are rejected.
 
 The `.rondi` store is an additional native format. It is not a conversion of RRDtool's binary format. Rondi can create, inspect, fetch, and update the common version 0003-0005 RRDtool layout on 64-bit little-endian targets for GAUGE, COUNTER, DERIVE, ABSOLUTE, DCOUNTER, and DDERIVE sources with AVERAGE/MIN/MAX/LAST archives, including multi-PDP consolidation. The `rrdtool` alias and rrdcached pass COUNTER and DERIVE readings as decimal text so integers above 2^53 update exactly; the `f64` library API is limited to exactly representable integers. These operations use POSIX `fcntl` locks; tests verify byte equality for the supported update subset and upstream continuation. Specialized v4/v5 features and other ABIs remain unverified. Never label a `.rondi` file `.rrd`.
 
@@ -20,7 +28,7 @@ The daemon uses a bounded write channel. Full queues fail immediately with HTTP 
 
 These limits apply only to the `.rondi` store and its HTTP API. They do not touch `.rrd` files, the `rrdtool` alias, or the `rrdcached` adapter.
 
-Each `.rondi` update rewrites and syncs the whole JSON file, so update cost grows with retained rows. One optimized local run measured 114.7 updates/s for 300 updates and 120 retained rows on the documented Mac environment. `--max-rows` (default 100000, must be positive) caps `rows` for `create` and snapshot import to bound that cost and the work a long gap can cause.
+Each `.rondi` update appends one frame, but every 65th rewrites the whole checkpoint, and every read decodes the checkpoint and replays up to 64 frames, so these costs still grow with retained rows. [benchmarks.md](benchmarks.md#workload-benchmark) has measurements. `--max-rows` (default 100000, must be positive) caps `rows` for `create` and snapshot import to bound that cost and the work a long gap can cause.
 
 The journal records each server update with its request ID and acceptance time. After startup recovery, and whenever the journal reaches twice the records kept by the last compaction (at least 1024), the store rewrites it without records that are both applied to their database and older than `--idempotency-window` (default 86400 seconds, must be positive). The rewrite goes to `rondi.journal.compact.tmp`, which is synced, renamed over `rondi.journal`, and followed by a directory sync; a crash leaves the old or the new journal, and a leftover temporary file is ignored and later overwritten. Records not yet applied are always kept for replay.
 
