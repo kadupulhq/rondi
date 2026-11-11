@@ -2,7 +2,7 @@
 //! This does not parse, emit, or rename RRDtool `.rrd` files.
 #![forbid(unsafe_code)]
 
-use crate::definition::validate_definition;
+use crate::definition::{step_start, validate_definition};
 use crate::format::{
     ArchivePoint, Consolidation, DataSourceKind, DatabaseConfig, DatabaseFile, FORMAT_VERSION,
     LEGACY_FORMAT_VERSION, LegacyDatabaseFile, StepState, StoredRow,
@@ -44,8 +44,8 @@ pub(crate) fn validate_snapshot(db: DatabaseFile) -> Result<DatabaseFile, StoreE
     validate_definition(&db.definition)?;
     let step = db.definition.step;
     let width = i64::try_from(step).map_err(|_| invariants())?;
-    let step_start = db.last_update - db.last_update.rem_euclid(width);
-    let into_step = (db.last_update - step_start) as u64;
+    let current = step_start(db.last_update, step).ok_or_else(invariants)?;
+    let into_step = (db.last_update - current) as u64;
     let sources = db.definition.data_sources.len();
     // Every second of the current step before the last update is either
     // unknown or part of the known value.
@@ -63,7 +63,7 @@ pub(crate) fn validate_snapshot(db: DatabaseFile) -> Result<DatabaseFile, StoreE
         if row.values.len() != sources
             || row.values.iter().flatten().any(|value| !value.is_finite())
             || row.timestamp.rem_euclid(width) != 0
-            || row.timestamp > step_start
+            || row.timestamp > current
             || previous.is_some_and(|timestamp| timestamp >= row.timestamp)
         {
             return Err(StoreError::InvalidConfig(
@@ -83,11 +83,11 @@ fn from_legacy(legacy: LegacyDatabaseFile) -> Result<DatabaseFile, StoreError> {
             "snapshot step, heartbeat, and rows must be positive".into(),
         ));
     }
-    let width = i64::try_from(config.step)
+    i64::try_from(config.step)
         .map_err(|_| StoreError::InvalidConfig("snapshot step exceeds timestamp range".into()))?;
-    let step_start = legacy.last_update - legacy.last_update.rem_euclid(width);
-    let into_step = (legacy.last_update - step_start) as u64;
-    if legacy.bucket_start != step_start
+    let current = step_start(legacy.last_update, config.step).ok_or_else(invariants)?;
+    let into_step = (legacy.last_update - current) as u64;
+    if legacy.bucket_start != current
         || legacy.known_seconds > into_step
         || !legacy.weighted_sum.is_finite()
     {
@@ -135,9 +135,8 @@ fn legacy_form(db: &DatabaseFile) -> Option<LegacyDatabaseFile> {
     if !legacy_shape {
         return None;
     }
-    let width = i64::try_from(definition.step).ok()?;
-    let step_start = db.last_update - db.last_update.rem_euclid(width);
-    let into_step = (db.last_update - step_start) as u64;
+    let current = step_start(db.last_update, definition.step)?;
+    let into_step = (db.last_update - current) as u64;
     Some(LegacyDatabaseFile {
         version: LEGACY_FORMAT_VERSION,
         config: DatabaseConfig {
@@ -155,7 +154,7 @@ fn legacy_form(db: &DatabaseFile) -> Option<LegacyDatabaseFile> {
                 value: row.values[0],
             })
             .collect(),
-        bucket_start: step_start,
+        bucket_start: current,
         known_seconds: into_step - state.unknown_seconds,
         weighted_sum: state.value.unwrap_or(0.0),
     })
@@ -268,6 +267,8 @@ mod tests {
             ("bucket_start", serde_json::json!(1700000030)),
             ("known_seconds", serde_json::json!(8)),
             ("version", serde_json::json!(3)),
+            // No representable step holds this time.
+            ("last_update", serde_json::json!(i64::MIN)),
         ] {
             let mut bad = legacy.clone();
             bad[field] = value;
@@ -303,6 +304,10 @@ mod tests {
         let mut rows = db.clone();
         rows.definition.archives[0].rows = rows.rows.len() - 1;
         cases.push(rows);
+        let mut early = db.clone();
+        early.definition.start = i64::MIN;
+        early.last_update = i64::MIN;
+        cases.push(early);
         let mut name = db.clone();
         name.definition.data_sources[0].name = "bad name".into();
         cases.push(name);

@@ -2,6 +2,7 @@
 //! (`docs/compatibility/native-store.md` sections 2 and 3).
 #![forbid(unsafe_code)]
 
+use crate::definition::step_start;
 use crate::format::{DataSourceDefinition, DatabaseFile, StepState, StoredRow};
 use crate::storage::StoreError;
 
@@ -99,9 +100,8 @@ impl Times {
                 .and_then(|seconds| u64::try_from(seconds).ok())
                 .ok_or(StoreError::InvalidValue)
         };
-        let width = i64::try_from(step).map_err(|_| StoreError::InvalidValue)?;
-        let first_step = last - last.rem_euclid(width);
-        let new_step = now - now.rem_euclid(width);
+        let first_step = step_start(last, step).ok_or(StoreError::InvalidValue)?;
+        let new_step = step_start(now, step).ok_or(StoreError::InvalidValue)?;
         let completed = span(first_step, new_step)? / step;
         // An update inside the last update's step starts no new step, so
         // these spans only exist when it completes one.

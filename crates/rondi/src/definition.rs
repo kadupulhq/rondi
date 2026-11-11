@@ -11,6 +11,14 @@ use crate::storage::StoreError;
 /// an update frame.
 pub(crate) const MAX_DATA_SOURCES: usize = 1024;
 
+/// The start of the step that holds `time`, or `None` when it is before
+/// the first representable step. Every native step boundary is computed
+/// here, so a time near `i64::MIN` is an error rather than an overflow.
+pub(crate) fn step_start(time: i64, step: u64) -> Option<i64> {
+    let width = i64::try_from(step).ok().filter(|&width| width > 0)?;
+    time.checked_sub(time.rem_euclid(width))
+}
+
 fn invalid(message: impl Into<String>) -> StoreError {
     StoreError::InvalidConfig(message.into())
 }
@@ -22,6 +30,11 @@ pub(crate) fn validate_definition(definition: &DatabaseDefinition) -> Result<(),
     }
     i64::try_from(definition.step)
         .map_err(|_| invalid("step exceeds supported timestamp range"))?;
+    // Later times have later step starts, so a valid start makes every
+    // step boundary of the database representable.
+    if step_start(definition.start, definition.step).is_none() {
+        return Err(invalid("start is before the first representable step"));
+    }
     let sources = &definition.data_sources;
     if sources.is_empty() || sources.len() > MAX_DATA_SOURCES {
         return Err(invalid(format!(
@@ -195,6 +208,22 @@ mod tests {
         let mut zero_step = base;
         zero_step.step = 0;
         assert!(rejected(&zero_step));
+    }
+
+    #[test]
+    fn a_start_without_a_representable_step_is_rejected() {
+        let mut early = definition(vec![source("a")]);
+        // i64::MIN is 2 past a multiple of 10 that is below it, so the
+        // first step that can be represented starts at i64::MIN + 8.
+        early.start = i64::MIN;
+        assert!(rejected(&early));
+        early.start = i64::MIN + 7;
+        assert!(rejected(&early));
+        early.start = i64::MIN + 8;
+        assert!(validate_definition(&early).is_ok());
+        assert_eq!(step_start(i64::MIN + 9, 10), Some(i64::MIN + 8));
+        assert_eq!(step_start(-1, 10), Some(-10));
+        assert_eq!(step_start(5, 0), None);
     }
 
     #[test]
