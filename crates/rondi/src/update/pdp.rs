@@ -214,12 +214,41 @@ pub(crate) fn advance(
 
 /// Group the PDPs completed by one update, one entry per DS, into runs of
 /// equal values in time order (UP-23).
+#[cfg(test)]
 pub(crate) fn runs(plan: &StepPlan, step: u64, completed: &[Completed]) -> Vec<Run> {
-    if plan.n == 0 {
-        return Vec::new();
+    let mut buffer = Vec::new();
+    runs_into(plan, step, completed, &mut buffer).to_vec()
+}
+
+/// [`runs`] into `buffer`, whose runs and their value vectors are reused
+/// from one update to the next; returns the runs of this update.
+pub(crate) fn runs_into<'a>(
+    plan: &StepPlan,
+    step: u64,
+    completed: &[Completed],
+    buffer: &'a mut Vec<Run>,
+) -> &'a [Run] {
+    let count = match (plan.n, plan.split) {
+        (0, _) => 0,
+        (_, true) => 2,
+        (_, false) => 1,
+    };
+    while buffer.len() < count {
+        buffer.push(Run {
+            start: 0,
+            len: 0,
+            end: 0,
+            values: Vec::new(),
+        });
     }
-    let collect = |pick: fn(&Completed) -> f64| completed.iter().map(pick).collect();
-    if plan.split {
+    let fill = |run: &mut Run, start, len, end, pick: fn(&Completed) -> f64| {
+        run.start = start;
+        run.len = len;
+        run.end = end;
+        run.values.clear();
+        run.values.extend(completed.iter().map(pick));
+    };
+    if count == 2 {
         let first = |c: &Completed| match *c {
             Completed::Split { first, .. } => first,
             _ => unreachable!("every DS of a split update completes a split"),
@@ -229,32 +258,23 @@ pub(crate) fn runs(plan: &StepPlan, step: u64, completed: &[Completed]) -> Vec<R
             _ => unreachable!("every DS of a split update completes a split"),
         };
         let second_start = plan.t0.saturating_add(step_secs(step));
-        vec![
-            Run {
-                start: plan.t0,
-                len: 1,
-                end: second_start,
-                values: collect(first),
-            },
-            Run {
-                start: second_start,
-                len: plan.n.saturating_sub(1),
-                end: plan.t1,
-                values: collect(rest),
-            },
-        ]
-    } else {
+        let (head, tail) = buffer.split_at_mut(1);
+        fill(&mut head[0], plan.t0, 1, second_start, first);
+        fill(
+            &mut tail[0],
+            second_start,
+            plan.n.saturating_sub(1),
+            plan.t1,
+            rest,
+        );
+    } else if count == 1 {
         let whole = |c: &Completed| match *c {
             Completed::Whole(value) => value,
             _ => unreachable!("every DS of a whole update completes a whole value"),
         };
-        vec![Run {
-            start: plan.t0,
-            len: plan.n,
-            end: plan.t1,
-            values: collect(whole),
-        }]
+        fill(&mut buffer[0], plan.t0, plan.n, plan.t1, whole);
     }
+    &buffer[..count]
 }
 
 #[cfg(test)]

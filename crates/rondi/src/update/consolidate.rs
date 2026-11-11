@@ -57,7 +57,58 @@ pub(crate) struct RowRange {
     pub archive: usize,
     pub first_row: u64,
     pub count: u64,
-    pub values: Vec<f64>,
+    /// Where the range's values are in its [`RowQueue`].
+    pub values: std::ops::Range<usize>,
+}
+
+/// The row ranges a command queues, in order, with all their values in one
+/// buffer, so queuing a range does not allocate once the buffers have grown.
+#[derive(Debug, Default)]
+pub(crate) struct RowQueue {
+    pub ranges: Vec<RowRange>,
+    values: Vec<f64>,
+    /// A reusable buffer for values computed before they are queued.
+    scratch: Vec<f64>,
+}
+
+/// Queues are equal when they hold the same ranges and values.
+impl PartialEq for RowQueue {
+    fn eq(&self, other: &Self) -> bool {
+        self.ranges.len() == other.ranges.len()
+            && self.ranges.iter().zip(&other.ranges).all(|(a, b)| {
+                (a.archive, a.first_row, a.count) == (b.archive, b.first_row, b.count)
+                    && self.values(a) == other.values(b)
+            })
+    }
+}
+
+impl RowQueue {
+    pub(crate) fn push(&mut self, archive: usize, first_row: u64, count: u64, values: &[f64]) {
+        let start = self.values.len();
+        self.values.extend_from_slice(values);
+        self.ranges.push(RowRange {
+            archive,
+            first_row,
+            count,
+            values: start..self.values.len(),
+        });
+    }
+
+    pub(crate) fn values(&self, range: &RowRange) -> &[f64] {
+        &self.values[range.values.clone()]
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.ranges.len()
+    }
+
+    /// Keeps the first `len` ranges.
+    pub(crate) fn truncate(&mut self, len: usize) {
+        if let Some(range) = self.ranges.get(len) {
+            self.values.truncate(range.values.start);
+        }
+        self.ranges.truncate(len);
+    }
 }
 
 impl Cf {
@@ -234,10 +285,10 @@ fn write_rows(
     index: usize,
     archive: &mut RrdArchiveInfo,
     rows_in_file: u64,
-    values: Vec<f64>,
+    values: &[f64],
     count: u64,
     time_of: impl Fn(u64) -> i64,
-    rows_out: &mut Vec<RowRange>,
+    rows_out: &mut RowQueue,
     summaries: Option<&mut Vec<RrdUpdateSummary>>,
 ) -> Result<(), RowPastEnd> {
     if count == 0 {
@@ -265,15 +316,10 @@ fn write_rows(
     if fitting > 0 {
         if let Some(summaries) = summaries.as_deref_mut() {
             for i in 0..fitting {
-                summaries.push(summary(archive, time_of(i), values.clone()));
+                summaries.push(summary(archive, time_of(i), values.to_vec()));
             }
         }
-        rows_out.push(RowRange {
-            archive: index,
-            first_row,
-            count: fitting,
-            values,
-        });
+        rows_out.push(index, first_row, fitting, values);
         archive.current_row = advance_rows(archive.current_row, archive.rows, fitting);
     }
     let Some(first_value) = past_end else {
@@ -324,7 +370,7 @@ pub(crate) fn consolidate_run(
     step: u64,
     early_first_row: bool,
     rows_in_file: u64,
-    rows_out: &mut Vec<RowRange>,
+    rows_out: &mut RowQueue,
     mut summaries: Option<&mut Vec<RrdUpdateSummary>>,
 ) -> Result<(), RowPastEnd> {
     let ArchiveKind::Classic(cf) = kind else {
@@ -354,41 +400,46 @@ pub(crate) fn consolidate_run(
         return Ok(());
     }
     let xff = archive.xff;
-    let opening: Vec<f64> = archive
-        .cdp_prep
-        .iter_mut()
-        .zip(&run.values)
-        .map(|(cdp, &z)| {
-            // A one-PDP-per-row archive writes each PDP as it is and never
-            // touches its accumulator (UP-28).
-            let value = if pdp_per_row == 1 {
-                z
-            } else {
-                cf.fold(cdp, z, pdp_per_row - placement.first_position);
-                let value = cf.finish(cdp, z, xff, pdp_per_row);
-                cf.reset(cdp);
-                cf.fold(cdp, z, placement.remainder);
+    let mut opening = std::mem::take(&mut rows_out.scratch);
+    opening.clear();
+    opening.extend(
+        archive
+            .cdp_prep
+            .iter_mut()
+            .zip(&run.values)
+            .map(|(cdp, &z)| {
+                // A one-PDP-per-row archive writes each PDP as it is and never
+                // touches its accumulator (UP-28).
+                let value = if pdp_per_row == 1 {
+                    z
+                } else {
+                    cf.fold(cdp, z, pdp_per_row - placement.first_position);
+                    let value = cf.finish(cdp, z, xff, pdp_per_row);
+                    cf.reset(cdp);
+                    cf.fold(cdp, z, placement.remainder);
+                    value
+                };
+                cdp.primary_value = value;
+                if pdp_per_row > 1 || placement.completed > 1 {
+                    cdp.secondary_value = z;
+                }
                 value
-            };
-            cdp.primary_value = value;
-            if pdp_per_row > 1 || placement.completed > 1 {
-                cdp.secondary_value = z;
-            }
-            value
-        })
-        .collect();
+            }),
+    );
 
     let times = PrintedTimes::new(run, step, pdp_per_row, written, early_first_row);
-    write_rows(
+    let opened = write_rows(
         index,
         archive,
         rows_in_file,
-        opening,
+        &opening,
         1,
         |_| times.opening(),
         rows_out,
         summaries.as_deref_mut(),
-    )?;
+    );
+    rows_out.scratch = opening;
+    opened?;
     // The K - 1 rows after the opening row all store the run's PDPs.
     if written == 1 {
         return Ok(());
@@ -397,7 +448,7 @@ pub(crate) fn consolidate_run(
         index,
         archive,
         rows_in_file,
-        run.values.clone(),
+        &run.values,
         written - 1,
         |i| times.following(i + 1),
         rows_out,
@@ -416,7 +467,7 @@ fn write_group_rows(
     run: &Run,
     step: u64,
     early_first_row: bool,
-    rows_out: &mut Vec<RowRange>,
+    rows_out: &mut RowQueue,
     mut summaries: Option<&mut Vec<RrdUpdateSummary>>,
 ) -> Result<(), RowPastEnd> {
     archive.current_row = advance_rows(archive.current_row, archive.rows, rows.skipped);
@@ -432,7 +483,7 @@ fn write_group_rows(
             index,
             archive,
             rows_in_file,
-            span.values,
+            &span.values,
             span.count,
             |i| match first + i {
                 0 => times.opening(),
@@ -462,7 +513,7 @@ pub(crate) fn consolidate_all(
     step: u64,
     early_first_row: bool,
     rows_in_file: &[u64],
-    rows_out: &mut Vec<RowRange>,
+    rows_out: &mut RowQueue,
     mut summaries: Option<&mut Vec<RrdUpdateSummary>>,
     hw: Option<(&Group, &mut Seasons, &mut bool)>,
 ) -> Result<(), RowPastEnd> {
@@ -559,15 +610,15 @@ mod tests {
     }
 
     /// Expands ranges into rows; `rows_of` gives each archive's row count.
-    fn expand(ranges: &[RowRange], rows_of: impl Fn(usize) -> u64) -> Vec<RowWrite> {
+    fn expand(queue: &RowQueue, rows_of: impl Fn(usize) -> u64) -> Vec<RowWrite> {
         let mut rows = Vec::new();
-        for range in ranges {
+        for range in &queue.ranges {
             let mut row = range.first_row;
             for _ in 0..range.count {
                 rows.push(RowWrite {
                     archive: range.archive,
                     row,
-                    values: range.values.clone(),
+                    values: queue.values(range).to_vec(),
                 });
                 row = next_row(row, rows_of(range.archive));
             }
@@ -634,7 +685,7 @@ mod tests {
     /// rows and summaries written.
     fn feed(archive: &mut RrdArchiveInfo, runs: &[Run]) -> (Vec<RowWrite>, Vec<RrdUpdateSummary>) {
         let kind = kind(archive);
-        let mut rows = Vec::new();
+        let mut rows = RowQueue::default();
         let mut summaries = Vec::new();
         for run in runs {
             consolidate_run(
@@ -860,7 +911,7 @@ mod tests {
 
         let mut rra = archive("MIN", u64::MAX, u64::MAX, 0.5);
         rra.current_row = u64::MAX - 1;
-        let mut rows = Vec::new();
+        let mut rows = RowQueue::default();
         let mut summaries = Vec::new();
         let kind = kind(&rra);
         consolidate_run(
@@ -876,7 +927,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!((rows[0].first_row, rows[0].count), (0, 1));
+        assert_eq!((rows.ranges[0].first_row, rows.ranges[0].count), (0, 1));
 
         let mut rra = archive("LAST", 1, 3, 0.5);
         let (rows, summaries) = feed(&mut rra, &[run(i64::MAX, u64::MAX, 1.0)]);
@@ -909,7 +960,7 @@ mod tests {
 
         // First run of a split update with µ0 > 0: T0 + S − D.
         let mut rra = archive("AVERAGE", 2, 10, 0.5);
-        let mut rows = Vec::new();
+        let mut rows = RowQueue::default();
         let mut summaries = Vec::new();
         let kind = kind(&rra);
         consolidate_run(
@@ -933,7 +984,7 @@ mod tests {
         let mut rra = archive("LAST", 1, 10, 0.5);
         rra.current_row = 2;
         let kind = kind(&rra);
-        let mut rows = Vec::new();
+        let mut rows = RowQueue::default();
         let mut summaries = Vec::new();
         let result = consolidate_run(
             0,
@@ -961,7 +1012,7 @@ mod tests {
         // Without summaries the same rows are queued.
         let mut quiet = archive("LAST", 1, 10, 0.5);
         quiet.current_row = 2;
-        let mut quiet_rows = Vec::new();
+        let mut quiet_rows = RowQueue::default();
         let result = consolidate_run(
             0,
             &mut quiet,
@@ -995,7 +1046,7 @@ mod tests {
     fn consolidate_all_goes_in_archive_order() {
         let mut archives = vec![archive("AVERAGE", 1, 3, 0.5), archive("MAX", 2, 3, 0.5)];
         let kinds: Vec<_> = archives.iter().map(kind).collect();
-        let mut rows = Vec::new();
+        let mut rows = RowQueue::default();
         let mut summaries = Vec::new();
         consolidate_all(
             &mut archives,

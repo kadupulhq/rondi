@@ -146,10 +146,10 @@ pub(crate) fn amount(
     Ok((!below && !above).then_some(value))
 }
 
-/// The stored text up to its first NUL.
-fn stored_str(stored: &[u8]) -> String {
+/// The stored text up to its first NUL, borrowed when it is UTF-8.
+fn stored_str(stored: &[u8]) -> std::borrow::Cow<'_, str> {
     let end = stored.iter().position(|&b| b == 0).unwrap_or(stored.len());
-    String::from_utf8_lossy(&stored[..end]).into_owned()
+    String::from_utf8_lossy(&stored[..end])
 }
 
 /// `reading − stored` for two integer texts, formed exactly in decimal and
@@ -160,6 +160,52 @@ fn decimal_text_difference(reading: &str, stored: &str) -> f64 {
     if reading.len() > STORED_LEN {
         return f64::NAN;
     }
+    if let Some(difference) = small_integer_difference(reading, stored) {
+        return difference;
+    }
+    exact_decimal_difference(reading, stored)
+}
+
+/// [`decimal_text_difference`] without building text, when both are
+/// integers of at most 18 digits and the difference is at most 2^53. Every
+/// such difference is an exact `f64`, and converting its decimal text
+/// gives that same value, so only the larger cases need the text.
+fn small_integer_difference(reading: &str, stored: &str) -> Option<f64> {
+    let parse = |text: &str| -> Option<(bool, u64)> {
+        let (negative, digits) = split_integer_text(text)?;
+        let digits = digits.trim_start_matches('0');
+        if digits.len() > 18 {
+            return None;
+        }
+        Some((
+            negative,
+            digits.bytes().fold(0, |n, d| n * 10 + u64::from(d - b'0')),
+        ))
+    };
+    let (reading_negative, reading_value) = parse(reading)?;
+    let (stored_negative, stored_value) = parse(stored)?;
+    if reading_negative != stored_negative {
+        // Unknown either way; the general path says so.
+        return None;
+    }
+    let (magnitude, magnitude_negative) = if reading_value < stored_value {
+        (stored_value - reading_value, true)
+    } else {
+        (reading_value - stored_value, false)
+    };
+    if magnitude > 1 << 53 {
+        return None;
+    }
+    let value = magnitude as f64;
+    // Equal negative texts give -0, as the text "-0" does.
+    Some(if magnitude_negative != reading_negative {
+        -value
+    } else {
+        value
+    })
+}
+
+fn exact_decimal_difference(reading: &str, stored: &str) -> f64 {
     let (Some((reading_negative, reading_digits)), Some((stored_negative, stored_digits))) =
         (split_integer_text(reading), split_integer_text(stored))
     else {
@@ -573,5 +619,48 @@ mod tests {
         let short = stored_text("5");
         assert_eq!(short[0], b'5');
         assert!(short[1..].iter().all(|&b| b == 0));
+    }
+
+    /// The integer fast path gives exactly what the decimal text path
+    /// gives, bit for bit, around every boundary it checks.
+    #[test]
+    fn small_integer_difference_matches_decimal_text() {
+        let mut texts: Vec<String> = ["0", "00", "-0", "1", "-1", "007", "-007"]
+            .iter()
+            .map(|text| (*text).to_string())
+            .collect();
+        for exponent in 0..=19_u32 {
+            let base = 10_u128.pow(exponent);
+            for value in [base.saturating_sub(1), base, base + 1] {
+                texts.push(value.to_string());
+                texts.push(format!("-{value}"));
+            }
+        }
+        for value in [
+            (1_u128 << 53) - 1,
+            1 << 53,
+            (1 << 53) + 1,
+            (1 << 54) + 3,
+            u64::MAX.into(),
+        ] {
+            texts.push(value.to_string());
+            texts.push(format!("-{value}"));
+            texts.push(format!("000{value}"));
+        }
+        let mut state = 0x853c_49e6_748f_ea9b_u64;
+        for _ in 0..400 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            texts.push((state >> (state % 40)).to_string());
+        }
+        for reading in &texts {
+            for stored in &texts {
+                if let Some(fast) = small_integer_difference(reading, stored) {
+                    let exact = exact_decimal_difference(reading, stored);
+                    assert_eq!(fast.to_bits(), exact.to_bits(), "{reading} - {stored}");
+                }
+            }
+        }
     }
 }

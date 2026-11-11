@@ -16,9 +16,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use amount::{DsKind, amount, stored_text};
 use arguments::{Argument, ArgumentError, parse_argument, template_order};
-use consolidate::{ArchiveKind, RowRange, consolidate_all};
+use consolidate::{ArchiveKind, RowQueue, RowRange, consolidate_all};
 use holt_winters::{Group, Seasons, smooth};
-use pdp::{Completed, PdpState, StepPlan, Time, advance, plan, runs};
+use pdp::{Completed, PdpState, StepPlan, Time, advance, plan, runs_into};
 
 use crate::holt_winters::{MAX_WINDOW_LEN, Role, param};
 use crate::rpn::ComputeProgram;
@@ -486,7 +486,7 @@ fn evaluate_computed(
 struct Writes {
     /// The span of the header that changed.
     header: Option<(usize, usize)>,
-    rows: Vec<RowRange>,
+    rows: RowQueue,
 }
 
 impl Writes {
@@ -498,11 +498,6 @@ impl Writes {
             Some((start, end)) => (start.min(from), end.max(to)),
             None => (from, to),
         });
-    }
-
-    /// Queues row ranges for [`Writes::commit`], in their order.
-    fn rows(&mut self, rows: Vec<RowRange>) {
-        self.rows.extend(rows);
     }
 
     /// Stores the held writes: the header first, then the rows in order.
@@ -525,7 +520,8 @@ impl Writes {
             return Ok(());
         }
         let mut runs: Vec<Option<Run>> = (0..archives.len()).map(|_| None).collect();
-        for range in &self.rows {
+        for range in &self.rows.ranges {
+            let values = self.rows.values(range);
             if range.count == 0 {
                 continue;
             }
@@ -542,7 +538,7 @@ impl Writes {
                 if range.count > archive.rows {
                     // Wraps over itself: only the original path knows
                     // which copy of each row is last.
-                    write_range(file, archive, row_len, range)?;
+                    write_range(file, archive, row_len, range, values)?;
                     continue;
                 }
                 *slot = Some(Run {
@@ -552,7 +548,7 @@ impl Writes {
                 });
             }
             if let Some(run) = slot {
-                run.push(range);
+                run.push(values, range.count);
             }
         }
         for (run, archive) in runs.into_iter().zip(archives) {
@@ -578,19 +574,19 @@ impl Run {
         (self.first_row + self.rows) % archive_rows
     }
 
-    fn push(&mut self, range: &RowRange) {
+    /// Appends `count` rows of `values`.
+    fn push(&mut self, values: &[f64], count: u64) {
         let start = self.bytes.len();
         self.bytes.extend(
-            range
-                .values
+            values
                 .iter()
                 .flat_map(|value| value.to_bits().to_le_bytes()),
         );
         let row_len = self.bytes.len() - start;
-        for _ in 1..range.count {
+        for _ in 1..count {
             self.bytes.extend_from_within(start..start + row_len);
         }
-        self.rows += range.count;
+        self.rows += count;
     }
 
     /// Writes the run: once, or twice when it wraps past the archive's
@@ -687,12 +683,12 @@ fn write_range(
     archive: &RrdArchiveInfo,
     row_len: usize,
     range: &RowRange,
+    values: &[f64],
 ) -> Result<(), StoreError> {
     if range.count == 0 || row_len == 0 {
         return Ok(());
     }
-    let row: Vec<u8> = range
-        .values
+    let row: Vec<u8> = values
         .iter()
         .flat_map(|value| value.to_bits().to_le_bytes())
         .collect();
@@ -808,7 +804,7 @@ fn apply(
         file: &mut file,
         writes: Writes {
             header: None,
-            rows: Vec::new(),
+            rows: RowQueue::default(),
         },
         info,
         header,
@@ -840,18 +836,16 @@ fn apply(
         && result.is_ok()
         && command.triggered
     {
-        let mut rows = Vec::new();
         smooth(
             group,
             &mut command.info.archives,
             &mut command.seasons,
             &command.info.version,
-            &mut rows,
+            &mut command.writes.rows,
         );
         encode_archives(&mut command.header, &command.layout, &command.info);
         let Command { writes, layout, .. } = &mut command;
         writes.header(layout.cdp, layout.end);
-        writes.rows(rows);
     }
     let Command {
         file,
@@ -943,6 +937,7 @@ fn apply_arguments(
     let mut before = Vec::with_capacity(source_count);
     let mut states = Vec::with_capacity(source_count);
     let mut completed = Vec::with_capacity(source_count);
+    let mut run_buffer = Vec::new();
     for index in 0..input.len() {
         // Provenance: specification (docs/compatibility/update.md UP-6 to UP-8).
         let argument = match input {
@@ -1032,10 +1027,9 @@ fn apply_arguments(
 
         // Provenance: specification (docs/compatibility/update.md UP-23,
         // UP-28 to UP-32).
-        let mut rows: Vec<RowRange> = Vec::new();
         let mut written = Vec::new();
         let mut past_end = false;
-        let runs = runs(&plan, step, &completed);
+        let runs = runs_into(&plan, step, &completed, &mut run_buffer);
         for (position, run) in runs.iter().enumerate() {
             let early_first_row = position == 0 && plan.early_first_print;
             let consolidated = consolidate_all(
@@ -1045,7 +1039,7 @@ fn apply_arguments(
                 step,
                 early_first_row,
                 rows_in_file,
-                &mut rows,
+                &mut writes.rows,
                 summaries.is_some().then_some(&mut written),
                 group
                     .as_ref()
@@ -1095,7 +1089,6 @@ fn apply_arguments(
             source.pdp_value = state.value;
         }
         writes.header(layout.live, layout.end);
-        writes.rows(rows);
         if past_end {
             if let Some(summaries) = summaries.as_deref_mut() {
                 summaries.append(&mut written);
