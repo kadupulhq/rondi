@@ -61,6 +61,33 @@ Graph calculation through the shared-grid engine split each CDEF into tokens and
 
 The first Criterion baseline on that engine, recorded 2026-10-13 on the macOS host above, estimated 18.374 µs and 193.47 µs for 120-row and 7,200-row fetches, 97.435 µs and 1.7361 ms for the arithmetic graph, and 89.477 µs and 1.2985 ms for the PREV graph.
 
+## Native format against `.rrd`
+
+`scripts/perf-compare/format/run.sh` runs one workload through three file implementations in the same process model: RRDtool 1.11.0's library (`rrd_bench.c`, calling `rrd_update_r` and `rrd_fetch_r`), Rondi's `.rrd` code (`Store::update_rrd`, `Store::fetch_rrd`), and Rondi's `.rondi` store (`Store::update`, `Store::fetch`). The workload is one GAUGE source and one 120-row AVERAGE archive at a 1-second step: 3,000 updates, then 5,000 fetches of the whole archive.
+
+Each implementation ran without and with a sync per update:
+
+- **No sync.** `.rrd` updates do not sync in either implementation; `.rondi` ran under `eatmydata`, which `strace` confirmed removes all of its syncs.
+- **Sync.** The harnesses call `fdatasync` on the `.rrd` file after each update; `.rondi` syncs by itself, about once per update.
+
+Before timing, the run checks that RRDtool and Rondi produce identical `rrdtool fetch` output after 500 updates. Recorded 2026-11-11 in the `rondi-perf:tools` image (Docker on OrbStack, Linux 7.2 arm64, overlay on btrfs); 7 rotated repetitions; medians with 95% bootstrap intervals against RRDtool in the same sync mode. Raw data: `scripts/perf-compare/results/2026-11-11/format-compare.jsonl`.
+
+| Case | Updates/s | vs RRDtool | Fetches/s | vs RRDtool |
+| --- | ---: | --- | ---: | --- |
+| RRDtool `.rrd`, no sync | 218,098 | 1 | 300,610 | 1 |
+| Rondi `.rrd`, no sync | 259,182 | 1.19 [1.07, 1.28] | 192,146 | 0.64 [0.62, 0.66] |
+| Rondi `.rondi`, no sync | 95,507 | 0.44 [0.31, 0.50] | 285,671 | 0.95 [0.92, 0.97] |
+| RRDtool `.rrd`, sync | 1,328 | 1 | 279,789 | 1 |
+| Rondi `.rrd`, sync | 833 | 0.63 [0.25, 1.01] | 183,102 | 0.65 [0.58, 0.69] |
+| Rondi `.rondi`, sync | 1,484 | 1.12 [0.73, 1.25] | 278,968 | 1.00 [0.89, 1.05] |
+
+What this shows:
+
+- **With a sync per update, the format hardly matters.** All three run at the disk's sync rate, and run-to-run spread (250 to 1,900 updates/s) is far larger than the differences between them.
+- **Without syncs, `.rondi` updates cost more CPU than `.rrd` updates:** about 10 µs against 4.6 µs for RRDtool. An `.rrd` update rewrites a few hundred bytes in place. A `.rondi` update reads the whole file, checks its CRC, decodes the checkpoint, replays the pending frames, and every 65th update rewrites the file. Keeping the decoded state in memory, which the store's exclusive ownership of its root allows, would remove most of that work.
+- **In-process `.rrd` fetch is slower in Rondi (0.64×).** RRDtool maps the small file, while Rondi reads it and builds the full header description before selecting rows. The pipe-mode fetch cases above, which include parsing and formatting the output, still favour Rondi by 1.5× to 2.6×.
+- **This is one small workload.** Wider files, more archives and longer retention change the balance, and `.rondi` cannot represent most of those (see [architecture.md](architecture.md#first-format-decision)).
+
 ## RRDtool comparison over pipe mode
 
 `scripts/perf-compare` compares Rondi's `rrdtool` personality with the pinned C RRDtool 1.11.0 on the same commands, files and machine. Kadupul drives RRDtool as a child process through `rrdtool -`, so every case feeds a command stream to one long-running pipe-mode process and times it from spawn to exit.

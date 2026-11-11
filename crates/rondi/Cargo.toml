@@ -39,6 +39,10 @@ name = "workload"
 harness = false
 
 [[bench]]
+name = "format_compare"
+harness = false
+
+[[bench]]
 name = "rrd_workload"
 harness = false
 

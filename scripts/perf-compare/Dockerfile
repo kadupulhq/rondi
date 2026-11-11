@@ -1,7 +1,7 @@
 # rust:1.98.0-slim, same digest as docker/Dockerfile.test
 FROM rust@sha256:17d1ba895198f9934c6314ec5346a0d5115372f3243390c3d731e242f35c2f27
 RUN apt-get update && apt-get install --yes --no-install-recommends \
-      build-essential ca-certificates curl groff-base hyperfine jq time strace valgrind \
+      build-essential ca-certificates curl eatmydata groff-base hyperfine jq time strace valgrind \
       linux-perf libfreetype6-dev libglib2.0-dev libpango1.0-dev libpng-dev libxml2-dev pkg-config python3 \
     && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL https://github.com/oetiker/rrdtool-1.x/releases/download/v1.11.0/rrdtool-1.11.0.tar.gz -o /tmp/r.tgz \
