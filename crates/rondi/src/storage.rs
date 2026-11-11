@@ -1553,9 +1553,8 @@ mod tests {
         let contents = std::fs::read(dir.path().join("cpu.rondi")).unwrap();
         assert_eq!(&contents[..8], native_log::MAGIC);
         assert_eq!(&contents[8..12], &native_log::LOG_VERSION.to_le_bytes());
-        // The checkpoint frame holds the versioned JSON snapshot.
-        let json: serde_json::Value = serde_json::from_slice(&contents[21..]).unwrap();
-        assert_eq!(json["version"], FORMAT_VERSION);
+        // The checkpoint frame starts with the snapshot format version.
+        assert_eq!(&contents[21..25], &FORMAT_VERSION.to_le_bytes());
     }
 
     fn sample(offset: i64) -> Update {

@@ -9,7 +9,12 @@ pub(crate) fn encode_snapshot(db: &DatabaseFile) -> Result<Vec<u8>, StoreError> 
 }
 
 pub(crate) fn decode_snapshot(bytes: &[u8]) -> Result<DatabaseFile, StoreError> {
-    let db: DatabaseFile = serde_json::from_slice(bytes)?;
+    validate_snapshot(serde_json::from_slice(bytes)?)
+}
+
+/// Check the invariants every stored or imported database state must hold,
+/// whichever encoding it was read from.
+pub(crate) fn validate_snapshot(db: DatabaseFile) -> Result<DatabaseFile, StoreError> {
     if db.version != FORMAT_VERSION {
         return Err(StoreError::FormatVersion(db.version));
     }

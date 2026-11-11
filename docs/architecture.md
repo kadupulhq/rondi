@@ -6,7 +6,7 @@ The workspace has three packages: `rondi` owns data-source semantics and storage
 
 The first format was versioned JSON with the distinct `.rondi` extension. It records the format version, step, heartbeat, retention bound, last update, pending PDP accumulator, and retained AVERAGE points, and it remains the snapshot format for export and import. It is not an `.rrd` file and must never be named `.rrd`.
 
-Version 2 of the `.rondi` file is an append-only log of CRC-32C-framed records after an 8-byte `RONDILOG` magic and a version word; `crates/rondi/src/native_log.rs` documents the byte layout. The first frame is a checkpoint holding the JSON snapshot. Each later frame is one accepted update in 17 bytes, applied to the checkpoint on read:
+Version 2 of the `.rondi` file is an append-only log of CRC-32C-framed records after an 8-byte `RONDILOG` magic and a version word; `crates/rondi/src/native_log.rs` documents the byte layout. The first frame is a binary checkpoint of the database state, with the same fields and invariants as the JSON snapshot. Each later frame is one accepted update in 17 bytes, applied to the checkpoint on read:
 
 - An update writes one frame at the end of the last complete frame and calls `fdatasync`. There is no temporary file, rename, or directory sync.
 - After 64 appended updates, the next update rewrites the file as a single checkpoint: it writes a temporary file, syncs it, atomically renames it, and syncs the storage directory. Creating and importing a database also write a checkpoint this way.

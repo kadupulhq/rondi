@@ -2,15 +2,17 @@
 
 The checked-in benchmark runs `mise exec -- cargo bench -p rondi --bench workload`. It performs 300 local updates into a 120-row archive, 300 durable updates with request IDs into a second one, then fetches the first archive 50 times. Until 2026-11-11 every update rewrote the JSON file with `sync_all`, an atomic rename and a directory sync; the [version 2 log](architecture.md#first-format-decision) replaced that.
 
-Container run recorded 2026-11-11 in the `rondi-perf:tools` image (Docker on OrbStack, arm64, btrfs), against the parent commit with the same benchmark source. Medians of 9 alternating runs; this host's throughput varied by up to 3× between sessions, so only the paired ratios are meaningful:
+Container runs recorded 2026-11-11 in Docker on OrbStack (arm64, btrfs) with the pinned `rust:1.98.0` image, against the parent of the log commit with the same benchmark source. Medians of 9 alternating runs:
 
 | Operation | JSON rewrite | Version 2 log | Ratio |
 | --- | ---: | ---: | ---: |
-| Update | 510 /s | 1,246 /s | 2.4× |
-| Durable update | 360 /s | 647 /s | 1.8× |
-| Fetch | 123,000 /s | 77,400 /s | 0.63× |
+| Update | 313 /s | 704 /s | 2.25× |
+| Durable update | 153 /s | 440 /s | 2.9× |
+| Fetch | 121,800 /s | 177,000 /s | 1.45× |
 
-Under `strace -f -c`, the 600 updates made 1,505 `fsync` calls before and 913 `fsync` or `fdatasync` calls after. That is one sync per plain update and two per durable update (journal, then database), plus the checkpoint rewrites, instead of two and three. Fetch is slower because each read now checks the CRC of the checkpoint and replays up to 64 frames; it stays in the tens of microseconds.
+The sync-bound rows are noisy on this host: within this run the old durable rate ranged from 30 to 440 updates/s. An earlier session of 9 pairs measured 2.4× for updates and 1.8× for durable updates, so treat the durable gain as between those values. Under `strace -f -c`, the 600 updates made 1,505 `fsync` calls before and 913 `fsync` or `fdatasync` calls after. That is one sync per plain update and two per durable update (journal, then database), plus the checkpoint rewrites, instead of two and three.
+
+Fetch is faster because the checkpoint is binary. In a release-build micro-timing on a 120-row database, decoding the version 1 JSON took 6.8 µs. Decoding a binary checkpoint, including its CRC, took 1.4 µs, and 3.3 µs with 40 update frames to replay. A JSON checkpoint, as first committed, measured 0.63× of the old fetch speed.
 
 Earlier runs:
 
@@ -228,4 +230,4 @@ Updates beat C by 1.09× to 1.18× on single readings to narrow files and by 1.1
 
 In run 2, wide-file single updates were the one case not ahead (0.97×). In run 3 every update case is ahead of C: batches by 1.38× to 1.50×, single readings by 1.08× to 1.30×. The w3 and batch-100 intervals still reach below 1. The 2× target against C is still unmet for updates.
 
-The native `.rondi` log doubled plain update throughput (2.4×) and raised durable updates by 1.8×, short of 2× because they still sync the journal separately. Fetch is 0.63× of its previous speed.
+The native `.rondi` log raised plain update throughput by 2.25× to 2.4× and durable updates by 1.8× to 2.9× across two sessions. Durable updates still sync the journal separately, so they gain less from the log than plain updates do. Fetch is 1.45× faster.
