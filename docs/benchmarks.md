@@ -53,12 +53,14 @@ The first Criterion baseline on that engine, recorded 2026-10-13 on the macOS ho
 
 ### Method
 
-`gen_fixtures.sh` uses the reference `rrdtool` to create and prefill two templates and writes the command streams. Their hashes are in `results/2026-11-10/FROZEN.sha256`.
+`gen_fixtures.sh` uses the reference `rrdtool` to create and prefill two templates and writes the command streams.
 
 - `narrow.rrd`: step 300, two COUNTER sources, AVERAGE and MAX archives at 1, 6, 24 and 288 PDPs (94,816 bytes), prefilled with 105,120 readings.
 - `wide.rrd`: step 60, 20 GAUGE sources, five archives up to 100,000 rows (23 MB), prefilled with 100,000 readings.
 
 Readings arrive with up to a third of a step of jitter, 1% gaps of three steps, and 5% `U` values.
+
+`rrdtool create` and `rrdtool restore` start each archive's ring at a random row, so two generations hold the same data in different layouts. `normalize_rrd.py` rotates every ring so that its newest row is the last physical row, which leaves `rrdtool dump` output unchanged. With that step, generation is byte-for-byte repeatable, and the script writes `FROZEN.sha256` for `sha256sum -c`.
 
 | Case | Commands |
 | --- | --- |
@@ -80,11 +82,17 @@ Reproduce with the image in `scripts/perf-compare/Dockerfile`:
 docker build -t rondi-perf:tools scripts/perf-compare
 # build both binaries with the release profile, then, inside the image:
 scripts/perf-compare/gen_fixtures.sh /fx/f
+(cd /fx/f && sha256sum -c "$REPO/scripts/perf-compare/results/2026-11-10/run2-FROZEN.sha256")
 scripts/perf-compare/run.sh /fx/f results.jsonl 7 C=/usr/local/bin/rrdtool base=/opt/base/rrdtool opt=/opt/opt/rrdtool
 scripts/perf-compare/analyze.py results.jsonl C base opt
 ```
 
-The `rrdtool` paths for Rondi are symbolic links to the `rondi` binary. The raw JSON lines, including the 5-repetition baseline and intermediate builds, and the environment are in `scripts/perf-compare/results/2026-11-10/`. That run used Docker 29.8.2 on OrbStack with Linux 7.2.12 arm64 (Apple M3 Max, 14 CPUs, 16 GB) on btrfs. Rust was 1.98.0 with the repository's release profile, and the reference was RRDtool 1.11.0 built with GCC 14.2 from the verified upstream tarball. The host was not otherwise idle, so treat differences under about 5% as noise.
+The `rrdtool` paths for Rondi are symbolic links to the `rondi` binary. Raw JSON lines and the environment are in `scripts/perf-compare/results/2026-11-10/`:
+
+- `run2.jsonl`: the results below, with fixtures matching `run2-FROZEN.sha256`.
+- `baseline.jsonl`, `opt1.jsonl` to `opt3.jsonl`: earlier runs of intermediate builds. Their workload streams match the current ones (`run1-fixture-hash-prefixes.txt`), but their templates came from before normalization, so ring positions differ.
+
+The run used Docker 29.8.2 on OrbStack with Linux 7.2.12 arm64 (Apple M3 Max, 14 CPUs, 16 GB) on btrfs. Rust was 1.98.0 with the repository's release profile, and the reference was RRDtool 1.11.0 built with GCC 14.2 from the verified upstream tarball. The host was not otherwise idle, and the original build's own ratio against C moved by up to 0.18 between runs, so treat differences under about 5% as noise.
 
 ### Results
 
@@ -92,44 +100,60 @@ The `rrdtool` paths for Rondi are symbolic links to the `rondi` binary. The raw 
 
 | Case | Mode | C ms | Original ms | Optimized ms | Optimized vs original | Optimized vs C |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| w1-single-db | throughput | 106.3 | 107.9 | 92.9 | 1.19 [1.15, 1.25] | 1.16 [1.12, 1.21] |
-| w1-single-db | latency | 131.1 | 127.9 | 111.3 | 1.13 [1.11, 1.17] | 1.13 [1.04, 1.18] |
-| w2-many-db-narrow | throughput | 122.3 | 122.8 | 106.8 | 1.14 [1.10, 1.15] | 1.08 [1.07, 1.16] |
-| w2-many-db-narrow | latency | 147.4 | 145.3 | 128.4 | 1.10 [1.07, 1.15] | 1.06 [1.03, 1.17] |
-| w3-many-db-wide | throughput | 21.3 | 26.2 | 23.4 | 1.11 [1.09, 1.18] | 0.91 [0.88, 0.99] |
-| w-batch-10 | throughput | 21.1 | 44.6 | 21.7 | 2.06 [2.00, 2.12] | 0.99 [0.95, 1.00] |
-| w-batch-100 | throughput | 9.1 | 35.8 | 10.5 | 3.39 [3.20, 3.43] | 0.86 [0.84, 0.94] |
-| w-batch-1000 | throughput | 7.9 | 33.4 | 9.2 | 3.65 [3.14, 4.07] | 0.85 [0.75, 1.02] |
-| r1-fetch-short | throughput | 108.0 | 125.1 | 67.1 | 1.84 [1.76, 1.88] | 1.58 [1.54, 1.64] |
-| r1-fetch-short | latency | 114.6 | 131.7 | 73.9 | 1.79 [1.74, 1.86] | 1.59 [1.54, 1.66] |
-| r2-fetch-long | throughput | 241.0 | 261.9 | 126.3 | 2.09 [2.06, 2.12] | 1.92 [1.91, 1.96] |
-| r3-fetch-wide | throughput | 2830.0 | 3106.7 | 1151.0 | 2.70 [2.69, 2.76] | 2.47 [2.44, 2.53] |
-| x1-xport | throughput | 167.0 | 268.1 | 126.7 | 2.15 [2.08, 2.17] | 1.31 [1.28, 1.36] |
-| m1-mixed | throughput | 89.6 | 96.4 | 72.8 | 1.31 [1.28, 1.34] | 1.20 [1.17, 1.29] |
-| m1-mixed | latency | 106.9 | 108.2 | 85.9 | 1.25 [1.22, 1.32] | 1.24 [1.18, 1.26] |
+| w1-single-db | throughput | 102.1 | 111.2 | 94.5 | 1.17 [1.11, 1.19] | 1.13 [1.08, 1.15] |
+| w1-single-db | latency | 127.2 | 128.2 | 113.7 | 1.17 [1.15, 1.25] | 1.12 [1.08, 1.20] |
+| w2-many-db-narrow | throughput | 115.1 | 137.5 | 104.2 | 1.32 [1.15, 1.38] | 1.09 [1.05, 1.22] |
+| w2-many-db-narrow | latency | 143.4 | 142.5 | 133.9 | 1.14 [0.96, 1.34] | 1.18 [1.06, 1.41] |
+| w3-many-db-wide | throughput | 22.9 | 27.4 | 24.2 | 1.02 [0.93, 1.34] | 0.97 [0.95, 1.08] |
+| w-batch-10 | throughput | 20.4 | 43.6 | 19.5 | 2.30 [2.11, 2.50] | 1.04 [1.00, 1.09] |
+| w-batch-100 | throughput | 9.6 | 33.7 | 9.4 | 3.57 [3.50, 3.96] | 1.04 [0.88, 1.07] |
+| w-batch-1000 | throughput | 7.7 | 33.2 | 7.4 | 4.49 [4.33, 5.13] | 1.05 [1.01, 1.15] |
+| r1-fetch-short | throughput | 112.4 | 123.8 | 71.2 | 1.75 [1.60, 1.84] | 1.53 [1.47, 1.63] |
+| r1-fetch-short | latency | 116.8 | 130.8 | 71.9 | 1.77 [1.73, 2.01] | 1.71 [1.61, 1.83] |
+| r2-fetch-long | throughput | 246.8 | 260.9 | 127.5 | 2.09 [2.05, 2.13] | 1.96 [1.90, 2.06] |
+| r3-fetch-wide | throughput | 2898.5 | 3075.5 | 1098.9 | 2.83 [2.74, 2.86] | 2.59 [2.49, 2.70] |
+| x1-xport | throughput | 172.3 | 267.7 | 130.7 | 2.11 [2.01, 2.20] | 1.35 [1.31, 1.51] |
+| m1-mixed | throughput | 87.3 | 103.3 | 74.7 | 1.40 [1.30, 1.47] | 1.11 [1.04, 1.19] |
+| m1-mixed | latency | 102.0 | 107.2 | 81.2 | 1.32 [1.21, 1.51] | 1.19 [1.17, 1.37] |
 
 Latency percentiles per command in microseconds (p50/p95/p99), optimized against original:
 
-- w1: 10/15/22 against 12/18/25.
-- r1: 34/45/66 against 62/80/106.
-- m1: 11/34/45 against 13/61/72.
+- w1: 10/17/26 against 12/18/34.
+- w2: 11/24/36 against 12/25/40.
+- r1: 33/49/73 against 61/86/115.
+- m1: 10/35/46 against 12/62/73.
 
-Maximum RSS was within 1% of the original in every case. C used 25.6 MB on r3, against 15.9 MB for Rondi, which streams fetch rows. Allocation counts were not measured separately; allocator time comes from the profiles below.
+Maximum RSS was within 1% of the original in every case. C used 25.6 MB on r3, against 15.9 MB for Rondi, which streams fetch rows. Under valgrind's DHAT, the 1,000-reading batch case allocates 146,152 blocks (12.7 MB), against 290,706 blocks (17.0 MB) before the allocation changes below.
 
 ### What changed and why
 
-The original made 70,018 syscalls for the 1,000-reading batch case, 34,718 `lseek` and 34,696 `write`, against 692 for C. `perf` showed the time in the syscall path and btrfs extent locking. Every argument wrote its changed header span and each consolidated row range with a separate seek and write. An update command now holds its writes until it ends, merges row ranges that continue one another in an archive's ring, and stores each archive's rows with at most two positioned writes, plus one header write. This is safe because no archive row is read back during a command and the file stays exclusively locked throughout. A later range that does not continue the pending run stores that run first, so overwrite order is unchanged. The batch case fell from 34,696 write syscalls to 160 (including replies). A test checks that one multi-reading command leaves the same bytes as one command per reading, across ring wraps, gaps longer than an archive, three consolidation levels, and a failing reading part way through. A deliberately broken continuation check makes it fail.
+**Write coalescing.** The original made 70,018 syscalls for the 1,000-reading batch case, 34,718 `lseek` and 34,696 `write`, against 692 for C. `perf` showed the time in the syscall path and btrfs extent locking. Every argument wrote its changed header span and each consolidated row range with a separate seek and write.
 
-Each update also read the header twice and re-encoded every archive's state after each reading. It now uses the header that validation already read, encodes archive state once per command, and skips the condition-variable wake-up when no thread waits for the inode.
+An update command now holds its writes until it ends, merges row ranges that continue one another in an archive's ring, and stores each archive's rows with at most two positioned writes, plus one header write. This is safe because no archive row is read back during a command and the file stays exclusively locked throughout. A later range that does not continue the pending run stores that run first, so overwrite order is unchanged. The batch case fell from 34,696 write syscalls to 156 (including replies).
 
-On fetch, the hot path was glibc `snprintf` for `%0.10e` (hack_digit, `__printf_fp` and `__mpn_*`), then a `String` per value, then a second open and parse of the file to look for unknown consolidation function names. Fetch now writes finite values with Rust's correctly rounded exponent formatting in the C spelling and the locale's decimal point. A test compares it with `snprintf` over 300,000 values, including exact ties, subnormals and three-digit exponents, on both glibc and Apple libc. NaN, which only a daemon can send, still goes to the C library because glibc and Apple spell its sign differently. The name check reuses the information the fetch already parsed.
+A test checks that one multi-reading command leaves the same bytes as one command per reading, across ring wraps, gaps longer than an archive, three consolidation levels, and a failing reading part way through. A deliberately broken continuation check makes it fail.
 
-xport spent 76% of its time in RRDtool's own printf emulation, which builds several strings per value. `push_data_value` writes the same digits directly. A test checks it against the general printer over 300,000 values, including rounding carries at every power of ten.
+**Header handling.** Each update also read the header twice and re-encoded every archive's state after each reading. It now uses the header that validation already read, encodes archive state once per command, and skips the condition-variable wake-up when no thread waits for the inode.
+
+**Fetch formatting.** On fetch, the hot path was glibc `snprintf` for `%0.10e` (hack_digit, `__printf_fp` and `__mpn_*`), then a `String` per value, then a second open and parse of the file to look for unknown consolidation function names. Fetch now writes finite values with Rust's correctly rounded exponent formatting in the C spelling and the locale's decimal point. A test compares it with `snprintf` over 300,000 values, including exact ties, subnormals and three-digit exponents, on both glibc and Apple libc. NaN, which only a daemon can send, still goes to the C library because glibc and Apple spell its sign differently. The name check reuses the information the fetch already parsed.
+
+**xport formatting.** xport spent 76% of its time in RRDtool's own printf emulation, which builds several strings per value. `push_data_value` writes the same digits directly. A test checks it against the general printer over 300,000 values, including rounding carries at every power of ten.
+
+**Per-reading allocations.** After coalescing, large batches were still 0.85× of C, with about 20% of the time in malloc and free. DHAT counted 29 allocations per reading. The changes:
+
+- Readings borrow their text from the argument.
+- Per-argument working vectors are reused across a command.
+- Row values move into their queued range instead of being copied, and the empty range of following rows is no longer built.
+- The saved current rows are kept only when a row can fall past the end of the file.
+- In pipe mode, words move into their strings instead of being copied, and the option scanner moves operands instead of cloning them.
+- Ring advance and PDP placement use 64-bit arithmetic when it cannot overflow, keeping the 128-bit path otherwise.
+
+Together these made batches 1.04–1.05× of C.
 
 ### Remaining bottlenecks
 
-- **Large update batches (0.85× C at 100 and 1,000 readings per command).** Most of the remaining time is user CPU in `apply_arguments`. malloc and free take about 20%, spread over 15 small per-reading allocations (readings, amounts, PDP states, row ranges, stored texts) at about 0.5% each, with i128 time arithmetic and the decimal COUNTER subtraction after that. Reusing per-command buffers across readings is the next step. Process startup is not the cause: an empty pipe session takes 0.77 ms for Rondi and 1.7 ms for C.
-- **Single-reading updates on wide files (0.91× C).** C memory-maps the file and issues one syscall per command. Rondi still uses about four, for the header read and one write per archive. A further reduction would need either fewer positioned writes or a mapping, and the mapping is not available without `unsafe`.
+- **Single-reading updates on wide files (0.97× C, within noise of parity).** C memory-maps the file and issues one syscall per command. Rondi still uses about four, for the header read and one write per archive. A further reduction would need either fewer positioned writes or a mapping, and the mapping is not available without `unsafe`.
+- **Remaining per-reading allocations.** There are still about 14 per reading: the split pipe words, the scanner's initial copy of its word list, decimal COUNTER subtraction, PDP runs and queued row values. Removing them needs `OptionScanner` to borrow its words and `RowRange` to share one value pool, which touches every command and the Holt-Winters path.
 - **Native `.rondi` durable updates.** The `workload` bench ran at 142 updates/s in the same container. `strace -c -w` attributes 96.8% of the time to `fsync`, two per update: the rewritten JSON checkpoint and its directory after the rename. CPU work is not the limit. Halving the syncs needs an append-only log committed with one `fdatasync`, and group commit across concurrent writers would go beyond that. Either change alters the on-disk format, so it needs versioning, migration and crash-recovery tests before it can land. This branch measures the cost but does not change the native format.
 
 ### `#![forbid(unsafe_code)]`
@@ -159,13 +183,15 @@ Most of these sites match C library behavior that the compatibility tests observ
 
 ### Verdict
 
-The engineering target was 2× on the highest-priority bottleneck, per-argument positioned writes in `.rrd` updates. Against the original Rondi it was met: 2.1× to 3.7× on batched updates. Against C it was not: batched updates reached 0.85 to 0.99×.
+The engineering target was 2× on the highest-priority bottleneck, per-argument positioned writes in `.rrd` updates. Against the original Rondi it was met: 2.3× to 4.5× on batched updates. Against C it was not: batched updates are 1.04–1.05×, and the batch-100 interval reaches below parity.
 
-Fetch and xport now beat C:
+Fetch and xport beat C by wide margins:
 
-- r3-fetch-wide: 2.47×.
-- r2-fetch-long: 1.92×.
-- r1-fetch-short: 1.58×.
-- x1-xport: 1.31×.
+- r3-fetch-wide: 2.59×.
+- r2-fetch-long: 1.96×.
+- r1-fetch-short: 1.53–1.71×.
+- x1-xport: 1.35×.
 
-Rondi beats C by 1.06× to 1.24× on single-reading updates to narrow files and on the mixed workload. It still loses on wide-file updates and large batches, for the reasons above. The native `.rondi` path was measured but not changed.
+Updates beat C by 1.09× to 1.18× on single readings to narrow files and by 1.11× to 1.19× on the mixed workload.
+
+Wide-file single updates are the one case that is not ahead (0.97×, interval 0.95 to 1.08). The native `.rondi` path was measured but not changed.
