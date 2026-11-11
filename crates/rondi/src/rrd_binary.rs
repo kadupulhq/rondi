@@ -329,6 +329,9 @@ pub struct RrdFetchRows {
     pub end: i64,
     pub step: u64,
     pub data_sources: Vec<String>,
+    /// The error for the last archive whose consolidation function name
+    /// is unknown, which `rrdtool fetch` reports after printing the rows.
+    pub consolidation_name_error: Option<Vec<u8>>,
     count: usize,
     first_timestamp: i64,
     step_i64: i64,
@@ -579,6 +582,11 @@ fn prepare_fetch(
         end,
         step,
         ds_count: info.data_sources.len(),
+        consolidation_name_error: info
+            .archives
+            .iter()
+            .rev()
+            .find_map(|archive| cf_conv_error(&archive.raw_consolidation)),
         data_sources: info.data_sources.into_iter().map(|ds| ds.name).collect(),
         count,
         first_timestamp,

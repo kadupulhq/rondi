@@ -18,6 +18,8 @@
 //! RRDtool 1.11.0 on macOS arm64, Linux aarch64 and Linux x86_64; the
 //! comments at each rule say so.
 
+#![forbid(unsafe_code)]
+
 mod duration;
 mod field;
 mod host;
@@ -32,7 +34,7 @@ pub use field::Field;
 pub use host::{HOST_NAN_SIGN, NanSign, host_number, printf_number};
 pub use missing_time::missing_time_text;
 pub use print::{InvalidPrintFormat, PRINT_FORMAT_PATTERN, PrintFormat, PrintText, Printer};
-pub use scaled::{data_value, scaled_number};
+pub use scaled::{data_value, push_data_value, scaled_number};
 pub use si::{UnitRequest, UnitScale, prefix};
 pub use spec::{Flags, Notation, NumberSpec};
 

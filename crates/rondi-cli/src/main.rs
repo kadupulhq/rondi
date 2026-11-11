@@ -1,6 +1,8 @@
 /// C library conversions RRDtool's command parsers call, either through
 /// libc itself or as Rust implementations that match RRDtool 1.11.0.
 mod cparse;
+/// Fetch row values in RRDtool's printf spelling, without the C library.
+mod fetch_format;
 /// The `rrdtool` front end: command selection, option scanning, error
 /// reporting, pipe mode and the single-command programs.
 mod frontend;
@@ -644,11 +646,7 @@ fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     // Fetch checks the consolidation function name of every RRA while it looks for a
     // match and keeps going past a name it rejects, so the data prints
     // and rrdtool still exits with that error.
-    let name_error = inspect_rrd(&filename.to_string_lossy())?
-        .archives
-        .iter()
-        .rev()
-        .find_map(|archive| rondi::cf_conv_error(&archive.raw_consolidation));
+    let name_error = fetch.consolidation_name_error.clone();
     write_fetch_rows(&fetch.data_sources, fetch.rows())?;
     match name_error {
         Some(message) => Err(RawMessage(message).into()),
@@ -667,15 +665,27 @@ fn write_fetch_rows(
         write!(out, "{data_source:>20}")?;
     }
     writeln!(out, "\n")?;
+    // RRDtool prints fetch rows with printf, so LC_NUMERIC picks the
+    // decimal separator; the locale is set once at startup.
+    let mut values = fetch_format::FetchValueFormatter::new(print_format::locale_decimal_point());
+    let mut line = Vec::with_capacity(16 + data_sources.len() * 18);
     for row in rows {
-        write!(out, "{:>10}:", row.timestamp)?;
+        line.clear();
+        // Writing to a Vec cannot fail.
+        let _ = write!(line, "{:>10}:", row.timestamp);
         for value in row.values {
+            line.push(b' ');
             match value {
-                Some(value) => write!(out, " {}", format_fetch_value(value))?,
-                None => write!(out, " {}", rrd_unknown_text())?,
+                // A daemon can send NaN; the C library spells its sign.
+                Some(value) if value.is_nan() => {
+                    line.extend_from_slice(format_fetch_value(value).as_bytes());
+                }
+                Some(value) => values.push(&mut line, value),
+                None => line.extend_from_slice(rrd_unknown_text().as_bytes()),
             }
         }
-        writeln!(out)?;
+        line.push(b'\n');
+        out.write_all(&line)?;
     }
     out.flush()?;
     Ok(())
@@ -3066,22 +3076,26 @@ fn format_xport_xmljson(
                 if value.is_nan() || value.is_infinite() {
                     output.push_str("null");
                 } else {
-                    output.push_str(&format_xport_value(*value));
+                    rondi::format_value::push_data_value(&mut output, *value);
                 }
                 if column + 1 < row.len() {
                     output.push_str(", ");
                 }
             } else {
-                let tag = if enum_ds {
-                    format!("v{column}")
-                } else {
-                    "v".to_owned()
+                let push_tag = |output: &mut String, close: bool| {
+                    output.push_str(if close { "</v" } else { "<v" });
+                    if enum_ds {
+                        write!(output, "{column}").unwrap();
+                    }
+                    output.push('>');
                 };
+                push_tag(&mut output, false);
                 if value.is_nan() {
-                    write!(output, "<{tag}>NaN</{tag}>").unwrap();
+                    output.push_str("NaN");
                 } else {
-                    write!(output, "<{tag}>{}</{tag}>", format_xport_value(*value)).unwrap();
+                    rondi::format_value::push_data_value(&mut output, *value);
                 }
+                push_tag(&mut output, true);
             }
         }
         if json {
@@ -3132,7 +3146,9 @@ fn format_xport_sv(
             if value.is_nan() {
                 write!(output, "{separator}\"NaN\"").unwrap();
             } else {
-                write!(output, "{separator}\"{}\"", format_xport_value(*value)).unwrap();
+                write!(output, "{separator}\"").unwrap();
+                rondi::format_value::push_data_value(&mut output, *value);
+                output.push('"');
             }
         }
         output.push_str("\r\n");
@@ -4963,8 +4979,8 @@ fn inspect_rrd(path: &str) -> Result<rondi::RrdInfo, Box<dyn std::error::Error>>
     Ok(rondi::inspect_rrd_file(path)?)
 }
 
-// RRDtool prints fetch rows with printf, so LC_NUMERIC picks the decimal
-// separator.
+// The C library's `%0.10e`. Fetch uses it for NaN, whose spelling depends
+// on the C library, and the fetch formatter is tested against it.
 fn format_fetch_value(value: f64) -> String {
     let mut buffer = [0 as libc::c_char; 64];
     let length =
@@ -5763,5 +5779,87 @@ mod rrdcached_response_tests {
             let error = super::send_rrdcached_multiline_command(&address, "LIST /").unwrap_err();
             assert_oversized_line_error(&*error);
         }
+    }
+}
+
+#[cfg(test)]
+mod fetch_format_tests {
+    use super::fetch_format::FetchValueFormatter;
+    use super::format_fetch_value;
+
+    fn rust(formatter: &mut FetchValueFormatter, value: f64) -> String {
+        let mut out = Vec::new();
+        formatter.push(&mut out, value);
+        String::from_utf8(out).unwrap()
+    }
+
+    /// The safe formatter spells every value as the C library's `%0.10e`
+    /// does, including exact ties, subnormals, three-digit exponents and
+    /// signed zero.
+    #[test]
+    fn matches_c_library_printf() {
+        let mut formatter = FetchValueFormatter::new(".".to_owned());
+        let mut values = vec![
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MAX,
+            f64::MIN,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            f64::EPSILON,
+            0.1,
+            1e-5,
+            1e100,
+            1e-100,
+            9.999_999_999_95,
+            9.999_999_999_949_999,
+        ];
+        // Integers with twelve significant digits ending in 5 are exact
+        // halfway cases for ten fraction digits.
+        for mantissa in [
+            100_000_000_005_i64,
+            123_456_789_015,
+            123_456_789_025,
+            999_999_999_995,
+        ] {
+            for scale in [1_i64, 10, 100, 1_000_000] {
+                values.push((mantissa * scale) as f64);
+                values.push(-(mantissa * scale) as f64);
+            }
+        }
+        // Fractions with exact binary expansions also land on ties.
+        for numerator in 1..2048_u32 {
+            values.push(f64::from(numerator) / 1024.0 * 1e10);
+            values.push(f64::from(numerator) / 4096.0);
+        }
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        while values.len() < 300_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let value = f64::from_bits(state);
+            if !value.is_nan() {
+                values.push(value);
+            }
+        }
+        for value in values {
+            assert_eq!(
+                rust(&mut formatter, value),
+                format_fetch_value(value),
+                "bits {:#x}",
+                value.to_bits()
+            );
+        }
+    }
+
+    #[test]
+    fn uses_the_locale_decimal_point() {
+        let mut formatter = FetchValueFormatter::new(",".to_owned());
+        assert_eq!(rust(&mut formatter, 1.5), "1,5000000000e+00");
+        assert_eq!(rust(&mut formatter, -2.5e-300), "-2,5000000000e-300");
     }
 }
