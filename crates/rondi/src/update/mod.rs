@@ -391,7 +391,10 @@ fn argument_error(error: ArgumentError) -> StoreError {
 
 /// One raw update as an argument. `computed` marks each data source that
 /// is computed; the value given for one is replaced by `U`.
-fn raw_argument(update: &RrdRawUpdate<'_>, computed: &[bool]) -> Result<Argument, StoreError> {
+fn raw_argument<'a>(
+    update: &RrdRawUpdate<'a>,
+    computed: &[bool],
+) -> Result<Argument<'a>, StoreError> {
     let sources = computed.len();
     if update.values.len() != sources {
         return Err(StoreError::RrdExpression(format!(
@@ -410,8 +413,8 @@ fn raw_argument(update: &RrdRawUpdate<'_>, computed: &[bool]) -> Result<Argument
             .iter()
             .zip(computed)
             .map(|(value, &computed)| match value {
-                Some(text) if !computed => text.to_string(),
-                _ => "U".to_string(),
+                Some(text) if !computed => *text,
+                _ => "U",
             })
             .collect(),
     })
@@ -935,6 +938,11 @@ fn apply_arguments(
     } = command;
     let step = info.step;
     let source_count = info.data_sources.len();
+    // Per-argument working state, reused across the command's arguments.
+    let mut amounts = Vec::with_capacity(source_count);
+    let mut before = Vec::with_capacity(source_count);
+    let mut states = Vec::with_capacity(source_count);
+    let mut completed = Vec::with_capacity(source_count);
     for index in 0..input.len() {
         // Provenance: specification (docs/compatibility/update.md UP-6 to UP-8).
         let argument = match input {
@@ -963,7 +971,7 @@ fn apply_arguments(
 
         // Provenance: specification (docs/compatibility/update.md UP-10 to
         // UP-18, UP-13, UP-34).
-        let mut amounts = Vec::with_capacity(source_count);
+        amounts.clear();
         for (ds, reading) in argument.readings.iter().enumerate() {
             let source = &info.data_sources[ds];
             let found = amount(
@@ -990,9 +998,9 @@ fn apply_arguments(
 
         // Provenance: specification (docs/compatibility/update.md UP-19 to
         // UP-25; compute.md CP-15).
-        let mut before = Vec::with_capacity(source_count);
-        let mut states = Vec::with_capacity(source_count);
-        let mut completed = Vec::with_capacity(source_count);
+        before.clear();
+        states.clear();
+        completed.clear();
         for (source, &found) in info.data_sources.iter().zip(&amounts) {
             let mut state = PdpState {
                 unknown_seconds: source.unknown_seconds,
@@ -1005,7 +1013,7 @@ fn apply_arguments(
 
         let encode_source = |header: &mut [u8], ds: usize, state: &PdpState| {
             let offset = layout.pdp_entry(ds);
-            header[offset..offset + 30].copy_from_slice(&stored_text(&argument.readings[ds]));
+            header[offset..offset + 30].copy_from_slice(&stored_text(argument.readings[ds]));
             put_u64(header, offset + 32, state.unknown_seconds);
             put_f64(header, offset + 40, state.value);
         };
@@ -1079,9 +1087,10 @@ fn apply_arguments(
         for (ds, state) in states.iter().enumerate() {
             encode_source(header, ds, state);
             let source = &mut info.data_sources[ds];
-            let text = stored_text(&argument.readings[ds]);
+            let text = stored_text(argument.readings[ds]);
             let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-            source.raw_last_value = text[..end].to_vec();
+            source.raw_last_value.clear();
+            source.raw_last_value.extend_from_slice(&text[..end]);
             source.unknown_seconds = state.unknown_seconds;
             source.pdp_value = state.value;
         }

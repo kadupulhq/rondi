@@ -124,6 +124,17 @@ struct Placement {
 
 // Provenance: specification (docs/compatibility/update.md UP-28).
 fn place(run: &Run, step: u64, pdp_per_row: u64) -> Placement {
+    // The same arithmetic in 64 bits, whenever nothing can overflow there.
+    if let (Ok(step), Ok(per_row)) = (i64::try_from(step.max(1)), i64::try_from(pdp_per_row)) {
+        let first_position = run.start.div_euclid(step).rem_euclid(per_row) as u64;
+        if let Some(end) = first_position.checked_add(run.len) {
+            return Placement {
+                first_position,
+                completed: u128::from(end / pdp_per_row),
+                remainder: end % pdp_per_row,
+            };
+        }
+    }
     let step = i128::from(step.max(1));
     let pdp_per_row = u128::from(pdp_per_row);
     let first_position = i128::from(run.start)
@@ -223,7 +234,7 @@ fn write_rows(
     index: usize,
     archive: &mut RrdArchiveInfo,
     rows_in_file: u64,
-    values: &[f64],
+    values: Vec<f64>,
     count: u64,
     time_of: impl Fn(u64) -> i64,
     rows_out: &mut Vec<RowRange>,
@@ -248,29 +259,32 @@ fn write_rows(
         values,
     };
     let mut summaries = summaries;
+    // Past the file, the first row outside it is reported with the
+    // range's first value.
+    let past_end = (fitting < count).then(|| values.first().copied());
     if fitting > 0 {
+        if let Some(summaries) = summaries.as_deref_mut() {
+            for i in 0..fitting {
+                summaries.push(summary(archive, time_of(i), values.clone()));
+            }
+        }
         rows_out.push(RowRange {
             archive: index,
             first_row,
             count: fitting,
-            values: values.to_vec(),
+            values,
         });
-        if let Some(summaries) = summaries.as_deref_mut() {
-            for i in 0..fitting {
-                summaries.push(summary(archive, time_of(i), values.to_vec()));
-            }
-        }
         archive.current_row = advance_rows(archive.current_row, archive.rows, fitting);
     }
-    if fitting == count {
+    let Some(first_value) = past_end else {
         return Ok(());
-    }
+    };
     archive.current_row = next_row(archive.current_row, archive.rows);
     if let Some(summaries) = summaries {
         summaries.push(summary(
             archive,
             time_of(fitting),
-            values.iter().copied().take(1).collect(),
+            first_value.into_iter().collect(),
         ));
     }
     Err(RowPastEnd)
@@ -288,7 +302,10 @@ pub(super) fn advance_rows(current: u64, rows: u64, count: u64) -> u64 {
     } else {
         (0, count - 1)
     };
-    ((u128::from(start) + u128::from(remaining)) % u128::from(rows)) as u64
+    match start.checked_add(remaining) {
+        Some(end) => end % rows,
+        None => ((u128::from(start) + u128::from(remaining)) % u128::from(rows)) as u64,
+    }
 }
 
 /// Consolidates one run into one classic archive: folds its PDPs, writes
@@ -366,18 +383,21 @@ pub(crate) fn consolidate_run(
         index,
         archive,
         rows_in_file,
-        &opening,
+        opening,
         1,
         |_| times.opening(),
         rows_out,
         summaries.as_deref_mut(),
     )?;
     // The K - 1 rows after the opening row all store the run's PDPs.
+    if written == 1 {
+        return Ok(());
+    }
     write_rows(
         index,
         archive,
         rows_in_file,
-        &run.values,
+        run.values.clone(),
         written - 1,
         |i| times.following(i + 1),
         rows_out,
@@ -412,7 +432,7 @@ fn write_group_rows(
             index,
             archive,
             rows_in_file,
-            &span.values,
+            span.values,
             span.count,
             |i| match first + i {
                 0 => times.opening(),
@@ -451,7 +471,18 @@ pub(crate) fn consolidate_all(
     // by archive, so a row past the end of the file keeps the rows and
     // current rows of later archives unwritten.
     debug_assert_eq!(archives.len(), kinds.len());
-    let current_rows: Vec<u64> = archives.iter().map(|archive| archive.current_row).collect();
+    // Only an archive with rows past the end of the file can fail; the
+    // current rows are kept to restore later archives when one does.
+    let may_fail = archives.iter().enumerate().any(|(index, archive)| {
+        rows_in_file
+            .get(index)
+            .is_some_and(|&fit| fit < archive.rows)
+    });
+    let current_rows: Vec<u64> = if may_fail {
+        archives.iter().map(|archive| archive.current_row).collect()
+    } else {
+        Vec::new()
+    };
     let mut group_rows = match hw {
         Some((group, seasons, triggered)) => {
             consolidate_group(group, archives, seasons, run, triggered)
@@ -500,6 +531,10 @@ pub(crate) fn consolidate_all(
     let Some((failed, rows_len, summaries_len)) = stopped else {
         return Ok(());
     };
+    debug_assert!(
+        may_fail,
+        "a row fell past the end of a file that holds every row"
+    );
     rows_out.truncate(rows_len);
     if let Some(summaries) = summaries {
         summaries.truncate(summaries_len);
