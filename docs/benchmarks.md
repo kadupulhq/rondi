@@ -1,6 +1,18 @@
 # Workload benchmark
 
-The checked-in benchmark runs `mise exec -- cargo bench -p rondi --bench workload`. It performs 300 local updates into a 120-row archive, then fetches the archive 50 times. It measures the current implementation, including a complete JSON checkpoint rewrite, `sync_all`, atomic rename, and directory sync on every update.
+The checked-in benchmark runs `mise exec -- cargo bench -p rondi --bench workload`. It performs 300 local updates into a 120-row archive, 300 durable updates with request IDs into a second one, then fetches the first archive 50 times. Until 2026-11-11 every update rewrote the JSON file with `sync_all`, an atomic rename and a directory sync; the [version 2 log](architecture.md#first-format-decision) replaced that.
+
+Container run recorded 2026-11-11 in the `rondi-perf:tools` image (Docker on OrbStack, arm64, btrfs), against the parent commit with the same benchmark source. Medians of 9 alternating runs; this host's throughput varied by up to 3× between sessions, so only the paired ratios are meaningful:
+
+| Operation | JSON rewrite | Version 2 log | Ratio |
+| --- | ---: | ---: | ---: |
+| Update | 510 /s | 1,246 /s | 2.4× |
+| Durable update | 360 /s | 647 /s | 1.8× |
+| Fetch | 123,000 /s | 77,400 /s | 0.63× |
+
+Under `strace -f -c`, the 600 updates made 1,505 `fsync` calls before and 913 `fsync` or `fdatasync` calls after. That is one sync per plain update and two per durable update (journal, then database), plus the checkpoint rewrites, instead of two and three. Fetch is slower because each read now checks the CRC of the checkpoint and replays up to 64 frames; it stays in the tens of microseconds.
+
+Earlier runs:
 
 Recorded 2026-09-25 on macOS 15.6, Apple Mac15,10 / M3 Max (arm64, 14 logical CPUs), Rust 1.98.0. One local optimized run:
 
@@ -150,15 +162,35 @@ A test checks that one multi-reading command leaves the same bytes as one comman
 
 Together these made batches 1.04–1.05× of C.
 
+### Run 3: update cases after the allocation and header changes
+
+Recorded 2026-11-11 on the same frozen fixtures (hashes identical to `run2-FROZEN.sha256`), 9 repetitions, update cases only; raw data in `scripts/perf-compare/results/2026-11-11/run3-updates.jsonl`. "Run 2" is the binary measured above; "run 3" adds:
+
+- One value pool per command for queued rows.
+- Reused PDP run buffers and borrowed stored counter text.
+- 64-bit COUNTER and DERIVE differences up to 2^53, checked bit for bit against the decimal path.
+- Pipe words sized once.
+- Header parsing that reads each 80-byte CDP entry with one bounds check.
+
+| Case | C ms | Run 2 ms | Run 3 ms | Run 2 vs C | Run 3 vs C |
+| --- | ---: | ---: | ---: | --- | --- |
+| w1-single-db | 122.1 | 95.3 | 91.8 | 1.29 [1.19, 1.37] | 1.30 [1.19, 1.50] |
+| w2-many-db-narrow | 123.3 | 111.0 | 108.7 | 1.13 [1.03, 1.18] | 1.15 [1.04, 1.33] |
+| w3-many-db-wide | 21.8 | 22.3 | 19.7 | 0.97 [0.87, 1.10] | 1.08 [0.98, 1.16] |
+| w-batch-100 | 10.1 | 8.6 | 6.9 | 1.14 [1.10, 1.25] | 1.38 [0.91, 1.48] |
+| w-batch-1000 | 8.0 | 7.2 | 5.3 | 1.10 [1.07, 1.15] | 1.50 [1.42, 1.62] |
+
+All outputs and files stayed byte-identical to C. This session ran faster than run 2 for C as well, so compare ratios, not milliseconds, across runs. DHAT counts 32,344 allocations on the 1,000-reading batch, down from 146,152 in run 2. The remaining per-reading allocations are the pipe words themselves, the option scanner's copy of its word list and the per-reading pieces vector, about three per reading.
+
 ### Remaining bottlenecks
 
-- **Single-reading updates on wide files (0.97× C, within noise of parity).** C memory-maps the file and issues one syscall per command. Rondi still uses about four, for the header read and one write per archive. A further reduction would need either fewer positioned writes or a mapping, and the mapping is not available without `unsafe`.
-- **Remaining per-reading allocations.** There are still about 14 per reading: the split pipe words, the scanner's initial copy of its word list, decimal COUNTER subtraction, PDP runs and queued row values. Removing them needs `OptionScanner` to borrow its words and `RowRange` to share one value pool, which touches every command and the Holt-Winters path.
-- **Native `.rondi` durable updates.** The `workload` bench ran at 142 updates/s in the same container. `strace -c -w` attributes 96.8% of the time to `fsync`, two per update: the rewritten JSON checkpoint and its directory after the rename. CPU work is not the limit. Halving the syncs needs an append-only log committed with one `fdatasync`, and group commit across concurrent writers would go beyond that. Either change alters the on-disk format, so it needs versioning, migration and crash-recovery tests before it can land. This branch measures the cost but does not change the native format.
+- **Single-reading updates on wide files (1.08× C, interval 0.98 to 1.16).** C memory-maps the file and issues one syscall per command. Rondi makes two header reads and one positioned write per touched archive, about 3.3 writes per command on this fixture. After the header parse was cut, profiles show those syscalls as the largest remaining cost. Fewer writes would need rows of different archives to be adjacent, which the format does not allow; a mapping is not available without `unsafe`.
+- **About three allocations per reading.** These are the pipe words, the option scanner's copy and the pieces vector. Removing them needs the scanner to borrow its words from the pipe line, which changes the interface of every command.
+- **Native durable updates take two syncs.** The journal and the database log are separate files. One sync would need the request ID in the database frame and the idempotency index rebuilt from database logs; group commit would also need concurrent writers, which the single write worker does not have.
 
 ### `#![forbid(unsafe_code)]`
 
-The new and rewritten code forbids unsafe code at module level: `update`, `format_value` and the CLI's `fetch_format`. The `rondi` and `rondi-cli` crates cannot forbid it crate-wide without first replacing these existing calls:
+The new and rewritten code forbids unsafe code at module level: `update`, `format_value`, `native_log` and the CLI's `fetch_format`. The `rondi` and `rondi-cli` crates cannot forbid it crate-wide without first replacing these existing calls:
 
 - `rondi`, 46 unsafe sites:
   - `safe_fs.rs` (12): `openat` and `fstatat` path confinement.
@@ -194,4 +226,6 @@ Fetch and xport beat C by wide margins:
 
 Updates beat C by 1.09× to 1.18× on single readings to narrow files and by 1.11× to 1.19× on the mixed workload.
 
-Wide-file single updates are the one case that is not ahead (0.97×, interval 0.95 to 1.08). The native `.rondi` path was measured but not changed.
+In run 2, wide-file single updates were the one case not ahead (0.97×). In run 3 every update case is ahead of C: batches by 1.38× to 1.50×, single readings by 1.08× to 1.30×. The w3 and batch-100 intervals still reach below 1. The 2× target against C is still unmet for updates.
+
+The native `.rondi` log doubled plain update throughput (2.4×) and raised durable updates by 1.8×, short of 2× because they still sync the journal separately. Fetch is 0.63× of its previous speed.
