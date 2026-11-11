@@ -302,8 +302,12 @@ fn respond(
         },
         Action::Run(words) => {
             let args = words
-                .iter()
-                .map(|word| String::from_utf8_lossy(word).into_owned())
+                .into_iter()
+                .map(|word| {
+                    String::from_utf8(word).unwrap_or_else(|error| {
+                        String::from_utf8_lossy(error.as_bytes()).into_owned()
+                    })
+                })
                 .collect::<Vec<_>>();
             match run(&args) {
                 Ok(()) => Reply::ok(Vec::new(), started),
