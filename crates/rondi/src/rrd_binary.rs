@@ -1406,10 +1406,14 @@ fn inspect_parts(bytes: &[u8], file_len: usize) -> Result<RrdInfo, StoreError> {
         });
     }
     // CP-8: variables are shown by name, so every name must be known first.
-    let names: Vec<Vec<u8>> = data_sources
-        .iter()
-        .map(|source| source.raw_name.clone())
-        .collect();
+    let names: Vec<Vec<u8>> = if data_sources.iter().any(RrdDataSourceInfo::is_computed) {
+        data_sources
+            .iter()
+            .map(|source| source.raw_name.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
     for source in &mut data_sources {
         if source.is_computed() {
             source.cdef = Some(source.program.as_ref().map_or_else(Vec::new, |program| {
@@ -1430,10 +1434,7 @@ fn inspect_parts(bytes: &[u8], file_len: usize) -> Result<RrdInfo, StoreError> {
         let rows = u64_at(bytes, checked_add(start, 24)?)?;
         let pdp_per_row = u64_at(bytes, checked_add(start, 32)?)?;
         let xff = f64_at(bytes, checked_add(start, 40)?)?;
-        let mut param_words = [0u64; 10];
-        for (slot, word) in param_words.iter_mut().enumerate() {
-            *word = u64_at(bytes, checked_add(start, 40 + slot * 8)?)?;
-        }
+        let param_words = words_at(bytes, checked_add(start, 40)?)?;
         let current_row = u64_at(
             bytes,
             checked_add(pointer_start, checked_mul(index, RRA_PTR_LEN)?)?,
@@ -1452,16 +1453,15 @@ fn inspect_parts(bytes: &[u8], file_len: usize) -> Result<RrdInfo, StoreError> {
                     CDP_PREP_LEN,
                 )?,
             )?;
-            let mut words = [0u64; 10];
-            for (slot, word) in words.iter_mut().enumerate() {
-                *word = u64_at(bytes, checked_add(prep_offset, slot * 8)?)?;
-            }
+            // value, unknown_datapoints, primary_value and secondary_value
+            // are words 0, 1, 8 and 9 of the entry.
+            let words = words_at(bytes, prep_offset)?;
             cdp_prep.push(RrdCdpPrepInfo {
                 words,
-                value: f64_at(bytes, prep_offset)?,
-                unknown_datapoints: u64_at(bytes, checked_add(prep_offset, 8)?)?,
-                primary_value: f64_at(bytes, checked_add(prep_offset, 64)?)?,
-                secondary_value: f64_at(bytes, checked_add(prep_offset, 72)?)?,
+                value: f64::from_bits(words[0]),
+                unknown_datapoints: words[1],
+                primary_value: f64::from_bits(words[8]),
+                secondary_value: f64::from_bits(words[9]),
             });
         }
         archives.push(RrdArchiveInfo {
@@ -1928,6 +1928,19 @@ fn open_error(path: &Path, error: &std::io::Error) -> StoreError {
 
 fn usize_at(bytes: &[u8], offset: usize) -> Result<usize, StoreError> {
     usize::try_from(u64_at(bytes, offset)?).map_err(|_| rrd_error("RRD count exceeds host size"))
+}
+
+/// Ten little-endian words from `offset`, with one bounds check.
+fn words_at(bytes: &[u8], offset: usize) -> Result<[u64; 10], StoreError> {
+    require(bytes, offset, 80)?;
+    let mut words = [0; 10];
+    for (word, chunk) in words
+        .iter_mut()
+        .zip(bytes[offset..offset + 80].as_chunks::<8>().0)
+    {
+        *word = u64::from_le_bytes(*chunk);
+    }
+    Ok(words)
 }
 
 fn u64_at(bytes: &[u8], offset: usize) -> Result<u64, StoreError> {
