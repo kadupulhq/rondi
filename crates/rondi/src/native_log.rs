@@ -25,12 +25,14 @@
 //! value   = f64 little-endian bits      0 when unknown
 //! ```
 //!
-//! Frames are appended one at a time and acknowledged only after the data
-//! sync, so a crash can leave at most one unacknowledged frame at the end.
-//! An incomplete or failing frame at the end is that torn tail: readers
-//! ignore it and the next append overwrites it. A failing frame with
-//! further data after it is damage to acknowledged data and is reported,
-//! never skipped.
+//! The checkpoint is only published whole, by renaming a synced file, so a
+//! damaged checkpoint is always reported. Update frames are appended one at
+//! a time and acknowledged only after the data sync, so a crash can leave
+//! at most one unacknowledged update frame at the end. Readers ignore a
+//! failing last update frame, a shorter remainder, or a tail of zeros, and
+//! the next append overwrites it. Any other frame that fails to parse,
+//! including one whose length was damaged, is damage to acknowledged data
+//! and is reported, never skipped.
 #![forbid(unsafe_code)]
 
 use crate::data_source::apply_gauge_update;
@@ -43,6 +45,7 @@ pub(crate) const LOG_VERSION: u32 = 2;
 const HEADER_LEN: usize = 12;
 const FRAME_HEADER_LEN: usize = 9;
 const UPDATE_LEN: usize = 17;
+const UPDATE_FRAME_LEN: usize = FRAME_HEADER_LEN + UPDATE_LEN;
 const CHECKPOINT: u8 = 1;
 const UPDATE: u8 = 2;
 
@@ -135,73 +138,68 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Loaded, StoreError> {
     if version != LOG_VERSION {
         return Err(StoreError::FormatVersion(version));
     }
-    let mut frames = Frames {
-        bytes,
-        at: HEADER_LEN,
-    };
-    let (kind, payload) = frames
-        .next_frame()?
-        .ok_or_else(|| corrupt("missing checkpoint"))?;
+    let (kind, payload, mut at) =
+        checkpoint_frame(bytes).ok_or_else(|| corrupt("missing or damaged checkpoint"))?;
     if kind != CHECKPOINT {
         return Err(corrupt("first frame is not a checkpoint"));
     }
     let mut db = decode_snapshot(payload)?;
     let mut updates = 0;
-    while let Some((kind, payload)) = frames.next_frame()? {
-        if kind != UPDATE {
-            return Err(corrupt("unexpected frame kind"));
-        }
+    while let Some(payload) = update_frame(&bytes[at..])? {
         apply_gauge_update(&mut db, &decode_update(payload)?)?;
+        at += UPDATE_FRAME_LEN;
         updates += 1;
     }
     Ok(Loaded {
         db,
         layout: Layout::Log {
             updates,
-            end: frames.at as u64,
+            end: at as u64,
         },
     })
 }
 
-struct Frames<'a> {
-    bytes: &'a [u8],
-    at: usize,
+/// The checkpoint frame after the header, and where the frame after it
+/// starts. A checkpoint is only ever published complete, by rename, so an
+/// incomplete or failing one is damage, never a torn append.
+fn checkpoint_frame(bytes: &[u8]) -> Option<(u8, &[u8], usize)> {
+    let header = bytes.get(HEADER_LEN..HEADER_LEN + FRAME_HEADER_LEN)?;
+    let length = u32::from_le_bytes(header[..4].try_into().expect("four bytes")) as usize;
+    let crc = u32::from_le_bytes(header[4..8].try_into().expect("four bytes"));
+    let kind = header[8];
+    let start = HEADER_LEN + FRAME_HEADER_LEN;
+    let payload = bytes.get(start..start.checked_add(length)?)?;
+    (frame_crc(kind, payload) == crc).then_some((kind, payload, start + length))
 }
 
-impl<'a> Frames<'a> {
-    /// The next complete frame, or `None` at the end of the log, which is
-    /// the end of the file or the start of a torn tail.
-    fn next_frame(&mut self) -> Result<Option<(u8, &'a [u8])>, StoreError> {
-        let rest = &self.bytes[self.at..];
-        if rest.is_empty() {
-            return Ok(None);
-        }
-        let Some(header) = rest.get(..FRAME_HEADER_LEN) else {
-            return Ok(None);
-        };
-        let length = u32::from_le_bytes(header[..4].try_into().expect("four bytes")) as usize;
-        let crc = u32::from_le_bytes(header[4..8].try_into().expect("four bytes"));
-        let kind = header[8];
-        let Some(payload) = rest
-            .get(FRAME_HEADER_LEN..)
-            .and_then(|body| body.get(..length))
-        else {
-            return Ok(None);
-        };
-        let frame_len = FRAME_HEADER_LEN + length;
-        if frame_crc(kind, payload) != crc {
-            // A failing last frame is an unacknowledged append. So is a
-            // zero-filled tail, which some filesystems leave for an append
-            // whose data never reached the disk.
-            let after = &rest[frame_len..];
-            if after.is_empty() || rest.iter().all(|&byte| byte == 0) {
-                return Ok(None);
-            }
-            return Err(corrupt("frame checksum mismatch before the end of the log"));
-        }
-        self.at += frame_len;
-        Ok(Some((kind, payload)))
+/// The payload of the update frame at the start of `rest`, or `None` at the
+/// end of the log.
+///
+/// Only update frames, which all have the same length, are appended, and
+/// only one is unacknowledged at a time. So the log ends at the end of the
+/// file, at a torn tail no longer than one update frame, or at a tail of
+/// zeros that some filesystems leave for an append whose data never reached
+/// the disk. Anything else that fails to parse, including a damaged length
+/// that would run past the end of the file, is damage to acknowledged
+/// frames and is reported rather than treated as the end of the log.
+fn update_frame(rest: &[u8]) -> Result<Option<&[u8]>, StoreError> {
+    if rest.is_empty() {
+        return Ok(None);
     }
+    let complete = rest.get(..UPDATE_FRAME_LEN).filter(|frame| {
+        let length = u32::from_le_bytes(frame[..4].try_into().expect("four bytes"));
+        let crc = u32::from_le_bytes(frame[4..8].try_into().expect("four bytes"));
+        length as usize == UPDATE_LEN
+            && frame[8] == UPDATE
+            && frame_crc(UPDATE, &frame[FRAME_HEADER_LEN..]) == crc
+    });
+    if let Some(frame) = complete {
+        return Ok(Some(&frame[FRAME_HEADER_LEN..]));
+    }
+    if rest.len() <= UPDATE_FRAME_LEN || rest.iter().all(|&byte| byte == 0) {
+        return Ok(None);
+    }
+    Err(corrupt("damaged frame before the end of the log"))
 }
 
 fn corrupt(detail: &str) -> StoreError {
@@ -451,7 +449,7 @@ mod tests {
         bytes[first_update + FRAME_HEADER_LEN + 2] ^= 0x01;
         assert!(matches!(
             decode(&bytes),
-            Err(StoreError::InvalidConfig(message)) if message.contains("checksum")
+            Err(StoreError::InvalidConfig(message)) if message.contains("damaged")
         ));
     }
 
@@ -487,6 +485,46 @@ mod tests {
         payload[16] = 1;
         assert!(decode_update(&payload).is_err());
         assert!(decode_update(&payload[1..]).is_err());
+    }
+
+    #[test]
+    fn a_damaged_length_never_hides_later_frames() {
+        let updates = [update(5, 1.0), update(12, 4.0), update(31, 2.5)];
+        let checkpoint = encode_checkpoint(&database()).unwrap().len();
+        let clean = log_with(&updates);
+        // Each byte of the first update's length, made larger or smaller,
+        // with the acknowledged frames after it still in place.
+        for byte in 0..4 {
+            for flip in [0x01u8, 0x40, 0x80] {
+                let mut bytes = clean.clone();
+                bytes[checkpoint + byte] ^= flip;
+                assert!(
+                    matches!(
+                        decode(&bytes),
+                        Err(StoreError::InvalidConfig(message)) if message.contains("damaged")
+                    ),
+                    "length byte {byte} flipped by {flip:#x}"
+                );
+            }
+        }
+        // A wrong kind or length on a frame that is not last is damage too.
+        let mut bytes = clean.clone();
+        bytes[checkpoint + 8] = CHECKPOINT;
+        assert!(decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn a_damaged_checkpoint_is_never_a_torn_tail() {
+        let clean = log_with(&[update(5, 1.0)]);
+        for position in [12, 13, 15, 16, 20, 21, 40] {
+            let mut bytes = clean.clone();
+            bytes[position] ^= 0x40;
+            assert!(decode(&bytes).is_err(), "byte {position}");
+        }
+        let checkpoint = encode_checkpoint(&database()).unwrap();
+        for cut in HEADER_LEN..checkpoint.len() {
+            assert!(decode(&checkpoint[..cut]).is_err(), "cut at {cut}");
+        }
     }
 
     #[test]

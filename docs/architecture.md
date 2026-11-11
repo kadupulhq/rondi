@@ -10,7 +10,7 @@ Version 2 of the `.rondi` file is an append-only log of CRC-32C-framed records a
 
 - An update writes one frame at the end of the last complete frame and calls `fdatasync`. There is no temporary file, rename, or directory sync.
 - After 64 appended updates, the next update rewrites the file as a single checkpoint: it writes a temporary file, syncs it, atomically renames it, and syncs the storage directory. Creating and importing a database also write a checkpoint this way.
-- A crash can leave at most one unacknowledged frame at the end. An incomplete frame, a failing last frame, or a zero-filled tail reads as the state before it, and the next append overwrites it. A failing frame with further data after it is damage to acknowledged data: reads and updates report it and leave the file unchanged.
+- A crash can leave at most one unacknowledged update frame at the end. A failing last update frame, a remainder shorter than one update frame, or a zero-filled tail reads as the state before it, and the next append overwrites it. Every other frame that fails to parse, including a damaged checkpoint or a damaged length that would run past the end of the file, is damage to acknowledged data: reads and updates report it and leave the file unchanged.
 - Appends happen in place, so they first check that the file is a regular file owned by the store's account, unshared, and not group or world writable. A file that fails the check, such as a planted hard link, is replaced by a checkpoint rewrite instead of written through.
 - A version 1 JSON file is still read, and its next update rewrites it in version 2. Older builds cannot read version 2 files; `export_snapshot` still produces the version 1 JSON they can import. Unknown versions are rejected.
 
