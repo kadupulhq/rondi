@@ -1,10 +1,12 @@
-use crate::data_source::apply_gauge_update;
+use crate::data_source::apply_update;
+use crate::definition::{new_database, validate_definition};
 use crate::format::{
-    DatabaseConfig, DatabaseFile, FORMAT_VERSION, FetchResult, RrdFetchResult, Update,
+    ArchiveFetch, DatabaseConfig, DatabaseDefinition, DatabaseFile, FetchResult, RrdFetchResult,
+    Update,
 };
 use crate::import_export::{decode_snapshot, encode_snapshot};
 use crate::native_log::{self, CHECKPOINT_EVERY, Layout, Loaded};
-use crate::queries::fetch_retained;
+use crate::queries::{fetch_archive, fetch_retained};
 use crate::rrd_binary::{RrdInfo, fetch_rrd_file, inspect_path};
 use crate::update::update_rrd_file;
 use fs2::FileExt;
@@ -182,47 +184,61 @@ impl Store {
         })
     }
 
+    /// Create a database with one `GAUGE` data source named `value` and
+    /// one `AVERAGE` archive (NS-6).
     pub fn create(&self, name: &str, config: DatabaseConfig) -> Result<(), StoreError> {
-        let _mutation = self.mutation_guard()?;
-        validate_name(name)?;
         if config.step == 0 || config.heartbeat == 0 || config.rows == 0 {
             return Err(StoreError::InvalidConfig(
                 "step, heartbeat, and rows must be positive".into(),
             ));
         }
-        self.check_rows(config.rows)?;
-        let step = i64::try_from(config.step).map_err(|_| {
-            StoreError::InvalidConfig("step exceeds supported timestamp range".into())
-        })?;
-        let path = self.path(name);
-        let bucket_start = config
-            .start
-            .div_euclid(step)
-            .checked_mul(step)
-            .ok_or_else(|| {
-                StoreError::InvalidConfig("start exceeds supported bucket range".into())
-            })?;
-        let db = DatabaseFile {
-            version: FORMAT_VERSION,
-            last_update: config.start,
-            bucket_start,
-            config,
-            points: Vec::new(),
-            known_seconds: 0,
-            weighted_sum: 0.0,
-        };
-        self.write_new_db(name, &path, &db)
+        self.create_database(name, config.into())
     }
 
+    /// Create a database from a full definition
+    /// (`docs/compatibility/native-store.md` section 1).
+    pub fn create_database(
+        &self,
+        name: &str,
+        definition: DatabaseDefinition,
+    ) -> Result<(), StoreError> {
+        let _mutation = self.mutation_guard()?;
+        validate_name(name)?;
+        validate_definition(&definition)?;
+        for archive in &definition.archives {
+            self.check_rows(archive.rows)?;
+        }
+        let path = self.path(name);
+        self.write_new_db(name, &path, &new_database(definition))
+    }
+
+    /// Update a database with one data source.
     pub fn update(&self, name: &str, update: Update) -> Result<(), StoreError> {
         let _mutation = self.mutation_guard()?;
-        self.update_unlocked(name, update)
+        self.update_unlocked(name, update.timestamp, &[update.value])
     }
 
-    fn update_unlocked(&self, name: &str, update: Update) -> Result<(), StoreError> {
+    /// Update a database with one reading per data source, in definition
+    /// order; `None` is an unknown reading.
+    pub fn update_values(
+        &self,
+        name: &str,
+        timestamp: i64,
+        readings: &[Option<f64>],
+    ) -> Result<(), StoreError> {
+        let _mutation = self.mutation_guard()?;
+        self.update_unlocked(name, timestamp, readings)
+    }
+
+    fn update_unlocked(
+        &self,
+        name: &str,
+        timestamp: i64,
+        readings: &[Option<f64>],
+    ) -> Result<(), StoreError> {
         let Loaded { mut db, layout } = self.load_db(name)?;
-        apply_gauge_update(&mut db, &update)?;
-        self.persist(name, layout, &db, &update)
+        apply_update(&mut db, timestamp, readings)?;
+        self.persist(name, layout, &db, timestamp, readings)
     }
 
     /// Record an update already applied to `db`: append it to the log, or
@@ -233,12 +249,13 @@ impl Store {
         name: &str,
         layout: Layout,
         db: &DatabaseFile,
-        update: &Update,
+        timestamp: i64,
+        readings: &[Option<f64>],
     ) -> Result<(), StoreError> {
         let path = self.path(name);
         if let Layout::Log { updates, end } = layout
             && updates < CHECKPOINT_EVERY
-            && self.append_update(&path, end, update)?
+            && self.append_update(&path, end, timestamp, readings)?
         {
             return Ok(());
         }
@@ -251,9 +268,15 @@ impl Store {
     /// planted to an outside file; the caller's rewrite then replaces the
     /// link instead of writing through it.
     #[cfg(unix)]
-    fn append_update(&self, path: &Path, end: u64, update: &Update) -> Result<bool, StoreError> {
+    fn append_update(
+        &self,
+        path: &Path,
+        end: u64,
+        timestamp: i64,
+        readings: &[Option<f64>],
+    ) -> Result<bool, StoreError> {
         use std::os::unix::fs::{FileExt, OpenOptionsExt};
-        let frame = native_log::encode_update(update)?;
+        let frame = native_log::encode_update(timestamp, readings)?;
         let file = OpenOptions::new()
             .write(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
@@ -272,7 +295,13 @@ impl Store {
     }
 
     #[cfg(not(unix))]
-    fn append_update(&self, _: &Path, _: u64, _: &Update) -> Result<bool, StoreError> {
+    fn append_update(
+        &self,
+        _: &Path,
+        _: u64,
+        _: i64,
+        _: &[Option<f64>],
+    ) -> Result<bool, StoreError> {
         Ok(false)
     }
 
@@ -296,14 +325,14 @@ impl Store {
             }
             let Loaded { mut db, layout } = self.load_db(name)?;
             if db.last_update < update.timestamp {
-                apply_gauge_update(&mut db, &update)?;
-                self.persist(name, layout, &db, &update)?;
+                apply_update(&mut db, update.timestamp, &[update.value])?;
+                self.persist(name, layout, &db, update.timestamp, &[update.value])?;
             }
             return Ok(());
         }
         let Loaded { mut db, layout } = self.load_db(name)?;
         // Validate before acknowledging the journal record.
-        apply_gauge_update(&mut db, &update)?;
+        apply_update(&mut db, update.timestamp, &[update.value])?;
         let mut journal_options = OpenOptions::new();
         journal_options.create(true).append(true);
         #[cfg(unix)]
@@ -342,7 +371,13 @@ impl Store {
         }
         index.ids.insert(record.id.clone(), record.clone());
         index.records += 1;
-        self.persist(name, layout, &db, &record.update)?;
+        self.persist(
+            name,
+            layout,
+            &db,
+            record.update.timestamp,
+            &[record.update.value],
+        )?;
         if index.records >= index.compact_at {
             // Every journaled record is now applied, so compaction only has
             // to honor the idempotency window.
@@ -377,7 +412,11 @@ impl Store {
             if record.update.timestamp <= db.last_update {
                 continue;
             }
-            self.update_unlocked(&record.database, record.update.clone())?;
+            self.update_unlocked(
+                &record.database,
+                record.update.timestamp,
+                &[record.update.value],
+            )?;
             replayed += 1;
         }
         *journal_ids = Some(JournalIndex::new(records));
@@ -517,7 +556,17 @@ impl Store {
 
     pub fn fetch(&self, name: &str) -> Result<FetchResult, StoreError> {
         let db = self.read_db(name)?;
-        Ok(fetch_retained(name, db))
+        fetch_retained(name, db)
+    }
+
+    /// The retained rows of every data source, with their names.
+    pub fn fetch_archive(&self, name: &str) -> Result<ArchiveFetch, StoreError> {
+        Ok(fetch_archive(name, self.read_db(name)?))
+    }
+
+    /// The definition a database was created with.
+    pub fn definition(&self, name: &str) -> Result<DatabaseDefinition, StoreError> {
+        Ok(self.read_db(name)?.definition)
     }
 
     /// Inspect structural metadata in a native `.rrd` file without modifying it.
@@ -572,7 +621,9 @@ impl Store {
         validate_name(name)?;
         let path = self.path(name);
         let db = decode_snapshot(snapshot)?;
-        self.check_rows(db.config.rows)?;
+        for archive in &db.definition.archives {
+            self.check_rows(archive.rows)?;
+        }
         self.write_new_db(name, &path, &db)
     }
 
@@ -1554,7 +1605,10 @@ mod tests {
         assert_eq!(&contents[..8], native_log::MAGIC);
         assert_eq!(&contents[8..12], &native_log::LOG_VERSION.to_le_bytes());
         // The checkpoint frame starts with the snapshot format version.
-        assert_eq!(&contents[21..25], &FORMAT_VERSION.to_le_bytes());
+        assert_eq!(
+            &contents[21..25],
+            &crate::format::FORMAT_VERSION.to_le_bytes()
+        );
     }
 
     fn sample(offset: i64) -> Update {
@@ -1577,9 +1631,9 @@ mod tests {
         store.create("cpu", config()).unwrap();
         let mut db = store.read_db("cpu").unwrap();
         for update in updates {
-            apply_gauge_update(&mut db, update).unwrap();
+            apply_update(&mut db, update.timestamp, &[update.value]).unwrap();
         }
-        fetch_retained("cpu", db).points
+        fetch_retained("cpu", db).unwrap().points
     }
 
     #[test]

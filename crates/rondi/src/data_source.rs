@@ -1,116 +1,471 @@
-use crate::consolidation::{append_full_average_pdps, finish_average_pdp};
-use crate::format::{DatabaseFile, Update};
+//! How an update changes a native database
+//! (`docs/compatibility/native-store.md` sections 2 and 3).
+#![forbid(unsafe_code)]
+
+use crate::format::{DataSourceDefinition, DatabaseFile, StepState, StoredRow};
 use crate::storage::StoreError;
 
-pub(crate) fn apply_gauge_update(db: &mut DatabaseFile, update: &Update) -> Result<(), StoreError> {
-    if update.timestamp <= db.last_update {
+/// Apply one update with a reading per data source. On error the database
+/// is unchanged.
+pub(crate) fn apply_update(
+    db: &mut DatabaseFile,
+    timestamp: i64,
+    readings: &[Option<f64>],
+) -> Result<(), StoreError> {
+    let sources = &db.definition.data_sources;
+    if readings.len() != sources.len() {
+        return Err(StoreError::InvalidConfig(format!(
+            "update has {} values; the database has {} data sources",
+            readings.len(),
+            sources.len()
+        )));
+    }
+    if timestamp <= db.last_update {
         return Err(StoreError::OutOfOrder {
-            incoming: update.timestamp,
+            incoming: timestamp,
             last: db.last_update,
         });
     }
-    if update.value.is_some_and(|value| !value.is_finite()) {
+    if readings
+        .iter()
+        .flatten()
+        .any(|reading| !reading.is_finite())
+    {
         return Err(StoreError::InvalidValue);
     }
-    let elapsed = u64::try_from(
-        update
-            .timestamp
-            .checked_sub(db.last_update)
-            .ok_or(StoreError::InvalidValue)?,
-    )
-    .map_err(|_| StoreError::InvalidValue)?;
-    // RRDtool GAUGE updates assign the arriving sample's value over the
-    // interval since the preceding update. A gap beyond heartbeat is unknown.
-    let known = elapsed <= db.config.heartbeat && update.value.is_some();
-    let step = i64::try_from(db.config.step)
-        .map_err(|_| StoreError::InvalidConfig("step exceeds supported timestamp range".into()))?;
-    let first_boundary = db
-        .bucket_start
-        .checked_add(step)
-        .ok_or(StoreError::InvalidValue)?;
-    if update.timestamp < first_boundary {
-        let seconds = checked_span(db.last_update, update.timestamp)?;
-        add_to_bucket(db, seconds, known, update.value)?;
-        db.last_update = update.timestamp;
-        return Ok(());
+    let times = Times::new(db.last_update, timestamp, db.definition.step)?;
+    let mut steps = Vec::with_capacity(sources.len());
+    let mut first = Vec::with_capacity(sources.len());
+    let mut rest = Vec::with_capacity(sources.len());
+    for ((source, state), reading) in sources.iter().zip(&db.steps).zip(readings) {
+        let amount = amount(source, *reading, times.interval)?;
+        let outcome = times.advance(source.heartbeat, *state, amount)?;
+        steps.push(outcome.state);
+        first.push(outcome.first);
+        rest.push(outcome.rest);
     }
-
-    add_to_bucket(
-        db,
-        checked_span(db.last_update, first_boundary)?,
-        known,
-        update.value,
-    )?;
-    if elapsed > db.config.heartbeat {
-        // RRDtool discards the whole closing PDP, including seconds that
-        // earlier updates made known, when interval > heartbeat.
-        db.known_seconds = 0;
-        db.weighted_sum = 0.0;
-    }
-    finish_average_pdp(db, first_boundary);
-
-    // Full buckets in a long update interval have a constant GAUGE value (or
-    // are unknown). Consolidation writes only the newest retained generations.
-    let after_first = update
-        .timestamp
-        .checked_sub(first_boundary)
-        .ok_or(StoreError::InvalidValue)?;
-    let full_buckets = u64::try_from(after_first / step).map_err(|_| StoreError::InvalidValue)?;
-    append_full_average_pdps(
-        db,
-        first_boundary,
-        full_buckets,
-        if known { update.value } else { None },
-    )
-    .map_err(|_| StoreError::InvalidValue)?;
-    let covered = i64::try_from(full_buckets)
-        .ok()
-        .and_then(|count| count.checked_mul(step))
-        .and_then(|seconds| first_boundary.checked_add(seconds))
-        .ok_or(StoreError::InvalidValue)?;
-    db.bucket_start = covered;
-    db.known_seconds = 0;
-    db.weighted_sum = 0.0;
-
-    let remainder = update
-        .timestamp
-        .checked_sub(covered)
-        .ok_or(StoreError::InvalidValue)?;
-    if remainder > 0 {
-        add_to_bucket(
-            db,
-            u64::try_from(remainder).map_err(|_| StoreError::InvalidValue)?,
-            known,
-            update.value,
-        )?;
-    }
-    db.last_update = update.timestamp;
+    let rows = db.definition.archives[0].rows;
+    append_rows(&mut db.rows, rows, &times, &first, &rest)?;
+    db.steps = steps;
+    db.last_update = timestamp;
     Ok(())
 }
 
-fn checked_span(start: i64, end: i64) -> Result<u64, StoreError> {
-    u64::try_from(end.checked_sub(start).ok_or(StoreError::InvalidValue)?)
-        .map_err(|_| StoreError::InvalidValue)
+/// NS-8: the amount a reading contributes over the interval, or `None`.
+/// A finite reading whose amount overflows is rejected (NS-7), so every
+/// amount, and every carry made from one, is finite.
+fn amount(
+    source: &DataSourceDefinition,
+    reading: Option<f64>,
+    interval: u64,
+) -> Result<Option<f64>, StoreError> {
+    let Some(reading) = reading else {
+        return Ok(None);
+    };
+    let out_of_range =
+        source.min.is_some_and(|min| reading < min) || source.max.is_some_and(|max| reading > max);
+    if interval > source.heartbeat || out_of_range {
+        return Ok(None);
+    }
+    let amount = reading * interval as f64;
+    if amount.is_finite() {
+        Ok(Some(amount))
+    } else {
+        Err(StoreError::InvalidValue)
+    }
 }
 
-fn add_to_bucket(
-    db: &mut DatabaseFile,
-    seconds: u64,
-    known: bool,
-    value: Option<f64>,
+/// The times of one update, shared by every data source.
+struct Times {
+    step: u64,
+    /// *i*, seconds since the last update.
+    interval: u64,
+    /// *T0*, the start of the step that holds the last update.
+    first_step: i64,
+    /// *n*, the steps the update completes.
+    completed: u64,
+    /// *W*, seconds from the last update to the start of the new step.
+    to_new_step: u64,
+    /// *lead1*, seconds from the last update to the first boundary crossed.
+    lead: u64,
+    /// Seconds from the start of the new step to the update.
+    tail: u64,
+}
+
+impl Times {
+    fn new(last: i64, now: i64, step: u64) -> Result<Self, StoreError> {
+        let span = |from: i64, to: i64| {
+            to.checked_sub(from)
+                .and_then(|seconds| u64::try_from(seconds).ok())
+                .ok_or(StoreError::InvalidValue)
+        };
+        let width = i64::try_from(step).map_err(|_| StoreError::InvalidValue)?;
+        let first_step = last - last.rem_euclid(width);
+        let new_step = now - now.rem_euclid(width);
+        let completed = span(first_step, new_step)? / step;
+        // An update inside the last update's step starts no new step, so
+        // these spans only exist when it completes one.
+        let to_new_step = if completed == 0 {
+            0
+        } else {
+            span(last, new_step)?
+        };
+        Ok(Self {
+            step,
+            interval: span(last, now)?,
+            first_step,
+            completed,
+            to_new_step,
+            lead: to_new_step % step,
+            tail: span(new_step, now)?,
+        })
+    }
+
+    /// UP-20: the update is split when it completes two or more steps and
+    /// the last update was not on a boundary.
+    fn split(&self) -> bool {
+        self.completed >= 2 && self.lead >= 1
+    }
+
+    /// One data source's completed values and new step state (UP-19 to
+    /// UP-25, NS-9).
+    fn advance(
+        &self,
+        heartbeat: u64,
+        state: StepState,
+        amount: Option<f64>,
+    ) -> Result<Outcome, StoreError> {
+        let StepState {
+            unknown_seconds: unknown,
+            value,
+        } = state;
+        if self.completed == 0 {
+            let state = match amount {
+                None => StepState {
+                    unknown_seconds: unknown
+                        .checked_add(self.interval)
+                        .ok_or(StoreError::InvalidValue)?,
+                    value,
+                },
+                Some(amount) => {
+                    let total = value.map_or(amount, |value| value + amount);
+                    if !total.is_finite() {
+                        return Err(StoreError::InvalidValue);
+                    }
+                    StepState {
+                        unknown_seconds: unknown,
+                        value: Some(total),
+                    }
+                }
+            };
+            return Ok(Outcome {
+                state,
+                first: None,
+                rest: None,
+            });
+        }
+        // UP-24: the unknown-seconds limit uses the u stored before this
+        // update; exactly half a step unknown still gives a value.
+        let too_unknown = unknown.saturating_mul(2) > self.step;
+        let base = value.unwrap_or(0.0);
+        let interval = self.interval as f64;
+        let to_new_step = self.to_new_step as f64;
+        let seconds = |steps: u64| {
+            steps
+                .checked_mul(self.step)
+                .map(|seconds| seconds as f64)
+                .ok_or(StoreError::InvalidValue)
+        };
+        let (first, rest, carry) = if self.split() {
+            let lead = self.lead as f64;
+            let (total, unknown_total, rest, carry) = match amount {
+                Some(amount) => {
+                    let share = (amount * lead) / interval;
+                    let total = (share / lead).mul_add(lead, base);
+                    let rate = (amount - share) / (self.interval - self.lead) as f64;
+                    let rest = (rate * (to_new_step - lead)) / seconds(self.completed - 1)?;
+                    (
+                        Some(total),
+                        unknown,
+                        Some(rest),
+                        Some(rate * self.tail as f64),
+                    )
+                }
+                None => (value, unknown + self.lead, None, None),
+            };
+            let first = if too_unknown || self.lead > heartbeat {
+                None
+            } else {
+                total.map(|total| total / (self.step as f64 - unknown_total as f64))
+            };
+            (first, rest, carry)
+        } else {
+            let (total, excluded, carry) = match amount {
+                Some(amount) => {
+                    let rate = amount / interval;
+                    (
+                        Some(rate.mul_add(to_new_step, base)),
+                        0.0,
+                        Some(rate * self.tail as f64),
+                    )
+                }
+                None => (value, to_new_step, None),
+            };
+            let whole = if too_unknown || self.interval > heartbeat {
+                None
+            } else {
+                // Subtract u first and the excluded seconds second (UP-21).
+                let divisor = (seconds(self.completed)? - unknown as f64) - excluded;
+                total.map(|total| total / divisor)
+            };
+            (whole, whole, carry)
+        };
+        // UP-25 treats a NaN carry as unknown; a finite amount never gives
+        // one here.
+        let state = match carry {
+            Some(carry) => StepState {
+                unknown_seconds: 0,
+                value: Some(carry),
+            },
+            None => StepState {
+                unknown_seconds: self.tail,
+                value: None,
+            },
+        };
+        Ok(Outcome {
+            state,
+            first: known(first)?,
+            rest: known(rest)?,
+        })
+    }
+}
+
+/// A completed value as stored: NaN, which a zero divisor can give, is
+/// unknown; an infinite value cannot be stored (NS-7).
+fn known(value: Option<f64>) -> Result<Option<f64>, StoreError> {
+    match value {
+        Some(value) if value.is_nan() => Ok(None),
+        Some(value) if value.is_infinite() => Err(StoreError::InvalidValue),
+        value => Ok(value),
+    }
+}
+
+struct Outcome {
+    state: StepState,
+    /// The step that holds the last update.
+    first: Option<f64>,
+    /// Every later completed step.
+    rest: Option<f64>,
+}
+
+/// NS-11: one row per completed step, stamped with the step's end, keeping
+/// only the newest `limit` rows; a long gap materializes only those.
+fn append_rows(
+    rows: &mut Vec<StoredRow>,
+    limit: usize,
+    times: &Times,
+    first: &[Option<f64>],
+    rest: &[Option<f64>],
 ) -> Result<(), StoreError> {
-    if !known {
-        return Ok(());
+    let completed = times.completed;
+    let kept = completed.min(limit as u64);
+    let skipped = completed - kept;
+    let excess = (rows.len() + kept as usize).saturating_sub(limit);
+    rows.drain(..excess.min(rows.len()));
+    let step = i64::try_from(times.step).map_err(|_| StoreError::InvalidValue)?;
+    for index in skipped..completed {
+        let end = i64::try_from(index + 1)
+            .ok()
+            .and_then(|steps| steps.checked_mul(step))
+            .and_then(|seconds| times.first_step.checked_add(seconds))
+            .ok_or(StoreError::InvalidValue)?;
+        rows.push(StoredRow {
+            timestamp: end,
+            values: if index == 0 { first } else { rest }.to_vec(),
+        });
     }
-    let known_seconds = db
-        .known_seconds
-        .checked_add(seconds)
-        .ok_or(StoreError::InvalidValue)?;
-    let weighted_sum = db.weighted_sum + value.ok_or(StoreError::InvalidValue)? * seconds as f64;
-    if !weighted_sum.is_finite() {
-        return Err(StoreError::InvalidValue);
-    }
-    db.known_seconds = known_seconds;
-    db.weighted_sum = weighted_sum;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::definition::new_database;
+    use crate::format::{ArchiveDefinition, Consolidation, DataSourceKind, DatabaseDefinition};
+
+    fn database(step: u64, start: i64, heartbeats: &[u64]) -> DatabaseFile {
+        new_database(DatabaseDefinition {
+            step,
+            start,
+            data_sources: heartbeats
+                .iter()
+                .enumerate()
+                .map(|(index, &heartbeat)| DataSourceDefinition {
+                    name: format!("ds{index}"),
+                    kind: DataSourceKind::Gauge,
+                    heartbeat,
+                    min: None,
+                    max: None,
+                })
+                .collect(),
+            archives: vec![ArchiveDefinition {
+                consolidation: Consolidation::Average,
+                steps_per_row: 1,
+                rows: 10,
+                xff: 0.5,
+            }],
+        })
+    }
+
+    fn rows(db: &DatabaseFile) -> Vec<(i64, Vec<Option<f64>>)> {
+        db.rows
+            .iter()
+            .map(|row| (row.timestamp, row.values.clone()))
+            .collect()
+    }
+
+    // The expected rows below were read from RRDtool 1.11.0 with the same
+    // definition and updates (`rrdtool fetch ... AVERAGE`).
+
+    #[test]
+    fn a_long_interval_keeps_the_known_part_of_a_split_step() {
+        // Step 60, heartbeat 61; the 120-second interval exceeds the
+        // heartbeat, but the step holding the last update keeps the
+        // 38 seconds the first update made known.
+        let mut db = database(60, 1_700_000_017, &[61]);
+        apply_update(&mut db, 1_700_000_078, &[Some(81.337)]).unwrap();
+        apply_update(&mut db, 1_700_000_198, &[Some(76.0)]).unwrap();
+        assert_eq!(
+            rows(&db),
+            [
+                (1_700_000_040, vec![None]),
+                (1_700_000_100, vec![Some(81.337)]),
+                (1_700_000_160, vec![None]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_unknown_limit_uses_seconds_stored_before_the_update() {
+        // Start 1700000007 leaves 7 unknown seconds in the first step, more
+        // than half of 10, so that step is unknown although the rest of it
+        // is known; the next step is known.
+        let mut db = database(10, 1_700_000_007, &[100]);
+        apply_update(&mut db, 1_700_000_016, &[Some(4.0)]).unwrap();
+        apply_update(&mut db, 1_700_000_020, &[Some(4.0)]).unwrap();
+        assert_eq!(
+            rows(&db),
+            [
+                (1_700_000_010, vec![None]),
+                (1_700_000_020, vec![Some(4.0)])
+            ]
+        );
+    }
+
+    #[test]
+    fn updates_inside_one_step_accumulate() {
+        // UP-19: an unknown amount adds its seconds to u, a known one adds
+        // to the step's value; the first known amount replaces the unknown
+        // value, keeping a negative zero.
+        let mut db = database(10, 1_700_000_003, &[100, 100]);
+        apply_update(&mut db, 1_700_000_005, &[Some(-0.0), None]).unwrap();
+        apply_update(&mut db, 1_700_000_008, &[Some(2.0), Some(1.0)]).unwrap();
+        assert!(db.rows.is_empty());
+        assert_eq!(db.steps[0].unknown_seconds, 3);
+        assert_eq!(db.steps[0].value, Some(6.0));
+        assert_eq!(db.steps[1].unknown_seconds, 5);
+        assert_eq!(db.steps[1].value, Some(3.0));
+        let mut zero = database(10, 1_700_000_003, &[100]);
+        apply_update(&mut zero, 1_700_000_005, &[Some(-0.0)]).unwrap();
+        assert!(zero.steps[0].value.unwrap().is_sign_negative());
+    }
+
+    #[test]
+    fn data_sources_keep_separate_heartbeats_and_state() {
+        let mut db = database(10, 1_700_000_000, &[15, 100]);
+        apply_update(&mut db, 1_700_000_010, &[Some(1.0), Some(10.0)]).unwrap();
+        apply_update(&mut db, 1_700_000_030, &[Some(2.0), None]).unwrap();
+        apply_update(&mut db, 1_700_000_040, &[None, Some(30.0)]).unwrap();
+        assert_eq!(
+            rows(&db),
+            [
+                (1_700_000_010, vec![Some(1.0), Some(10.0)]),
+                (1_700_000_020, vec![None, None]),
+                (1_700_000_030, vec![None, None]),
+                (1_700_000_040, vec![None, Some(30.0)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn readings_outside_the_bounds_are_unknown() {
+        let mut db = database(10, 1_700_000_000, &[100, 100]);
+        db.definition.data_sources[0].min = Some(0.0);
+        db.definition.data_sources[0].max = Some(100.0);
+        for (timestamp, reading) in [(10, 100.0), (20, 100.5), (30, -0.5), (40, 0.0)] {
+            apply_update(
+                &mut db,
+                1_700_000_000 + timestamp,
+                &[Some(reading), Some(reading)],
+            )
+            .unwrap();
+        }
+        let first: Vec<_> = db.rows.iter().map(|row| row.values[0]).collect();
+        let second: Vec<_> = db.rows.iter().map(|row| row.values[1]).collect();
+        assert_eq!(first, [Some(100.0), None, None, Some(0.0)]);
+        assert_eq!(second, [Some(100.0), Some(100.5), Some(-0.5), Some(0.0)]);
+    }
+
+    #[test]
+    fn rejected_updates_leave_the_database_unchanged() {
+        let mut db = database(10, 1_700_000_000, &[100, 100]);
+        apply_update(&mut db, 1_700_000_005, &[Some(1.0), Some(2.0)]).unwrap();
+        let before = db.clone();
+        for (timestamp, readings) in [
+            (1_700_000_005, vec![Some(1.0), Some(1.0)]),
+            (1_700_000_004, vec![Some(1.0), Some(1.0)]),
+            (1_700_000_020, vec![Some(1.0)]),
+            (1_700_000_020, vec![Some(1.0), Some(1.0), Some(1.0)]),
+            (1_700_000_020, vec![Some(f64::NAN), Some(1.0)]),
+            (1_700_000_020, vec![Some(1.0), Some(f64::INFINITY)]),
+            (1_700_000_020, vec![Some(f64::MAX), Some(1.0)]),
+            // Inside the current step, where no row would catch it.
+            (1_700_000_007, vec![Some(f64::MAX), Some(1.0)]),
+        ] {
+            assert!(apply_update(&mut db, timestamp, &readings).is_err());
+            assert_eq!(db, before);
+        }
+    }
+
+    #[test]
+    fn a_step_value_that_would_overflow_is_rejected() {
+        let mut db = database(10, 1_700_000_000, &[100]);
+        apply_update(&mut db, 1_700_000_001, &[Some(f64::MAX / 1.5)]).unwrap();
+        let before = db.clone();
+        assert!(matches!(
+            apply_update(&mut db, 1_700_000_002, &[Some(f64::MAX / 1.5)]),
+            Err(StoreError::InvalidValue)
+        ));
+        assert_eq!(db, before);
+        apply_update(&mut db, 1_700_000_010, &[Some(1.0)]).unwrap();
+        assert!(db.rows[0].values[0].is_some_and(f64::is_finite));
+        // A split update whose first step is too unknown to have a value
+        // would otherwise turn the overflow into unknown rows.
+        let mut split = database(10, 1_700_000_007, &[100]);
+        let before = split.clone();
+        assert!(matches!(
+            apply_update(&mut split, 1_700_000_025, &[Some(f64::MAX)]),
+            Err(StoreError::InvalidValue)
+        ));
+        assert_eq!(split, before);
+    }
+
+    #[test]
+    fn a_long_gap_materializes_only_the_retained_rows() {
+        let mut db = database(1, 1_700_000_000, &[u64::MAX / 4]);
+        apply_update(&mut db, 1_700_000_000 + (1 << 40), &[Some(3.0)]).unwrap();
+        assert_eq!(db.rows.len(), 10);
+        assert_eq!(db.rows.last().unwrap().timestamp, 1_700_000_000 + (1 << 40));
+        assert!(db.rows.iter().all(|row| row.values == [Some(3.0)]));
+    }
 }

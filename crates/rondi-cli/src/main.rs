@@ -223,7 +223,10 @@ async fn async_main(
         Command::Fetch { name } => {
             println!("{}", serde_json::to_string_pretty(&store.fetch(&name)?)?)
         }
-        Command::Health => println!("{{\"status\":\"ok\",\"format_version\":1}}"),
+        Command::Health => println!(
+            "{{\"status\":\"ok\",\"format_version\":{}}}",
+            rondi::FORMAT_VERSION
+        ),
     }
     Ok(())
 }

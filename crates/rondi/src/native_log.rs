@@ -16,21 +16,26 @@
 //!
 //! The first frame is a checkpoint holding the database state; every later
 //! frame is one accepted update, applied to the checkpoint in order on read.
-//! Integers are little-endian:
+//! Integers are little-endian; a *value* is a flag byte, 1 when known, and
+//! the f64 bits, 0 when unknown:
 //!
 //! ```text
-//! checkpoint = snapshot_version u32  step u64  heartbeat u64  rows u64
-//!              start i64  last_update i64  bucket_start i64
-//!              known_seconds u64  weighted_sum f64  point_count u64
-//!              sample{point_count}   (the retained points, oldest first)
-//! update     = sample
-//! sample     = timestamp i64  known u8  value f64       17 bytes
-//!              known is 0 for an unknown value, whose value bits are 0
+//! checkpoint = snapshot_version u32  step u64  start i64  last_update i64
+//!              source_count u32  source{source_count}
+//!              archive_count u32  archive{archive_count}
+//! source     = name_len u8  name  kind u8 (1 GAUGE)  heartbeat u64
+//!              min value  max value  unknown_seconds u64  step_value value
+//! archive    = consolidation u8 (1 AVERAGE)  steps_per_row u64  rows u64
+//!              xff f64  row_count u64  row{row_count}  (oldest first)
+//! row        = timestamp i64  value{source_count}
+//! update     = timestamp i64  value{source_count}
+//! value      = known u8  f64                              9 bytes
 //! ```
 //!
-//! The checkpoint holds the same fields as the JSON snapshot that
-//! [`crate::Store::export_snapshot`] returns, and both are checked against
-//! the same invariants when read.
+//! So every update frame of a file has the same length. The checkpoint
+//! holds the same fields as the version 2 JSON snapshot and is checked
+//! against the same invariants when read
+//! (`docs/compatibility/native-store.md`).
 //!
 //! The checkpoint is only published whole, by renaming a synced file, so a
 //! damaged checkpoint is always reported. Update frames are appended one at
@@ -42,8 +47,11 @@
 //! and is reported, never skipped.
 #![forbid(unsafe_code)]
 
-use crate::data_source::apply_gauge_update;
-use crate::format::{ArchivePoint, DatabaseConfig, DatabaseFile, Update};
+use crate::data_source::apply_update;
+use crate::format::{
+    ArchiveDefinition, Consolidation, DataSourceDefinition, DataSourceKind, DatabaseDefinition,
+    DatabaseFile, StepState, StoredRow,
+};
 use crate::import_export::{decode_snapshot, validate_snapshot};
 use crate::storage::StoreError;
 
@@ -51,12 +59,11 @@ pub(crate) const MAGIC: &[u8; 8] = b"RONDILOG";
 pub(crate) const LOG_VERSION: u32 = 2;
 const HEADER_LEN: usize = 12;
 const FRAME_HEADER_LEN: usize = 9;
-const UPDATE_LEN: usize = SAMPLE_LEN;
-const SAMPLE_LEN: usize = 17;
-const CHECKPOINT_FIXED_LEN: usize = 4 + 9 * 8;
-const UPDATE_FRAME_LEN: usize = FRAME_HEADER_LEN + UPDATE_LEN;
+const VALUE_LEN: usize = 9;
 const CHECKPOINT: u8 = 1;
 const UPDATE: u8 = 2;
+const GAUGE: u8 = 1;
+const AVERAGE: u8 = 1;
 
 /// Updates appended after a checkpoint before the file is rewritten as a
 /// new checkpoint. This bounds the replay work of every read.
@@ -85,115 +92,234 @@ pub(crate) enum Layout {
 
 /// A version 2 file holding `db` as its only frame.
 pub(crate) fn encode_checkpoint(db: &DatabaseFile) -> Result<Vec<u8>, StoreError> {
-    let words = |value: usize| {
-        u64::try_from(value).map_err(|_| corrupt("database size exceeds the format"))
-    };
-    let mut payload = Vec::with_capacity(CHECKPOINT_FIXED_LEN + db.points.len() * SAMPLE_LEN);
-    payload.extend_from_slice(&db.version.to_le_bytes());
-    for word in [
-        db.config.step,
-        db.config.heartbeat,
-        words(db.config.rows)?,
-        db.config.start as u64,
-        db.last_update as u64,
-        db.bucket_start as u64,
-        db.known_seconds,
-        db.weighted_sum.to_bits(),
-        words(db.points.len())?,
-    ] {
-        payload.extend_from_slice(&word.to_le_bytes());
+    let count = |value: usize| u64::try_from(value).map_err(|_| too_large());
+    let definition = &db.definition;
+    let mut out = Vec::new();
+    out.extend_from_slice(&db.version.to_le_bytes());
+    out.extend_from_slice(&definition.step.to_le_bytes());
+    out.extend_from_slice(&definition.start.to_le_bytes());
+    out.extend_from_slice(&db.last_update.to_le_bytes());
+    let sources = u32::try_from(definition.data_sources.len()).map_err(|_| too_large())?;
+    out.extend_from_slice(&sources.to_le_bytes());
+    for (source, state) in definition.data_sources.iter().zip(&db.steps) {
+        let name = u8::try_from(source.name.len()).map_err(|_| too_large())?;
+        out.push(name);
+        out.extend_from_slice(source.name.as_bytes());
+        out.push(match source.kind {
+            DataSourceKind::Gauge => GAUGE,
+        });
+        out.extend_from_slice(&source.heartbeat.to_le_bytes());
+        push_value(&mut out, source.min);
+        push_value(&mut out, source.max);
+        out.extend_from_slice(&state.unknown_seconds.to_le_bytes());
+        push_value(&mut out, state.value);
     }
-    for point in &db.points {
-        payload.extend_from_slice(&encode_sample(point.timestamp, point.value));
+    let archives = u32::try_from(definition.archives.len()).map_err(|_| too_large())?;
+    out.extend_from_slice(&archives.to_le_bytes());
+    for archive in &definition.archives {
+        out.push(match archive.consolidation {
+            Consolidation::Average => AVERAGE,
+        });
+        out.extend_from_slice(&archive.steps_per_row.to_le_bytes());
+        out.extend_from_slice(&count(archive.rows)?.to_le_bytes());
+        out.extend_from_slice(&archive.xff.to_le_bytes());
+        out.extend_from_slice(&count(db.rows.len())?.to_le_bytes());
+        for row in &db.rows {
+            out.extend_from_slice(&row.timestamp.to_le_bytes());
+            for &value in &row.values {
+                push_value(&mut out, value);
+            }
+        }
     }
-    let mut bytes = Vec::with_capacity(HEADER_LEN + FRAME_HEADER_LEN + payload.len());
+    let mut bytes = Vec::with_capacity(HEADER_LEN + FRAME_HEADER_LEN + out.len());
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(&LOG_VERSION.to_le_bytes());
-    push_frame(&mut bytes, CHECKPOINT, &payload)?;
+    push_frame(&mut bytes, CHECKPOINT, &out)?;
     Ok(bytes)
 }
 
-fn decode_checkpoint(payload: &[u8]) -> Result<DatabaseFile, StoreError> {
-    let (fixed, samples) = payload
-        .split_at_checked(CHECKPOINT_FIXED_LEN)
-        .ok_or_else(|| corrupt("checkpoint is too short"))?;
-    let version = u32::from_le_bytes(fixed[..4].try_into().expect("four bytes"));
-    let word = |index: usize| {
-        let at = 4 + index * 8;
-        u64::from_le_bytes(fixed[at..at + 8].try_into().expect("eight bytes"))
-    };
-    let size = |index: usize| {
-        usize::try_from(word(index)).map_err(|_| corrupt("checkpoint size exceeds this host"))
-    };
-    let count = size(8)?;
-    // The count must account for exactly the rest of the payload, so a
-    // damaged count or length is reported rather than misread.
-    if count.checked_mul(SAMPLE_LEN) != Some(samples.len()) {
-        return Err(corrupt("checkpoint point count does not match its length"));
+fn too_large() -> StoreError {
+    StoreError::InvalidConfig("database state exceeds the native format".into())
+}
+
+fn push_value(out: &mut Vec<u8>, value: Option<f64>) {
+    out.push(u8::from(value.is_some()));
+    out.extend_from_slice(&value.unwrap_or(0.0).to_le_bytes());
+}
+
+/// Reads a checkpoint payload front to back; every read past the end is
+/// damage.
+struct Cursor<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Cursor<'a> {
+    fn take(&mut self, len: usize) -> Result<&'a [u8], StoreError> {
+        let (taken, rest) = self
+            .rest
+            .split_at_checked(len)
+            .ok_or_else(|| corrupt("checkpoint is too short"))?;
+        self.rest = rest;
+        Ok(taken)
     }
-    let points = samples
-        .as_chunks::<SAMPLE_LEN>()
-        .0
-        .iter()
-        .map(|sample| {
-            let (timestamp, value) = decode_sample(sample)?;
-            Ok(ArchivePoint { timestamp, value })
-        })
-        .collect::<Result<Vec<_>, StoreError>>()?;
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], StoreError> {
+        Ok(self.take(N)?.try_into().expect("N bytes"))
+    }
+
+    fn u8(&mut self) -> Result<u8, StoreError> {
+        Ok(self.array::<1>()?[0])
+    }
+
+    fn u32(&mut self) -> Result<u32, StoreError> {
+        self.array().map(u32::from_le_bytes)
+    }
+
+    fn u64(&mut self) -> Result<u64, StoreError> {
+        self.array().map(u64::from_le_bytes)
+    }
+
+    fn i64(&mut self) -> Result<i64, StoreError> {
+        self.array().map(i64::from_le_bytes)
+    }
+
+    fn f64(&mut self) -> Result<f64, StoreError> {
+        self.array().map(f64::from_le_bytes)
+    }
+
+    fn size(&mut self) -> Result<usize, StoreError> {
+        usize::try_from(self.u64()?).map_err(|_| corrupt("checkpoint size exceeds this host"))
+    }
+
+    fn value(&mut self) -> Result<Option<f64>, StoreError> {
+        decode_value(&self.array::<VALUE_LEN>()?)
+    }
+
+    /// `count` items of at least `each` bytes must fit in what is left, so
+    /// a damaged count is reported instead of reserving memory for it.
+    fn fits(&self, count: usize, each: usize) -> Result<(), StoreError> {
+        match count.checked_mul(each) {
+            Some(bytes) if bytes <= self.rest.len() => Ok(()),
+            _ => Err(corrupt("checkpoint count exceeds its length")),
+        }
+    }
+}
+
+fn decode_value(bytes: &[u8; VALUE_LEN]) -> Result<Option<f64>, StoreError> {
+    let value = f64::from_le_bytes(bytes[1..].try_into().expect("eight bytes"));
+    match bytes[0] {
+        0 if value.to_bits() == 0 => Ok(None),
+        1 => Ok(Some(value)),
+        _ => Err(corrupt("invalid value")),
+    }
+}
+
+fn decode_checkpoint(payload: &[u8]) -> Result<DatabaseFile, StoreError> {
+    let mut cursor = Cursor { rest: payload };
+    let version = cursor.u32()?;
+    let step = cursor.u64()?;
+    let start = cursor.i64()?;
+    let last_update = cursor.i64()?;
+    let source_count = cursor.u32()? as usize;
+    // A name byte, a kind byte, the heartbeat, two bounds, the unknown
+    // seconds and the step value.
+    cursor.fits(source_count, 1 + 1 + 8 + 2 * VALUE_LEN + 8 + VALUE_LEN)?;
+    let mut data_sources = Vec::with_capacity(source_count);
+    let mut steps = Vec::with_capacity(source_count);
+    for _ in 0..source_count {
+        let name_len = cursor.u8()? as usize;
+        let name = std::str::from_utf8(cursor.take(name_len)?)
+            .map_err(|_| corrupt("data source name is not UTF-8"))?
+            .to_owned();
+        let kind = match cursor.u8()? {
+            GAUGE => DataSourceKind::Gauge,
+            _ => return Err(corrupt("unknown data source kind")),
+        };
+        data_sources.push(DataSourceDefinition {
+            name,
+            kind,
+            heartbeat: cursor.u64()?,
+            min: cursor.value()?,
+            max: cursor.value()?,
+        });
+        steps.push(StepState {
+            unknown_seconds: cursor.u64()?,
+            value: cursor.value()?,
+        });
+    }
+    let archive_count = cursor.u32()? as usize;
+    cursor.fits(archive_count, 1 + 8 + 8 + 8 + 8)?;
+    let mut archives = Vec::with_capacity(archive_count);
+    let mut rows = Vec::new();
+    for _ in 0..archive_count {
+        let consolidation = match cursor.u8()? {
+            AVERAGE => Consolidation::Average,
+            _ => return Err(corrupt("unknown consolidation function")),
+        };
+        archives.push(ArchiveDefinition {
+            consolidation,
+            steps_per_row: cursor.u64()?,
+            rows: cursor.size()?,
+            xff: cursor.f64()?,
+        });
+        let row_count = cursor.size()?;
+        let row_len = 8 + source_count * VALUE_LEN;
+        cursor.fits(row_count, row_len)?;
+        rows.reserve(row_count);
+        for _ in 0..row_count {
+            let timestamp = cursor.i64()?;
+            let values = (0..source_count)
+                .map(|_| cursor.value())
+                .collect::<Result<_, _>>()?;
+            rows.push(StoredRow { timestamp, values });
+        }
+    }
+    if !cursor.rest.is_empty() {
+        return Err(corrupt("checkpoint has trailing bytes"));
+    }
     validate_snapshot(DatabaseFile {
         version,
-        config: DatabaseConfig {
-            step: word(0),
-            heartbeat: word(1),
-            rows: size(2)?,
-            start: word(3) as i64,
+        definition: DatabaseDefinition {
+            step,
+            start,
+            data_sources,
+            archives,
         },
-        last_update: word(4) as i64,
-        bucket_start: word(5) as i64,
-        known_seconds: word(6),
-        weighted_sum: f64::from_bits(word(7)),
-        points,
+        last_update,
+        steps,
+        rows,
     })
 }
 
 /// The frame recording one accepted update.
-pub(crate) fn encode_update(update: &Update) -> Result<Vec<u8>, StoreError> {
-    let mut bytes = Vec::with_capacity(FRAME_HEADER_LEN + UPDATE_LEN);
-    push_frame(
-        &mut bytes,
-        UPDATE,
-        &encode_sample(update.timestamp, update.value),
-    )?;
+pub(crate) fn encode_update(
+    timestamp: i64,
+    readings: &[Option<f64>],
+) -> Result<Vec<u8>, StoreError> {
+    let mut payload = Vec::with_capacity(update_len(readings.len()));
+    payload.extend_from_slice(&timestamp.to_le_bytes());
+    for &reading in readings {
+        push_value(&mut payload, reading);
+    }
+    let mut bytes = Vec::with_capacity(FRAME_HEADER_LEN + payload.len());
+    push_frame(&mut bytes, UPDATE, &payload)?;
     Ok(bytes)
 }
 
-fn decode_update(payload: &[u8]) -> Result<Update, StoreError> {
-    let payload: &[u8; UPDATE_LEN] = payload
-        .try_into()
-        .map_err(|_| corrupt("update frame has the wrong length"))?;
-    let (timestamp, value) = decode_sample(payload)?;
-    Ok(Update { timestamp, value })
+/// The payload length of an update frame for `sources` data sources.
+fn update_len(sources: usize) -> usize {
+    8 + sources * VALUE_LEN
 }
 
-fn encode_sample(timestamp: i64, value: Option<f64>) -> [u8; SAMPLE_LEN] {
-    let mut sample = [0u8; SAMPLE_LEN];
-    sample[..8].copy_from_slice(&timestamp.to_le_bytes());
-    if let Some(value) = value {
-        sample[8] = 1;
-        sample[9..].copy_from_slice(&value.to_le_bytes());
-    }
-    sample
-}
-
-fn decode_sample(sample: &[u8; SAMPLE_LEN]) -> Result<(i64, Option<f64>), StoreError> {
-    let timestamp = i64::from_le_bytes(sample[..8].try_into().expect("eight bytes"));
-    let value = f64::from_le_bytes(sample[9..].try_into().expect("eight bytes"));
-    let value = match sample[8] {
-        0 if value.to_bits() == 0 => None,
-        1 => Some(value),
-        _ => return Err(corrupt("invalid sample")),
-    };
-    Ok((timestamp, value))
+fn decode_update(payload: &[u8]) -> Result<(i64, Vec<Option<f64>>), StoreError> {
+    let timestamp = i64::from_le_bytes(payload[..8].try_into().expect("eight bytes"));
+    let readings = payload[8..]
+        .as_chunks::<VALUE_LEN>()
+        .0
+        .iter()
+        .map(decode_value)
+        .collect::<Result<_, _>>()?;
+    Ok((timestamp, readings))
 }
 
 fn push_frame(out: &mut Vec<u8>, kind: u8, payload: &[u8]) -> Result<(), StoreError> {
@@ -229,10 +355,12 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Loaded, StoreError> {
         return Err(corrupt("first frame is not a checkpoint"));
     }
     let mut db = decode_checkpoint(payload)?;
+    let payload_len = update_len(db.definition.data_sources.len());
     let mut updates = 0;
-    while let Some(payload) = update_frame(&bytes[at..])? {
-        apply_gauge_update(&mut db, &decode_update(payload)?)?;
-        at += UPDATE_FRAME_LEN;
+    while let Some(payload) = update_frame(&bytes[at..], payload_len)? {
+        let (timestamp, readings) = decode_update(payload)?;
+        apply_update(&mut db, timestamp, &readings)?;
+        at += FRAME_HEADER_LEN + payload_len;
         updates += 1;
     }
     Ok(Loaded {
@@ -260,28 +388,29 @@ fn checkpoint_frame(bytes: &[u8]) -> Option<(u8, &[u8], usize)> {
 /// The payload of the update frame at the start of `rest`, or `None` at the
 /// end of the log.
 ///
-/// Only update frames, which all have the same length, are appended, and
+/// Only update frames, which in one file all have the same length, are appended, and
 /// only one is unacknowledged at a time. So the log ends at the end of the
 /// file, at a torn tail no longer than one update frame, or at a tail of
 /// zeros that some filesystems leave for an append whose data never reached
 /// the disk. Anything else that fails to parse, including a damaged length
 /// that would run past the end of the file, is damage to acknowledged
 /// frames and is reported rather than treated as the end of the log.
-fn update_frame(rest: &[u8]) -> Result<Option<&[u8]>, StoreError> {
+fn update_frame(rest: &[u8], payload_len: usize) -> Result<Option<&[u8]>, StoreError> {
     if rest.is_empty() {
         return Ok(None);
     }
-    let complete = rest.get(..UPDATE_FRAME_LEN).filter(|frame| {
+    let frame_len = FRAME_HEADER_LEN + payload_len;
+    let complete = rest.get(..frame_len).filter(|frame| {
         let length = u32::from_le_bytes(frame[..4].try_into().expect("four bytes"));
         let crc = u32::from_le_bytes(frame[4..8].try_into().expect("four bytes"));
-        length as usize == UPDATE_LEN
+        length as usize == payload_len
             && frame[8] == UPDATE
             && frame_crc(UPDATE, &frame[FRAME_HEADER_LEN..]) == crc
     });
     if let Some(frame) = complete {
         return Ok(Some(&frame[FRAME_HEADER_LEN..]));
     }
-    if rest.len() <= UPDATE_FRAME_LEN || rest.iter().all(|&byte| byte == 0) {
+    if rest.len() <= frame_len || rest.iter().all(|&byte| byte == 0) {
         return Ok(None);
     }
     Err(corrupt("damaged frame before the end of the log"))
@@ -349,59 +478,68 @@ fn crc32c_extend(mut crc: u32, bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::FORMAT_VERSION;
+    use crate::definition::new_database;
     use crate::import_export::encode_snapshot;
 
     fn crc32c(bytes: &[u8]) -> u32 {
         !crc32c_extend(!0, bytes)
     }
 
+    const START: i64 = 1_700_000_000;
+
+    /// Two bounded data sources, so every field of the layout is exercised.
     fn database() -> DatabaseFile {
-        DatabaseFile {
-            version: FORMAT_VERSION,
-            config: DatabaseConfig {
-                step: 10,
-                heartbeat: 25,
+        new_database(DatabaseDefinition {
+            step: 10,
+            start: START,
+            data_sources: vec![
+                DataSourceDefinition {
+                    name: "in".into(),
+                    kind: DataSourceKind::Gauge,
+                    heartbeat: 25,
+                    min: Some(-5.0),
+                    max: None,
+                },
+                DataSourceDefinition {
+                    name: "out_2".into(),
+                    kind: DataSourceKind::Gauge,
+                    heartbeat: 25,
+                    min: None,
+                    max: Some(1e6),
+                },
+            ],
+            archives: vec![ArchiveDefinition {
+                consolidation: Consolidation::Average,
+                steps_per_row: 1,
                 rows: 6,
-                start: 1_700_000_000,
-            },
-            last_update: 1_700_000_000,
-            points: Vec::new(),
-            bucket_start: 1_700_000_000,
-            known_seconds: 0,
-            weighted_sum: 0.0,
-        }
+                xff: 0.5,
+            }],
+        })
     }
 
-    fn update(offset: i64, value: f64) -> Update {
-        Update {
-            timestamp: 1_700_000_000 + offset,
-            value: Some(value),
-        }
+    type Reading = (i64, [Option<f64>; 2]);
+
+    fn update(offset: i64, value: f64) -> Reading {
+        (START + offset, [Some(value), None])
     }
 
-    fn log_with(updates: &[Update]) -> Vec<u8> {
+    fn log_with(updates: &[Reading]) -> Vec<u8> {
         let mut bytes = encode_checkpoint(&database()).unwrap();
-        for update in updates {
-            bytes.extend(encode_update(update).unwrap());
+        for (timestamp, readings) in updates {
+            bytes.extend(encode_update(*timestamp, readings).unwrap());
         }
         bytes
     }
 
-    fn applied(updates: &[Update]) -> DatabaseFile {
+    fn applied(updates: &[Reading]) -> DatabaseFile {
         let mut db = database();
-        for update in updates {
-            apply_gauge_update(&mut db, update).unwrap();
+        for (timestamp, readings) in updates {
+            apply_update(&mut db, *timestamp, readings).unwrap();
         }
         db
     }
 
-    fn same_state(left: &DatabaseFile, right: &DatabaseFile) {
-        assert_eq!(
-            encode_snapshot(left).unwrap(),
-            encode_snapshot(right).unwrap()
-        );
-    }
+    const UPDATE_FRAME: usize = FRAME_HEADER_LEN + 8 + 2 * VALUE_LEN;
 
     #[test]
     fn sliced_crc32c_matches_one_byte_at_a_time() {
@@ -443,21 +581,35 @@ mod tests {
         assert_eq!(bytes[20], CHECKPOINT);
         assert_eq!(bytes.len(), HEADER_LEN + FRAME_HEADER_LEN + length);
         let payload = &bytes[21..];
-        assert_eq!(payload.len(), CHECKPOINT_FIXED_LEN);
-        assert_eq!(&payload[..4], &FORMAT_VERSION.to_le_bytes());
-        assert_eq!(&payload[4..12], &10u64.to_le_bytes());
-        assert_eq!(&payload[68..76], &0u64.to_le_bytes());
         assert_eq!(
             u32::from_le_bytes(bytes[16..20].try_into().unwrap()),
             frame_crc(CHECKPOINT, payload)
         );
+        assert_eq!(&payload[..4], &2u32.to_le_bytes());
+        assert_eq!(&payload[4..12], &10u64.to_le_bytes());
+        assert_eq!(&payload[28..32], &2u32.to_le_bytes());
+        assert_eq!(payload[32], 2);
+        assert_eq!(&payload[33..35], b"in");
+        assert_eq!(payload[35], GAUGE);
+        let frame = encode_update(START + 5, &[Some(1.5), None]).unwrap();
+        assert_eq!(frame.len(), UPDATE_FRAME);
+        assert_eq!(&frame[9..17], &(START + 5).to_le_bytes());
+        assert_eq!(
+            &frame[17..26],
+            &[&[1u8][..], &1.5f64.to_le_bytes()].concat()[..]
+        );
+        assert_eq!(&frame[26..35], &[0u8; 9]);
     }
 
     #[test]
     fn replay_matches_applying_each_update() {
-        let updates = [update(5, 1.0), update(12, 4.0), update(31, 2.5)];
+        let updates = [
+            update(5, 1.0),
+            update(12, 4.0),
+            (START + 31, [None, Some(2.5)]),
+        ];
         let loaded = decode(&log_with(&updates)).unwrap();
-        same_state(&loaded.db, &applied(&updates));
+        assert_eq!(loaded.db, applied(&updates));
         let length = log_with(&updates).len() as u64;
         assert_eq!(
             loaded.layout,
@@ -469,12 +621,43 @@ mod tests {
     }
 
     #[test]
+    fn checkpoints_round_trip_every_field() {
+        let updates = [
+            update(12, 3.0),
+            (START + 25, [Some(-1.25), Some(7.0)]),
+            (START + 40, [None, Some(1.5e300)]),
+            (START + 93, [Some(0.5), None]),
+            (START + 95, [Some(1.0), Some(2.0)]),
+        ];
+        let db = applied(&updates);
+        assert!(db.rows.iter().any(|row| row.values.contains(&None)));
+        assert!(db.steps.iter().any(|state| state.value.is_some()));
+        let loaded = decode(&encode_checkpoint(&db).unwrap()).unwrap();
+        assert_eq!(loaded.db, db);
+        assert_eq!(
+            loaded.layout,
+            Layout::Log {
+                updates: 0,
+                end: encode_checkpoint(&db).unwrap().len() as u64
+            }
+        );
+    }
+
+    #[test]
     fn version_one_snapshots_still_read() {
-        let mut db = database();
-        apply_gauge_update(&mut db, &update(12, 3.0)).unwrap();
+        let mut db = new_database(
+            crate::format::DatabaseConfig {
+                step: 10,
+                heartbeat: 25,
+                rows: 6,
+                start: START,
+            }
+            .into(),
+        );
+        apply_update(&mut db, START + 12, &[Some(3.0)]).unwrap();
         let loaded = decode(&encode_snapshot(&db).unwrap()).unwrap();
         assert_eq!(loaded.layout, Layout::Snapshot);
-        same_state(&loaded.db, &db);
+        assert_eq!(loaded.db, db);
     }
 
     #[test]
@@ -488,13 +671,12 @@ mod tests {
     fn every_torn_tail_reads_as_the_acknowledged_prefix() {
         let acknowledged = [update(5, 1.0), update(12, 4.0)];
         let complete = log_with(&acknowledged);
-        let frame = encode_update(&update(31, 2.5)).unwrap();
-        // Cut the unacknowledged frame at every length short of complete.
+        let frame = encode_update(START + 31, &[Some(2.5), Some(1.0)]).unwrap();
         for cut in 0..frame.len() {
             let mut bytes = complete.clone();
             bytes.extend_from_slice(&frame[..cut]);
             let loaded = decode(&bytes).unwrap();
-            same_state(&loaded.db, &applied(&acknowledged));
+            assert_eq!(loaded.db, applied(&acknowledged));
             assert_eq!(
                 loaded.layout,
                 Layout::Log {
@@ -510,20 +692,22 @@ mod tests {
     fn a_damaged_or_zeroed_last_frame_is_a_torn_tail() {
         let acknowledged = [update(5, 1.0)];
         let complete = log_with(&acknowledged);
-        let frame = encode_update(&update(12, 4.0)).unwrap();
+        let frame = encode_update(START + 12, &[Some(4.0), None]).unwrap();
         for position in 0..frame.len() {
             let mut damaged = frame.clone();
             damaged[position] ^= 0x40;
             let mut bytes = complete.clone();
             bytes.extend_from_slice(&damaged);
-            let loaded = decode(&bytes).unwrap();
-            same_state(&loaded.db, &applied(&acknowledged));
+            assert_eq!(
+                decode(&bytes).unwrap().db,
+                applied(&acknowledged),
+                "{position}"
+            );
         }
         let mut bytes = complete.clone();
         bytes.extend(std::iter::repeat_n(0, 4096));
-        let loaded = decode(&bytes).unwrap();
         assert_eq!(
-            loaded.layout,
+            decode(&bytes).unwrap().layout,
             Layout::Log {
                 updates: 1,
                 end: complete.len() as u64
@@ -543,46 +727,10 @@ mod tests {
     }
 
     #[test]
-    fn update_frames_round_trip_every_value_kind() {
-        let values = [
-            None,
-            Some(0.0),
-            Some(-0.0),
-            Some(f64::MIN_POSITIVE),
-            Some(-1.5e300),
-            Some(f64::INFINITY),
-            Some(f64::NAN),
-        ];
-        for value in values {
-            let original = Update {
-                timestamp: -1_234_567_890_123,
-                value,
-            };
-            let frame = encode_update(&original).unwrap();
-            assert_eq!(frame.len(), FRAME_HEADER_LEN + UPDATE_LEN);
-            let decoded = decode_update(&frame[FRAME_HEADER_LEN..]).unwrap();
-            assert_eq!(decoded.timestamp, original.timestamp);
-            assert_eq!(
-                decoded.value.map(f64::to_bits),
-                original.value.map(f64::to_bits)
-            );
-        }
-        let mut payload = [0u8; UPDATE_LEN];
-        payload[8] = 2;
-        assert!(decode_update(&payload).is_err());
-        payload[8] = 0;
-        payload[16] = 1;
-        assert!(decode_update(&payload).is_err());
-        assert!(decode_update(&payload[1..]).is_err());
-    }
-
-    #[test]
     fn a_damaged_length_never_hides_later_frames() {
         let updates = [update(5, 1.0), update(12, 4.0), update(31, 2.5)];
         let checkpoint = encode_checkpoint(&database()).unwrap().len();
         let clean = log_with(&updates);
-        // Each byte of the first update's length, made larger or smaller,
-        // with the acknowledged frames after it still in place.
         for byte in 0..4 {
             for flip in [0x01u8, 0x40, 0x80] {
                 let mut bytes = clean.clone();
@@ -596,7 +744,6 @@ mod tests {
                 );
             }
         }
-        // A wrong kind or length on a frame that is not last is damage too.
         let mut bytes = clean.clone();
         bytes[checkpoint + 8] = CHECKPOINT;
         assert!(decode(&bytes).is_err());
@@ -616,31 +763,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn checkpoints_round_trip_every_field() {
-        let mut db = database();
-        for (offset, value) in [(12, 3.0), (25, -1.25), (40, 1.5e300), (90, 0.5)] {
-            apply_gauge_update(&mut db, &update(offset, value)).unwrap();
-        }
-        apply_gauge_update(
-            &mut db,
-            &Update {
-                timestamp: 1_700_000_093,
-                value: None,
-            },
-        )
-        .unwrap();
-        assert!(db.points.iter().any(|point| point.value.is_none()));
-        assert!(db.points.iter().any(|point| point.value.is_some()));
-        let bytes = encode_checkpoint(&db).unwrap();
-        let loaded = decode(&bytes).unwrap();
-        same_state(&loaded.db, &db);
-        assert_eq!(
-            bytes.len(),
-            HEADER_LEN + FRAME_HEADER_LEN + CHECKPOINT_FIXED_LEN + db.points.len() * SAMPLE_LEN
-        );
-    }
-
     /// Re-frame a checkpoint payload so only its contents are wrong.
     fn reframed(payload: &[u8]) -> Vec<u8> {
         let mut bytes = Vec::from(MAGIC.as_slice());
@@ -651,36 +773,51 @@ mod tests {
 
     #[test]
     fn checkpoint_contents_are_validated() {
-        let mut db = database();
-        apply_gauge_update(&mut db, &update(40, 2.0)).unwrap();
+        let db = applied(&[update(40, 2.0)]);
         let bytes = encode_checkpoint(&db).unwrap();
         let payload = &bytes[HEADER_LEN + FRAME_HEADER_LEN..];
         assert!(decode(&reframed(payload)).is_ok());
-        // A point count that does not match the payload, larger or smaller,
-        // including one too large to allocate.
-        for count in [db.points.len() as u64 + 1, 0, u64::MAX] {
+        let edit = |at: usize, with: &[u8]| {
             let mut damaged = payload.to_vec();
-            damaged[68..76].copy_from_slice(&count.to_le_bytes());
-            assert!(decode(&reframed(&damaged)).is_err(), "count {count}");
+            damaged[at..at + with.len()].copy_from_slice(with);
+            decode(&reframed(&damaged))
+        };
+        // Source count, larger and far too large to allocate.
+        assert!(edit(28, &3u32.to_le_bytes()).is_err());
+        assert!(edit(28, &u32::MAX.to_le_bytes()).is_err());
+        // The row count of the archive, which ends the payload.
+        let rows_at = payload.len() - db.rows.len() * (8 + 2 * VALUE_LEN) - 8;
+        assert_eq!(
+            &payload[rows_at..rows_at + 8],
+            &(db.rows.len() as u64).to_le_bytes()
+        );
+        for count in [
+            db.rows.len() as u64 + 1,
+            db.rows.len() as u64 - 1,
+            1 << 50,
+            u64::MAX,
+        ] {
+            assert!(
+                edit(rows_at, &count.to_le_bytes()).is_err(),
+                "row count {count}"
+            );
         }
-        assert!(decode(&reframed(&payload[..CHECKPOINT_FIXED_LEN - 1])).is_err());
-        // The same invariants as a JSON snapshot: zero step, more points
-        // than rows, a different snapshot version, an invalid sample.
-        let mut zero_step = payload.to_vec();
-        zero_step[4..12].copy_from_slice(&0u64.to_le_bytes());
-        assert!(decode(&reframed(&zero_step)).is_err());
-        let mut one_row = payload.to_vec();
-        one_row[20..28].copy_from_slice(&0u64.to_le_bytes());
-        assert!(decode(&reframed(&one_row)).is_err());
-        let mut version = payload.to_vec();
-        version[..4].copy_from_slice(&2u32.to_le_bytes());
+        // Truncated, trailing bytes, and the same invariants as a snapshot:
+        // zero step, a different snapshot version, an invalid kind, an
+        // invalid value flag, a bad name.
+        assert!(decode(&reframed(&payload[..payload.len() - 1])).is_err());
+        assert!(decode(&reframed(&[payload, &[0]].concat())).is_err());
+        assert!(edit(4, &0u64.to_le_bytes()).is_err());
         assert!(matches!(
-            decode(&reframed(&version)),
-            Err(StoreError::FormatVersion(2))
+            edit(0, &1u32.to_le_bytes()),
+            Err(StoreError::FormatVersion(1))
         ));
-        let mut sample = payload.to_vec();
-        sample[CHECKPOINT_FIXED_LEN + 8] = 7;
-        assert!(decode(&reframed(&sample)).is_err());
+        assert!(edit(35, &[9]).is_err());
+        assert!(edit(36 + 8, &[2]).is_err());
+        // The first source's absent maximum: flag 0 at 53, with nonzero bits.
+        assert_eq!(payload[53], 0);
+        assert!(edit(54, &[1]).is_err());
+        assert!(edit(33, b"i-").is_err());
     }
 
     #[test]
@@ -688,7 +825,7 @@ mod tests {
         let mut bytes = Vec::from(MAGIC.as_slice());
         bytes.extend_from_slice(&LOG_VERSION.to_le_bytes());
         assert!(decode(&bytes).is_err());
-        bytes.extend(encode_update(&update(5, 1.0)).unwrap());
+        bytes.extend(encode_update(START + 5, &[Some(1.0), None]).unwrap());
         assert!(decode(&bytes).is_err());
     }
 }

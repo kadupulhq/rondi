@@ -1,7 +1,7 @@
 //! Rondi's storage and time-series semantics.
 pub mod compatibility;
-mod consolidation;
 mod data_source;
+mod definition;
 mod format;
 pub mod format_value;
 pub mod graph;
@@ -28,7 +28,9 @@ pub mod vdef;
 mod xml_reader;
 
 pub use format::{
-    ArchivePoint, DatabaseConfig, FORMAT_VERSION, FetchResult, RrdFetchResult, RrdFetchRow, Update,
+    ArchiveDefinition, ArchiveFetch, ArchivePoint, Consolidation, DataSourceDefinition,
+    DataSourceKind, DatabaseConfig, DatabaseDefinition, FORMAT_VERSION, FetchResult, FetchRow,
+    RrdFetchResult, RrdFetchRow, Update,
 };
 pub use rrd_binary::{
     RrdArchiveInfo, RrdCdpPrepInfo, RrdDataSourceInfo, RrdDataSourceTune, RrdDumpHeader,
