@@ -63,6 +63,8 @@ prefill "$OUT/tpl/narrow.rrd" "$OUT/narrow.prefill" 1000
 stream 12 60 100000 $START 20 gauge > "$OUT/wide.prefill" 2> "$OUT/wide.last"
 prefill "$OUT/tpl/wide.rrd" "$OUT/wide.prefill" 500
 rm -f "$OUT"/*.prefill
+# create starts every ring at a random row; give them one canonical layout.
+python3 -I "$(dirname "$0")/normalize_rrd.py" "$OUT/tpl/narrow.rrd" "$OUT/tpl/wide.rrd"
 NL=$("$RRDTOOL" last "$OUT/tpl/narrow.rrd"); WL=$("$RRDTOOL" last "$OUT/tpl/wide.rrd")
 
 # Workload command files use the placeholder @ for the per-implementation
@@ -110,4 +112,5 @@ awk -v n=$N_FILES -v last=$NL 'BEGIN { for (q = 0; q < 1000; q++) { f = "@/n" (1
 mkdir -p "$OUT/ro"
 for i in $(seq 1 $N_FILES); do cp "$OUT/tpl/narrow.rrd" "$OUT/ro/n$i.rrd"; done
 for i in $(seq 1 $W_FILES); do cp "$OUT/tpl/wide.rrd" "$OUT/ro/w$i.rrd"; done
+(cd "$OUT" && find tpl workloads -type f | LC_ALL=C sort | xargs sha256sum) > "$OUT/FROZEN.sha256"
 echo "narrow last=$NL wide last=$WL"; ls -l "$OUT/tpl"; wc -l "$W"/*.cmd
