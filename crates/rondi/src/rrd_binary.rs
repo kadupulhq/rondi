@@ -1145,6 +1145,21 @@ fn rrd_local_timestamp(timestamp: i64) -> Result<String, StoreError> {
 /// piece, failing with these texts in this order before anything else looks
 /// at the contents.
 pub(crate) fn read_info(file: &mut File, path: &Path) -> Result<RrdInfo, StoreError> {
+    let (info, header, _) = read_info_and_header(file, path)?;
+    // Callers read on from the end of the header.
+    file.seek(SeekFrom::Start(header.len() as u64))?;
+    Ok(info)
+}
+
+/// [`read_info`], also returning the header bytes it read and the file
+/// length, for a caller that needs both and would otherwise read them
+/// again. It reads with positioned reads and leaves the file position
+/// alone.
+pub(crate) fn read_info_and_header(
+    file: &File,
+    path: &Path,
+) -> Result<(RrdInfo, Vec<u8>, u64), StoreError> {
+    use std::os::unix::fs::FileExt;
     let name = path.display();
     let metadata = file.metadata().map_err(|error| {
         StoreError::RrdFile(format!("fstat '{name}': {}", rrd_strerror(&error)))
@@ -1170,7 +1185,7 @@ pub(crate) fn read_info(file: &mut File, path: &Path) -> Result<RrdInfo, StoreEr
     };
     load(&mut offset, "rrd->stat_head", STAT_HEAD_LEN, 1)?;
     let mut stat_head = [0_u8; STAT_HEAD_LEN];
-    file.read_exact(&mut stat_head)?;
+    file.read_exact_at(&mut stat_head, 0)?;
     if stat_head[0..4] != *b"RRD\0" {
         return Err(StoreError::RrdFile(format!("'{name}' is not an RRD file")));
     }
@@ -1212,8 +1227,8 @@ pub(crate) fn read_info(file: &mut File, path: &Path) -> Result<RrdInfo, StoreEr
     let header_len =
         usize::try_from(offset).map_err(|_| rrd_error("RRD metadata header exceeds host size"))?;
     let mut header = vec![0; header_len];
-    file.seek(SeekFrom::Start(0))?;
-    file.read_exact(&mut header)?;
+    header[..STAT_HEAD_LEN].copy_from_slice(&stat_head);
+    file.read_exact_at(&mut header[STAT_HEAD_LEN..], STAT_HEAD_LEN as u64)?;
     let row_count = (0..rra_count as usize).fold(0_u64, |total, index| {
         let row_cnt = rra_def_start as usize + index * RRA_DEF_LEN + 24;
         total.wrapping_add(u64::from_le_bytes(
@@ -1231,10 +1246,11 @@ pub(crate) fn read_info(file: &mut File, path: &Path) -> Result<RrdInfo, StoreEr
             correct_len as i64
         )));
     }
-    inspect_parts(
+    let info = inspect_parts(
         &header,
         usize::try_from(file_len).map_err(|_| rrd_error("RRD file length exceeds host size"))?,
-    )
+    )?;
+    Ok((info, header, file_len))
 }
 
 /// RRDtool maps every file it opens; an empty file or a directory fails
@@ -1547,9 +1563,19 @@ pub(crate) struct RrdFileLock {
     key: (u64, u64),
 }
 
+/// The inodes this process holds locked, and how many threads wait for one
+/// of them to be released.
 #[cfg(unix)]
-static LOCKED_RRD_FILES: std::sync::Mutex<std::collections::BTreeSet<(u64, u64)>> =
-    std::sync::Mutex::new(std::collections::BTreeSet::new());
+struct LockTable {
+    held: std::collections::BTreeSet<(u64, u64)>,
+    waiting: usize,
+}
+
+#[cfg(unix)]
+static LOCKED_RRD_FILES: std::sync::Mutex<LockTable> = std::sync::Mutex::new(LockTable {
+    held: std::collections::BTreeSet::new(),
+    waiting: 0,
+});
 #[cfg(unix)]
 static LOCKED_RRD_FILE_RELEASED: std::sync::Condvar = std::sync::Condvar::new();
 
@@ -1655,15 +1681,17 @@ impl RrdFileLock {
         let metadata = file.metadata()?;
         let key = (metadata.dev(), metadata.ino());
         {
-            let mut held = LOCKED_RRD_FILES
+            let mut table = LOCKED_RRD_FILES
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            while held.contains(&key) {
-                held = LOCKED_RRD_FILE_RELEASED
-                    .wait(held)
+            while table.held.contains(&key) {
+                table.waiting += 1;
+                table = LOCKED_RRD_FILE_RELEASED
+                    .wait(table)
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
+                table.waiting -= 1;
             }
-            held.insert(key);
+            table.held.insert(key);
         }
         // From here on, Drop closes the descriptor and releases the inode.
         let guard = Self {
@@ -1737,11 +1765,14 @@ impl Drop for RrdFileLock {
         drop(self.file.take());
         #[cfg(unix)]
         {
-            let mut held = LOCKED_RRD_FILES
+            let mut table = LOCKED_RRD_FILES
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            held.remove(&self.key);
-            LOCKED_RRD_FILE_RELEASED.notify_all();
+            table.held.remove(&self.key);
+            // Waking costs a system call; skip it when nobody waits.
+            if table.waiting > 0 {
+                LOCKED_RRD_FILE_RELEASED.notify_all();
+            }
         }
     }
 }
