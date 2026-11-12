@@ -4,8 +4,7 @@
 
 use crate::archive::created_accumulator;
 use crate::format::{
-    ArchiveState, Consolidation, DataSourceKind, DatabaseDefinition, DatabaseFile, FORMAT_VERSION,
-    StepState,
+    ArchiveState, DataSourceKind, DatabaseDefinition, DatabaseFile, FORMAT_VERSION, StepState,
 };
 use crate::storage::StoreError;
 
@@ -92,9 +91,6 @@ pub(crate) fn validate_definition(definition: &DatabaseDefinition) -> Result<(),
         )));
     }
     for archive in archives {
-        match archive.consolidation {
-            Consolidation::Average => {}
-        }
         if archive.steps_per_row == 0 {
             return Err(invalid("archive steps per row must be positive"));
         }
@@ -158,7 +154,7 @@ pub(crate) fn new_database(definition: DatabaseDefinition) -> DatabaseFile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::{ArchiveDefinition, DataSourceDefinition};
+    use crate::format::{ArchiveDefinition, Consolidation, DataSourceDefinition};
 
     fn source(name: &str) -> DataSourceDefinition {
         DataSourceDefinition {

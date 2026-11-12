@@ -2,7 +2,7 @@
 //! This does not parse, emit, or rename RRDtool `.rrd` files.
 #![forbid(unsafe_code)]
 
-use crate::archive::created_accumulator;
+use crate::archive::{created_accumulator, valid_accumulator};
 use crate::definition::{step_start, validate_definition};
 use crate::format::{
     ArchivePoint, ArchiveState, Consolidation, DataSourceKind, DatabaseConfig, DatabaseFile,
@@ -67,7 +67,9 @@ pub(crate) fn validate_snapshot(db: DatabaseFile) -> Result<DatabaseFile, StoreE
         if state.accumulators.len() != sources
             || state.accumulators.iter().any(|accumulator| {
                 accumulator.unknown_pdps > folded
-                    || accumulator.value.is_some_and(|value| !value.is_finite())
+                    || accumulator
+                        .value
+                        .is_some_and(|value| !valid_accumulator(archive.consolidation, value))
             })
             || state.timestamps.len() > archive.rows
             || Some(state.values.len()) != state.timestamps.len().checked_mul(sources)
@@ -261,6 +263,71 @@ mod tests {
         assert_eq!(decode_snapshot(&xff_bytes).unwrap(), xff);
         assert_eq!(json["definition"]["data_sources"][0]["kind"], "GAUGE");
         assert_eq!(decode_snapshot(&bytes).unwrap(), db);
+    }
+
+    /// A database whose MIN and MAX archives have just written a row, so
+    /// their accumulators hold the reset infinities.
+    fn extreme_database() -> DatabaseFile {
+        let archive = |consolidation| ArchiveDefinition {
+            consolidation,
+            steps_per_row: 2,
+            rows: 3,
+            xff: 0.5,
+        };
+        let mut db = new_database(DatabaseDefinition {
+            step: 10,
+            start: 1_700_000_000,
+            data_sources: vec![DataSourceDefinition {
+                name: "value".into(),
+                kind: DataSourceKind::Gauge,
+                heartbeat: 20,
+                min: None,
+                max: None,
+            }],
+            archives: vec![
+                archive(Consolidation::Min),
+                archive(Consolidation::Max),
+                archive(Consolidation::Last),
+            ],
+        });
+        for (offset, value) in [(10, 4.0), (20, 2.0)] {
+            apply_update(&mut db, 1_700_000_000 + offset, &[Some(value)]).unwrap();
+        }
+        db
+    }
+
+    #[test]
+    fn reset_infinities_round_trip_through_json() {
+        let db = extreme_database();
+        let values: Vec<_> = db
+            .archives
+            .iter()
+            .map(|state| state.accumulators[0].value)
+            .collect();
+        assert_eq!(values, [Some(f64::INFINITY), Some(f64::NEG_INFINITY), None]);
+        let bytes = encode_snapshot(&db).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["archives"][0]["accumulators"][0]["value"], "inf");
+        assert_eq!(json["archives"][1]["accumulators"][0]["value"], "-inf");
+        assert_eq!(decode_snapshot(&bytes).unwrap(), db);
+    }
+
+    #[test]
+    fn only_the_reset_infinity_of_each_function_is_accepted() {
+        let accepts = |index: usize, value: f64| {
+            let mut db = extreme_database();
+            db.archives[index].accumulators[0].value = Some(value);
+            validate_snapshot(db).is_ok()
+        };
+        assert!(accepts(0, f64::INFINITY) && accepts(0, 3.0));
+        assert!(!accepts(0, f64::NEG_INFINITY));
+        assert!(accepts(1, f64::NEG_INFINITY));
+        assert!(!accepts(1, f64::INFINITY));
+        assert!(!accepts(2, f64::INFINITY) && !accepts(2, f64::NAN));
+        let json = String::from_utf8(encode_snapshot(&extreme_database()).unwrap()).unwrap();
+        let spelled = json.replacen("\"-inf\"", "\"infinity\"", 1);
+        assert_ne!(spelled, json);
+        assert!(decode_snapshot(spelled.as_bytes()).is_err());
     }
 
     #[test]

@@ -63,6 +63,9 @@ pub struct ArchiveDefinition {
 #[non_exhaustive]
 pub enum Consolidation {
     Average,
+    Min,
+    Max,
+    Last,
 }
 
 impl From<DatabaseConfig> for DatabaseDefinition {
@@ -143,7 +146,45 @@ impl ArchiveState {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Accumulator {
     pub unknown_pdps: u64,
+    #[serde(with = "accumulator_value")]
     pub value: Option<f64>,
+}
+
+/// JSON has no infinities, and a reset MIN or MAX accumulator holds one, so
+/// snapshots spell them `"inf"` and `"-inf"`; finite values stay numbers.
+mod accumulator_value {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Json<'a> {
+        Number(f64),
+        Text(&'a str),
+    }
+
+    pub fn serialize<S: Serializer>(value: &Option<f64>, out: S) -> Result<S::Ok, S::Error> {
+        match *value {
+            Some(f64::INFINITY) => Some(Json::Text("inf")),
+            Some(f64::NEG_INFINITY) => Some(Json::Text("-inf")),
+            Some(number) => Some(Json::Number(number)),
+            None => None,
+        }
+        .serialize(out)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<f64>, D::Error> {
+        Ok(match Option::<Json>::deserialize(input)? {
+            None => None,
+            Some(Json::Number(number)) => Some(number),
+            Some(Json::Text("inf")) => Some(f64::INFINITY),
+            Some(Json::Text("-inf")) => Some(f64::NEG_INFINITY),
+            Some(Json::Text(other)) => {
+                return Err(D::Error::custom(format!(
+                    "invalid accumulator value {other:?}"
+                )));
+            }
+        })
+    }
 }
 
 /// A data source's current step: the seconds known to be unknown (*u*) and

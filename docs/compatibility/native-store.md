@@ -36,7 +36,8 @@ than max in DS definition`. RRDtool accepts infinite and NaN bounds;
 every definition survives a JSON snapshot unchanged.
 
 **NS-4** (phase limit). The only DS kind is `GAUGE`. A database has 1 to
-64 archives, each with consolidation function `AVERAGE`, *p* ≥ 1 PDPs per
+64 archives, each with consolidation function `AVERAGE`, `MIN`, `MAX` or
+`LAST`, *p* ≥ 1 PDPs per
 row, 1 or more rows up to the store's row limit, and an xff *x* with
 0 ≤ *x* < 1. RRDtool reads the same xff range (create.md CR-24) but also
 stores NaN (CR-77); `.rondi` rejects NaN. An archive's row length
@@ -120,16 +121,26 @@ archive, and within it into each DS's accumulator.
 time *B*, with *c* = (*B* / *S*) mod *p* its position in its row and
 *N* = (*c* + *m*) div *p* the rows it completes (UP-28, UP-29):
 
-- *Folding* *k* copies of *z*: if *z* is unknown, *cu* grows by *k*;
-  otherwise *cv* becomes *z*·*k* when unknown and fma(*z*, *k*, *cv*)
-  otherwise, one operation for all *k* (UP-26).
-- *Finishing*: unknown if *cu* > *x*·*p*, otherwise *cv* / (*p* − *cu*)
-  (UP-27).
+- *Folding* *k* copies of *z*: if *z* is unknown, *cu* grows by *k* and
+  *cv* is unchanged. Otherwise, for `AVERAGE`, *cv* becomes *z*·*k* when
+  unknown and fma(*z*, *k*, *cv*) otherwise, one operation for all *k*;
+  for `MIN` and `MAX`, *cv* becomes *z* when unknown or when *z* is
+  strictly smaller (`MIN`) or larger (`MAX`), so of −0 and +0 the first
+  stays; for `LAST`, *cv* becomes *z* (UP-26).
+- *Finishing*: unknown if *cu* > *x*·*p*. Otherwise, for `AVERAGE`,
+  *cv* / (*p* − *cu*); for `MIN` and `MAX`, *cv*; for `LAST`, unknown when
+  *z*, the PDP folded last, is unknown, and *cv* otherwise (UP-27). A row
+  is only finished right after folding the run that completes it, so the
+  PDP folded last is always that run's *z*.
 - *N* = 0: fold *m* copies; nothing else changes.
 - *N* ≥ 1: *K* = min(*N*, *rows*) rows are written. The first is the
   accumulator with *p* − *c* copies of *z* folded and finished; each of the
-  other *K* − 1 is *z*. The accumulator is then reset to *cv* = 0 and
-  *cu* = 0, and (*c* + *m*) mod *p* copies of *z* are folded.
+  other *K* − 1 is *z*. The accumulator is then reset, with *cu* = 0 and
+  *cv* = 0 for `AVERAGE`, +∞ for `MIN`, −∞ for `MAX` and unknown for
+  `LAST`, and (*c* + *m*) mod *p* copies of *z* are folded. A reset `MIN`
+  or `MAX` accumulator therefore holds a known infinity until a known PDP
+  is folded; JSON snapshots spell it `"inf"` or `"-inf"`, since JSON has
+  no infinities, and validation accepts no other non-finite value.
 - With *p* = 1 every run completes *m* rows, each *z*, and the accumulator
   keeps its created state.
 
@@ -168,5 +179,6 @@ Rows written then keep their values; later updates follow NS-9. In a
 differential run of 300 random single-DS sequences against RRDtool 1.11.0,
 99 differed under the old rules and none differ under NS-9.
 `crates/rondi/tests/native_differential.rs` compares random definitions
-of 1 to 4 bounded data sources and 1 to 4 archives the same way, reading
+of 1 to 4 bounded data sources and 1 to 4 archives of any consolidation
+function the same way, reading
 every archive's rows and accumulators with `rrdtool dump`.

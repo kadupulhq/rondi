@@ -66,7 +66,12 @@ fn random_case(seed: u64) -> Case {
         .collect();
     let archives: Vec<ArchiveDefinition> = (0..1 + rng.below(4))
         .map(|_| ArchiveDefinition {
-            consolidation: Consolidation::Average,
+            consolidation: rng.pick(&[
+                Consolidation::Average,
+                Consolidation::Min,
+                Consolidation::Max,
+                Consolidation::Last,
+            ]),
             steps_per_row: rng.pick(&[1, 1, 2, 3, 5, 12]),
             rows: rng.pick(&[3, 8, 25]),
             xff: rng.pick(&[0.0, 0.25, 0.5, 0.9]),
@@ -115,6 +120,26 @@ fn random_case(seed: u64) -> Case {
             archives,
         },
         updates,
+    }
+}
+
+fn cf(consolidation: Consolidation) -> &'static str {
+    match consolidation {
+        Consolidation::Average => "AVERAGE",
+        Consolidation::Min => "MIN",
+        Consolidation::Max => "MAX",
+        Consolidation::Last => "LAST",
+        other => panic!("no RRDtool name for {other:?}"),
+    }
+}
+
+/// A snapshot accumulator value: a number, null, or a spelled infinity.
+fn snapshot_number(value: &serde_json::Value) -> Option<f64> {
+    match value.as_str() {
+        Some("inf") => Some(f64::INFINITY),
+        Some("-inf") => Some(f64::NEG_INFINITY),
+        Some(other) => panic!("unexpected snapshot value {other:?}"),
+        None => value.as_f64(),
     }
 }
 
@@ -226,8 +251,11 @@ fn rrdtool_state(case: &Case, dir: &Path) -> Dumped {
     }
     for archive in &definition.archives {
         create.push(format!(
-            "RRA:AVERAGE:{}:{}:{}",
-            archive.xff, archive.steps_per_row, archive.rows
+            "RRA:{}:{}:{}:{}",
+            cf(archive.consolidation),
+            archive.xff,
+            archive.steps_per_row,
+            archive.rows
         ));
     }
     rrdtool(&create);
@@ -244,7 +272,9 @@ fn rrdtool_state(case: &Case, dir: &Path) -> Dumped {
 fn same(rondi: Option<f64>, rrdtool: Option<f64>) -> bool {
     match (rondi, rrdtool) {
         (None, None) => true,
-        (Some(rondi), Some(rrdtool)) => (rondi - rrdtool).abs() <= 1e-9 * rrdtool.abs().max(1.0),
+        (Some(rondi), Some(rrdtool)) => {
+            rondi == rrdtool || (rondi - rrdtool).abs() <= 1e-9 * rrdtool.abs().max(1.0)
+        }
         _ => false,
     }
 }
@@ -298,7 +328,7 @@ fn random_gauge_databases_match_rrdtool() {
             {
                 assert_eq!(ours["unknown_pdps"], unknown, "{label} ds {source}");
                 assert!(
-                    same(ours["value"].as_f64(), value),
+                    same(snapshot_number(&ours["value"]), value),
                     "{label} ds {source}: accumulator {} against {value:?}",
                     ours["value"]
                 );

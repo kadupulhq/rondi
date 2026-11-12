@@ -66,6 +66,9 @@ const CHECKPOINT: u8 = 1;
 const UPDATE: u8 = 2;
 const GAUGE: u8 = 1;
 const AVERAGE: u8 = 1;
+const MIN: u8 = 2;
+const MAX: u8 = 3;
+const LAST: u8 = 4;
 
 /// Updates appended after a checkpoint before the file is rewritten as a
 /// new checkpoint. This bounds the replay work of every read.
@@ -129,6 +132,9 @@ pub(crate) fn encode_checkpoint(db: &DatabaseFile) -> Result<Vec<u8>, StoreError
     for (archive, state) in definition.archives.iter().zip(&db.archives) {
         out.push(match archive.consolidation {
             Consolidation::Average => AVERAGE,
+            Consolidation::Min => MIN,
+            Consolidation::Max => MAX,
+            Consolidation::Last => LAST,
         });
         out.extend_from_slice(&archive.steps_per_row.to_le_bytes());
         out.extend_from_slice(&count(archive.rows)?.to_le_bytes());
@@ -272,6 +278,9 @@ fn decode_checkpoint(payload: &[u8]) -> Result<DatabaseFile, StoreError> {
     for _ in 0..archive_count {
         let consolidation = match cursor.u8()? {
             AVERAGE => Consolidation::Average,
+            MIN => Consolidation::Min,
+            MAX => Consolidation::Max,
+            LAST => Consolidation::Last,
             _ => return Err(corrupt("unknown consolidation function")),
         };
         archives.push(ArchiveDefinition {
@@ -700,6 +709,53 @@ mod tests {
                 end: encode_checkpoint(&db).unwrap().len() as u64
             }
         );
+    }
+
+    #[test]
+    fn every_consolidation_function_round_trips() {
+        let mut db = database();
+        let functions = [
+            Consolidation::Average,
+            Consolidation::Min,
+            Consolidation::Max,
+            Consolidation::Last,
+        ];
+        db.definition.archives = functions
+            .iter()
+            .map(|&consolidation| ArchiveDefinition {
+                consolidation,
+                steps_per_row: 3,
+                rows: 4,
+                xff: 0.5,
+            })
+            .collect();
+        db = new_database(db.definition);
+        // The last update ends a row (rows end at START + 10 + 30k), so the
+        // MIN and MAX accumulators hold their reset infinities.
+        for (offset, readings) in [(12, [Some(3.0), None]), (40, [Some(-1.0), Some(4.0)])] {
+            apply_update(&mut db, START + offset, &readings).unwrap();
+        }
+        let values: Vec<_> = db
+            .archives
+            .iter()
+            .map(|state| state.accumulators[1].value)
+            .collect();
+        assert!(values.contains(&Some(f64::INFINITY)) && values.contains(&Some(f64::NEG_INFINITY)));
+        let bytes = encode_checkpoint(&db).unwrap();
+        assert_eq!(decode(&bytes).unwrap().db, db);
+        let codes: Vec<_> = functions
+            .iter()
+            .map(|&consolidation| {
+                let mut one = db.clone();
+                one.definition.archives.truncate(1);
+                one.archives.truncate(1);
+                one.definition.archives[0].consolidation = consolidation;
+                encode_checkpoint(&one).unwrap()
+            })
+            .collect();
+        for (index, code) in codes.iter().enumerate() {
+            assert!(codes[index + 1..].iter().all(|other| other != code));
+        }
     }
 
     #[test]

@@ -91,7 +91,7 @@ pub(crate) fn consolidate(
                 for (accumulator, &value) in accumulators.iter_mut().zip(run.values) {
                     let mut row = *accumulator;
                     fold(archive.consolidation, &mut row, per_row - position, value)?;
-                    opening.push(finish(archive, &row)?);
+                    opening.push(finish(archive, &row, value)?);
                     *accumulator = reset(archive.consolidation);
                     fold(archive.consolidation, accumulator, through % per_row, value)?;
                 }
@@ -131,12 +131,14 @@ fn fold(
             .ok_or(StoreError::InvalidValue)?;
         return Ok(());
     };
-    let folded = match consolidation {
+    let folded = match (consolidation, accumulator.value) {
         // One fused operation for all copies, as RRDtool computes it.
-        Consolidation::Average => match accumulator.value {
-            None => value * copies as f64,
-            Some(sum) => value.mul_add(copies as f64, sum),
-        },
+        (Consolidation::Average, None) => value * copies as f64,
+        (Consolidation::Average, Some(sum)) => value.mul_add(copies as f64, sum),
+        // Strict comparisons, so of -0 and +0 the first one folded stays.
+        (Consolidation::Min, Some(least)) if least <= value => least,
+        (Consolidation::Max, Some(most)) if most >= value => most,
+        (Consolidation::Min | Consolidation::Max | Consolidation::Last, _) => value,
     };
     if !folded.is_finite() {
         return Err(StoreError::InvalidValue);
@@ -145,20 +147,26 @@ fn fold(
     Ok(())
 }
 
-/// A row's value from its accumulator (UP-27).
+/// A row's value from its accumulator (UP-27), where `last` is the step
+/// folded last: a row is only finished right after folding the run that
+/// completes it.
 fn finish(
     archive: &ArchiveDefinition,
     accumulator: &Accumulator,
+    last: Option<f64>,
 ) -> Result<Option<f64>, StoreError> {
     let per_row = archive.steps_per_row;
     if accumulator.unknown_pdps as f64 > archive.xff * per_row as f64 {
         return Ok(None);
     }
+    // At least one step is known here, since xff < 1, so a MIN or MAX row
+    // never keeps its reset infinity.
     let value = match archive.consolidation {
-        // At least one step is known here, since xff < 1.
         Consolidation::Average => accumulator
             .value
             .map(|sum| sum / (per_row - accumulator.unknown_pdps) as f64),
+        Consolidation::Min | Consolidation::Max => accumulator.value,
+        Consolidation::Last => last.and(accumulator.value),
     };
     match value {
         Some(value) if !value.is_finite() => Err(StoreError::InvalidValue),
@@ -172,8 +180,22 @@ fn reset(consolidation: Consolidation) -> Accumulator {
         unknown_pdps: 0,
         value: match consolidation {
             Consolidation::Average => Some(0.0),
+            Consolidation::Min => Some(f64::INFINITY),
+            Consolidation::Max => Some(f64::NEG_INFINITY),
+            Consolidation::Last => None,
         },
     }
+}
+
+/// Whether `value` can be a stored accumulator value: finite, or the reset
+/// infinity of a MIN or MAX archive.
+pub(crate) fn valid_accumulator(consolidation: Consolidation, value: f64) -> bool {
+    value.is_finite()
+        || match consolidation {
+            Consolidation::Min => value == f64::INFINITY,
+            Consolidation::Max => value == f64::NEG_INFINITY,
+            Consolidation::Average | Consolidation::Last => false,
+        }
 }
 
 impl Consolidated {
@@ -333,6 +355,56 @@ mod tests {
         }
         assert_eq!(kept.timestamps, [20, 30, 40]);
         assert_eq!(kept.values, [Some(2.0), Some(3.0), Some(4.0)]);
+    }
+
+    fn with(consolidation: Consolidation, steps_per_row: u64) -> ArchiveDefinition {
+        ArchiveDefinition {
+            consolidation,
+            ..archive(steps_per_row, 5, 0.5)
+        }
+    }
+
+    #[test]
+    fn min_and_max_keep_the_extreme_and_reset_to_infinity() {
+        for (consolidation, extreme, infinity) in [
+            (Consolidation::Min, -2.0, f64::INFINITY),
+            (Consolidation::Max, 7.0, f64::NEG_INFINITY),
+        ] {
+            let definition = with(consolidation, 3);
+            let mut out = state(reset(consolidation));
+            for (start, value) in [(0, 3.0), (10, -2.0), (20, 7.0)] {
+                out = applied(&definition, &out, &[run(start, 1, &[Some(value)])]);
+            }
+            assert_eq!(out.values, [Some(extreme)], "{consolidation:?}");
+            assert_eq!(out.accumulators[0].value, Some(infinity));
+        }
+    }
+
+    #[test]
+    fn min_and_max_keep_the_first_of_equal_zeros() {
+        for consolidation in [Consolidation::Min, Consolidation::Max] {
+            let mut accumulator = reset(consolidation);
+            fold(consolidation, &mut accumulator, 1, Some(-0.0)).unwrap();
+            fold(consolidation, &mut accumulator, 1, Some(0.0)).unwrap();
+            assert!(
+                accumulator.value.unwrap().is_sign_negative(),
+                "{consolidation:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn last_is_unknown_when_its_final_step_is() {
+        let definition = with(Consolidation::Last, 3);
+        let start = state(reset(Consolidation::Last));
+        let known = applied(&definition, &start, &[run(0, 2, &[Some(5.0)])]);
+        // The unknown step keeps the value but finishes the row unknown,
+        // even though one unknown step of three is within xff.
+        let out = applied(&definition, &known, &[run(20, 1, &[None])]);
+        assert_eq!(out.values, [None]);
+        let partial = applied(&definition, &start, &[run(0, 1, &[None])]);
+        let out = applied(&definition, &partial, &[run(10, 2, &[Some(5.0)])]);
+        assert_eq!(out.values, [Some(5.0)]);
     }
 
     #[test]
