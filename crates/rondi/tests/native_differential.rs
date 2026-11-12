@@ -315,6 +315,85 @@ fn rrdtool_state(case: &Case, dir: &Path) -> Dumped {
     parse_dump(&rrdtool(&["dump".into(), file]))
 }
 
+/// `rrdtool fetch`'s rows: (stamp, values).
+fn rrdtool_fetch(
+    file: &Path,
+    consolidation: Consolidation,
+    start: i64,
+    end: i64,
+    resolution: u64,
+) -> Vec<(i64, Vec<Option<f64>>)> {
+    let out = rrdtool(&[
+        "fetch".into(),
+        file.to_str().unwrap().into(),
+        cf(consolidation).into(),
+        "-s".into(),
+        start.to_string(),
+        "-e".into(),
+        end.to_string(),
+        "-r".into(),
+        resolution.to_string(),
+    ]);
+    out.lines()
+        .filter_map(|line| line.split_once(": "))
+        .map(|(stamp, values)| {
+            (
+                stamp.trim().parse().unwrap(),
+                values.split_whitespace().map(dumped_number).collect(),
+            )
+        })
+        .collect()
+}
+
+/// Fetch random windows from both stores and compare them (fetch.md).
+fn compare_fetches(seed: u64, case: &Case, store: &Store, file: &Path) -> usize {
+    let mut rng = Rng(seed ^ 0x5bd1_e995);
+    let definition = &case.definition;
+    let step = definition.step as i64;
+    let last = case
+        .updates
+        .last()
+        .map_or(definition.start, |update| update.0);
+    let mut compared = 0;
+    for _ in 0..5 {
+        let span = step * rng.pick(&[1, 10, 50, 200, 2000]);
+        let end = last + rng.below(span as u64 + 1) as i64 - span / 2 * 2 + rng.below(3) as i64;
+        let start = end - rng.below(span as u64 + 1) as i64;
+        let resolution = rng.pick(&[1, 2, 5, 12, 30, 100, 700]) * definition.step
+            + rng.pick(&[0, 0, 1, definition.step / 2]);
+        let consolidation = rng.pick(&[
+            Consolidation::Average,
+            Consolidation::Min,
+            Consolidation::Max,
+            Consolidation::Last,
+        ]);
+        let label = format!("seed {seed}: fetch {consolidation:?} {start} {end} {resolution}");
+        let ours = store.fetch_range("case", consolidation, start, end, resolution);
+        let has_candidate = definition
+            .archives
+            .iter()
+            .any(|archive| archive.consolidation == consolidation || archive.steps_per_row == 1);
+        let Ok(ours) = ours else {
+            assert!(!has_candidate, "{label}: {ours:?}");
+            continue;
+        };
+        let theirs = rrdtool_fetch(file, consolidation, start, end, resolution);
+        let stamps: Vec<_> = ours.rows.iter().map(|row| row.timestamp).collect();
+        let their_stamps: Vec<_> = theirs.iter().map(|row| row.0).collect();
+        assert_eq!(stamps, their_stamps, "{label}: archive {}", ours.archive);
+        for (row, (stamp, values)) in ours.rows.iter().zip(&theirs) {
+            for (source, (&got, &want)) in row.values.iter().zip(values).enumerate() {
+                assert!(
+                    same(got, want),
+                    "{label}: row {stamp} ds {source}: Rondi {got:?}, RRDtool {want:?}"
+                );
+                compared += 1;
+            }
+        }
+    }
+    compared
+}
+
 /// `rrdtool dump` prints 11 significant digits.
 fn same(rondi: Option<f64>, rrdtool: Option<f64>) -> bool {
     match (rondi, rrdtool) {
@@ -336,6 +415,7 @@ fn random_gauge_databases_match_rrdtool() {
     let mut compared = 0;
     let mut capped = 0;
     let mut kept_readings = 0;
+    let mut fetched = 0;
     for seed in 0..250 {
         let case = random_case(seed);
         let dir = tempfile::tempdir().unwrap();
@@ -347,6 +427,7 @@ fn random_gauge_databases_match_rrdtool() {
             store.update_values("case", *timestamp, readings).unwrap();
         }
         let theirs = rrdtool_state(&case, dir.path());
+        fetched += compare_fetches(seed, &case, &store, &dir.path().join("oracle.rrd"));
         let snapshot: serde_json::Value =
             serde_json::from_slice(&store.export_snapshot("case").unwrap()).unwrap();
         let steps = snapshot["steps"].as_array().unwrap();
@@ -444,4 +525,5 @@ fn random_gauge_databases_match_rrdtool() {
         kept_readings > 100,
         "only {kept_readings} counter readings compared"
     );
+    assert!(fetched > 20_000, "only {fetched} fetched values compared");
 }

@@ -185,6 +185,9 @@ not be finite is rejected as NS-7 describes.
 names, the archive's row length *D*, and its retained rows, oldest first.
 The single-value fetch (`Store::fetch`) returns the first archive's rows
 as points for a database with one DS, and rejects a database with more.
+A range fetch (`Store::fetch_range`) reads the archive `rrdtool fetch`
+would read for a consolidation function, window and resolution, and
+returns every row of the window as [fetch.md](fetch.md) specifies.
 
 ## 4. Snapshots and existing databases
 

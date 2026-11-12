@@ -1,12 +1,12 @@
 use crate::data_source::apply_update;
 use crate::definition::{new_database, validate_definition};
 use crate::format::{
-    ArchiveFetch, DatabaseConfig, DatabaseDefinition, DatabaseFile, FetchResult, RrdFetchResult,
-    Update,
+    ArchiveFetch, Consolidation, DatabaseConfig, DatabaseDefinition, DatabaseFile, FetchResult,
+    RangeFetch, RrdFetchResult, Update,
 };
 use crate::import_export::{decode_snapshot, encode_snapshot};
 use crate::native_log::{self, CHECKPOINT_EVERY, Layout, Loaded};
-use crate::queries::{fetch_archive, fetch_retained};
+use crate::queries::{self, fetch_archive, fetch_retained};
 use crate::rrd_binary::{RrdInfo, fetch_rrd_file, inspect_path};
 use crate::update::update_rrd_file;
 use fs2::FileExt;
@@ -572,6 +572,27 @@ impl Store {
     /// every data source, with their names.
     pub fn fetch_archive(&self, name: &str, index: usize) -> Result<ArchiveFetch, StoreError> {
         fetch_archive(name, self.read_db(name)?, index)
+    }
+
+    /// The rows from `start` to `end` of the archive `rrdtool fetch` would
+    /// read for `consolidation` at `resolution` seconds per row
+    /// (`docs/compatibility/fetch.md`).
+    pub fn fetch_range(
+        &self,
+        name: &str,
+        consolidation: Consolidation,
+        start: i64,
+        end: i64,
+        resolution: u64,
+    ) -> Result<RangeFetch, StoreError> {
+        queries::fetch_range(
+            name,
+            self.read_db(name)?,
+            consolidation,
+            start,
+            end,
+            resolution,
+        )
     }
 
     /// The definition a database was created with.

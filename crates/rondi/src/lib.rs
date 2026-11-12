@@ -31,7 +31,7 @@ mod xml_reader;
 pub use format::{
     ArchiveDefinition, ArchiveFetch, ArchivePoint, Consolidation, DataSourceDefinition,
     DataSourceKind, DatabaseConfig, DatabaseDefinition, FORMAT_VERSION, FetchResult, FetchRow,
-    RrdFetchResult, RrdFetchRow, Update,
+    RangeFetch, RrdFetchResult, RrdFetchRow, Update,
 };
 pub use rrd_binary::{
     RrdArchiveInfo, RrdCdpPrepInfo, RrdDataSourceInfo, RrdDataSourceTune, RrdDumpHeader,

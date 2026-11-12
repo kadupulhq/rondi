@@ -238,6 +238,22 @@ pub struct ArchiveFetch {
     pub rows: Vec<FetchRow>,
 }
 
+/// The rows of a window, read from the archive `rrdtool fetch` would read
+/// (`docs/compatibility/fetch.md`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RangeFetch {
+    pub database: String,
+    /// The index of the archive read, in definition order.
+    pub archive: usize,
+    pub consolidation: Consolidation,
+    /// Seconds per row of the archive read.
+    pub step: u64,
+    pub data_sources: Vec<String>,
+    /// Every row of the window, stamped at its end, oldest first; values
+    /// the archive does not hold are unknown.
+    pub rows: Vec<FetchRow>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FetchRow {
     pub timestamp: i64,
