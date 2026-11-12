@@ -23,9 +23,12 @@
 //! checkpoint = snapshot_version u32  step u64  start i64  last_update i64
 //!              source_count u32  source{source_count}
 //!              archive_count u32  archive{archive_count}
-//! source     = name_len u8  name  kind u8 (1 GAUGE)  heartbeat u64
-//!              min value  max value  unknown_seconds u64  step_value value
-//! archive    = consolidation u8 (1 AVERAGE)  steps_per_row u64  rows u64
+//! source     = name_len u8  name
+//!              kind u8 (1 GAUGE, 2 COUNTER, 3 DERIVE, 4 ABSOLUTE)
+//!              heartbeat u64  min value  max value
+//!              unknown_seconds u64  step_value value  last_reading value
+//! archive    = consolidation u8 (1 AVERAGE, 2 MIN, 3 MAX, 4 LAST)
+//!              steps_per_row u64  rows u64
 //!              xff f64  accumulator{source_count}
 //!              row_count u64  row{row_count}  (oldest first)
 //! accumulator = unknown_pdps u64  value
@@ -65,6 +68,9 @@ const VALUE_LEN: usize = 9;
 const CHECKPOINT: u8 = 1;
 const UPDATE: u8 = 2;
 const GAUGE: u8 = 1;
+const COUNTER: u8 = 2;
+const DERIVE: u8 = 3;
+const ABSOLUTE: u8 = 4;
 const AVERAGE: u8 = 1;
 const MIN: u8 = 2;
 const MAX: u8 = 3;
@@ -114,18 +120,27 @@ pub(crate) fn encode_checkpoint(db: &DatabaseFile) -> Result<Vec<u8>, StoreError
     out.extend_from_slice(&db.last_update.to_le_bytes());
     let sources = u32::try_from(definition.data_sources.len()).map_err(|_| too_large())?;
     out.extend_from_slice(&sources.to_le_bytes());
-    for (source, state) in definition.data_sources.iter().zip(&db.steps) {
+    for ((source, state), &reading) in definition
+        .data_sources
+        .iter()
+        .zip(&db.steps)
+        .zip(&db.readings)
+    {
         let name = u8::try_from(source.name.len()).map_err(|_| too_large())?;
         out.push(name);
         out.extend_from_slice(source.name.as_bytes());
         out.push(match source.kind {
             DataSourceKind::Gauge => GAUGE,
+            DataSourceKind::Counter => COUNTER,
+            DataSourceKind::Derive => DERIVE,
+            DataSourceKind::Absolute => ABSOLUTE,
         });
         out.extend_from_slice(&source.heartbeat.to_le_bytes());
         push_value(&mut out, source.min);
         push_value(&mut out, source.max);
         out.extend_from_slice(&state.unknown_seconds.to_le_bytes());
         push_value(&mut out, state.value);
+        push_value(&mut out, reading);
     }
     let archives = u32::try_from(definition.archives.len()).map_err(|_| too_large())?;
     out.extend_from_slice(&archives.to_le_bytes());
@@ -242,10 +257,11 @@ fn decode_checkpoint(payload: &[u8]) -> Result<DatabaseFile, StoreError> {
     let last_update = cursor.i64()?;
     let source_count = cursor.u32()? as usize;
     // A name byte, a kind byte, the heartbeat, two bounds, the unknown
-    // seconds and the step value.
-    cursor.fits(source_count, 1 + 1 + 8 + 2 * VALUE_LEN + 8 + VALUE_LEN)?;
+    // seconds, the step value and the last reading.
+    cursor.fits(source_count, 1 + 1 + 8 + 2 * VALUE_LEN + 8 + 2 * VALUE_LEN)?;
     let mut data_sources = Vec::with_capacity(source_count);
     let mut steps = Vec::with_capacity(source_count);
+    let mut readings = Vec::with_capacity(source_count);
     for _ in 0..source_count {
         let name_len = cursor.u8()? as usize;
         let name = std::str::from_utf8(cursor.take(name_len)?)
@@ -253,6 +269,9 @@ fn decode_checkpoint(payload: &[u8]) -> Result<DatabaseFile, StoreError> {
             .to_owned();
         let kind = match cursor.u8()? {
             GAUGE => DataSourceKind::Gauge,
+            COUNTER => DataSourceKind::Counter,
+            DERIVE => DataSourceKind::Derive,
+            ABSOLUTE => DataSourceKind::Absolute,
             _ => return Err(corrupt("unknown data source kind")),
         };
         data_sources.push(DataSourceDefinition {
@@ -266,6 +285,7 @@ fn decode_checkpoint(payload: &[u8]) -> Result<DatabaseFile, StoreError> {
             unknown_seconds: cursor.u64()?,
             value: cursor.value()?,
         });
+        readings.push(cursor.value()?);
     }
     let archive_count = cursor.u32()? as usize;
     // The archive fields, an accumulator per source, and the row count.
@@ -327,6 +347,7 @@ fn decode_checkpoint(payload: &[u8]) -> Result<DatabaseFile, StoreError> {
         },
         last_update,
         steps,
+        readings,
         archives: states,
     })
 }

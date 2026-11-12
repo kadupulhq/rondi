@@ -35,7 +35,9 @@ than max in DS definition`. RRDtool accepts infinite and NaN bounds;
 `.rondi` requires finite bounds and expresses "no bound" by omitting it, so
 every definition survives a JSON snapshot unchanged.
 
-**NS-4** (phase limit). The only DS kind is `GAUGE`. A database has 1 to
+**NS-4** (phase limit). A DS is `GAUGE`, `COUNTER`, `DERIVE` or
+`ABSOLUTE`; `DCOUNTER`, `DDERIVE` and `COMPUTE` are not supported. A
+database has 1 to
 64 archives, each with consolidation function `AVERAGE`, `MIN`, `MAX` or
 `LAST`, *p* ≥ 1 PDPs per
 row, 1 or more rows up to the store's row limit, and an xff *x* with
@@ -66,10 +68,34 @@ rejected update leaves the database unchanged.
 
 **NS-8** (black-box; must). The interval is *i* = *s1* − *s0* seconds.
 For each DS the *amount* *a* is unknown when the reading is unknown, when
-*i* is greater than that DS's heartbeat (update.md UP-10), or when the
-reading is below its minimum or above its maximum (UP-18: for `GAUGE` the
-reading itself is compared, not *a* / *i*). Otherwise *a* = *x* × *i*,
-where *x* is the reading (UP-15).
+*i* is greater than that DS's heartbeat (update.md UP-10), or when its
+rate is below the DS's minimum or above its maximum (UP-18). For `GAUGE`,
+*a* = *x* × *i*, where *x* is the reading, and the rate is *x* itself, not
+*a* / *i*; for `ABSOLUTE`, *a* = *x* and the rate is *x* / *i* (UP-15), so
+the same reading can pass or fail with the interval. `COUNTER` and
+`DERIVE` amounts follow NS-19. `.rondi` uses a `GAUGE` or `ABSOLUTE`
+reading as the given f64; RRDtool converts the reading's text
+(UP-11), which gives the same value for every reading whose shortest text
+it converts exactly.
+
+**NS-19** (black-box; must). A `COUNTER` or `DERIVE` DS keeps its last
+reading, which RRDtool keeps as text (update.md UP-13): unknown in a new
+database and after an unknown reading, and otherwise the reading, kept
+also when an exceeded heartbeat leaves the amount unknown (UP-10). Its
+amount is the reading's difference from the last one, computed by UP-12,
+UP-16 and UP-18 on texts: the reading's text is the shortest decimal
+text that reads back as the same f64 (`5`, `-0`, `18000002085647417000`),
+and the last reading's text is that text cut to 29 bytes. So the first
+reading's amount is unknown, a `COUNTER` decrease wraps by the UP-16
+constants (`150` then `140` over 10 seconds is a rate of 429496728.5), a
+change between a negative and a non-negative `DERIVE` text is unknown,
+and a reading the UP-12 syntax rejects (`1.5`, `-3` or `-0` for
+`COUNTER`; a fraction for `DERIVE`) fails the update with `InvalidValue`
+when the heartbeat is not exceeded. A rejected update changes nothing,
+including the kept readings; RRDtool keeps the texts of the sources
+before the failing one (UP-13). The kept reading is `null` in a JSON
+snapshot before these kinds existed, and is always unknown for the other
+kinds.
 
 **NS-9** (black-box; must). The update's step arithmetic follows update.md
 UP-19 to UP-25 per DS with whole seconds (microseconds 0). In summary,
@@ -179,6 +205,7 @@ Rows written then keep their values; later updates follow NS-9. In a
 differential run of 300 random single-DS sequences against RRDtool 1.11.0,
 99 differed under the old rules and none differ under NS-9.
 `crates/rondi/tests/native_differential.rs` compares random definitions
-of 1 to 4 bounded data sources and 1 to 4 archives of any consolidation
-function the same way, reading
+of 1 to 4 bounded data sources of any supported kind and 1 to 4 archives
+of any consolidation function the same way, and each `COUNTER` and
+`DERIVE` source's kept reading with `<last_ds>`, reading
 every archive's rows and accumulators with `rrdtool dump`.

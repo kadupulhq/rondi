@@ -57,7 +57,12 @@ fn random_case(seed: u64) -> Case {
             };
             DataSourceDefinition {
                 name: format!("ds_{index}"),
-                kind: DataSourceKind::Gauge,
+                kind: rng.pick(&[
+                    DataSourceKind::Gauge,
+                    DataSourceKind::Counter,
+                    DataSourceKind::Derive,
+                    DataSourceKind::Absolute,
+                ]),
                 heartbeat: step * rng.pick(&[1, 2, 3]) + rng.pick(&[0, 1, step / 2]),
                 min,
                 max,
@@ -83,6 +88,8 @@ fn random_case(seed: u64) -> Case {
         .max()
         .unwrap();
     let mut timestamp = start;
+    let kinds: Vec<_> = data_sources.iter().map(|source| source.kind).collect();
+    let mut counters = vec![0.0f64; sources];
     let updates = (0..1 + rng.below(60))
         .map(|_| {
             let gap = rng.pick(&[
@@ -101,12 +108,36 @@ fn random_case(seed: u64) -> Case {
             ]);
             timestamp += gap as i64;
             let readings = (0..sources)
-                .map(|_| {
+                .map(|index| {
                     if rng.chance(15) {
                         return None;
                     }
-                    let whole = rng.below(9_000) as f64 / 100.0 - 30.0;
-                    Some(if rng.chance(30) { whole.round() } else { whole })
+                    let counter = &mut counters[index];
+                    match kinds[index] {
+                        DataSourceKind::Counter => {
+                            *counter = match rng.below(20) {
+                                // A wrap or reset, and jumps past 2^32 and 2^53.
+                                0 => rng.below(50) as f64,
+                                1 => *counter + (1u64 << 33) as f64,
+                                2 => (1u64 << 53) as f64 + rng.below(1 << 20) as f64,
+                                3 => 1.8e19 + rng.below(1 << 30) as f64 * 4096.0,
+                                _ => *counter + rng.below(1_000) as f64,
+                            };
+                            Some(*counter)
+                        }
+                        DataSourceKind::Derive => {
+                            *counter = match rng.below(15) {
+                                0 => -*counter,
+                                1 => 0.0,
+                                _ => *counter + rng.below(1_000) as f64 - 500.0,
+                            };
+                            Some(*counter)
+                        }
+                        _ => {
+                            let whole = rng.below(9_000) as f64 / 100.0 - 30.0;
+                            Some(if rng.chance(30) { whole.round() } else { whole })
+                        }
+                    }
                 })
                 .collect();
             (timestamp, readings)
@@ -120,6 +151,16 @@ fn random_case(seed: u64) -> Case {
             archives,
         },
         updates,
+    }
+}
+
+fn kind_name(kind: DataSourceKind) -> &'static str {
+    match kind {
+        DataSourceKind::Gauge => "GAUGE",
+        DataSourceKind::Counter => "COUNTER",
+        DataSourceKind::Derive => "DERIVE",
+        DataSourceKind::Absolute => "ABSOLUTE",
+        other => panic!("no RRDtool name for {other:?}"),
     }
 }
 
@@ -171,6 +212,8 @@ struct DumpedArchive {
 struct Dumped {
     /// (unknown seconds, value) per data source.
     steps: Vec<(u64, Option<f64>)>,
+    /// The stored text of each data source's last reading.
+    last_readings: Vec<String>,
     archives: Vec<DumpedArchive>,
 }
 
@@ -189,6 +232,7 @@ fn dumped_number(text: &str) -> Option<f64> {
 fn parse_dump(xml: &str) -> Dumped {
     let mut dumped = Dumped {
         steps: Vec::new(),
+        last_readings: Vec::new(),
         archives: Vec::new(),
     };
     let mut step_value = None;
@@ -199,7 +243,9 @@ fn parse_dump(xml: &str) -> Dumped {
             continue;
         }
         let Some(archive) = dumped.archives.last_mut() else {
-            if let Some(value) = tag(line, "value") {
+            if let Some(text) = tag(line, "last_ds") {
+                dumped.last_readings.push(text.to_owned());
+            } else if let Some(value) = tag(line, "value") {
                 step_value = Some(dumped_number(value));
             } else if let Some(seconds) = tag(line, "unknown_sec") {
                 dumped
@@ -242,8 +288,9 @@ fn rrdtool_state(case: &Case, dir: &Path) -> Dumped {
     ];
     for source in &definition.data_sources {
         create.push(format!(
-            "DS:{}:GAUGE:{}:{}:{}",
+            "DS:{}:{}:{}:{}:{}",
             source.name,
+            kind_name(source.kind),
             source.heartbeat,
             number(source.min),
             number(source.max)
@@ -288,6 +335,7 @@ fn random_gauge_databases_match_rrdtool() {
     common::require_oracle();
     let mut compared = 0;
     let mut capped = 0;
+    let mut kept_readings = 0;
     for seed in 0..250 {
         let case = random_case(seed);
         let dir = tempfile::tempdir().unwrap();
@@ -310,6 +358,25 @@ fn random_gauge_databases_match_rrdtool() {
                 "seed {seed} ds {index}: step value {} against {value:?}",
                 state["value"]
             );
+        }
+        // RRDtool keeps every source's last reading text; Rondi keeps the
+        // reading for COUNTER and DERIVE, whose amounts depend on it.
+        let readings = snapshot["readings"].as_array().unwrap();
+        for (index, source) in case.definition.data_sources.iter().enumerate() {
+            if matches!(
+                source.kind,
+                DataSourceKind::Counter | DataSourceKind::Derive
+            ) {
+                let text = readings[index]
+                    .as_f64()
+                    .map_or_else(|| "U".to_owned(), |value| value.to_string());
+                let stored: String = text.chars().take(29).collect();
+                assert_eq!(
+                    stored, theirs.last_readings[index],
+                    "seed {seed} ds {index}"
+                );
+                kept_readings += 1;
+            }
         }
         assert_eq!(
             case.definition.archives.len(),
@@ -373,4 +440,8 @@ fn random_gauge_databases_match_rrdtool() {
     // The generator must reach the cases the rules distinguish.
     assert!(compared > 10_000, "only {compared} values compared");
     assert!(capped > 50, "only {capped} archives filled their rows");
+    assert!(
+        kept_readings > 100,
+        "only {kept_readings} counter readings compared"
+    );
 }

@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-mod amount;
+pub(crate) mod amount;
 mod arguments;
 mod consolidate;
 mod holt_winters;

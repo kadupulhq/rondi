@@ -3,9 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::archive::created_accumulator;
-use crate::format::{
-    ArchiveState, DataSourceKind, DatabaseDefinition, DatabaseFile, FORMAT_VERSION, StepState,
-};
+use crate::format::{ArchiveState, DatabaseDefinition, DatabaseFile, FORMAT_VERSION, StepState};
 use crate::storage::StoreError;
 
 /// More data sources than any RRDtool workload uses; it bounds the size of
@@ -60,9 +58,6 @@ pub(crate) fn validate_definition(definition: &DatabaseDefinition) -> Result<(),
         }
         if sources[..index].iter().any(|earlier| earlier.name == *name) {
             return Err(invalid(format!("duplicate data source name {name:?}")));
-        }
-        match source.kind {
-            DataSourceKind::Gauge => {}
         }
         if source.heartbeat == 0 {
             return Err(invalid(format!(
@@ -146,6 +141,7 @@ pub(crate) fn new_database(definition: DatabaseDefinition) -> DatabaseFile {
         version: FORMAT_VERSION,
         last_update: definition.start,
         steps: vec![state; sources],
+        readings: vec![None; sources],
         archives,
         definition,
     }
@@ -154,7 +150,7 @@ pub(crate) fn new_database(definition: DatabaseDefinition) -> DatabaseFile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::{ArchiveDefinition, Consolidation, DataSourceDefinition};
+    use crate::format::{ArchiveDefinition, Consolidation, DataSourceDefinition, DataSourceKind};
 
     fn source(name: &str) -> DataSourceDefinition {
         DataSourceDefinition {

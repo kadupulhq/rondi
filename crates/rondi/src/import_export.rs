@@ -38,11 +38,25 @@ fn invariants() -> StoreError {
 
 /// Check the invariants every stored or imported database state must hold,
 /// whichever encoding it was read from.
-pub(crate) fn validate_snapshot(db: DatabaseFile) -> Result<DatabaseFile, StoreError> {
+pub(crate) fn validate_snapshot(mut db: DatabaseFile) -> Result<DatabaseFile, StoreError> {
     if db.version != FORMAT_VERSION {
         return Err(StoreError::FormatVersion(db.version));
     }
     validate_definition(&db.definition)?;
+    // Snapshots from before COUNTER and DERIVE have no last readings.
+    if db.readings.is_empty() {
+        db.readings = vec![None; db.definition.data_sources.len()];
+    }
+    if db.readings.len() != db.definition.data_sources.len()
+        || db.definition.data_sources.iter().zip(&db.readings).any(
+            |(source, reading)| match reading {
+                None => false,
+                Some(value) => !source.kind.keeps_reading() || !value.is_finite(),
+            },
+        )
+    {
+        return Err(invariants());
+    }
     let step = db.definition.step;
     let current = step_start(db.last_update, step).ok_or_else(invariants)?;
     let into_step = (db.last_update - current) as u64;
@@ -128,6 +142,7 @@ fn from_legacy(legacy: LegacyDatabaseFile) -> Result<DatabaseFile, StoreError> {
         definition,
         last_update: legacy.last_update,
         steps: vec![state],
+        readings: vec![None],
         archives: vec![archive],
     })
 }
@@ -294,6 +309,48 @@ mod tests {
             apply_update(&mut db, 1_700_000_000 + offset, &[Some(value)]).unwrap();
         }
         db
+    }
+
+    #[test]
+    fn last_readings_are_checked_and_may_be_absent() {
+        let mut db = legacy_database();
+        db.definition.data_sources[0].kind = DataSourceKind::Counter;
+        db.readings = vec![Some(12.0)];
+        let valid = validate_snapshot(db.clone()).unwrap();
+        assert_eq!(valid.readings, [Some(12.0)]);
+        // A snapshot from before these kinds has none: every source starts
+        // without a previous reading.
+        let mut absent = db.clone();
+        absent.readings.clear();
+        assert_eq!(validate_snapshot(absent).unwrap().readings, [None]);
+        for readings in [vec![Some(f64::INFINITY)], vec![None, None]] {
+            let mut bad = db.clone();
+            bad.readings = readings;
+            assert!(validate_snapshot(bad).is_err());
+        }
+        // Only COUNTER and DERIVE keep a reading.
+        let mut gauge = legacy_database();
+        gauge.readings = vec![Some(1.0)];
+        assert!(validate_snapshot(gauge).is_err());
+    }
+
+    #[test]
+    fn json_snapshots_read_back_every_value_exactly() {
+        let mut db = legacy_database();
+        // Values whose shortest decimal form a fast parser misreads by one
+        // unit in the last place.
+        for value in [
+            1.800_000_208_564_741_7e19,
+            2.225_073_858_507_201e-308,
+            0.1 + 0.2,
+        ] {
+            db.archives[0].values[0] = Some(value);
+            let read = decode_snapshot(&encode_snapshot(&db).unwrap()).unwrap();
+            assert_eq!(
+                read.archives[0].values[0].map(f64::to_bits),
+                Some(value.to_bits())
+            );
+        }
     }
 
     #[test]

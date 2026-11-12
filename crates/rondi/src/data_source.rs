@@ -5,8 +5,9 @@
 
 use crate::archive::{Consolidated, Run, consolidate};
 use crate::definition::step_start;
-use crate::format::{DataSourceDefinition, DatabaseFile, StepState};
+use crate::format::{DataSourceDefinition, DataSourceKind, DatabaseFile, StepState};
 use crate::storage::StoreError;
+use crate::update::amount::{DsKind, stored_text};
 
 /// Apply one update with a reading per data source. On error the database
 /// is unchanged.
@@ -23,6 +24,7 @@ pub(crate) fn apply_update(
 #[derive(Default)]
 pub(crate) struct Scratch {
     steps: Vec<StepState>,
+    readings: Vec<Option<f64>>,
     first: Vec<Option<f64>>,
     rest: Vec<Option<f64>>,
     consolidated: Vec<Consolidated>,
@@ -59,15 +61,23 @@ pub(crate) fn apply_update_with(
     let times = Times::new(db.last_update, timestamp, db.definition.step)?;
     let Scratch {
         steps,
+        readings: kept,
         first,
         rest,
         consolidated,
     } = scratch;
     steps.clear();
+    kept.clear();
     first.clear();
     rest.clear();
-    for ((source, state), reading) in sources.iter().zip(&db.steps).zip(readings) {
-        let amount = amount(source, *reading, times.interval)?;
+    for (((source, state), reading), previous) in sources
+        .iter()
+        .zip(&db.steps)
+        .zip(readings)
+        .zip(&db.readings)
+    {
+        let amount = amount(source, *reading, *previous, times.interval)?;
+        kept.push(reading.filter(|_| source.kind.keeps_reading()));
         let outcome = times.advance(source.heartbeat, *state, amount)?;
         steps.push(outcome.state);
         first.push(outcome.first);
@@ -121,6 +131,7 @@ pub(crate) fn apply_update_with(
     }
     // The replaced states become the next update's working space.
     std::mem::swap(&mut db.steps, steps);
+    std::mem::swap(&mut db.readings, kept);
     db.last_update = timestamp;
     Ok(())
 }
@@ -131,22 +142,65 @@ pub(crate) fn apply_update_with(
 fn amount(
     source: &DataSourceDefinition,
     reading: Option<f64>,
+    previous: Option<f64>,
     interval: u64,
 ) -> Result<Option<f64>, StoreError> {
+    let counter = match source.kind {
+        DataSourceKind::Counter => Some(DsKind::Counter),
+        DataSourceKind::Derive => Some(DsKind::Derive),
+        DataSourceKind::Gauge | DataSourceKind::Absolute => None,
+    };
+    if let Some(kind) = counter {
+        return difference(kind, source, reading, previous, interval);
+    }
     let Some(reading) = reading else {
         return Ok(None);
     };
+    // NS-8: a GAUGE amount is the reading over the interval and its bounds
+    // apply to the reading; an ABSOLUTE amount is the reading itself and
+    // its bounds apply to the rate, the reading per second.
+    let (amount, rate) = match source.kind {
+        DataSourceKind::Absolute => (reading, reading / interval as f64),
+        _ => (reading * interval as f64, reading),
+    };
     let out_of_range =
-        source.min.is_some_and(|min| reading < min) || source.max.is_some_and(|max| reading > max);
+        source.min.is_some_and(|min| rate < min) || source.max.is_some_and(|max| rate > max);
     if interval > source.heartbeat || out_of_range {
         return Ok(None);
     }
-    let amount = reading * interval as f64;
     if amount.is_finite() {
         Ok(Some(amount))
     } else {
         Err(StoreError::InvalidValue)
     }
+}
+
+/// NS-19: a COUNTER or DERIVE amount, the reading's difference from the
+/// previous reading. Both are taken as the decimal text Rust prints for
+/// them, and the previous one is cut to the stored text RRDtool keeps, so
+/// the `.rrd` update rules (update.md UP-10, UP-12, UP-16, UP-18) apply
+/// unchanged. A reading those rules reject is an invalid value.
+fn difference(
+    kind: DsKind,
+    source: &DataSourceDefinition,
+    reading: Option<f64>,
+    previous: Option<f64>,
+    interval: u64,
+) -> Result<Option<f64>, StoreError> {
+    let Some(reading) = reading else {
+        return Ok(None);
+    };
+    let stored = stored_text(&previous.map_or_else(|| "U".to_owned(), |value| value.to_string()));
+    crate::update::amount::amount(
+        kind,
+        &reading.to_string(),
+        &stored,
+        interval as f64,
+        source.heartbeat,
+        source.min,
+        source.max,
+    )
+    .map_err(|_| StoreError::InvalidValue)
 }
 
 /// The times of one update, shared by every data source.
@@ -366,6 +420,73 @@ mod tests {
             .rows()
             .map(|(timestamp, values)| (timestamp, values.to_vec()))
             .collect()
+    }
+
+    fn of_kind(kind: DataSourceKind, heartbeat: u64, max: Option<f64>) -> DatabaseFile {
+        let mut db = database(10, 1_700_000_000, &[heartbeat]);
+        db.definition.data_sources[0].kind = kind;
+        db.definition.data_sources[0].max = max;
+        db
+    }
+
+    /// The step values of `readings` at 10-second updates. The expectations
+    /// of the tests using it were confirmed with `rrdtool fetch` on the same
+    /// definition and updates.
+    fn step_values(mut db: DatabaseFile, readings: &[Option<f64>]) -> Vec<Option<f64>> {
+        for (index, &reading) in readings.iter().enumerate() {
+            apply_update(&mut db, 1_700_000_010 + 10 * index as i64, &[reading]).unwrap();
+        }
+        rows(&db).into_iter().map(|(_, values)| values[0]).collect()
+    }
+
+    #[test]
+    fn counters_count_from_the_previous_reading_and_wrap() {
+        let db = of_kind(DataSourceKind::Counter, 20, None);
+        // No previous reading, then +50, then a decrease taken as a wrap
+        // past 2^32 - 1 (update.md UP-16), then an unknown reading, after
+        // which there is again no previous one.
+        let values = step_values(
+            db,
+            &[Some(100.0), Some(150.0), Some(140.0), None, Some(5.0)],
+        );
+        assert_eq!(values, [None, Some(5.0), Some(429_496_728.5), None, None]);
+    }
+
+    #[test]
+    fn derives_may_decrease() {
+        let db = of_kind(DataSourceKind::Derive, 20, None);
+        let values = step_values(db, &[Some(-5.0), Some(-25.0), Some(15.0)]);
+        // From -25 to 15 one text is negative and the other not: unknown.
+        assert_eq!(values, [None, Some(-2.0), None]);
+    }
+
+    #[test]
+    fn absolute_readings_are_amounts_and_bounded_as_rates() {
+        let db = of_kind(DataSourceKind::Absolute, 20, Some(1.0));
+        // 10 over 10 seconds is a rate of 1; 15 over 10 is above it.
+        assert_eq!(
+            step_values(db, &[Some(10.0), Some(15.0)]),
+            [Some(1.0), None]
+        );
+    }
+
+    #[test]
+    fn counter_readings_are_kept_past_the_heartbeat_and_checked_within_it() {
+        let mut db = of_kind(DataSourceKind::Counter, 5, None);
+        // Past the heartbeat the reading is not examined, but it is kept.
+        apply_update(&mut db, 1_700_000_010, &[Some(1.5)]).unwrap();
+        assert_eq!(db.readings, [Some(1.5)]);
+        // Within it, a reading that is not an unsigned integer is rejected
+        // and the database is unchanged.
+        let before = db.clone();
+        for reading in [1.5, -3.0, -0.0] {
+            assert!(apply_update(&mut db, 1_700_000_013, &[Some(reading)]).is_err());
+            assert_eq!(db, before);
+        }
+        // A gauge keeps no reading.
+        let mut gauge = database(10, 1_700_000_000, &[20]);
+        apply_update(&mut gauge, 1_700_000_010, &[Some(3.0)]).unwrap();
+        assert_eq!(gauge.readings, [None]);
     }
 
     // The expected rows below were read from RRDtool 1.11.0 with the same
