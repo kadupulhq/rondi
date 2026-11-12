@@ -1,12 +1,12 @@
 //! Times Rondi's `.rondi` store and its `.rrd` implementation on the workload of
-//! `scripts/perf-compare/format/rrd_bench.c`: one GAUGE source, one 120-row
-//! AVERAGE archive, a 1-second step. Run by `scripts/perf-compare/format/run.sh`.
+//! the RRDtool library harness in `scripts/perf-compare/format/`: one GAUGE
+//! source, one 120-row AVERAGE archive, a 1-second step. Run by `scripts/perf-compare/format/run.sh`.
 //!
 //! usage: format_compare ROOT rondi|rrd UPDATES FETCHES nosync|sync
 //!
 //! `rondi` syncs every update itself; run it under `eatmydata` to measure it
 //! without syncs. For `rrd`, `sync` makes this harness call `fdatasync` on
-//! the file after every update, as `rrd_bench.c` does for RRDtool. The
+//! the file after every update, as the library harness does for RRDtool. The
 //! `.rrd` file must already exist as `ROOT/bench.rrd`.
 #![forbid(unsafe_code)]
 
