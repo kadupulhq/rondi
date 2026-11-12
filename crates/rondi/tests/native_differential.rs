@@ -1,13 +1,14 @@
 //! Differential tests of the native `.rondi` store against RRDtool 1.11.0
 //! (`docs/compatibility/native-store.md`): the same definition and updates
 //! must leave the same rows, accumulators and step state, as
-//! `rrdtool dump` shows them.
+//! `rrdtool dump` shows them, the same dump text (`dump.md`) and the same
+//! fetches (`fetch.md`).
 #[macro_use]
 mod common;
 
 use rondi::{
     ArchiveDefinition, Consolidation, DataSourceDefinition, DataSourceKind, DatabaseDefinition,
-    Store,
+    RrdDumpHeader, Store,
 };
 use std::path::Path;
 use std::process::Command;
@@ -275,7 +276,8 @@ fn parse_dump(xml: &str) -> Dumped {
     dumped
 }
 
-fn rrdtool_state(case: &Case, dir: &Path) -> Dumped {
+/// RRDtool's state after the case's updates, and its dump text.
+fn rrdtool_state(case: &Case, dir: &Path) -> (Dumped, String) {
     let file = dir.join("oracle.rrd").to_str().unwrap().to_owned();
     let definition = &case.definition;
     let mut create = vec![
@@ -312,7 +314,8 @@ fn rrdtool_state(case: &Case, dir: &Path) -> Dumped {
         update.push(format!("{timestamp}:{}", values.join(":")));
     }
     rrdtool(&update);
-    parse_dump(&rrdtool(&["dump".into(), file]))
+    let xml = rrdtool(&["dump".into(), file]);
+    (parse_dump(&xml), xml)
 }
 
 /// `rrdtool fetch`'s rows: (stamp, values).
@@ -405,6 +408,22 @@ fn same(rondi: Option<f64>, rrdtool: Option<f64>) -> bool {
     }
 }
 
+/// Rondi's dump must be RRDtool's line for line, except for the primary and
+/// secondary values Rondi does not keep (dump.md DU-6).
+fn compare_dumps(seed: u64, ours: &str, theirs: &str) {
+    let kept = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| !line.contains("<primary_value>") && !line.contains("<secondary_value>"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let (ours, theirs) = (kept(ours), kept(theirs));
+    for (index, (mine, rrd)) in ours.iter().zip(&theirs).enumerate() {
+        assert_eq!(mine, rrd, "seed {seed}: dump line {}", index + 1);
+    }
+    assert_eq!(ours.len(), theirs.len(), "seed {seed}: dump length");
+}
+
 #[test]
 fn random_gauge_databases_match_rrdtool() {
     if Command::new("rrdtool").arg("--version").output().is_err() {
@@ -416,6 +435,8 @@ fn random_gauge_databases_match_rrdtool() {
     let mut capped = 0;
     let mut kept_readings = 0;
     let mut fetched = 0;
+    let mut dumped_lines = 0;
+    let mut infinite = 0;
     for seed in 0..250 {
         let case = random_case(seed);
         let dir = tempfile::tempdir().unwrap();
@@ -426,7 +447,15 @@ fn random_gauge_databases_match_rrdtool() {
         for (timestamp, readings) in &case.updates {
             store.update_values("case", *timestamp, readings).unwrap();
         }
-        let theirs = rrdtool_state(&case, dir.path());
+        let (theirs, their_dump) = rrdtool_state(&case, dir.path());
+        compare_dumps(
+            seed,
+            &store.dump("case", RrdDumpHeader::Dtd).unwrap(),
+            &their_dump,
+        );
+        dumped_lines += their_dump.lines().count();
+        infinite += their_dump.matches("<value>inf</value>").count()
+            + their_dump.matches("<value>-inf</value>").count();
         fetched += compare_fetches(seed, &case, &store, &dir.path().join("oracle.rrd"));
         let snapshot: serde_json::Value =
             serde_json::from_slice(&store.export_snapshot("case").unwrap()).unwrap();
@@ -440,24 +469,18 @@ fn random_gauge_databases_match_rrdtool() {
                 state["value"]
             );
         }
-        // RRDtool keeps every source's last reading text; Rondi keeps the
-        // reading for COUNTER and DERIVE, whose amounts depend on it.
+        // Both keep every source's last reading (NS-19).
         let readings = snapshot["readings"].as_array().unwrap();
-        for (index, source) in case.definition.data_sources.iter().enumerate() {
-            if matches!(
-                source.kind,
-                DataSourceKind::Counter | DataSourceKind::Derive
-            ) {
-                let text = readings[index]
-                    .as_f64()
-                    .map_or_else(|| "U".to_owned(), |value| value.to_string());
-                let stored: String = text.chars().take(29).collect();
-                assert_eq!(
-                    stored, theirs.last_readings[index],
-                    "seed {seed} ds {index}"
-                );
-                kept_readings += 1;
-            }
+        for (index, reading) in readings.iter().enumerate() {
+            let text = reading
+                .as_f64()
+                .map_or_else(|| "U".to_owned(), |value| value.to_string());
+            let stored: String = text.chars().take(29).collect();
+            assert_eq!(
+                stored, theirs.last_readings[index],
+                "seed {seed} ds {index}"
+            );
+            kept_readings += 1;
         }
         assert_eq!(
             case.definition.archives.len(),
@@ -526,4 +549,12 @@ fn random_gauge_databases_match_rrdtool() {
         "only {kept_readings} counter readings compared"
     );
     assert!(fetched > 20_000, "only {fetched} fetched values compared");
+    assert!(
+        dumped_lines > 30_000,
+        "only {dumped_lines} dump lines compared"
+    );
+    assert!(
+        infinite > 20,
+        "only {infinite} reset MIN or MAX accumulators dumped"
+    );
 }

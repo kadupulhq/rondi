@@ -78,11 +78,12 @@ reading as the given f64; RRDtool converts the reading's text
 (UP-11), which gives the same value for every reading whose shortest text
 it converts exactly.
 
-**NS-19** (black-box; must). A `COUNTER` or `DERIVE` DS keeps its last
-reading, which RRDtool keeps as text (update.md UP-13): unknown in a new
-database and after an unknown reading, and otherwise the reading, kept
-also when an exceeded heartbeat leaves the amount unknown (UP-10). Its
-amount is the reading's difference from the last one, computed by UP-12,
+**NS-19** (black-box; must). Every DS keeps its last reading, which
+RRDtool keeps as text (update.md UP-13) and `rrdtool dump` prints as
+`<last_ds>`: unknown in a new database and after an unknown reading, and
+otherwise the reading, kept also when it is outside the DS bounds or an
+exceeded heartbeat leaves the amount unknown (UP-10). A `COUNTER` or
+`DERIVE` DS's amount is the reading's difference from the last one, computed by UP-12,
 UP-16 and UP-18 on texts: the reading's text is the shortest decimal
 text that reads back as the same f64 (`5`, `-0`, `18000002085647417000`),
 and the last reading's text is that text cut to 29 bytes. So the first
@@ -94,8 +95,9 @@ and a reading the UP-12 syntax rejects (`1.5`, `-3` or `-0` for
 when the heartbeat is not exceeded. A rejected update changes nothing,
 including the kept readings; RRDtool keeps the texts of the sources
 before the failing one (UP-13). The kept reading is `null` in a JSON
-snapshot before these kinds existed, and is always unknown for the other
-kinds.
+snapshot written before these kinds existed, and a `GAUGE` or `ABSOLUTE`
+DS's is unknown in a file written before dump existed until its next
+update.
 
 **NS-9** (black-box; must). The update's step arithmetic follows update.md
 UP-19 to UP-25 per DS with whole seconds (microseconds 0). In summary,
@@ -199,7 +201,9 @@ for the current step, are read as *u* = (*s0* − *T0*) − *k* and *v* = *w*
 when *k* > 0 (unknown otherwise), with the rows unchanged and the
 accumulators in their created state (NS-11 with *p* = 1). A database with
 the NS-6 shape is exported as a version 1 snapshot, so earlier releases can
-import it; others are exported as version 2.
+import it; others are exported as version 2. Version 1 holds no kept
+reading (NS-19), so such an export drops the `GAUGE` DS's, which only
+dump's `<last_ds>` shows (dump.md DU-4).
 
 **NS-18** (compatibility note). Before this specification, the native
 engine discarded a whole closing step whenever the interval exceeded the

@@ -51,14 +51,6 @@ pub enum DataSourceKind {
     Absolute,
 }
 
-impl DataSourceKind {
-    /// Whether an update's amount is its reading's difference from the
-    /// previous reading, so the previous reading is kept (NS-19).
-    pub(crate) fn keeps_reading(self) -> bool {
-        matches!(self, Self::Counter | Self::Derive)
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ArchiveDefinition {
     pub consolidation: Consolidation,
@@ -123,10 +115,10 @@ pub(crate) struct DatabaseFile {
     pub last_update: i64,
     /// One entry per data source, in definition order.
     pub steps: Vec<StepState>,
-    /// The last reading of each COUNTER and DERIVE source, in definition
-    /// order (NS-19): `None` before the first reading and after an unknown
-    /// one, and always `None` for the other kinds. Snapshots written before
-    /// these kinds existed omit it.
+    /// The last reading of each source, in definition order (NS-19):
+    /// `None` before the first reading and after an unknown one. Snapshots
+    /// written before COUNTER and DERIVE existed omit it, and those written
+    /// before dump kept it only for those kinds.
     #[serde(default)]
     pub readings: Vec<Option<f64>>,
     /// One entry per archive, in definition order.

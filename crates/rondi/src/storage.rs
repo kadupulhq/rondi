@@ -5,9 +5,10 @@ use crate::format::{
     RangeFetch, RrdFetchResult, Update,
 };
 use crate::import_export::{decode_snapshot, encode_snapshot};
+use crate::native_dump;
 use crate::native_log::{self, CHECKPOINT_EVERY, Layout, Loaded};
 use crate::queries::{self, fetch_archive, fetch_retained};
-use crate::rrd_binary::{RrdInfo, fetch_rrd_file, inspect_path};
+use crate::rrd_binary::{RrdDumpHeader, RrdInfo, fetch_rrd_file, inspect_path};
 use crate::update::update_rrd_file;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -593,6 +594,12 @@ impl Store {
             end,
             resolution,
         )
+    }
+
+    /// The database as `rrdtool dump` would write it
+    /// (`docs/compatibility/dump.md`).
+    pub fn dump(&self, name: &str, header: RrdDumpHeader) -> Result<String, StoreError> {
+        Ok(native_dump::dump(&self.read_db(name)?, header))
     }
 
     /// The definition a database was created with.

@@ -9,6 +9,7 @@ pub mod graph;
 pub mod holt_winters;
 pub mod import_export;
 pub mod layout;
+mod native_dump;
 mod native_log;
 mod numeric_cast;
 mod queries;

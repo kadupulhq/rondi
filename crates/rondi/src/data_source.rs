@@ -77,7 +77,7 @@ pub(crate) fn apply_update_with(
         .zip(&db.readings)
     {
         let amount = amount(source, *reading, *previous, times.interval)?;
-        kept.push(reading.filter(|_| source.kind.keeps_reading()));
+        kept.push(*reading);
         let outcome = times.advance(source.heartbeat, *state, amount)?;
         steps.push(outcome.state);
         first.push(outcome.first);
@@ -483,9 +483,11 @@ mod tests {
             assert!(apply_update(&mut db, 1_700_000_013, &[Some(reading)]).is_err());
             assert_eq!(db, before);
         }
-        // A gauge keeps no reading.
+        // A gauge keeps its reading too, for dump's last_ds (NS-19).
         let mut gauge = database(10, 1_700_000_000, &[20]);
         apply_update(&mut gauge, 1_700_000_010, &[Some(3.0)]).unwrap();
+        assert_eq!(gauge.readings, [Some(3.0)]);
+        apply_update(&mut gauge, 1_700_000_020, &[None]).unwrap();
         assert_eq!(gauge.readings, [None]);
     }
 

@@ -793,6 +793,8 @@ mod tests {
         apply_update(&mut db, START + 12, &[Some(3.0)]).unwrap();
         let loaded = decode(&encode_snapshot(&db).unwrap()).unwrap();
         assert_eq!(loaded.layout, Layout::Snapshot);
+        // Version 1 holds no kept reading (NS-17).
+        db.readings = vec![None];
         assert_eq!(loaded.db, db);
     }
 

@@ -48,12 +48,7 @@ pub(crate) fn validate_snapshot(mut db: DatabaseFile) -> Result<DatabaseFile, St
         db.readings = vec![None; db.definition.data_sources.len()];
     }
     if db.readings.len() != db.definition.data_sources.len()
-        || db.definition.data_sources.iter().zip(&db.readings).any(
-            |(source, reading)| match reading {
-                None => false,
-                Some(value) => !source.kind.keeps_reading() || !value.is_finite(),
-            },
-        )
+        || db.readings.iter().flatten().any(|value| !value.is_finite())
     {
         return Err(invariants());
     }
@@ -216,13 +211,17 @@ mod tests {
     }
 
     #[test]
-    fn legacy_shaped_databases_export_version_1_and_read_back_unchanged() {
-        let db = legacy_database();
+    fn legacy_shaped_databases_export_version_1_and_read_back() {
+        let mut db = legacy_database();
         let json: serde_json::Value =
             serde_json::from_slice(&encode_snapshot(&db).unwrap()).unwrap();
         assert_eq!(json["version"], 1);
         assert_eq!(json["config"]["heartbeat"], 25);
-        assert_eq!(decode_snapshot(&encode_snapshot(&db).unwrap()).unwrap(), db);
+        let read = decode_snapshot(&encode_snapshot(&db).unwrap()).unwrap();
+        // Version 1 has no kept reading, so the gauge's is dropped (NS-17).
+        assert_eq!(db.readings, [Some(1.5)]);
+        db.readings = vec![None];
+        assert_eq!(read, db);
     }
 
     #[test]
@@ -328,10 +327,10 @@ mod tests {
             bad.readings = readings;
             assert!(validate_snapshot(bad).is_err());
         }
-        // Only COUNTER and DERIVE keep a reading.
+        // Every kind keeps its reading (NS-19).
         let mut gauge = legacy_database();
         gauge.readings = vec![Some(1.0)];
-        assert!(validate_snapshot(gauge).is_err());
+        assert_eq!(validate_snapshot(gauge).unwrap().readings, [Some(1.0)]);
     }
 
     #[test]
