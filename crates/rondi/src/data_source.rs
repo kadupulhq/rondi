@@ -3,7 +3,7 @@
 //! completed steps into rows.
 #![forbid(unsafe_code)]
 
-use crate::archive::{Run, consolidate};
+use crate::archive::{Consolidated, Run, consolidate};
 use crate::definition::step_start;
 use crate::format::{DataSourceDefinition, DatabaseFile, StepState};
 use crate::storage::StoreError;
@@ -14,6 +14,26 @@ pub(crate) fn apply_update(
     db: &mut DatabaseFile,
     timestamp: i64,
     readings: &[Option<f64>],
+) -> Result<(), StoreError> {
+    apply_update_with(db, timestamp, readings, &mut Scratch::default())
+}
+
+/// Working space for [`apply_update_with`], kept between updates so that
+/// replaying a log does not allocate for each one.
+#[derive(Default)]
+pub(crate) struct Scratch {
+    steps: Vec<StepState>,
+    first: Vec<Option<f64>>,
+    rest: Vec<Option<f64>>,
+    consolidated: Vec<Consolidated>,
+}
+
+/// [`apply_update`], reusing `scratch`.
+pub(crate) fn apply_update_with(
+    db: &mut DatabaseFile,
+    timestamp: i64,
+    readings: &[Option<f64>],
+    scratch: &mut Scratch,
 ) -> Result<(), StoreError> {
     let sources = &db.definition.data_sources;
     if readings.len() != sources.len() {
@@ -37,9 +57,15 @@ pub(crate) fn apply_update(
         return Err(StoreError::InvalidValue);
     }
     let times = Times::new(db.last_update, timestamp, db.definition.step)?;
-    let mut steps = Vec::with_capacity(sources.len());
-    let mut first = Vec::with_capacity(sources.len());
-    let mut rest = Vec::with_capacity(sources.len());
+    let Scratch {
+        steps,
+        first,
+        rest,
+        consolidated,
+    } = scratch;
+    steps.clear();
+    first.clear();
+    rest.clear();
     for ((source, state), reading) in sources.iter().zip(&db.steps).zip(readings) {
         let amount = amount(source, *reading, times.interval)?;
         let outcome = times.advance(source.heartbeat, *state, amount)?;
@@ -62,12 +88,12 @@ pub(crate) fn apply_update(
                 Run {
                     start: times.first_step,
                     length: 1,
-                    values: &first,
+                    values: first,
                 },
                 Run {
                     start: second,
                     length: times.completed - 1,
-                    values: &rest,
+                    values: rest,
                 },
             ];
             &split
@@ -75,28 +101,26 @@ pub(crate) fn apply_update(
             whole = [Run {
                 start: times.first_step,
                 length: times.completed,
-                values: &first,
+                values: first,
             }];
             &whole
         };
-        let consolidated = db
-            .definition
-            .archives
-            .iter()
-            .zip(&db.archives)
-            .map(|(archive, state)| consolidate(archive, step, state, runs))
-            .collect::<Result<Vec<_>, _>>()?;
+        consolidated.clear();
+        for (archive, state) in db.definition.archives.iter().zip(&db.archives) {
+            consolidated.push(consolidate(archive, step, state, runs)?);
+        }
         for ((archive, state), result) in db
             .definition
             .archives
             .iter()
             .zip(&mut db.archives)
-            .zip(consolidated)
+            .zip(consolidated.drain(..))
         {
             result.commit(state, archive.rows, runs);
         }
     }
-    db.steps = steps;
+    // The replaced states become the next update's working space.
+    std::mem::swap(&mut db.steps, steps);
     db.last_update = timestamp;
     Ok(())
 }

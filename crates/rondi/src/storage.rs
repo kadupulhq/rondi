@@ -234,14 +234,16 @@ impl Store {
         timestamp: i64,
         readings: &[Option<f64>],
     ) -> Result<(), StoreError> {
-        let Loaded { mut db, layout } = self.load_db(name)?;
+        // One handle serves the read and the append that follows it.
+        let (file, Loaded { mut db, layout }) = self.open_db(name, true)?;
         apply_update(&mut db, timestamp, readings)?;
-        self.persist(name, layout, &db, timestamp, readings)
+        self.persist(name, layout, &db, timestamp, readings, Some(&file))
     }
 
     /// Record an update already applied to `db`: append it to the log, or
     /// rewrite the file as a checkpoint when the log is due for one, is a
-    /// version 1 snapshot, or cannot safely be written in place.
+    /// version 1 snapshot, or cannot safely be written in place. `opened`
+    /// is the writable handle `db` was read from, if the caller has one.
     fn persist(
         &self,
         name: &str,
@@ -249,18 +251,20 @@ impl Store {
         db: &DatabaseFile,
         timestamp: i64,
         readings: &[Option<f64>],
+        opened: Option<&File>,
     ) -> Result<(), StoreError> {
         let path = self.path(name);
         if let Layout::Log { updates, end } = layout
             && updates < CHECKPOINT_EVERY
-            && self.append_update(&path, end, timestamp, readings)?
+            && self.append_update(&path, opened, end, timestamp, readings)?
         {
             return Ok(());
         }
         self.write_db(&path, db)
     }
 
-    /// Write one update frame at `end` and sync the file's data. Inside the
+    /// Write one update frame at `end`, through `opened` or a new handle,
+    /// and sync the file's data. Inside the
     /// zeros reserved after a checkpoint the file keeps its length, so the
     /// sync has only data to write. Returns `false`, having written nothing,
     /// when the file is not a private regular file, such as a hard link
@@ -270,17 +274,22 @@ impl Store {
     fn append_update(
         &self,
         path: &Path,
+        opened: Option<&File>,
         end: u64,
         timestamp: i64,
         readings: &[Option<f64>],
     ) -> Result<bool, StoreError> {
-        use std::os::unix::fs::{FileExt, OpenOptionsExt};
+        use std::os::unix::fs::FileExt;
         let frame = native_log::encode_update(timestamp, readings)?;
-        let file = OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-            .open(path)?;
-        if check_private_file(&file, "database").is_err() {
+        let reopened;
+        let file = match opened {
+            Some(file) => file,
+            None => {
+                reopened = open_nofollow(path, true)?;
+                &reopened
+            }
+        };
+        if check_private_file(file, "database").is_err() {
             return Ok(false);
         }
         // A torn frame at `end` is never longer than this one, so it is
@@ -294,6 +303,7 @@ impl Store {
     fn append_update(
         &self,
         _: &Path,
+        _: Option<&File>,
         _: u64,
         _: i64,
         _: &[Option<f64>],
@@ -322,7 +332,7 @@ impl Store {
             let Loaded { mut db, layout } = self.load_db(name)?;
             if db.last_update < update.timestamp {
                 apply_update(&mut db, update.timestamp, &[update.value])?;
-                self.persist(name, layout, &db, update.timestamp, &[update.value])?;
+                self.persist(name, layout, &db, update.timestamp, &[update.value], None)?;
             }
             return Ok(());
         }
@@ -373,6 +383,7 @@ impl Store {
             &db,
             record.update.timestamp,
             &[record.update.value],
+            None,
         )?;
         if index.records >= index.compact_at {
             // Every journaled record is now applied, so compaction only has
@@ -639,14 +650,24 @@ impl Store {
     }
 
     fn load_db(&self, name: &str) -> Result<Loaded, StoreError> {
+        self.open_db(name, false).map(|(_, loaded)| loaded)
+    }
+
+    /// Open a database, also for writing when `writable`, and read it.
+    fn open_db(&self, name: &str, writable: bool) -> Result<(File, Loaded), StoreError> {
         validate_name(name)?;
         let path = self.path(name);
-        if !path.exists() {
-            return Err(StoreError::NotFound(name.into()));
-        }
+        // Only a failed open pays for the existence check, which keeps a
+        // dangling link reported as a missing database.
+        let mut file = match open_nofollow(&path, writable) {
+            Ok(file) => file,
+            Err(_) if !path.exists() => return Err(StoreError::NotFound(name.into())),
+            Err(error) => return Err(error.into()),
+        };
         let mut bytes = Vec::new();
-        open_read_nofollow(&path)?.read_to_end(&mut bytes)?;
-        native_log::decode(&bytes)
+        file.read_to_end(&mut bytes)?;
+        let loaded = native_log::decode(&bytes)?;
+        Ok((file, loaded))
     }
 
     fn write_db(&self, path: &Path, db: &DatabaseFile) -> Result<(), StoreError> {
@@ -762,13 +783,16 @@ fn validate_name(name: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
-pub(crate) fn open_read_nofollow(path: &Path) -> Result<File, std::io::Error> {
+/// Open `path` without following a final symbolic link. A writable open
+/// is also nonblocking, so a planted FIFO cannot stall it.
+fn open_nofollow(path: &Path, writable: bool) -> Result<File, std::io::Error> {
     let mut options = OpenOptions::new();
-    options.read(true);
+    options.read(true).write(writable);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        let nonblock = if writable { libc::O_NONBLOCK } else { 0 };
+        options.custom_flags(libc::O_NOFOLLOW | nonblock);
     }
     options.open(path)
 }

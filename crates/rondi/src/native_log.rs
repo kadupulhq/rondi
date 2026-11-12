@@ -49,7 +49,7 @@
 //! and is reported, never skipped.
 #![forbid(unsafe_code)]
 
-use crate::data_source::apply_update;
+use crate::data_source::{Scratch, apply_update_with};
 use crate::format::{
     Accumulator, ArchiveDefinition, ArchiveState, Consolidation, DataSourceDefinition,
     DataSourceKind, DatabaseDefinition, DatabaseFile, StepState,
@@ -342,15 +342,14 @@ fn update_len(sources: usize) -> usize {
     8 + sources * VALUE_LEN
 }
 
-fn decode_update(payload: &[u8]) -> Result<(i64, Vec<Option<f64>>), StoreError> {
+/// An update frame's timestamp, with its readings decoded into `readings`.
+fn decode_update(payload: &[u8], readings: &mut Vec<Option<f64>>) -> Result<i64, StoreError> {
     let timestamp = i64::from_le_bytes(payload[..8].try_into().expect("eight bytes"));
-    let readings = payload[8..]
-        .as_chunks::<VALUE_LEN>()
-        .0
-        .iter()
-        .map(decode_value)
-        .collect::<Result<_, _>>()?;
-    Ok((timestamp, readings))
+    readings.clear();
+    for value in payload[8..].as_chunks::<VALUE_LEN>().0 {
+        readings.push(decode_value(value)?);
+    }
+    Ok(timestamp)
 }
 
 fn push_frame(out: &mut Vec<u8>, kind: u8, payload: &[u8]) -> Result<(), StoreError> {
@@ -388,9 +387,11 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Loaded, StoreError> {
     let mut db = decode_checkpoint(payload)?;
     let payload_len = update_len(db.definition.data_sources.len());
     let mut updates = 0;
+    let mut readings = Vec::new();
+    let mut scratch = Scratch::default();
     while let Some(payload) = update_frame(&bytes[at..], payload_len)? {
-        let (timestamp, readings) = decode_update(payload)?;
-        apply_update(&mut db, timestamp, &readings)?;
+        let timestamp = decode_update(payload, &mut readings)?;
+        apply_update_with(&mut db, timestamp, &readings, &mut scratch)?;
         at += FRAME_HEADER_LEN + payload_len;
         updates += 1;
     }
@@ -444,13 +445,17 @@ fn update_frame(rest: &[u8], payload_len: usize) -> Result<Option<&[u8]>, StoreE
     if let Some(frame) = complete {
         return Ok(Some(&frame[FRAME_HEADER_LEN..]));
     }
-    if rest
-        .get(frame_len..)
-        .is_none_or(|after| after.iter().all(|&byte| byte == 0))
-    {
+    if rest.get(frame_len..).is_none_or(all_zero) {
         return Ok(None);
     }
     Err(corrupt("damaged frame before the end of the log"))
+}
+
+/// Whether every byte is zero. Every read checks the zeros reserved after
+/// the last frame, so this folds without branching, which vectorizes,
+/// instead of stopping at the first nonzero byte.
+fn all_zero(bytes: &[u8]) -> bool {
+    bytes.iter().fold(0, |any, &byte| any | byte) == 0
 }
 
 fn corrupt(detail: &str) -> StoreError {
@@ -515,6 +520,7 @@ fn crc32c_extend(mut crc: u32, bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data_source::apply_update;
     use crate::definition::new_database;
     use crate::import_export::encode_snapshot;
 
