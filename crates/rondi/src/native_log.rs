@@ -43,8 +43,8 @@
 //! damaged checkpoint is always reported. Update frames are appended one at
 //! a time and acknowledged only after the data sync, so a crash can leave
 //! at most one unacknowledged update frame at the end. Readers ignore a
-//! failing last update frame, a shorter remainder, or a tail of zeros, and
-//! the next append overwrites it. Any other frame that fails to parse,
+//! failing last update frame followed only by zeros, a shorter remainder,
+//! or a tail of zeros, and the next append overwrites it. Any other frame that fails to parse,
 //! including one whose length was damaged, is damage to acknowledged data
 //! and is reported, never skipped.
 #![forbid(unsafe_code)]
@@ -90,6 +90,14 @@ pub(crate) enum Layout {
         /// Length of the complete frames; the next frame starts here.
         end: u64,
     },
+}
+
+/// The zeros written after a checkpoint for the update frames that follow
+/// it before the next rewrite. Appends then overwrite file data in place
+/// instead of growing the file, so syncing one does not also commit a new
+/// file size; readers already treat a tail of zeros as the end of the log.
+pub(crate) fn reserved_tail(db: &DatabaseFile) -> usize {
+    CHECKPOINT_EVERY * (FRAME_HEADER_LEN + update_len(db.definition.data_sources.len()))
 }
 
 /// A version 2 file holding `db` as its only frame.
@@ -411,13 +419,16 @@ fn checkpoint_frame(bytes: &[u8]) -> Option<(u8, &[u8], usize)> {
 /// The payload of the update frame at the start of `rest`, or `None` at the
 /// end of the log.
 ///
-/// Only update frames, which in one file all have the same length, are appended, and
-/// only one is unacknowledged at a time. So the log ends at the end of the
-/// file, at a torn tail no longer than one update frame, or at a tail of
-/// zeros that some filesystems leave for an append whose data never reached
-/// the disk. Anything else that fails to parse, including a damaged length
-/// that would run past the end of the file, is damage to acknowledged
-/// frames and is reported rather than treated as the end of the log.
+/// Only update frames, which in one file all have the same length, are
+/// appended, and only one is unacknowledged at a time. So the log ends at
+/// the end of the file, or at one failing frame followed by nothing but
+/// zeros: the reserved tail ([`reserved_tail`]), or the zeros some
+/// filesystems leave for an append whose data never reached the disk. Every
+/// valid frame has a nonzero kind byte, so no acknowledged frame can hide in
+/// those zeros. Anything else that fails to parse, including a damaged
+/// length that would run past the end of the file, is damage to
+/// acknowledged frames and is reported rather than treated as the end of
+/// the log.
 fn update_frame(rest: &[u8], payload_len: usize) -> Result<Option<&[u8]>, StoreError> {
     if rest.is_empty() {
         return Ok(None);
@@ -433,7 +444,10 @@ fn update_frame(rest: &[u8], payload_len: usize) -> Result<Option<&[u8]>, StoreE
     if let Some(frame) = complete {
         return Ok(Some(&frame[FRAME_HEADER_LEN..]));
     }
-    if rest.len() <= frame_len || rest.iter().all(|&byte| byte == 0) {
+    if rest
+        .get(frame_len..)
+        .is_none_or(|after| after.iter().all(|&byte| byte == 0))
+    {
         return Ok(None);
     }
     Err(corrupt("damaged frame before the end of the log"))
@@ -752,6 +766,59 @@ mod tests {
                 end: complete.len() as u64
             }
         );
+    }
+
+    #[test]
+    fn a_torn_frame_over_reserved_zeros_is_a_torn_tail() {
+        let acknowledged = [update(5, 1.0)];
+        let complete = log_with(&acknowledged);
+        let frame = encode_update(START + 12, &[Some(4.0), None]).unwrap();
+        let reserved = complete.len() + 3 * frame.len();
+        for cut in 0..frame.len() {
+            let mut bytes = complete.clone();
+            bytes.extend_from_slice(&frame[..cut]);
+            bytes.resize(reserved, 0);
+            // The frame ends with an unknown value, which is all zeros, so
+            // once only zeros are missing the zeros complete it.
+            let whole = frame[cut..].iter().all(|&byte| byte == 0);
+            let (updates, end) = if whole {
+                (2, complete.len() + frame.len())
+            } else {
+                (1, complete.len())
+            };
+            assert_eq!(
+                decode(&bytes).unwrap().layout,
+                Layout::Log {
+                    updates,
+                    end: end as u64
+                },
+                "cut at {cut}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failing_frame_followed_by_anything_but_zeros_is_reported() {
+        let complete = log_with(&[update(5, 1.0)]);
+        let frame = encode_update(START + 12, &[Some(4.0), None]).unwrap();
+        let later = encode_update(START + 31, &[Some(2.5), Some(1.0)]).unwrap();
+        // A torn frame, zeros, and then a valid frame: only one frame is
+        // ever unacknowledged, so the later frame means damage.
+        let mut bytes = complete.clone();
+        bytes.extend_from_slice(&frame[..frame.len() / 2]);
+        bytes.resize(complete.len() + 2 * frame.len(), 0);
+        bytes.extend_from_slice(&later);
+        assert!(matches!(
+            decode(&bytes),
+            Err(StoreError::InvalidConfig(message)) if message.contains("damaged")
+        ));
+        // A single stray byte after the failing frame is enough.
+        let mut bytes = complete.clone();
+        bytes.extend_from_slice(&frame[..frame.len() - 1]);
+        bytes.push(0);
+        bytes.extend(std::iter::repeat_n(0, 64));
+        bytes.push(1);
+        assert!(decode(&bytes).is_err());
     }
 
     #[test]

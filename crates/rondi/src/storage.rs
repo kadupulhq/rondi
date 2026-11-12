@@ -260,8 +260,9 @@ impl Store {
         self.write_db(&path, db)
     }
 
-    /// Write one update frame at `end` and sync the file's data, which
-    /// includes its new length. Returns `false`, having written nothing,
+    /// Write one update frame at `end` and sync the file's data. Inside the
+    /// zeros reserved after a checkpoint the file keeps its length, so the
+    /// sync has only data to write. Returns `false`, having written nothing,
     /// when the file is not a private regular file, such as a hard link
     /// planted to an outside file; the caller's rewrite then replaces the
     /// link instead of writing through it.
@@ -282,12 +283,9 @@ impl Store {
         if check_private_file(&file, "database").is_err() {
             return Ok(false);
         }
+        // A torn frame at `end` is never longer than this one, so it is
+        // overwritten whole, and only zeros can follow.
         file.write_all_at(&frame, end)?;
-        // Drop a torn tail longer than the frame that overwrote it.
-        let new_end = end + frame.len() as u64;
-        if file.metadata()?.len() > new_end {
-            file.set_len(new_end)?;
-        }
         file.sync_data()?;
         Ok(true)
     }
@@ -696,6 +694,7 @@ impl Store {
         }
         let mut file = options.open(&tmp)?;
         file.write_all(&native_log::encode_checkpoint(db)?)?;
+        file.write_all(&vec![0; native_log::reserved_tail(db)])?;
         file.sync_all()?;
         Ok(tmp)
     }
@@ -1647,7 +1646,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = open_store(dir.path());
         store.create("cpu", config()).unwrap();
-        let created = fs::metadata(dir.path().join("cpu.rondi")).unwrap().len();
+        let length = || fs::metadata(dir.path().join("cpu.rondi")).unwrap().len();
+        let Layout::Log { end: created, .. } = layout(dir.path()) else {
+            panic!("a written file must be a log");
+        };
+        let mut checkpoint_length = length();
         let updates: Vec<Update> = (1..=CHECKPOINT_EVERY as i64 + 3)
             .map(|step| sample(step * 3))
             .collect();
@@ -1657,13 +1660,15 @@ mod tests {
             match layout(dir.path()) {
                 Layout::Log { updates, end } => {
                     assert_eq!(updates, appended, "after update {}", done + 1);
-                    assert_eq!(
-                        end,
-                        fs::metadata(dir.path().join("cpu.rondi")).unwrap().len()
-                    );
-                    if appended > 0 {
+                    if appended == 0 {
+                        checkpoint_length = length();
+                    } else {
+                        // Appends fill the zeros reserved after the
+                        // checkpoint without changing the file's length.
                         assert!(end > created);
+                        assert_eq!(length(), checkpoint_length, "after update {}", done + 1);
                     }
+                    assert!(end <= length());
                 }
                 Layout::Snapshot => panic!("a written file must be a log"),
             }
@@ -1718,15 +1723,28 @@ mod tests {
         for update in &acknowledged {
             store.update("cpu", update.clone()).unwrap();
         }
+        let frames_end = |bytes: &[u8]| match native_log::decode(bytes).unwrap().layout {
+            Layout::Log { end, .. } => end as usize,
+            Layout::Snapshot => panic!("a written file must be a log"),
+        };
         let before = fs::read(&path).unwrap();
+        let acknowledged_end = frames_end(&before);
         store.update("cpu", lost).unwrap();
         let after = fs::read(&path).unwrap();
-        // Every crash point inside the unacknowledged append, and a longer
-        // zero-filled tail, read as the acknowledged state.
-        let mut tails: Vec<Vec<u8>> = (before.len()..after.len())
-            .map(|cut| after[..cut].to_vec())
-            .collect();
-        let mut zeroed = before.clone();
+        let lost_end = frames_end(&after);
+        assert_eq!(after.len(), before.len(), "the append fills reserved zeros");
+        // Every crash point inside the unacknowledged append reads as the
+        // acknowledged state: over the reserved zeros, as this build writes
+        // it, and at the end of a file without them, as earlier builds and
+        // a zero-filled tail of any length do.
+        let mut tails = Vec::new();
+        for cut in acknowledged_end..lost_end {
+            let mut over_zeros = after.clone();
+            over_zeros[cut..lost_end].fill(0);
+            tails.push(over_zeros);
+            tails.push(after[..cut].to_vec());
+        }
+        let mut zeroed = before[..acknowledged_end].to_vec();
         zeroed.extend(std::iter::repeat_n(0, 8192));
         tails.push(zeroed);
         for torn in tails {
@@ -1740,14 +1758,15 @@ mod tests {
             let mut all = acknowledged.to_vec();
             all.push(next);
             let written = fs::read(&path).unwrap();
-            assert_eq!(&written[..before.len()], before.as_slice());
+            assert_eq!(&written[..acknowledged_end], &before[..acknowledged_end]);
             assert_eq!(
                 layout(dir.path()),
                 Layout::Log {
                     updates: acknowledged.len() + 1,
-                    end: written.len() as u64
+                    end: lost_end as u64
                 }
             );
+            assert!(written[lost_end..].iter().all(|&byte| byte == 0));
             assert_eq!(store.fetch("cpu").unwrap().points, expected_points(&all));
         }
     }
@@ -1758,7 +1777,13 @@ mod tests {
         let path = dir.path().join("cpu.rondi");
         let store = open_store(dir.path());
         store.create("cpu", config()).unwrap();
-        let checkpoint = fs::metadata(&path).unwrap().len() as usize;
+        let Layout::Log {
+            end: checkpoint, ..
+        } = layout(dir.path())
+        else {
+            panic!("a written file must be a log");
+        };
+        let checkpoint = checkpoint as usize;
         store.update("cpu", sample(4)).unwrap();
         store.update("cpu", sample(13)).unwrap();
         let mut bytes = fs::read(&path).unwrap();
