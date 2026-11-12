@@ -101,7 +101,22 @@ The laptop host above is noisy, so the same `run.sh` workload was rerun on a ded
 RRDtool ran at 51,288 to 51,623 updates/s and 57,845 to 58,824 fetches/s without syncs, and 11,362 to 11,970 synced updates/s, in every build's runs; Rondi's `.rrd` path stayed at 1.76× to 1.78× for updates and 1.13× to 1.14× for fetches. So the differences between builds are the `.rondi` store's own:
 
 - **The named-data-source engine made native reads and updates slower.** Each read decodes the checkpoint and replays the pending update frames, and the engine first stored every row as its own vector and allocated several vectors per replayed update. Flat row storage and consolidation that computes before it commits, without allocating rows, recover about half of the loss. Fetch stays faster than RRDtool's library, but is still 26% slower than before, and updates are 26% slower.
-- **On a real disk, synced `.rondi` updates run at under half of RRDtool's synced rate, in every build.** Both sync about once per update, and the checkpoint rewrite every 65th update is too rare to explain the gap. One untested explanation: a `.rondi` append grows the file, so its `fdatasync` must also commit the new size through the filesystem journal, while RRDtool overwrites a fixed-size file in place. Preallocating the log would test it. The laptop's container disk hid this gap.
+- **On a real disk, synced `.rondi` updates run at under half of RRDtool's synced rate, in every build.** Both sync about once per update, and the checkpoint rewrite every 65th update is too rare to explain the gap. The laptop's container disk hid this gap. The next section tests the explanation that each append grew the file.
+
+### Dedicated host, reserved log space and lighter reads
+
+A second c-4 droplet (Intel Xeon Platinum 8358, otherwise as above) ran the same rotation for three builds: multiple archives (`faca235`), with zeros reserved after each checkpoint for the next 64 update frames (`3b4e957`), and with replay that reuses its working space, one open per update, and a vectorized check of the reserved zeros (`ab774a4`). Medians of 14 runs with the 95% bootstrap interval of the ratio to RRDtool; raw data: `scripts/perf-compare/results/2026-11-11/format-compare-do2-*`. This is a different host from the previous table, so compare within this table.
+
+| `.rondi` case | `faca235` | Reserved zeros `3b4e957` | Lighter reads `ab774a4` |
+| --- | ---: | ---: | ---: |
+| Fetches/s, no sync | 71,494 (1.27× [1.27, 1.28]) | 60,417 (1.07× [1.07, 1.08]) | 81,313 (1.45× [1.44, 1.47]) |
+| Updates/s, no sync | 34,431 (0.69× [0.69, 0.70]) | 34,896 (0.70× [0.69, 0.70]) | 48,220 (0.96× [0.95, 0.97]) |
+| Updates/s, sync | 4,532 (0.43× [0.42, 0.46]) | 9,700 (0.99× [0.90, 1.02]) | 11,102 (1.09× [1.00, 1.15]) |
+
+RRDtool ran at 49,775 to 50,143 updates/s and 56,145 to 56,480 fetches/s without syncs, and 9,953 to 10,252 synced updates/s; Rondi's `.rrd` path stayed at 1.62× to 1.65× for updates and 1.09× for fetches.
+
+- **Growing the file was the synced-update gap.** With the reserved zeros an append overwrites file data in place and its `fdatasync` has no size change to commit, and synced updates go from 0.43× to parity with RRDtool.
+- **The reserved zeros first cost reads 15%,** because every read checked them one byte at a time. Checking them with a branch-free fold, reusing the replay's working space instead of allocating vectors for each replayed update, and opening the file once per update leave fetch 14% faster than before the reservation and 45% faster than RRDtool's library, and unsynced updates within 4% of RRDtool's.
 
 ## RRDtool comparison over pipe mode
 
