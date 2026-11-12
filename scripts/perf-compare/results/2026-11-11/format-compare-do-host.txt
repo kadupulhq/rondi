@@ -1,0 +1,6 @@
+4
+CPU(s):                                  4
+Model name:                              Intel(R) Xeon(R) Platinum 8280 CPU @ 2.70GHz
+Linux 6.12.113+deb13-amd64 x86_64
+/dev/vda1      ext4  51392640 3759640  45494664   8% /
+Docker version 26.1.5+dfsg1, build a72d7cd

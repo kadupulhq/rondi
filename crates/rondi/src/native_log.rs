@@ -26,7 +26,9 @@
 //! source     = name_len u8  name  kind u8 (1 GAUGE)  heartbeat u64
 //!              min value  max value  unknown_seconds u64  step_value value
 //! archive    = consolidation u8 (1 AVERAGE)  steps_per_row u64  rows u64
-//!              xff f64  row_count u64  row{row_count}  (oldest first)
+//!              xff f64  accumulator{source_count}
+//!              row_count u64  row{row_count}  (oldest first)
+//! accumulator = unknown_pdps u64  value
 //! row        = timestamp i64  value{source_count}
 //! update     = timestamp i64  value{source_count}
 //! value      = known u8  f64                              9 bytes
@@ -49,8 +51,8 @@
 
 use crate::data_source::apply_update;
 use crate::format::{
-    ArchiveDefinition, Consolidation, DataSourceDefinition, DataSourceKind, DatabaseDefinition,
-    DatabaseFile, StepState, StoredRow,
+    Accumulator, ArchiveDefinition, ArchiveState, Consolidation, DataSourceDefinition,
+    DataSourceKind, DatabaseDefinition, DatabaseFile, StepState,
 };
 use crate::import_export::{decode_snapshot, validate_snapshot};
 use crate::storage::StoreError;
@@ -116,17 +118,21 @@ pub(crate) fn encode_checkpoint(db: &DatabaseFile) -> Result<Vec<u8>, StoreError
     }
     let archives = u32::try_from(definition.archives.len()).map_err(|_| too_large())?;
     out.extend_from_slice(&archives.to_le_bytes());
-    for archive in &definition.archives {
+    for (archive, state) in definition.archives.iter().zip(&db.archives) {
         out.push(match archive.consolidation {
             Consolidation::Average => AVERAGE,
         });
         out.extend_from_slice(&archive.steps_per_row.to_le_bytes());
         out.extend_from_slice(&count(archive.rows)?.to_le_bytes());
         out.extend_from_slice(&archive.xff.to_le_bytes());
-        out.extend_from_slice(&count(db.rows.len())?.to_le_bytes());
-        for row in &db.rows {
-            out.extend_from_slice(&row.timestamp.to_le_bytes());
-            for &value in &row.values {
+        for accumulator in &state.accumulators {
+            out.extend_from_slice(&accumulator.unknown_pdps.to_le_bytes());
+            push_value(&mut out, accumulator.value);
+        }
+        out.extend_from_slice(&count(state.timestamps.len())?.to_le_bytes());
+        for (timestamp, values) in state.rows() {
+            out.extend_from_slice(&timestamp.to_le_bytes());
+            for &value in values {
                 push_value(&mut out, value);
             }
         }
@@ -248,9 +254,13 @@ fn decode_checkpoint(payload: &[u8]) -> Result<DatabaseFile, StoreError> {
         });
     }
     let archive_count = cursor.u32()? as usize;
-    cursor.fits(archive_count, 1 + 8 + 8 + 8 + 8)?;
+    // The archive fields, an accumulator per source, and the row count.
+    let accumulators_len = source_count
+        .checked_mul(8 + VALUE_LEN)
+        .ok_or_else(|| corrupt("checkpoint count exceeds its length"))?;
+    cursor.fits(archive_count, 1 + 8 + 8 + 8 + accumulators_len + 8)?;
     let mut archives = Vec::with_capacity(archive_count);
-    let mut rows = Vec::new();
+    let mut states = Vec::with_capacity(archive_count);
     for _ in 0..archive_count {
         let consolidation = match cursor.u8()? {
             AVERAGE => Consolidation::Average,
@@ -262,17 +272,30 @@ fn decode_checkpoint(payload: &[u8]) -> Result<DatabaseFile, StoreError> {
             rows: cursor.size()?,
             xff: cursor.f64()?,
         });
+        let accumulators = (0..source_count)
+            .map(|_| {
+                Ok(Accumulator {
+                    unknown_pdps: cursor.u64()?,
+                    value: cursor.value()?,
+                })
+            })
+            .collect::<Result<_, StoreError>>()?;
         let row_count = cursor.size()?;
         let row_len = 8 + source_count * VALUE_LEN;
         cursor.fits(row_count, row_len)?;
-        rows.reserve(row_count);
+        let mut timestamps = Vec::with_capacity(row_count);
+        let mut values = Vec::with_capacity(row_count * source_count);
         for _ in 0..row_count {
-            let timestamp = cursor.i64()?;
-            let values = (0..source_count)
-                .map(|_| cursor.value())
-                .collect::<Result<_, _>>()?;
-            rows.push(StoredRow { timestamp, values });
+            timestamps.push(cursor.i64()?);
+            for _ in 0..source_count {
+                values.push(cursor.value()?);
+            }
         }
+        states.push(ArchiveState {
+            accumulators,
+            timestamps,
+            values,
+        });
     }
     if !cursor.rest.is_empty() {
         return Err(corrupt("checkpoint has trailing bytes"));
@@ -287,7 +310,7 @@ fn decode_checkpoint(payload: &[u8]) -> Result<DatabaseFile, StoreError> {
         },
         last_update,
         steps,
-        rows,
+        archives: states,
     })
 }
 
@@ -487,7 +510,8 @@ mod tests {
 
     const START: i64 = 1_700_000_000;
 
-    /// Two bounded data sources, so every field of the layout is exercised.
+    /// Two bounded data sources and two archives, so every field of the
+    /// layout is exercised.
     fn database() -> DatabaseFile {
         new_database(DatabaseDefinition {
             step: 10,
@@ -508,12 +532,20 @@ mod tests {
                     max: Some(1e6),
                 },
             ],
-            archives: vec![ArchiveDefinition {
-                consolidation: Consolidation::Average,
-                steps_per_row: 1,
-                rows: 6,
-                xff: 0.5,
-            }],
+            archives: vec![
+                ArchiveDefinition {
+                    consolidation: Consolidation::Average,
+                    steps_per_row: 1,
+                    rows: 6,
+                    xff: 0.5,
+                },
+                ArchiveDefinition {
+                    consolidation: Consolidation::Average,
+                    steps_per_row: 3,
+                    rows: 4,
+                    xff: 0.25,
+                },
+            ],
         })
     }
 
@@ -630,7 +662,14 @@ mod tests {
             (START + 95, [Some(1.0), Some(2.0)]),
         ];
         let db = applied(&updates);
-        assert!(db.rows.iter().any(|row| row.values.contains(&None)));
+        assert!(db.archives[0].values.contains(&None));
+        assert!(!db.archives[1].timestamps.is_empty());
+        assert!(
+            db.archives[1]
+                .accumulators
+                .iter()
+                .any(|a| a.value.is_some())
+        );
         assert!(db.steps.iter().any(|state| state.value.is_some()));
         let loaded = decode(&encode_checkpoint(&db).unwrap()).unwrap();
         assert_eq!(loaded.db, db);
@@ -786,17 +825,18 @@ mod tests {
         assert!(edit(28, &3u32.to_le_bytes()).is_err());
         assert!(edit(28, &u32::MAX.to_le_bytes()).is_err());
         // The row count of the archive, which ends the payload.
-        let rows_at = payload.len() - db.rows.len() * (8 + 2 * VALUE_LEN) - 8;
-        assert_eq!(
-            &payload[rows_at..rows_at + 8],
-            &(db.rows.len() as u64).to_le_bytes()
-        );
-        for count in [
-            db.rows.len() as u64 + 1,
-            db.rows.len() as u64 - 1,
-            1 << 50,
-            u64::MAX,
-        ] {
+        let last = db.archives.last().unwrap();
+        let rows = last.timestamps.len() as u64;
+        assert!(rows > 0);
+        let rows_at = payload.len() - rows as usize * (8 + 2 * VALUE_LEN) - 8;
+        assert_eq!(&payload[rows_at..rows_at + 8], &rows.to_le_bytes());
+        // The last archive's second accumulator, just before its row count:
+        // an infinite value, and more unknown steps than its row has seen.
+        let accumulator_at = rows_at - (8 + VALUE_LEN);
+        let infinite = [&[1u8][..], &f64::INFINITY.to_le_bytes()].concat();
+        assert!(edit(accumulator_at + 8, &infinite).is_err());
+        assert!(edit(accumulator_at, &3u64.to_le_bytes()).is_err());
+        for count in [rows + 1, rows - 1, 1 << 50, u64::MAX] {
             assert!(
                 edit(rows_at, &count.to_le_bytes()).is_err(),
                 "row count {count}"

@@ -205,9 +205,7 @@ impl Store {
         let _mutation = self.mutation_guard()?;
         validate_name(name)?;
         validate_definition(&definition)?;
-        for archive in &definition.archives {
-            self.check_rows(archive.rows)?;
-        }
+        self.check_rows(total_rows(&definition))?;
         let path = self.path(name);
         self.write_new_db(name, &path, &new_database(definition))
     }
@@ -491,6 +489,8 @@ impl Store {
         Ok(())
     }
 
+    /// `rows` is the total over a database's archives, so the limit bounds
+    /// the work of each read and update however the rows are divided.
     fn check_rows(&self, rows: usize) -> Result<(), StoreError> {
         if rows > self.options.max_rows {
             return Err(StoreError::InvalidConfig(format!(
@@ -559,9 +559,10 @@ impl Store {
         fetch_retained(name, db)
     }
 
-    /// The retained rows of every data source, with their names.
-    pub fn fetch_archive(&self, name: &str) -> Result<ArchiveFetch, StoreError> {
-        Ok(fetch_archive(name, self.read_db(name)?))
+    /// The retained rows of archive `index`, in definition order, for
+    /// every data source, with their names.
+    pub fn fetch_archive(&self, name: &str, index: usize) -> Result<ArchiveFetch, StoreError> {
+        fetch_archive(name, self.read_db(name)?, index)
     }
 
     /// The definition a database was created with.
@@ -621,9 +622,7 @@ impl Store {
         validate_name(name)?;
         let path = self.path(name);
         let db = decode_snapshot(snapshot)?;
-        for archive in &db.definition.archives {
-            self.check_rows(archive.rows)?;
-        }
+        self.check_rows(total_rows(&db.definition))?;
         self.write_new_db(name, &path, &db)
     }
 
@@ -743,6 +742,13 @@ fn check_private_file(file: &File, what: &str) -> Result<(), StoreError> {
         }
     }
     Ok(())
+}
+
+/// The rows of all of a database's archives.
+fn total_rows(definition: &DatabaseDefinition) -> usize {
+    definition.archives.iter().fold(0, |total: usize, archive| {
+        total.saturating_add(archive.rows)
+    })
 }
 
 fn validate_name(name: &str) -> Result<(), StoreError> {

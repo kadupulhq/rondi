@@ -2,16 +2,17 @@
 //! This does not parse, emit, or rename RRDtool `.rrd` files.
 #![forbid(unsafe_code)]
 
+use crate::archive::created_accumulator;
 use crate::definition::{step_start, validate_definition};
 use crate::format::{
-    ArchivePoint, Consolidation, DataSourceKind, DatabaseConfig, DatabaseFile, FORMAT_VERSION,
-    LEGACY_FORMAT_VERSION, LegacyDatabaseFile, StepState, StoredRow,
+    ArchivePoint, ArchiveState, Consolidation, DataSourceKind, DatabaseConfig, DatabaseFile,
+    FORMAT_VERSION, LEGACY_FORMAT_VERSION, LegacyDatabaseFile, StepState,
 };
 use crate::storage::StoreError;
 use serde::Deserialize;
 
 /// JSON for `db`: version 1 when the database has the single-data-source
-/// shape earlier releases can import, version 2 otherwise (NS-14).
+/// shape earlier releases can import, version 2 otherwise (NS-17).
 pub(crate) fn encode_snapshot(db: &DatabaseFile) -> Result<Vec<u8>, StoreError> {
     match legacy_form(db) {
         Some(legacy) => Ok(serde_json::to_vec(&legacy)?),
@@ -43,7 +44,6 @@ pub(crate) fn validate_snapshot(db: DatabaseFile) -> Result<DatabaseFile, StoreE
     }
     validate_definition(&db.definition)?;
     let step = db.definition.step;
-    let width = i64::try_from(step).map_err(|_| invariants())?;
     let current = step_start(db.last_update, step).ok_or_else(invariants)?;
     let into_step = (db.last_update - current) as u64;
     let sources = db.definition.data_sources.len();
@@ -54,28 +54,45 @@ pub(crate) fn validate_snapshot(db: DatabaseFile) -> Result<DatabaseFile, StoreE
         || db.steps.iter().any(|state| {
             state.unknown_seconds > into_step || state.value.is_some_and(|value| !value.is_finite())
         })
-        || db.rows.len() > db.definition.archives[0].rows
+        || db.archives.len() != db.definition.archives.len()
     {
         return Err(invariants());
     }
-    let mut previous = None;
-    for row in &db.rows {
-        if row.values.len() != sources
-            || row.values.iter().flatten().any(|value| !value.is_finite())
-            || row.timestamp.rem_euclid(width) != 0
-            || row.timestamp > current
-            || previous.is_some_and(|timestamp| timestamp >= row.timestamp)
+    for (archive, state) in db.definition.archives.iter().zip(&db.archives) {
+        // Validated to fit, with a representable row start.
+        let row_seconds = step * archive.steps_per_row;
+        let row = step_start(db.last_update, row_seconds).ok_or_else(invariants)?;
+        // The steps already folded into the row in progress.
+        let folded = (current - row) as u64 / step;
+        if state.accumulators.len() != sources
+            || state.accumulators.iter().any(|accumulator| {
+                accumulator.unknown_pdps > folded
+                    || accumulator.value.is_some_and(|value| !value.is_finite())
+            })
+            || state.timestamps.len() > archive.rows
+            || Some(state.values.len()) != state.timestamps.len().checked_mul(sources)
         {
-            return Err(StoreError::InvalidConfig(
-                "snapshot archive points are invalid or out of order".into(),
-            ));
+            return Err(invariants());
         }
-        previous = Some(row.timestamp);
+        let width = row_seconds as i64;
+        let mut previous = None;
+        for (timestamp, values) in state.rows() {
+            if values.iter().flatten().any(|value| !value.is_finite())
+                || timestamp.rem_euclid(width) != 0
+                || timestamp > row
+                || previous.is_some_and(|earlier| earlier >= timestamp)
+            {
+                return Err(StoreError::InvalidConfig(
+                    "snapshot archive points are invalid or out of order".into(),
+                ));
+            }
+            previous = Some(timestamp);
+        }
     }
     Ok(db)
 }
 
-/// NS-14: a version 1 state as the same database in the current model.
+/// NS-17: a version 1 state as the same database in the current model.
 fn from_legacy(legacy: LegacyDatabaseFile) -> Result<DatabaseFile, StoreError> {
     let config = &legacy.config;
     if config.step == 0 || config.heartbeat == 0 || config.rows == 0 {
@@ -97,20 +114,19 @@ fn from_legacy(legacy: LegacyDatabaseFile) -> Result<DatabaseFile, StoreError> {
         unknown_seconds: into_step - legacy.known_seconds,
         value: (legacy.known_seconds > 0).then_some(legacy.weighted_sum),
     };
-    let rows = legacy
-        .points
-        .into_iter()
-        .map(|point| StoredRow {
-            timestamp: point.timestamp,
-            values: vec![point.value],
-        })
-        .collect();
+    let definition: crate::format::DatabaseDefinition = legacy.config.into();
+    validate_definition(&definition)?;
+    let archive = ArchiveState {
+        accumulators: vec![created_accumulator(definition.start, definition.step, 1)],
+        timestamps: legacy.points.iter().map(|point| point.timestamp).collect(),
+        values: legacy.points.iter().map(|point| point.value).collect(),
+    };
     validate_snapshot(DatabaseFile {
         version: FORMAT_VERSION,
-        definition: legacy.config.into(),
+        definition,
         last_update: legacy.last_update,
         steps: vec![state],
-        rows,
+        archives: vec![archive],
     })
 }
 
@@ -118,10 +134,11 @@ fn from_legacy(legacy: LegacyDatabaseFile) -> Result<DatabaseFile, StoreError> {
 /// [`DatabaseConfig`] creates (NS-6).
 fn legacy_form(db: &DatabaseFile) -> Option<LegacyDatabaseFile> {
     let definition = &db.definition;
-    let ([source], [archive], [state]) = (
+    let ([source], [archive], [state], [archive_state]) = (
         definition.data_sources.as_slice(),
         definition.archives.as_slice(),
         db.steps.as_slice(),
+        db.archives.as_slice(),
     ) else {
         return None;
     };
@@ -146,13 +163,11 @@ fn legacy_form(db: &DatabaseFile) -> Option<LegacyDatabaseFile> {
             start: definition.start,
         },
         last_update: db.last_update,
-        points: db
-            .rows
+        points: archive_state
+            .timestamps
             .iter()
-            .map(|row| ArchivePoint {
-                timestamp: row.timestamp,
-                value: row.values[0],
-            })
+            .zip(&archive_state.values)
+            .map(|(&timestamp, &value)| ArchivePoint { timestamp, value })
             .collect(),
         bucket_start: current,
         known_seconds: into_step - state.unknown_seconds,
@@ -214,14 +229,26 @@ mod tests {
                     max: Some(1e9),
                 },
             ],
-            archives: vec![ArchiveDefinition {
-                consolidation: Consolidation::Average,
-                steps_per_row: 1,
-                rows: 4,
-                xff: 0.25,
-            }],
+            archives: vec![
+                ArchiveDefinition {
+                    consolidation: Consolidation::Average,
+                    steps_per_row: 1,
+                    rows: 4,
+                    xff: 0.25,
+                },
+                ArchiveDefinition {
+                    consolidation: Consolidation::Average,
+                    steps_per_row: 3,
+                    rows: 2,
+                    xff: 0.5,
+                },
+            ],
         });
-        apply_update(&mut db, 1_700_000_012, &[Some(3.0), None]).unwrap();
+        for (offset, readings) in [(12, [Some(3.0), None]), (47, [Some(1.0), Some(2.0)])] {
+            apply_update(&mut db, 1_700_000_000 + offset, &readings).unwrap();
+        }
+        assert!(!db.archives[1].timestamps.is_empty());
+        assert_ne!(db.archives[1].accumulators[0].value, None);
         let bytes = encode_snapshot(&db).unwrap();
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(json["version"], 2);
@@ -256,7 +283,8 @@ mod tests {
                 value: Some(6.0)
             }]
         );
-        assert_eq!(db.rows[0].values, [Some(2.5)]);
+        assert_eq!(db.archives[0].timestamps, [1_700_000_040]);
+        assert_eq!(db.archives[0].values, [Some(2.5)]);
         let mut none_known = legacy.clone();
         none_known["known_seconds"] = 0.into();
         none_known["weighted_sum"] = 0.0.into();
@@ -290,20 +318,30 @@ mod tests {
         unknown.steps[0].unknown_seconds = 10;
         cases.push(unknown);
         let mut width = db.clone();
-        width.rows[0].values.push(None);
+        width.archives[0].values.push(None);
         cases.push(width);
         let mut order = db.clone();
-        order.rows.swap(0, 1);
+        order.archives[0].timestamps.swap(0, 1);
         cases.push(order);
         let mut aligned = db.clone();
-        aligned.rows[0].timestamp += 1;
+        aligned.archives[0].timestamps[0] += 1;
         cases.push(aligned);
         let mut future = db.clone();
-        future.rows.last_mut().unwrap().timestamp = 1_700_000_050;
+        *future.archives[0].timestamps.last_mut().unwrap() = 1_700_000_050;
         cases.push(future);
         let mut rows = db.clone();
-        rows.definition.archives[0].rows = rows.rows.len() - 1;
+        rows.definition.archives[0].rows = rows.archives[0].timestamps.len() - 1;
         cases.push(rows);
+        let mut archives = db.clone();
+        archives.archives.push(archives.archives[0].clone());
+        cases.push(archives);
+        // A one-step row never folds, so it holds no unknown steps.
+        let mut folded = db.clone();
+        folded.archives[0].accumulators[0].unknown_pdps = 1;
+        cases.push(folded);
+        let mut accumulators = db.clone();
+        accumulators.archives[0].accumulators.clear();
+        cases.push(accumulators);
         let mut early = db.clone();
         early.definition.start = i64::MIN;
         early.last_update = i64::MIN;

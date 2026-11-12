@@ -1,6 +1,7 @@
 //! Differential tests of the native `.rondi` store against RRDtool 1.11.0
 //! (`docs/compatibility/native-store.md`): the same definition and updates
-//! must leave the same rows.
+//! must leave the same rows, accumulators and step state, as
+//! `rrdtool dump` shows them.
 #[macro_use]
 mod common;
 
@@ -8,7 +9,6 @@ use rondi::{
     ArchiveDefinition, Consolidation, DataSourceDefinition, DataSourceKind, DatabaseDefinition,
     Store,
 };
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -45,7 +45,7 @@ struct Case {
 fn random_case(seed: u64) -> Case {
     let mut rng = Rng(seed);
     let step = rng.pick(&[1, 5, 10, 60, 300]);
-    let start = 1_700_000_000 + rng.below(step * 3) as i64;
+    let start = 1_700_000_000 + rng.below(step * 40) as i64;
     let sources = 1 + rng.below(4) as usize;
     let data_sources: Vec<DataSourceDefinition> = (0..sources)
         .map(|index| {
@@ -64,25 +64,35 @@ fn random_case(seed: u64) -> Case {
             }
         })
         .collect();
-    let rows = rng.pick(&[3, 8, 25]);
+    let archives: Vec<ArchiveDefinition> = (0..1 + rng.below(4))
+        .map(|_| ArchiveDefinition {
+            consolidation: Consolidation::Average,
+            steps_per_row: rng.pick(&[1, 1, 2, 3, 5, 12]),
+            rows: rng.pick(&[3, 8, 25]),
+            xff: rng.pick(&[0.0, 0.25, 0.5, 0.9]),
+        })
+        .collect();
     let longest = data_sources
         .iter()
         .map(|source| source.heartbeat)
         .max()
         .unwrap();
     let mut timestamp = start;
-    let updates = (0..1 + rng.below(40))
+    let updates = (0..1 + rng.below(60))
         .map(|_| {
             let gap = rng.pick(&[
                 1,
                 2,
                 (step / 2).max(1),
                 step,
+                step,
                 step + 1,
                 2 * step,
                 longest,
                 longest + 1,
                 5 * step + 3,
+                // Long enough to cap the rows of a 3-row, 12-step archive.
+                40 * step + 7,
             ]);
             timestamp += gap as i64;
             let readings = (0..sources)
@@ -102,12 +112,7 @@ fn random_case(seed: u64) -> Case {
             step,
             start,
             data_sources,
-            archives: vec![ArchiveDefinition {
-                consolidation: Consolidation::Average,
-                steps_per_row: 1,
-                rows,
-                xff: 0.5,
-            }],
+            archives,
         },
         updates,
     }
@@ -128,8 +133,78 @@ fn rrdtool(args: &[String]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// RRDtool's rows for `case`, by timestamp.
-fn rrdtool_rows(case: &Case, dir: &Path) -> BTreeMap<i64, Vec<Option<f64>>> {
+/// What `rrdtool dump` shows of one archive.
+#[derive(Default)]
+struct DumpedArchive {
+    /// (unknown PDPs, value) per data source.
+    accumulators: Vec<(u64, Option<f64>)>,
+    /// (end time, values) for every row position, oldest first.
+    rows: Vec<(i64, Vec<Option<f64>>)>,
+}
+
+/// What `rrdtool dump` shows of a database.
+struct Dumped {
+    /// (unknown seconds, value) per data source.
+    steps: Vec<(u64, Option<f64>)>,
+    archives: Vec<DumpedArchive>,
+}
+
+fn tag<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}>");
+    let close = format!("</{name}>");
+    let start = line.find(&open)? + open.len();
+    let end = line[start..].find(&close)? + start;
+    Some(line[start..end].trim())
+}
+
+fn dumped_number(text: &str) -> Option<f64> {
+    text.parse::<f64>().ok().filter(|value| !value.is_nan())
+}
+
+fn parse_dump(xml: &str) -> Dumped {
+    let mut dumped = Dumped {
+        steps: Vec::new(),
+        archives: Vec::new(),
+    };
+    let mut step_value = None;
+    let mut accumulator_value = None;
+    for line in xml.lines() {
+        if line.contains("<rra>") {
+            dumped.archives.push(DumpedArchive::default());
+            continue;
+        }
+        let Some(archive) = dumped.archives.last_mut() else {
+            if let Some(value) = tag(line, "value") {
+                step_value = Some(dumped_number(value));
+            } else if let Some(seconds) = tag(line, "unknown_sec") {
+                dumped
+                    .steps
+                    .push((seconds.parse().unwrap(), step_value.take().unwrap()));
+            }
+            continue;
+        };
+        if let Some(value) = tag(line, "value") {
+            accumulator_value = Some(dumped_number(value));
+        } else if let Some(count) = tag(line, "unknown_datapoints") {
+            archive
+                .accumulators
+                .push((count.parse().unwrap(), accumulator_value.take().unwrap()));
+        } else if let Some((_, row)) = line.split_once(" / ") {
+            let (timestamp, cells) = row.split_once(" -->").unwrap();
+            let values = cells
+                .split("<v>")
+                .skip(1)
+                .map(|cell| dumped_number(cell.split("</v>").next().unwrap()))
+                .collect();
+            archive
+                .rows
+                .push((timestamp.trim().parse().unwrap(), values));
+        }
+    }
+    dumped
+}
+
+fn rrdtool_state(case: &Case, dir: &Path) -> Dumped {
     let file = dir.join("oracle.rrd").to_str().unwrap().to_owned();
     let definition = &case.definition;
     let mut create = vec![
@@ -149,8 +224,12 @@ fn rrdtool_rows(case: &Case, dir: &Path) -> BTreeMap<i64, Vec<Option<f64>>> {
             number(source.max)
         ));
     }
-    let archive = &definition.archives[0];
-    create.push(format!("RRA:AVERAGE:{}:1:{}", archive.xff, archive.rows));
+    for archive in &definition.archives {
+        create.push(format!(
+            "RRA:AVERAGE:{}:{}:{}",
+            archive.xff, archive.steps_per_row, archive.rows
+        ));
+    }
     rrdtool(&create);
     let mut update = vec!["update".into(), file.clone()];
     for (timestamp, readings) in &case.updates {
@@ -158,34 +237,16 @@ fn rrdtool_rows(case: &Case, dir: &Path) -> BTreeMap<i64, Vec<Option<f64>>> {
         update.push(format!("{timestamp}:{}", values.join(":")));
     }
     rrdtool(&update);
-    let last = case.updates.last().unwrap().0;
-    let span = (archive.rows as i64 + 2) * definition.step as i64;
-    let fetched = rrdtool(&[
-        "fetch".into(),
-        file,
-        "AVERAGE".into(),
-        "--start".into(),
-        (last - span).to_string(),
-        "--end".into(),
-        last.to_string(),
-    ]);
-    fetched
-        .lines()
-        .filter_map(|line| {
-            let (timestamp, values) = line.split_once(':')?;
-            let timestamp = timestamp.trim().parse().ok()?;
-            let values = values
-                .split_whitespace()
-                .map(|value| value.parse::<f64>().ok().filter(|value| !value.is_nan()))
-                .collect();
-            Some((timestamp, values))
-        })
-        .collect()
+    parse_dump(&rrdtool(&["dump".into(), file]))
 }
 
-fn close(rondi: f64, rrdtool: f64) -> bool {
-    // `rrdtool fetch` prints 11 significant digits.
-    (rondi - rrdtool).abs() <= 1e-9 * rrdtool.abs().max(1.0)
+/// `rrdtool dump` prints 11 significant digits.
+fn same(rondi: Option<f64>, rrdtool: Option<f64>) -> bool {
+    match (rondi, rrdtool) {
+        (None, None) => true,
+        (Some(rondi), Some(rrdtool)) => (rondi - rrdtool).abs() <= 1e-9 * rrdtool.abs().max(1.0),
+        _ => false,
+    }
 }
 
 #[test]
@@ -196,6 +257,7 @@ fn random_gauge_databases_match_rrdtool() {
     }
     common::require_oracle();
     let mut compared = 0;
+    let mut capped = 0;
     for seed in 0..250 {
         let case = random_case(seed);
         let dir = tempfile::tempdir().unwrap();
@@ -206,34 +268,79 @@ fn random_gauge_databases_match_rrdtool() {
         for (timestamp, readings) in &case.updates {
             store.update_values("case", *timestamp, readings).unwrap();
         }
-        let ours = store.fetch_archive("case").unwrap();
-        let theirs = rrdtool_rows(&case, dir.path());
-        let Some(first) = ours.rows.first() else {
-            continue;
-        };
-        let last = ours.rows.last().unwrap().timestamp;
-        let window: Vec<_> = theirs
-            .range(first.timestamp..=last)
-            .map(|(timestamp, _)| *timestamp)
-            .collect();
-        let mine: Vec<_> = ours.rows.iter().map(|row| row.timestamp).collect();
-        assert_eq!(mine, window, "seed {seed}: row timestamps");
-        for row in &ours.rows {
-            let expected = &theirs[&row.timestamp];
-            for (index, (&got, &want)) in row.values.iter().zip(expected).enumerate() {
-                let same = match (got, want) {
-                    (None, None) => true,
-                    (Some(got), Some(want)) => close(got, want),
-                    _ => false,
-                };
+        let theirs = rrdtool_state(&case, dir.path());
+        let snapshot: serde_json::Value =
+            serde_json::from_slice(&store.export_snapshot("case").unwrap()).unwrap();
+        let steps = snapshot["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), theirs.steps.len(), "seed {seed}");
+        for (index, (state, &(unknown, value))) in steps.iter().zip(&theirs.steps).enumerate() {
+            assert_eq!(state["unknown_seconds"], unknown, "seed {seed} ds {index}");
+            assert!(
+                same(state["value"].as_f64(), value),
+                "seed {seed} ds {index}: step value {} against {value:?}",
+                state["value"]
+            );
+        }
+        assert_eq!(
+            case.definition.archives.len(),
+            theirs.archives.len(),
+            "seed {seed}"
+        );
+        for (index, dumped) in theirs.archives.iter().enumerate() {
+            let label = format!("seed {seed} archive {index}");
+            let state = &snapshot["archives"][index];
+            for (source, (ours, &(unknown, value))) in state["accumulators"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(&dumped.accumulators)
+                .enumerate()
+            {
+                assert_eq!(ours["unknown_pdps"], unknown, "{label} ds {source}");
                 assert!(
-                    same,
-                    "seed {seed}: row {} ds {index}: Rondi {got:?}, RRDtool {want:?}",
-                    row.timestamp
+                    same(ours["value"].as_f64(), value),
+                    "{label} ds {source}: accumulator {} against {value:?}",
+                    ours["value"]
                 );
-                compared += 1;
+            }
+            let ours = store.fetch_archive("case", index).unwrap();
+            let definition = &case.definition.archives[index];
+            assert_eq!(
+                ours.step,
+                case.definition.step * definition.steps_per_row,
+                "{label}"
+            );
+            if ours.rows.len() == definition.rows {
+                capped += 1;
+            }
+            // RRDtool shows every row position; the ones Rondi has not
+            // written, older than its rows, must be unknown there.
+            let first = ours.rows.first().map_or(i64::MAX, |row| row.timestamp);
+            let (older, retained): (Vec<_>, Vec<_>) = dumped
+                .rows
+                .iter()
+                .partition(|(timestamp, _)| *timestamp < first);
+            assert!(
+                older
+                    .iter()
+                    .all(|(_, values)| values.iter().all(Option::is_none)),
+                "{label}: RRDtool has rows Rondi lacks"
+            );
+            let times: Vec<_> = retained.iter().map(|(timestamp, _)| *timestamp).collect();
+            let mine: Vec<_> = ours.rows.iter().map(|row| row.timestamp).collect();
+            assert_eq!(mine, times, "{label}: row times");
+            for (row, (timestamp, values)) in ours.rows.iter().zip(&retained) {
+                for (source, (&got, &want)) in row.values.iter().zip(values).enumerate() {
+                    assert!(
+                        same(got, want),
+                        "{label}: row {timestamp} ds {source}: Rondi {got:?}, RRDtool {want:?}"
+                    );
+                    compared += 1;
+                }
             }
         }
     }
-    assert!(compared > 2_000, "only {compared} values compared");
+    // The generator must reach the cases the rules distinguish.
+    assert!(compared > 10_000, "only {compared} values compared");
+    assert!(capped > 50, "only {capped} archives filled their rows");
 }

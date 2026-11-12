@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 /// The current snapshot format version. Version 1 snapshots, which hold a
 /// single unnamed data source, are still read (`docs/compatibility/native-store.md`
-/// NS-14).
+/// NS-17).
 pub const FORMAT_VERSION: u32 = 2;
 /// The single-data-source snapshot version that earlier releases write.
 pub(crate) const LEGACY_FORMAT_VERSION: u32 = 1;
@@ -100,8 +100,8 @@ pub struct Update {
 }
 
 /// A database's stored state: its definition, the time of its last update,
-/// each data source's progress through the current step, and the retained
-/// rows of its archive.
+/// each data source's progress through the current step, and each
+/// archive's state.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct DatabaseFile {
     pub version: u32,
@@ -109,8 +109,41 @@ pub(crate) struct DatabaseFile {
     pub last_update: i64,
     /// One entry per data source, in definition order.
     pub steps: Vec<StepState>,
-    /// The archive's retained rows, oldest first.
-    pub rows: Vec<StoredRow>,
+    /// One entry per archive, in definition order.
+    pub archives: Vec<ArchiveState>,
+}
+
+/// An archive's row in progress and its retained rows (NS-11), oldest
+/// first. Rows are stored flat, so reading and replaying a database
+/// allocates per archive rather than per row.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct ArchiveState {
+    /// One entry per data source, in definition order.
+    pub accumulators: Vec<Accumulator>,
+    /// The end time of each retained row.
+    pub timestamps: Vec<i64>,
+    /// The retained rows' values, row by row, one per data source.
+    pub values: Vec<Option<f64>>,
+}
+
+impl ArchiveState {
+    /// The retained rows as (end time, one value per data source).
+    pub(crate) fn rows(&self) -> impl Iterator<Item = (i64, &[Option<f64>])> {
+        let width = self.accumulators.len().max(1);
+        self.timestamps
+            .iter()
+            .copied()
+            .zip(self.values.chunks_exact(width))
+    }
+}
+
+/// A data source's row in progress: the unknown PDPs folded into it (*cu*)
+/// and the consolidated value of the known ones (*cv*, `None` while
+/// unknown).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Accumulator {
+    pub unknown_pdps: u64,
+    pub value: Option<f64>,
 }
 
 /// A data source's current step: the seconds known to be unknown (*u*) and
@@ -119,12 +152,6 @@ pub(crate) struct DatabaseFile {
 pub(crate) struct StepState {
     pub unknown_seconds: u64,
     pub value: Option<f64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub(crate) struct StoredRow {
-    pub timestamp: i64,
-    pub values: Vec<Option<f64>>,
 }
 
 /// The single-data-source state that version 1 snapshots and `.rondi`
@@ -140,11 +167,15 @@ pub(crate) struct LegacyDatabaseFile {
     pub weighted_sum: f64,
 }
 
-/// The retained rows of a database's archive, with its data source names.
+/// The retained rows of one archive, with its data source names.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ArchiveFetch {
     pub database: String,
+    /// Seconds per row: the database step times the archive's steps per
+    /// row.
     pub step: u64,
+    pub consolidation: Consolidation,
+    pub steps_per_row: u64,
     pub data_sources: Vec<String>,
     pub rows: Vec<FetchRow>,
 }

@@ -2,14 +2,20 @@
 //! database starts in (`docs/compatibility/native-store.md` section 1).
 #![forbid(unsafe_code)]
 
+use crate::archive::created_accumulator;
 use crate::format::{
-    Consolidation, DataSourceKind, DatabaseDefinition, DatabaseFile, FORMAT_VERSION, StepState,
+    ArchiveState, Consolidation, DataSourceKind, DatabaseDefinition, DatabaseFile, FORMAT_VERSION,
+    StepState,
 };
 use crate::storage::StoreError;
 
 /// More data sources than any RRDtool workload uses; it bounds the size of
 /// an update frame.
 pub(crate) const MAX_DATA_SOURCES: usize = 1024;
+
+/// The most archives a database may have; it bounds the work of every
+/// update.
+pub(crate) const MAX_ARCHIVES: usize = 64;
 
 /// The start of the step that holds `time`, or `None` when it is before
 /// the first representable step. Every native step boundary is computed
@@ -79,37 +85,72 @@ pub(crate) fn validate_definition(definition: &DatabaseDefinition) -> Result<(),
             )));
         }
     }
-    let [archive] = definition.archives.as_slice() else {
-        return Err(invalid("a database currently has exactly one archive"));
-    };
-    match archive.consolidation {
-        Consolidation::Average => {}
+    let archives = &definition.archives;
+    if archives.is_empty() || archives.len() > MAX_ARCHIVES {
+        return Err(invalid(format!(
+            "a database needs 1 to {MAX_ARCHIVES} archives"
+        )));
     }
-    if archive.steps_per_row != 1 {
-        return Err(invalid("an archive currently has 1 step per row"));
-    }
-    if archive.rows == 0 {
-        return Err(invalid("archive rows must be positive"));
-    }
-    if !(0.0..1.0).contains(&archive.xff) {
-        return Err(invalid("archive xff must be at least 0 and less than 1"));
+    for archive in archives {
+        match archive.consolidation {
+            Consolidation::Average => {}
+        }
+        if archive.steps_per_row == 0 {
+            return Err(invalid("archive steps per row must be positive"));
+        }
+        // NS-4: the row length and the row holding the start must be
+        // representable, so every later row boundary is too.
+        let row_seconds = definition
+            .step
+            .checked_mul(archive.steps_per_row)
+            .filter(|&seconds| i64::try_from(seconds).is_ok());
+        if row_seconds.is_none_or(|seconds| step_start(definition.start, seconds).is_none()) {
+            return Err(invalid(
+                "archive row length exceeds supported timestamp range",
+            ));
+        }
+        if archive.rows == 0 {
+            return Err(invalid("archive rows must be positive"));
+        }
+        // Rejects NaN, which RRDtool stores (create.md CR-77).
+        if !(0.0..1.0).contains(&archive.xff) {
+            return Err(invalid("archive xff must be at least 0 and less than 1"));
+        }
     }
     Ok(())
 }
 
-/// A new database for a validated `definition` (NS-5): its step starts at
-/// the creation time with every second before it unknown.
+/// A new database for a validated `definition` (NS-5, NS-11): its step
+/// starts at the creation time with every second before it unknown, and
+/// each archive's row with the steps before it unknown.
 pub(crate) fn new_database(definition: DatabaseDefinition) -> DatabaseFile {
     let step = i64::try_from(definition.step).expect("validated step");
     let state = StepState {
         unknown_seconds: definition.start.rem_euclid(step) as u64,
         value: None,
     };
+    let sources = definition.data_sources.len();
+    let archives = definition
+        .archives
+        .iter()
+        .map(|archive| ArchiveState {
+            accumulators: vec![
+                created_accumulator(
+                    definition.start,
+                    definition.step,
+                    archive.steps_per_row
+                );
+                sources
+            ],
+            timestamps: Vec::new(),
+            values: Vec::new(),
+        })
+        .collect();
     DatabaseFile {
         version: FORMAT_VERSION,
         last_update: definition.start,
-        steps: vec![state; definition.data_sources.len()],
-        rows: Vec::new(),
+        steps: vec![state; sources],
+        archives,
         definition,
     }
 }
@@ -186,14 +227,33 @@ mod tests {
     }
 
     #[test]
-    fn archives_outside_the_current_phase_are_rejected() {
+    fn archives_follow_the_phase_limits() {
         let base = definition(vec![source("a")]);
-        let mut two = base.clone();
-        two.archives.push(two.archives[0].clone());
-        assert!(rejected(&two));
+        let mut several = base.clone();
+        several.archives[0].steps_per_row = 6;
+        several.archives.push(base.archives[0].clone());
+        several.archives[1].xff = 0.0;
+        assert!(validate_definition(&several).is_ok());
+        let mut many = base.clone();
+        many.archives = vec![base.archives[0].clone(); MAX_ARCHIVES + 1];
+        assert!(rejected(&many));
+        let mut none = base.clone();
+        none.archives.clear();
+        assert!(rejected(&none));
         let mut steps = base.clone();
-        steps.archives[0].steps_per_row = 2;
+        steps.archives[0].steps_per_row = 0;
         assert!(rejected(&steps));
+        let mut long = base.clone();
+        long.archives[0].steps_per_row = u64::MAX / 2;
+        assert!(rejected(&long));
+        let mut early = base.clone();
+        early.start = i64::MIN + 8;
+        assert!(validate_definition(&early).is_ok());
+        // i64::MIN + 8 starts a 10-second step but not an 80-second row.
+        early.archives[0].steps_per_row = 8;
+        assert!(rejected(&early));
+        early.archives[0].steps_per_row = 7;
+        assert!(validate_definition(&early).is_ok());
         let mut rows = base.clone();
         rows.archives[0].rows = 0;
         assert!(rejected(&rows));
@@ -240,6 +300,30 @@ mod tests {
                 2
             ]
         );
-        assert!(db.rows.is_empty());
+        assert!(db.archives[0].timestamps.is_empty());
+    }
+
+    #[test]
+    fn each_archive_starts_with_its_own_unknown_steps() {
+        let mut several = definition(vec![source("a"), source("b")]);
+        several.start = 1_000_000_123;
+        several.step = 7;
+        several.archives[0].steps_per_row = 13;
+        several.archives.push(several.archives[0].clone());
+        several.archives[1].steps_per_row = 5;
+        let db = new_database(several);
+        let counts: Vec<Vec<u64>> = db
+            .archives
+            .iter()
+            .map(|archive| {
+                archive
+                    .accumulators
+                    .iter()
+                    .map(|a| a.unknown_pdps)
+                    .collect()
+            })
+            .collect();
+        // create.md CR-45's example, confirmed with `rrdtool dump`.
+        assert_eq!(counts, [[4, 4], [0, 0]]);
     }
 }

@@ -1,9 +1,11 @@
-//! How an update changes a native database
-//! (`docs/compatibility/native-store.md` sections 2 and 3).
+//! How an update changes a native database's steps
+//! (`docs/compatibility/native-store.md` section 2); `archive` turns the
+//! completed steps into rows.
 #![forbid(unsafe_code)]
 
+use crate::archive::{Run, consolidate};
 use crate::definition::step_start;
-use crate::format::{DataSourceDefinition, DatabaseFile, StepState, StoredRow};
+use crate::format::{DataSourceDefinition, DatabaseFile, StepState};
 use crate::storage::StoreError;
 
 /// Apply one update with a reading per data source. On error the database
@@ -45,8 +47,55 @@ pub(crate) fn apply_update(
         first.push(outcome.first);
         rest.push(outcome.rest);
     }
-    let rows = db.definition.archives[0].rows;
-    append_rows(&mut db.rows, rows, &times, &first, &rest)?;
+    if times.completed > 0 {
+        let step = db.definition.step;
+        // NS-12: a split update is a run of its first step and a run of
+        // the others; a whole update is one run.
+        let split;
+        let whole;
+        let runs: &[Run] = if times.split() {
+            let second = times
+                .first_step
+                .checked_add(step as i64)
+                .ok_or(StoreError::InvalidValue)?;
+            split = [
+                Run {
+                    start: times.first_step,
+                    length: 1,
+                    values: &first,
+                },
+                Run {
+                    start: second,
+                    length: times.completed - 1,
+                    values: &rest,
+                },
+            ];
+            &split
+        } else {
+            whole = [Run {
+                start: times.first_step,
+                length: times.completed,
+                values: &first,
+            }];
+            &whole
+        };
+        let consolidated = db
+            .definition
+            .archives
+            .iter()
+            .zip(&db.archives)
+            .map(|(archive, state)| consolidate(archive, step, state, runs))
+            .collect::<Result<Vec<_>, _>>()?;
+        for ((archive, state), result) in db
+            .definition
+            .archives
+            .iter()
+            .zip(&mut db.archives)
+            .zip(consolidated)
+        {
+            result.commit(state, archive.rows, runs);
+        }
+    }
     db.steps = steps;
     db.last_update = timestamp;
     Ok(())
@@ -258,35 +307,6 @@ struct Outcome {
     rest: Option<f64>,
 }
 
-/// NS-11: one row per completed step, stamped with the step's end, keeping
-/// only the newest `limit` rows; a long gap materializes only those.
-fn append_rows(
-    rows: &mut Vec<StoredRow>,
-    limit: usize,
-    times: &Times,
-    first: &[Option<f64>],
-    rest: &[Option<f64>],
-) -> Result<(), StoreError> {
-    let completed = times.completed;
-    let kept = completed.min(limit as u64);
-    let skipped = completed - kept;
-    let excess = (rows.len() + kept as usize).saturating_sub(limit);
-    rows.drain(..excess.min(rows.len()));
-    let step = i64::try_from(times.step).map_err(|_| StoreError::InvalidValue)?;
-    for index in skipped..completed {
-        let end = i64::try_from(index + 1)
-            .ok()
-            .and_then(|steps| steps.checked_mul(step))
-            .and_then(|seconds| times.first_step.checked_add(seconds))
-            .ok_or(StoreError::InvalidValue)?;
-        rows.push(StoredRow {
-            timestamp: end,
-            values: if index == 0 { first } else { rest }.to_vec(),
-        });
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,9 +338,9 @@ mod tests {
     }
 
     fn rows(db: &DatabaseFile) -> Vec<(i64, Vec<Option<f64>>)> {
-        db.rows
-            .iter()
-            .map(|row| (row.timestamp, row.values.clone()))
+        db.archives[0]
+            .rows()
+            .map(|(timestamp, values)| (timestamp, values.to_vec()))
             .collect()
     }
 
@@ -370,7 +390,7 @@ mod tests {
         let mut db = database(10, 1_700_000_003, &[100, 100]);
         apply_update(&mut db, 1_700_000_005, &[Some(-0.0), None]).unwrap();
         apply_update(&mut db, 1_700_000_008, &[Some(2.0), Some(1.0)]).unwrap();
-        assert!(db.rows.is_empty());
+        assert!(db.archives[0].timestamps.is_empty());
         assert_eq!(db.steps[0].unknown_seconds, 3);
         assert_eq!(db.steps[0].value, Some(6.0));
         assert_eq!(db.steps[1].unknown_seconds, 5);
@@ -410,8 +430,8 @@ mod tests {
             )
             .unwrap();
         }
-        let first: Vec<_> = db.rows.iter().map(|row| row.values[0]).collect();
-        let second: Vec<_> = db.rows.iter().map(|row| row.values[1]).collect();
+        let first: Vec<_> = rows(&db).iter().map(|(_, values)| values[0]).collect();
+        let second: Vec<_> = rows(&db).iter().map(|(_, values)| values[1]).collect();
         assert_eq!(first, [Some(100.0), None, None, Some(0.0)]);
         assert_eq!(second, [Some(100.0), Some(100.5), Some(-0.5), Some(0.0)]);
     }
@@ -448,7 +468,7 @@ mod tests {
         ));
         assert_eq!(db, before);
         apply_update(&mut db, 1_700_000_010, &[Some(1.0)]).unwrap();
-        assert!(db.rows[0].values[0].is_some_and(f64::is_finite));
+        assert!(db.archives[0].values[0].is_some_and(f64::is_finite));
         // A split update whose first step is too unknown to have a value
         // would otherwise turn the overflow into unknown rows.
         let mut split = database(10, 1_700_000_007, &[100]);
@@ -464,8 +484,9 @@ mod tests {
     fn a_long_gap_materializes_only_the_retained_rows() {
         let mut db = database(1, 1_700_000_000, &[u64::MAX / 4]);
         apply_update(&mut db, 1_700_000_000 + (1 << 40), &[Some(3.0)]).unwrap();
-        assert_eq!(db.rows.len(), 10);
-        assert_eq!(db.rows.last().unwrap().timestamp, 1_700_000_000 + (1 << 40));
-        assert!(db.rows.iter().all(|row| row.values == [Some(3.0)]));
+        let rows = rows(&db);
+        assert_eq!(rows.len(), 10);
+        assert_eq!(rows.last().unwrap().0, 1_700_000_000 + (1 << 40));
+        assert!(rows.iter().all(|(_, values)| *values == [Some(3.0)]));
     }
 }

@@ -86,7 +86,22 @@ What this shows:
 - **With a sync per update, the format hardly matters.** All three run at the disk's sync rate, and run-to-run spread (250 to 1,900 updates/s) is far larger than the differences between them.
 - **Without syncs, `.rondi` updates cost more CPU than `.rrd` updates:** about 10 µs against 4.6 µs for RRDtool. An `.rrd` update rewrites a few hundred bytes in place. A `.rondi` update reads the whole file, checks its CRC, decodes the checkpoint, replays the pending frames, and every 65th update rewrites the file. Keeping the decoded state in memory, which the store's exclusive ownership of its root allows, would remove most of that work.
 - **In-process `.rrd` fetch is slower in Rondi (0.64×).** RRDtool maps the small file, while Rondi reads it and builds the full header description before selecting rows. The pipe-mode fetch cases above, which include parsing and formatting the output, still favour Rondi by 1.5× to 2.6×.
-- **This is one small workload.** Wider files, more archives and longer retention change the balance, and `.rondi` cannot represent most of those (see [architecture.md](architecture.md#first-format-decision)).
+- **This is one small workload.** Wider files, more archives and longer retention change the balance. `.rondi` now holds several data sources and archives ([native-store.md](compatibility/native-store.md)), but these runs use one of each.
+
+### Dedicated host, three builds
+
+The laptop host above is noisy, so the same `run.sh` workload was rerun on a dedicated-CPU DigitalOcean droplet (c-4: 4 dedicated vCPUs, Intel Xeon Platinum 8280, Debian 13, Linux 6.12 x86_64, ext4 on the droplet's local disk) in the same `rondi-perf:tools` image. It compared three builds of the `.rondi` store: before the named-data-source engine (`6c45bdf`), with it (`4b8942b`), and with multiple archives and flat row storage (the commit that adds this section). Two rounds rotated the order of the builds, 7 repetitions each, so every value is the median of 14 runs, with a 95% bootstrap interval of the ratio to RRDtool in the same run. Raw data: `scripts/perf-compare/results/2026-11-11/format-compare-do-*`. These numbers are x86_64 and are not comparable with the arm64 table above.
+
+| `.rondi` case | Before `6c45bdf` | `4b8942b` | Multiple archives |
+| --- | ---: | ---: | ---: |
+| Fetches/s, no sync | 102,066 (1.74× [1.72, 1.77]) | 55,898 (0.95× [0.94, 0.96]) | 75,563 (1.30× [1.28, 1.31]) |
+| Updates/s, no sync | 49,522 (0.97× [0.95, 0.98]) | 31,684 (0.61× [0.61, 0.63]) | 36,660 (0.71× [0.70, 0.72]) |
+| Updates/s, sync | 5,227 (0.46× [0.44, 0.49]) | 4,676 (0.40× [0.37, 0.42]) | 4,963 (0.42× [0.37, 0.43]) |
+
+RRDtool ran at 51,288 to 51,623 updates/s and 57,845 to 58,824 fetches/s without syncs, and 11,362 to 11,970 synced updates/s, in every build's runs; Rondi's `.rrd` path stayed at 1.76× to 1.78× for updates and 1.13× to 1.14× for fetches. So the differences between builds are the `.rondi` store's own:
+
+- **The named-data-source engine made native reads and updates slower.** Each read decodes the checkpoint and replays the pending update frames, and the engine first stored every row as its own vector and allocated several vectors per replayed update. Flat row storage and consolidation that computes before it commits, without allocating rows, recover about half of the loss. Fetch stays faster than RRDtool's library, but is still 26% slower than before, and updates are 26% slower.
+- **On a real disk, synced `.rondi` updates run at under half of RRDtool's synced rate, in every build.** Both sync about once per update, and the checkpoint rewrite every 65th update is too rare to explain the gap. One untested explanation: a `.rondi` append grows the file, so its `fdatasync` must also commit the new size through the filesystem journal, while RRDtool overwrites a fixed-size file in place. Preallocating the log would test it. The laptop's container disk hid this gap.
 
 ## RRDtool comparison over pipe mode
 

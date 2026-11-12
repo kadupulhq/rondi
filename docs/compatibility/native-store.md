@@ -7,9 +7,10 @@ RRDtool 1.11.0 file with the same definition, given the same updates, hold
 the same rows. Byte layout is in `crates/rondi/src/native_log.rs`; the
 durability rules are in [architecture.md](../architecture.md#first-format-decision).
 
-Provenance: `rrdcreate(1)` and `rrdupdate(1)`, the black-box rules of
-[update.md](update.md) and [create.md](create.md), and black-box runs of
-RRDtool 1.11.0 recorded below. No RRDtool source was consulted.
+Provenance: `rrdcreate(1)`, `rrdupdate(1)` and `rrddump(1)`, the
+black-box rules of [update.md](update.md) and [create.md](create.md), and
+black-box runs of RRDtool 1.11.0 recorded below. No RRDtool source was
+consulted.
 
 The store grows toward the RRDtool model in phases. Each rule below states
 what the current phase accepts; definitions outside it are rejected with
@@ -34,11 +35,13 @@ than max in DS definition`. RRDtool accepts infinite and NaN bounds;
 `.rondi` requires finite bounds and expresses "no bound" by omitting it, so
 every definition survives a JSON snapshot unchanged.
 
-**NS-4** (phase limit). The only DS kind is `GAUGE`. There is exactly one
-archive; its consolidation function is `AVERAGE`, it has 1 PDP per row,
-1 or more rows up to the store's row limit, and an xff with
-0 ≤ xff < 1. With 1 PDP per row, every xff in that range gives the same
-rows (NS-12).
+**NS-4** (phase limit). The only DS kind is `GAUGE`. A database has 1 to
+64 archives, each with consolidation function `AVERAGE`, *p* ≥ 1 PDPs per
+row, 1 or more rows up to the store's row limit, and an xff *x* with
+0 ≤ *x* < 1. RRDtool reads the same xff range (create.md CR-24) but also
+stores NaN (CR-77); `.rondi` rejects NaN. An archive's row length
+*D* = *p*·*S* seconds must be representable, as must the start of the row
+holding the start time.
 
 **NS-5** (black-box; must). A new database's last update time *s0* is the
 start time. Each DS starts its step with an unknown value and *u* =
@@ -92,36 +95,78 @@ with *T0* and *T1* the starts of the steps holding *s0* and *s1*, and
 step count wraps after 2³¹ steps. `.rondi` counts steps exactly; the two
 differ only for gaps of more than 2³¹ steps (68 years at 1 second).
 
-## 3. Rows and fetch
+## 3. Archives, rows and fetch
 
-**NS-11** (black-box; must). Each completed step is one row, stamped with
-the end of its step, holding one value per DS. A database keeps its newest
-*rows* rows; a long gap materializes only those.
+Each archive is consolidated independently from the same PDPs; the
+archives of a database differ only in their definitions.
 
-**NS-12** (black-box; must). With 1 PDP per row, an `AVERAGE` row is the
-step's value, and an unknown step is an unknown row for any xff below 1
-(update.md UP-26 to UP-28 with one PDP).
+**NS-11** (black-box; must). An archive keeps, for each DS, an
+*accumulator* for the row in progress: a value *cv*, possibly unknown, and
+a count *cu* of unknown PDPs. A new archive's accumulators have *cv*
+unknown and *cu* = ((*L* − (*L* mod *S*)) mod *D*) / *S*, where *L* is the
+start time: the PDPs of its first row that precede the start count as
+unknown (create.md CR-45; for *L* = 1000000123, *S* = 7, `rrdtool dump`
+of a new database shows `unknown_datapoints` 4 for *p* = 13 and 0 for
+*p* = 5).
 
-**NS-13** (compatibility; must). A fetch returns the DS names and the
-retained rows, oldest first. The single-value fetch (`Store::fetch`)
-returns the same rows as points for a database with one DS, and rejects a
-database with more.
+**NS-12** (black-box; must). The PDPs an update completes are
+consolidated as runs of equal values, in time order (update.md UP-23): a
+split update gives a run of one first value starting at *T0* and a run of
+*n* − 1 later values starting at *T0* + *S*; a whole update gives one run
+of *n* values starting at *T0*. Each run is consolidated into each
+archive, and within it into each DS's accumulator.
+
+**NS-13** (black-box; must). For a run of *m* PDPs of value *z* starting at
+time *B*, with *c* = (*B* / *S*) mod *p* its position in its row and
+*N* = (*c* + *m*) div *p* the rows it completes (UP-28, UP-29):
+
+- *Folding* *k* copies of *z*: if *z* is unknown, *cu* grows by *k*;
+  otherwise *cv* becomes *z*·*k* when unknown and fma(*z*, *k*, *cv*)
+  otherwise, one operation for all *k* (UP-26).
+- *Finishing*: unknown if *cu* > *x*·*p*, otherwise *cv* / (*p* − *cu*)
+  (UP-27).
+- *N* = 0: fold *m* copies; nothing else changes.
+- *N* ≥ 1: *K* = min(*N*, *rows*) rows are written. The first is the
+  accumulator with *p* − *c* copies of *z* folded and finished; each of the
+  other *K* − 1 is *z*. The accumulator is then reset to *cv* = 0 and
+  *cu* = 0, and (*c* + *m*) mod *p* copies of *z* are folded.
+- With *p* = 1 every run completes *m* rows, each *z*, and the accumulator
+  keeps its created state.
+
+**NS-14** (black-box; must). The rows a run writes take the last *K* of
+the *N* slots it completes, oldest first, each stamped with its slot's
+end. When *N* > *rows*, RRDtool still writes the finished first row into
+the oldest of those positions, so that slot shows the first row's value
+rather than *z* (UP-29, vectors `rows-capped*`); `.rondi` stores the same.
+An archive keeps its newest *rows* rows; a long gap materializes only
+those.
+
+**NS-15** (black-box; must). An update whose accumulators or rows would
+not be finite is rejected as NS-7 describes.
+
+**NS-16** (compatibility; must). A fetch of one archive returns the DS
+names, the archive's row length *D*, and its retained rows, oldest first.
+The single-value fetch (`Store::fetch`) returns the first archive's rows
+as points for a database with one DS, and rejects a database with more.
 
 ## 4. Snapshots and existing databases
 
-**NS-14** (compatibility; must). Snapshot version 2 holds the definition,
-*s0*, each DS's *u* and *v*, and the rows. Version 1 snapshots and version 1
+**NS-17** (compatibility; must). Snapshot version 2 holds the definition,
+*s0*, each DS's *u* and *v*, and for each archive its accumulators and
+rows. Version 1 snapshots and version 1
 `.rondi` files, which held one DS's known seconds *k* and value sum *w*
 for the current step, are read as *u* = (*s0* − *T0*) − *k* and *v* = *w*
-when *k* > 0 (unknown otherwise), with the rows unchanged. A database with
+when *k* > 0 (unknown otherwise), with the rows unchanged and the
+accumulators in their created state (NS-11 with *p* = 1). A database with
 the NS-6 shape is exported as a version 1 snapshot, so earlier releases can
 import it; others are exported as version 2.
 
-**NS-15** (compatibility note). Before this specification, the native
+**NS-18** (compatibility note). Before this specification, the native
 engine discarded a whole closing step whenever the interval exceeded the
 heartbeat, and judged a step by its known seconds rather than by *u*.
 Rows written then keep their values; later updates follow NS-9. In a
 differential run of 300 random single-DS sequences against RRDtool 1.11.0,
 99 differed under the old rules and none differ under NS-9.
-`crates/rondi/tests/native_differential.rs` compares 250 random
-definitions of 1 to 4 bounded data sources the same way.
+`crates/rondi/tests/native_differential.rs` compares random definitions
+of 1 to 4 bounded data sources and 1 to 4 archives the same way, reading
+every archive's rows and accumulators with `rrdtool dump`.
