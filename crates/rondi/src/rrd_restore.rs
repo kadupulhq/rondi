@@ -256,12 +256,12 @@ fn library_text(message: &str) -> String {
 
 /// One 8-byte parameter slot block (ten slots), kept as raw bytes because
 /// slots mix doubles and unsigned integers and `<history>` writes bytes.
-type Slots = [u8; 80];
+pub(crate) type Slots = [u8; 80];
 
 #[derive(Clone, Debug)]
-struct DataSource {
-    name: Vec<u8>,
-    kind: Vec<u8>,
+pub(crate) struct DataSource {
+    pub(crate) name: Vec<u8>,
+    pub(crate) kind: Vec<u8>,
     /// The definition's parameter slots: heartbeat, minimum and maximum
     /// in slots 0 to 2, or a compiled `<cdef>` over all of them. Fields
     /// write their slots in document order, so a later one overwrites an
@@ -270,10 +270,10 @@ struct DataSource {
     // whatever the type.
     // Provenance: black-box compatibility test; see
     // docs/compatibility/compute.md (CP-19).
-    params: Slots,
-    last_ds: Vec<u8>,
-    pdp_value: f64,
-    unknown_sec: u64,
+    pub(crate) params: Slots,
+    pub(crate) last_ds: Vec<u8>,
+    pub(crate) pdp_value: f64,
+    pub(crate) unknown_sec: u64,
 }
 
 impl Default for DataSource {
@@ -290,31 +290,31 @@ impl Default for DataSource {
 }
 
 #[derive(Clone, Debug)]
-struct Archive {
-    cf: Vec<u8>,
-    pdp_per_row: u64,
-    params: Slots,
+pub(crate) struct Archive {
+    pub(crate) cf: Vec<u8>,
+    pub(crate) pdp_per_row: u64,
+    pub(crate) params: Slots,
     /// CDP records given by `<cdp_prep>`; missing ones are zero.
-    cdp: Vec<Slots>,
+    pub(crate) cdp: Vec<Slots>,
     /// Row values in dump order, one per data source per row.
-    values: Vec<f64>,
-    rows: u64,
+    pub(crate) values: Vec<f64>,
+    pub(crate) rows: u64,
 }
 
 #[derive(Clone, Debug, Default)]
-struct Dump {
-    version: Vec<u8>,
-    step: u64,
-    last_update: i64,
-    sources: Vec<DataSource>,
-    archives: Vec<Archive>,
+pub(crate) struct Dump {
+    pub(crate) version: Vec<u8>,
+    pub(crate) step: u64,
+    pub(crate) last_update: i64,
+    pub(crate) sources: Vec<DataSource>,
+    pub(crate) archives: Vec<Archive>,
 }
 
 fn set_f64(slots: &mut Slots, slot: usize, value: f64) {
     slots[slot * 8..slot * 8 + 8].copy_from_slice(&value.to_le_bytes());
 }
 
-fn slot_f64(slots: &Slots, slot: usize) -> f64 {
+pub(crate) fn slot_f64(slots: &Slots, slot: usize) -> f64 {
     let mut bytes = [0_u8; 8];
     bytes.copy_from_slice(&slots[slot * 8..slot * 8 + 8]);
     f64::from_le_bytes(bytes)
@@ -325,7 +325,7 @@ fn set_u64(slots: &mut Slots, slot: usize, value: u64) {
 }
 
 /// The leading decimal number of the version string; none reads as 0.
-fn version_number(version: &[u8]) -> u64 {
+pub(crate) fn version_number(version: &[u8]) -> u64 {
     version
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
@@ -1249,11 +1249,14 @@ struct Restored {
     message: Option<RestoreError>,
 }
 
-fn restore_bytes(
-    input: RestoreInput<'_>,
-    range_check: bool,
-    diagnostics: &mut dyn Write,
-) -> Restored {
+/// What the walk of a dump produced: the model when it completed, and the
+/// message left set (RS-6).
+struct Walked {
+    dump: Result<Dump, Stop>,
+    message: Option<RestoreError>,
+}
+
+fn walk_dump(input: RestoreInput<'_>, range_check: bool, diagnostics: &mut dyn Write) -> Walked {
     let (xml, delivery, name) = match input {
         RestoreInput::Stdin(xml) => (xml, Delivery::Stdin, None),
         RestoreInput::File { name, xml } => (xml, Delivery::File, Some(name.to_owned())),
@@ -1273,11 +1276,27 @@ fn restore_bytes(
         range_check,
         dump: Dump::default(),
     };
-    match walk.root() {
-        Ok(()) => match serialize(&walk.dump, xml.len()) {
+    let dump = walk.root().map(|()| std::mem::take(&mut walk.dump));
+    Walked {
+        dump,
+        message: walk.message,
+    }
+}
+
+fn restore_bytes(
+    input: RestoreInput<'_>,
+    range_check: bool,
+    diagnostics: &mut dyn Write,
+) -> Restored {
+    let input_len = match input {
+        RestoreInput::Stdin(xml) | RestoreInput::File { xml, .. } => xml.len(),
+    };
+    let walked = walk_dump(input, range_check, diagnostics);
+    match walked.dump {
+        Ok(dump) => match serialize(&dump, input_len) {
             Ok(bytes) => Restored {
                 bytes: Some(bytes),
-                message: walk.message,
+                message: walked.message,
             },
             Err(error) => Restored {
                 bytes: None,
@@ -1290,15 +1309,32 @@ fn restore_bytes(
         // followed by one with empty `<params>`).
         Err(Stop::Silent) => Restored {
             bytes: None,
-            message: walk.message,
+            message: walked.message,
         },
         Err(Stop::Fatal) => Restored {
             bytes: None,
             message: Some(
-                walk.message
+                walked
+                    .message
                     .unwrap_or_else(|| RestoreError::Xml(String::new())),
             ),
         },
+    }
+}
+
+/// The model of an XML dump held in memory, read as `rrdtool restore`
+/// reads a named file. Any message RRDtool would print, even one after
+/// which it still writes the file (RS-6), is an error here.
+pub(crate) fn read_dump(xml: &[u8], range_check: bool) -> Result<Dump, RestoreError> {
+    let walked = walk_dump(
+        RestoreInput::File { name: "-", xml },
+        range_check,
+        &mut std::io::sink(),
+    );
+    match (walked.dump, walked.message) {
+        (_, Some(message)) => Err(message),
+        (Ok(dump), None) => Ok(dump),
+        (Err(_), None) => Err(RestoreError::Xml(String::new())),
     }
 }
 

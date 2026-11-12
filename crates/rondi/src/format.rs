@@ -51,6 +51,18 @@ pub enum DataSourceKind {
     Absolute,
 }
 
+impl DataSourceKind {
+    /// The name RRDtool gives the kind (`GAUGE`).
+    pub(crate) fn rrd_name(self) -> &'static str {
+        match self {
+            Self::Gauge => "GAUGE",
+            Self::Counter => "COUNTER",
+            Self::Derive => "DERIVE",
+            Self::Absolute => "ABSOLUTE",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ArchiveDefinition {
     pub consolidation: Consolidation,
@@ -69,6 +81,18 @@ pub enum Consolidation {
     Min,
     Max,
     Last,
+}
+
+impl Consolidation {
+    /// The name RRDtool gives the function (`AVERAGE`).
+    pub(crate) fn rrd_name(self) -> &'static str {
+        match self {
+            Self::Average => "AVERAGE",
+            Self::Min => "MIN",
+            Self::Max => "MAX",
+            Self::Last => "LAST",
+        }
+    }
 }
 
 impl From<DatabaseConfig> for DatabaseDefinition {

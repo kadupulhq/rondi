@@ -11,6 +11,7 @@ pub mod import_export;
 pub mod layout;
 mod native_dump;
 mod native_log;
+mod native_restore;
 mod numeric_cast;
 mod queries;
 mod rpn;

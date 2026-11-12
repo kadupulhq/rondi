@@ -308,14 +308,59 @@ fn rrdtool_state(case: &Case, dir: &Path) -> (Dumped, String) {
         ));
     }
     rrdtool(&create);
-    let mut update = vec!["update".into(), file.clone()];
-    for (timestamp, readings) in &case.updates {
+    rrdtool_update(&file, &case.updates);
+    let xml = rrdtool(&["dump".into(), file]);
+    (parse_dump(&xml), xml)
+}
+
+fn rrdtool_update(file: &str, updates: &[(i64, Vec<Option<f64>>)]) {
+    if updates.is_empty() {
+        return;
+    }
+    let mut update = vec!["update".into(), file.to_owned()];
+    for (timestamp, readings) in updates {
         let values: Vec<String> = readings.iter().map(|&value| number(value)).collect();
         update.push(format!("{timestamp}:{}", values.join(":")));
     }
     rrdtool(&update);
-    let xml = rrdtool(&["dump".into(), file]);
-    (parse_dump(&xml), xml)
+}
+
+/// Dump a `.rondi` database part way through the case, restore the text
+/// into Rondi and into RRDtool, and apply the rest of the updates to both:
+/// the two must dump the same (dump.md DU-8 to DU-12). Returns the number
+/// of dump lines compared.
+fn compare_restores(seed: u64, case: &Case, store: &Store, dir: &Path) -> usize {
+    let split = (seed as usize * 7) % (case.updates.len() + 1);
+    let (before, after) = case.updates.split_at(split);
+    store
+        .create_database("half", case.definition.clone())
+        .unwrap();
+    for (timestamp, readings) in before {
+        store.update_values("half", *timestamp, readings).unwrap();
+    }
+    let xml = store.dump("half", RrdDumpHeader::Dtd).unwrap();
+    store.restore("back", xml.as_bytes(), false).unwrap();
+    // Restoring and dumping again gives the same text.
+    compare_dumps(seed, &store.dump("back", RrdDumpHeader::Dtd).unwrap(), &xml);
+    let source = dir.join("half.xml");
+    std::fs::write(&source, &xml).unwrap();
+    let file = dir.join("back.rrd").to_str().unwrap().to_owned();
+    rrdtool(&[
+        "restore".into(),
+        source.to_str().unwrap().to_owned(),
+        file.clone(),
+    ]);
+    for (timestamp, readings) in after {
+        store.update_values("back", *timestamp, readings).unwrap();
+    }
+    rrdtool_update(&file, after);
+    let theirs = rrdtool(&["dump".into(), file]);
+    compare_dumps(
+        seed,
+        &store.dump("back", RrdDumpHeader::Dtd).unwrap(),
+        &theirs,
+    );
+    theirs.lines().count()
 }
 
 /// `rrdtool fetch`'s rows: (stamp, values).
@@ -436,6 +481,7 @@ fn random_gauge_databases_match_rrdtool() {
     let mut kept_readings = 0;
     let mut fetched = 0;
     let mut dumped_lines = 0;
+    let mut restored_lines = 0;
     let mut infinite = 0;
     for seed in 0..250 {
         let case = random_case(seed);
@@ -454,6 +500,7 @@ fn random_gauge_databases_match_rrdtool() {
             &their_dump,
         );
         dumped_lines += their_dump.lines().count();
+        restored_lines += compare_restores(seed, &case, &store, dir.path());
         infinite += their_dump.matches("<value>inf</value>").count()
             + their_dump.matches("<value>-inf</value>").count();
         fetched += compare_fetches(seed, &case, &store, &dir.path().join("oracle.rrd"));
@@ -552,6 +599,10 @@ fn random_gauge_databases_match_rrdtool() {
     assert!(
         dumped_lines > 30_000,
         "only {dumped_lines} dump lines compared"
+    );
+    assert!(
+        restored_lines > 30_000,
+        "only {restored_lines} restored dump lines compared"
     );
     assert!(
         infinite > 20,

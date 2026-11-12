@@ -7,6 +7,7 @@ use crate::format::{
 use crate::import_export::{decode_snapshot, encode_snapshot};
 use crate::native_dump;
 use crate::native_log::{self, CHECKPOINT_EVERY, Layout, Loaded};
+use crate::native_restore;
 use crate::queries::{self, fetch_archive, fetch_retained};
 use crate::rrd_binary::{RrdDumpHeader, RrdInfo, fetch_rrd_file, inspect_path};
 use crate::update::update_rrd_file;
@@ -600,6 +601,18 @@ impl Store {
     /// (`docs/compatibility/dump.md`).
     pub fn dump(&self, name: &str, header: RrdDumpHeader) -> Result<String, StoreError> {
         Ok(native_dump::dump(&self.read_db(name)?, header))
+    }
+
+    /// Create a database from the XML `rrdtool dump` writes, read as
+    /// `rrdtool restore` reads it, with `range_check` as its `-r`
+    /// (`docs/compatibility/dump.md`).
+    pub fn restore(&self, name: &str, xml: &[u8], range_check: bool) -> Result<(), StoreError> {
+        let _mutation = self.mutation_guard()?;
+        validate_name(name)?;
+        let db = native_restore::database_from_xml(xml, range_check)?;
+        self.check_rows(total_rows(&db.definition))?;
+        let path = self.path(name);
+        self.write_new_db(name, &path, &db)
     }
 
     /// The definition a database was created with.

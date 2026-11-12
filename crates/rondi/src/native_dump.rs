@@ -13,7 +13,7 @@
 
 use std::fmt::Write;
 
-use crate::format::{Consolidation, DataSourceKind, DatabaseFile};
+use crate::format::DatabaseFile;
 use crate::format_value::data_value;
 use crate::rrd_binary::RrdDumpHeader;
 
@@ -56,10 +56,7 @@ pub(crate) fn dump(db: &DatabaseFile, header: RrdDumpHeader) -> String {
         .zip(&db.steps)
         .zip(&db.readings)
     {
-        // DU-4: the reading's shortest text cut to the 29 bytes RRDtool
-        // keeps; the text is ASCII, so any cut is a character boundary.
-        let mut last = reading.map_or_else(|| "U".to_owned(), |value| value.to_string());
-        last.truncate(29);
+        let last = last_ds_text(*reading);
         let _ = write!(
             out,
             "\t<ds>\n\
@@ -74,7 +71,7 @@ pub(crate) fn dump(db: &DatabaseFile, header: RrdDumpHeader) -> String {
              \t\t<unknown_sec> {} </unknown_sec>\n\
              \t</ds>\n\n",
             source.name,
-            kind_name(source.kind),
+            source.kind.rrd_name(),
             source.heartbeat,
             value(source.min),
             value(source.max),
@@ -94,7 +91,7 @@ pub(crate) fn dump(db: &DatabaseFile, header: RrdDumpHeader) -> String {
              \t\t<xff>{}</xff>\n\
              \t\t</params>\n\
              \t\t<cdp_prep>\n",
-            cf_name(archive.consolidation),
+            archive.consolidation.rrd_name(),
             archive.steps_per_row,
             value(Some(archive.xff)),
         );
@@ -142,30 +139,21 @@ pub(crate) fn dump(db: &DatabaseFile, header: RrdDumpHeader) -> String {
     out
 }
 
+/// DU-4: a kept reading as `<last_ds>` shows it: its shortest text cut to
+/// the 29 bytes RRDtool keeps, or `U`. The text is ASCII, so any cut is a
+/// character boundary.
+pub(crate) fn last_ds_text(reading: Option<f64>) -> String {
+    let mut text = reading.map_or_else(|| "U".to_owned(), |value| value.to_string());
+    text.truncate(29);
+    text
+}
+
 /// A dumped value: `NaN` when unknown (DU-2), else `%0.10e` in RRDtool's
 /// own printf.
 fn value(value: Option<f64>) -> String {
     match value {
         Some(number) if !number.is_nan() => data_value(number),
         _ => "NaN".to_owned(),
-    }
-}
-
-fn kind_name(kind: DataSourceKind) -> &'static str {
-    match kind {
-        DataSourceKind::Gauge => "GAUGE",
-        DataSourceKind::Counter => "COUNTER",
-        DataSourceKind::Derive => "DERIVE",
-        DataSourceKind::Absolute => "ABSOLUTE",
-    }
-}
-
-fn cf_name(consolidation: Consolidation) -> &'static str {
-    match consolidation {
-        Consolidation::Average => "AVERAGE",
-        Consolidation::Min => "MIN",
-        Consolidation::Max => "MAX",
-        Consolidation::Last => "LAST",
     }
 }
 
@@ -268,7 +256,9 @@ mod tests {
     use super::*;
     use crate::data_source::apply_update;
     use crate::definition::new_database;
-    use crate::format::{ArchiveDefinition, DataSourceDefinition, DatabaseDefinition};
+    use crate::format::{
+        ArchiveDefinition, Consolidation, DataSourceDefinition, DataSourceKind, DatabaseDefinition,
+    };
 
     /// The dump with each comment's local time replaced by `T`, since the
     /// zone is the process's.

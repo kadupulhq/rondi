@@ -1,9 +1,11 @@
-# Dump: the XML of a `.rondi` database
+# Dump and restore: the XML of a `.rondi` database
 
 This specification describes the XML that `Store::dump`
-(`crates/rondi/src/native_dump.rs`) writes for a `.rondi` database: the
+(`crates/rondi/src/native_dump.rs`) writes for a `.rondi` database, the
 document `rrdtool dump` writes for an `.rrd` file with the same
-definition and updates. It was written from the `rrddump(1)` manual of
+definition and updates, and how `Store::restore`
+(`crates/rondi/src/native_restore.rs`) makes a `.rondi` database from such
+a document. It was written from the `rrddump(1)` manual of
 RRDtool 1.11.0 and black-box runs of `rrdtool dump`, `rrdtool restore` and
 `rrdtool update`; no RRDtool source was read. The `.rrd` dump in
 `rrd_binary.rs` is not derived from it. The document's grammar as a reader
@@ -86,10 +88,53 @@ and one value per DS. A position the archive holds a row for (NS-11) shows
 its values; any other position shows `NaN`, as RRDtool shows a row never
 written.
 
+## Restoring into `.rondi`
+
+**DU-8** (restore.md; must). The document is read by the restore walk of
+restore.md, with `range_check` as `rrdtool restore -r` (RS-23), so it is
+accepted or refused, and its numbers are converted, as `rrdtool restore`
+reads a named file. A refusal fails with RRDtool's message text
+(`ling 19: get_xml_ulong from 'x' Invalid argument` for `<step>x</step>`
+in a dump whose step is on line 6). Rondi policy: a message after which
+RRDtool still writes the file (RS-6) also fails the restore.
+
+**DU-9** (rondi policy). A `COMPUTE` DS (RS-70) or a Holt-Winters archive
+(RS-71) fails with `RrdUnsupported`, as `.rondi` holds neither. The
+database has the dump's step, last update, DS names, kinds, heartbeats and
+bounds (`NaN` is unbounded), and archives' functions, PDPs per row, rows
+and `xff`. A dump has no creation time, so the database's start is its
+last update.
+
+**DU-10** (rondi policy). A DS's step state is its `<unknown_sec>` and
+`<value>` (`NaN` is unknown); an archive's accumulator for a DS is its
+`<cdp_prep>` entry's `<value>` (`NaN` is unknown) and
+`<unknown_datapoints>`, all zero when the entry is missing, as RRDtool
+stores it (RS-24). The primary and secondary values are ignored (DU-6).
+
+**DU-11** (rondi policy). The kept reading (NS-19) is the `<last_ds>` text
+read as a decimal number, and unknown for `U` or a text that is not a
+finite number. RRDtool keeps the text itself, so the two agree whenever
+the text is the reading's shortest decimal form, as in any dump of updates
+given in that form; for another text, such as `1.25e3`, a later `COUNTER`
+or `DERIVE` amount may differ.
+
+**DU-12** (rondi policy). The rows are stamped as DU-7 states, and the
+archive holds them from the oldest row with a known value on; the
+positions before it are not held, which fetch and dump show as unknown
+either way. The restored state must hold the `.rondi` invariants checked
+on import (NS-17), for example no more unknown seconds than the current
+step has had, and the store's row limit; otherwise the restore fails with
+`InvalidConfig`. Values are as the dump shows them, rounded to 11
+significant digits, as they are for `rrdtool restore`.
+
 ## Tests
 
 `crates/rondi/tests/native_differential.rs` dumps each random `.rondi`
 database and compares the text line for line with `rrdtool dump` of the
-equivalent `.rrd` file, apart from the DU-6 lines. Unit tests in
-`crates/rondi/src/native_dump.rs` cover a new database, the headers, the
-kept reading text and the time format.
+equivalent `.rrd` file, apart from the DU-6 lines. It also dumps a copy
+part way through the updates, restores the text into `.rondi` and with
+`rrdtool restore`, checks that the restored database dumps the same text,
+applies the remaining updates to both and compares their dumps. Unit tests
+in `crates/rondi/src/native_dump.rs` cover a new database, the headers,
+the kept reading text and the time format, and those in
+`crates/rondi/src/native_restore.rs` cover DU-8 to DU-12.
