@@ -1,8 +1,8 @@
 //! Differential tests of the native `.rondi` store against RRDtool 1.11.0
 //! (`docs/compatibility/native-store.md`): the same definition and updates
 //! must leave the same rows, accumulators and step state, as
-//! `rrdtool dump` shows them, the same dump text (`dump.md`) and the same
-//! fetches (`fetch.md`).
+//! `rrdtool dump` shows them, the same dump text (`dump.md`), info text
+//! (`info.md`) and fetches (`fetch.md`).
 #[macro_use]
 mod common;
 
@@ -453,6 +453,27 @@ fn same(rondi: Option<f64>, rrdtool: Option<f64>) -> bool {
     }
 }
 
+/// Rondi's info must be RRDtool's line for line, except for the row
+/// positions, which RRDtool picks at random on create (info.md IN-5).
+/// Returns the number of lines compared.
+fn compare_infos(seed: u64, store: &Store, file: &Path) -> usize {
+    let path = file.to_str().unwrap().to_owned();
+    let theirs = rrdtool(&["info".into(), path.clone()]);
+    let ours = store.info("case", &path).unwrap();
+    let kept = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| !line.contains(".cur_row = "))
+            .map(str::to_owned)
+            .collect()
+    };
+    let (ours, theirs) = (kept(&ours), kept(&theirs));
+    for (index, (mine, rrd)) in ours.iter().zip(&theirs).enumerate() {
+        assert_eq!(mine, rrd, "seed {seed}: info line {}", index + 1);
+    }
+    assert_eq!(ours.len(), theirs.len(), "seed {seed}: info length");
+    theirs.len()
+}
+
 /// Rondi's dump must be RRDtool's line for line, except for the primary and
 /// secondary values Rondi does not keep (dump.md DU-6).
 fn compare_dumps(seed: u64, ours: &str, theirs: &str) {
@@ -482,6 +503,7 @@ fn random_gauge_databases_match_rrdtool() {
     let mut fetched = 0;
     let mut dumped_lines = 0;
     let mut restored_lines = 0;
+    let mut info_lines = 0;
     let mut infinite = 0;
     for seed in 0..250 {
         let case = random_case(seed);
@@ -501,6 +523,7 @@ fn random_gauge_databases_match_rrdtool() {
         );
         dumped_lines += their_dump.lines().count();
         restored_lines += compare_restores(seed, &case, &store, dir.path());
+        info_lines += compare_infos(seed, &store, &dir.path().join("oracle.rrd"));
         infinite += their_dump.matches("<value>inf</value>").count()
             + their_dump.matches("<value>-inf</value>").count();
         fetched += compare_fetches(seed, &case, &store, &dir.path().join("oracle.rrd"));
@@ -604,6 +627,7 @@ fn random_gauge_databases_match_rrdtool() {
         restored_lines > 30_000,
         "only {restored_lines} restored dump lines compared"
     );
+    assert!(info_lines > 5_000, "only {info_lines} info lines compared");
     assert!(
         infinite > 20,
         "only {infinite} reset MIN or MAX accumulators dumped"

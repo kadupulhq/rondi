@@ -6,6 +6,7 @@ use crate::format::{
 };
 use crate::import_export::{decode_snapshot, encode_snapshot};
 use crate::native_dump;
+use crate::native_info;
 use crate::native_log::{self, CHECKPOINT_EVERY, Layout, Loaded};
 use crate::native_restore;
 use crate::queries::{self, fetch_archive, fetch_retained};
@@ -601,6 +602,12 @@ impl Store {
     /// (`docs/compatibility/dump.md`).
     pub fn dump(&self, name: &str, header: RrdDumpHeader) -> Result<String, StoreError> {
         Ok(native_dump::dump(&self.read_db(name)?, header))
+    }
+
+    /// The database as `rrdtool info` would print it, with `filename` as
+    /// its first item (`docs/compatibility/info.md`).
+    pub fn info(&self, name: &str, filename: &str) -> Result<String, StoreError> {
+        Ok(native_info::info(&self.read_db(name)?, filename))
     }
 
     /// Create a database from the XML `rrdtool dump` writes, read as
