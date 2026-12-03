@@ -464,6 +464,90 @@ fn check_file(expect: Expect, vector: &Vector, seen: &Observed, fail: &mut dyn F
     }
 }
 
+fn check_status(vector: &Vector, seen: &Observed, fail: &mut dyn FnMut(String)) {
+    if seen.status != vector.status {
+        fail(format!(
+            "status {:?}, expected {:?}; stderr {}",
+            seen.status,
+            vector.status,
+            show(&seen.stderr)
+        ));
+    }
+}
+
+fn check_stderr(
+    vector: &Vector,
+    seen: &Observed,
+    rondi: bool,
+    report: &mut Report,
+    fail: &mut dyn FnMut(String),
+) {
+    if seen.stderr == vector.stderr {
+        return;
+    }
+    let approximate =
+        rondi && !strict_lines() && mask_lines(&seen.stderr) == mask_lines(&vector.stderr);
+    if approximate {
+        report.approximate_lines += 1;
+    } else {
+        fail(format!(
+            "stderr {:?}, expected {:?}",
+            show(&seen.stderr),
+            show(&vector.stderr)
+        ));
+    }
+}
+
+/// The checks for a run that must reproduce the recorded result, or, for
+/// `Expect::Truncates`, whose file may be a truncation of it.
+fn check_same(
+    expect: Expect,
+    vector: &Vector,
+    seen: &Observed,
+    rondi: bool,
+    report: &mut Report,
+    fail: &mut dyn FnMut(String),
+) {
+    let nondeterministic = vector
+        .flags
+        .split(' ')
+        .any(|flag| flag == "nondeterministic");
+    let crashed = matches!(vector.status, Status::Signal | Status::Hang);
+    if !rondi && nondeterministic {
+        // The recorded runs disagreed; nothing is reproducible.
+        return;
+    }
+    if !rondi && crashed {
+        if !matches!(seen.status, Status::Signal | Status::Hang) {
+            fail(format!(
+                "status {:?}, recorded {:?}",
+                seen.status, vector.status
+            ));
+        }
+        return;
+    }
+    check_status(vector, seen, fail);
+    if seen.stdout != vector.stdout {
+        fail(format!("stdout {}", show(&seen.stdout)));
+    }
+    check_stderr(vector, seen, rondi, report, fail);
+    check_file(expect, vector, seen, fail);
+}
+
+fn check_unsupported(case: &Case, seen: &Observed, fail: &mut dyn FnMut(String)) {
+    let refused = String::from_utf8_lossy(&seen.stderr).contains("not supported by Rondi");
+    if seen.status != Status::Code(1) || !refused {
+        fail(format!(
+            "expected an unsupported-feature error, got {:?} {}",
+            seen.status,
+            show(&seen.stderr)
+        ));
+    }
+    if seen.file.is_some() && case.pre == "none" {
+        fail("wrote a file while refusing".into());
+    }
+}
+
 /// Checks `seen` against the vector. `rondi` selects the case's Rondi
 /// expectation; the oracle is always held to the vector exactly.
 fn check(case: &Case, vector: &Vector, seen: &Observed, rondi: bool, report: &mut Report) {
@@ -480,10 +564,6 @@ fn check(case: &Case, vector: &Vector, seen: &Observed, rondi: bool, report: &mu
             fail(format!("row pointer {current} outside {rows} rows"));
         }
     }
-    let nondeterministic = vector
-        .flags
-        .split(' ')
-        .any(|flag| flag == "nondeterministic");
     let crashed = matches!(vector.status, Status::Signal | Status::Hang);
     let expect = match (rondi, crashed) {
         (false, _) => Expect::Same,
@@ -496,71 +576,16 @@ fn check(case: &Case, vector: &Vector, seen: &Observed, rondi: bool, report: &mu
     };
     match expect {
         Expect::Same | Expect::Truncates => {
-            if !rondi && nondeterministic {
-                // The recorded runs disagreed; nothing is reproducible.
-            } else if !rondi && crashed {
-                if !matches!(seen.status, Status::Signal | Status::Hang) {
-                    fail(format!(
-                        "status {:?}, recorded {:?}",
-                        seen.status, vector.status
-                    ));
-                }
-            } else {
-                if seen.status != vector.status {
-                    fail(format!(
-                        "status {:?}, expected {:?}; stderr {}",
-                        seen.status,
-                        vector.status,
-                        show(&seen.stderr)
-                    ));
-                }
-                if seen.stdout != vector.stdout {
-                    fail(format!("stdout {}", show(&seen.stdout)));
-                }
-                if seen.stderr != vector.stderr {
-                    let approximate = rondi
-                        && !strict_lines()
-                        && mask_lines(&seen.stderr) == mask_lines(&vector.stderr);
-                    if approximate {
-                        report.approximate_lines += 1;
-                    } else {
-                        fail(format!(
-                            "stderr {:?}, expected {:?}",
-                            show(&seen.stderr),
-                            show(&vector.stderr)
-                        ));
-                    }
-                }
-                check_file(expect, vector, seen, &mut fail);
-            }
+            check_same(expect, vector, seen, rondi, report, &mut fail);
         }
         Expect::XmlSyntax | Expect::TextDiffers => {
-            if seen.status != vector.status {
-                fail(format!(
-                    "status {:?}, expected {:?}; stderr {}",
-                    seen.status,
-                    vector.status,
-                    show(&seen.stderr)
-                ));
-            }
+            check_status(vector, seen, &mut fail);
             if seen.status != Status::Code(0) && !last_line(&seen.stderr).starts_with(b"ERROR: ") {
                 fail(format!("no ERROR: line in {}", show(&seen.stderr)));
             }
             check_file(expect, vector, seen, &mut fail);
         }
-        Expect::Unsupported => {
-            let refused = String::from_utf8_lossy(&seen.stderr).contains("not supported by Rondi");
-            if seen.status != Status::Code(1) || !refused {
-                fail(format!(
-                    "expected an unsupported-feature error, got {:?} {}",
-                    seen.status,
-                    show(&seen.stderr)
-                ));
-            }
-            if seen.file.is_some() && case.pre == "none" {
-                fail("wrote a file while refusing".into());
-            }
-        }
+        Expect::Unsupported => check_unsupported(case, seen, &mut fail),
         Expect::Diverge => {
             if !fails_cleanly(seen) {
                 fail(format!(

@@ -249,57 +249,12 @@ impl<'a> Evaluator<'a> {
             O::GreaterEqual => stack.compare(|x, y| x >= y)?,
             O::Equal => stack.compare(|x, y| x == y)?,
             O::NotEqual => stack.compare(|x, y| x != y)?,
-            O::Min => stack.binary(|x, y| {
-                if x.is_nan() || y.is_nan() {
-                    rrd_nan()
-                } else if y < x {
-                    y
-                } else {
-                    x
-                }
-            })?,
-            O::Max => stack.binary(|x, y| {
-                if x.is_nan() || y.is_nan() {
-                    rrd_nan()
-                } else if y > x {
-                    y
-                } else {
-                    x
-                }
-            })?,
-            O::MinNan => stack.binary(|x, y| match (x.is_nan(), y.is_nan()) {
-                (true, _) => y,
-                (false, true) => x,
-                (false, false) if y < x => y,
-                (false, false) => x,
-            })?,
-            O::MaxNan => stack.binary(|x, y| match (x.is_nan(), y.is_nan()) {
-                (true, _) => y,
-                (false, true) => x,
-                (false, false) if y > x => y,
-                (false, false) => x,
-            })?,
-            O::If => {
-                stack.require(3)?;
-                let otherwise = stack.pop()?;
-                let then = stack.pop()?;
-                let condition = stack.pop()?;
-                let chosen = if condition == 0.0 || condition.is_nan() {
-                    otherwise
-                } else {
-                    then
-                };
-                stack.push(chosen);
-            }
-            O::Limit => {
-                stack.require(3)?;
-                let high = stack.pop()?;
-                let low = stack.pop()?;
-                let value = stack.pop()?;
-                let outside =
-                    value.is_nan() || low.is_nan() || high.is_nan() || value < low || value > high;
-                stack.push(if outside { rrd_nan() } else { value });
-            }
+            O::Min => stack.binary(min_known)?,
+            O::Max => stack.binary(max_known)?,
+            O::MinNan => stack.binary(min_skip_unknown)?,
+            O::MaxNan => stack.binary(max_skip_unknown)?,
+            O::If => stack.select()?,
+            O::Limit => stack.limit()?,
             O::Unknown => stack.push(rrd_nan()),
             O::Infinity => stack.push(f64::INFINITY),
             O::NegativeInfinity => stack.push(f64::NEG_INFINITY),
@@ -343,41 +298,8 @@ impl<'a> Evaluator<'a> {
                 stack.buffer.swap(len - 1, len - 2);
             }
             O::Depth => stack.push(stack.len as f64),
-            O::Copy => {
-                let count = stack.pop_count()?;
-                let count = stack.checked_count(count)?;
-                if stack.len + count > MAX_STACK_DEPTH {
-                    return Err(RpnError::OutOfMemory((stack.len + count) as i64));
-                }
-                let start = stack.len - count;
-                for index in start..start + count {
-                    let value = stack.buffer[index];
-                    stack.push(value);
-                }
-            }
-            O::Index => {
-                let raw = stack.pop()?;
-                match c_long(raw) {
-                    // Compatibility: 0,INDEX leaves its operand in place.
-                    // Provenance: black-box compatibility test (index-04).
-                    0 => stack.push(raw),
-                    // Compatibility: a negative index reads the slot that
-                    // far above the top, so the result is pushed and the
-                    // final depth check usually fails.
-                    // Provenance: black-box compatibility test
-                    // (graph_data_differential.rs, `x,-1,INDEX`).
-                    depth if depth < 0 => {
-                        let above = usize::try_from(depth.unsigned_abs()).unwrap_or(usize::MAX);
-                        let value = stack.slot(stack.len.saturating_add(above));
-                        stack.push(value);
-                    }
-                    depth => {
-                        let depth = stack.checked_count(depth)?;
-                        let value = stack.buffer[stack.len - depth];
-                        stack.push(value);
-                    }
-                }
-            }
+            O::Copy => stack.copy_top()?,
+            O::Index => stack.index()?,
             O::Roll => stack.roll()?,
             O::Sort => {
                 let count = stack.pop_count()?;
@@ -400,27 +322,7 @@ impl<'a> Evaluator<'a> {
                 let value = average(stack.top_mut(count).iter().rev().copied());
                 stack.replace_top(count, value);
             }
-            O::SetMin | O::SetMax => {
-                let count = stack.pop_count()?;
-                let count = stack.checked_count(count)?;
-                // Compatibility: values are taken top first and only a
-                // strictly smaller (larger) one replaces the candidate, which
-                // decides between signed zeros.
-                // Provenance: black-box compatibility test
-                // (graph_data_differential.rs, signed zero cases).
-                let known = stack
-                    .top_mut(count)
-                    .iter()
-                    .rev()
-                    .copied()
-                    .filter(|v| !v.is_nan());
-                let value = if operator == O::SetMin {
-                    known.reduce(|best, v| if v < best { v } else { best })
-                } else {
-                    known.reduce(|best, v| if v > best { v } else { best })
-                };
-                stack.replace_top(count, value.unwrap_or_else(rrd_nan));
-            }
+            O::SetMin | O::SetMax => stack.extremum(operator == O::SetMin)?,
             O::Median => {
                 let count = stack.pop_count()?;
                 let count = stack.checked_count(count)?;
@@ -462,6 +364,44 @@ impl<'a> Evaluator<'a> {
             }
         }
         Ok(())
+    }
+}
+
+fn min_known(x: f64, y: f64) -> f64 {
+    if x.is_nan() || y.is_nan() {
+        rrd_nan()
+    } else if y < x {
+        y
+    } else {
+        x
+    }
+}
+
+fn max_known(x: f64, y: f64) -> f64 {
+    if x.is_nan() || y.is_nan() {
+        rrd_nan()
+    } else if y > x {
+        y
+    } else {
+        x
+    }
+}
+
+fn min_skip_unknown(x: f64, y: f64) -> f64 {
+    match (x.is_nan(), y.is_nan()) {
+        (true, _) => y,
+        (false, true) => x,
+        (false, false) if y < x => y,
+        (false, false) => x,
+    }
+}
+
+fn max_skip_unknown(x: f64, y: f64) -> f64 {
+    match (x.is_nan(), y.is_nan()) {
+        (true, _) => y,
+        (false, true) => x,
+        (false, false) if y > x => y,
+        (false, false) => x,
     }
 }
 
@@ -821,6 +761,95 @@ impl Stack {
             .ok()
             .filter(|&count| count <= self.len)
             .ok_or(RpnError::StackUnderflow)
+    }
+
+    /// IF: the second operand when the condition is neither zero nor unknown.
+    fn select(&mut self) -> Result<(), RpnError> {
+        self.require(3)?;
+        let otherwise = self.pop()?;
+        let then = self.pop()?;
+        let condition = self.pop()?;
+        let chosen = if condition == 0.0 || condition.is_nan() {
+            otherwise
+        } else {
+            then
+        };
+        self.push(chosen);
+        Ok(())
+    }
+
+    fn limit(&mut self) -> Result<(), RpnError> {
+        self.require(3)?;
+        let high = self.pop()?;
+        let low = self.pop()?;
+        let value = self.pop()?;
+        let outside =
+            value.is_nan() || low.is_nan() || high.is_nan() || value < low || value > high;
+        self.push(if outside { rrd_nan() } else { value });
+        Ok(())
+    }
+
+    fn copy_top(&mut self) -> Result<(), RpnError> {
+        let count = self.pop_count()?;
+        let count = self.checked_count(count)?;
+        if self.len + count > MAX_STACK_DEPTH {
+            return Err(RpnError::OutOfMemory((self.len + count) as i64));
+        }
+        let start = self.len - count;
+        for index in start..start + count {
+            let value = self.buffer[index];
+            self.push(value);
+        }
+        Ok(())
+    }
+
+    fn index(&mut self) -> Result<(), RpnError> {
+        let raw = self.pop()?;
+        match c_long(raw) {
+            // Compatibility: 0,INDEX leaves its operand in place.
+            // Provenance: black-box compatibility test (index-04).
+            0 => self.push(raw),
+            // Compatibility: a negative index reads the slot that
+            // far above the top, so the result is pushed and the
+            // final depth check usually fails.
+            // Provenance: black-box compatibility test
+            // (graph_data_differential.rs, `x,-1,INDEX`).
+            depth if depth < 0 => {
+                let above = usize::try_from(depth.unsigned_abs()).unwrap_or(usize::MAX);
+                let value = self.slot(self.len.saturating_add(above));
+                self.push(value);
+            }
+            depth => {
+                let depth = self.checked_count(depth)?;
+                let value = self.buffer[self.len - depth];
+                self.push(value);
+            }
+        }
+        Ok(())
+    }
+
+    /// SMIN and SMAX over the counted values.
+    fn extremum(&mut self, smallest: bool) -> Result<(), RpnError> {
+        let count = self.pop_count()?;
+        let count = self.checked_count(count)?;
+        // Compatibility: values are taken top first and only a
+        // strictly smaller (larger) one replaces the candidate, which
+        // decides between signed zeros.
+        // Provenance: black-box compatibility test
+        // (graph_data_differential.rs, signed zero cases).
+        let known = self
+            .top_mut(count)
+            .iter()
+            .rev()
+            .copied()
+            .filter(|v| !v.is_nan());
+        let value = if smallest {
+            known.reduce(|best, v| if v < best { v } else { best })
+        } else {
+            known.reduce(|best, v| if v > best { v } else { best })
+        };
+        self.replace_top(count, value.unwrap_or_else(rrd_nan));
+        Ok(())
     }
 
     fn unary(&mut self, operation: impl FnOnce(f64) -> f64) -> Result<(), RpnError> {

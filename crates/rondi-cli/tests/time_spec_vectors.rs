@@ -342,6 +342,85 @@ fn civil_date_helpers_round_trip() {
     );
 }
 
+/// Whether a vector with a `same_as` entry agrees with its spec and, with a
+/// live oracle, with RRDtool; the detail text is that of the last mismatch.
+fn check_same_as(
+    rondi: &Path,
+    ro: &Path,
+    up: &Path,
+    live: bool,
+    vector: &Vector,
+) -> (bool, String) {
+    let mut ok = true;
+    let mut detail = String::new();
+    if zone_available(&vector.tz) {
+        let (got, want) = run_equivalent(rondi, ro, vector);
+        if got != want || crashed(&got) {
+            ok = false;
+            detail = format!("spec   {got}\n  same_as {want}");
+        }
+    }
+    if live {
+        let (reference, got) = run_live_pair(rondi, ro, up, vector);
+        if reference != got {
+            ok = false;
+            detail = format!("live   {reference}\n  rondi  {got}");
+        }
+    }
+    (ok, detail)
+}
+
+/// Whether a plain vector runs without a crash, matches its frozen result
+/// and, with a live oracle, matches RRDtool; the detail text is that of the
+/// last mismatch.
+fn check_steps(rondi: &Path, ro: &Path, up: &Path, live: bool, vector: &Vector) -> (bool, String) {
+    let mut ok = true;
+    let mut detail = String::new();
+    let got = run_steps(rondi, ro, &vector.steps, &vector.tz);
+    if crashed(&got) {
+        ok = false;
+        detail = format!("rondi  {got}");
+    } else if !vector.tagged("unstable")
+        && let Some(frozen) = vector.frozen()
+        && *frozen != got
+    {
+        ok = false;
+        detail = format!("frozen {frozen}\n  rondi  {got}");
+    }
+    if live {
+        let reference = run_steps(Path::new("rrdtool"), up, &vector.steps, &vector.tz);
+        if !crashed(&reference) && reference != got {
+            ok = false;
+            detail = format!("live   {reference}\n  rondi  {got}");
+        }
+    }
+    (ok, detail)
+}
+
+fn record_outcome(
+    vector: &Vector,
+    ok: bool,
+    detail: &str,
+    failures: &mut Vec<String>,
+    divergent: &mut Vec<String>,
+) {
+    let known = KNOWN_DIVERGENCES.iter().any(|(id, _)| *id == vector.id);
+    match (ok, known) {
+        (true, true) => failures.push(format!(
+            "{}: now matches RRDtool; remove it from KNOWN_DIVERGENCES",
+            vector.id
+        )),
+        (false, true) => divergent.push(vector.id.clone()),
+        (false, false) => failures.push(format!(
+            "{} TZ={} {:?}\n  {detail}",
+            vector.id,
+            vector.tz,
+            vector.steps.last().unwrap()
+        )),
+        (true, false) => {}
+    }
+}
+
 #[test]
 fn time_spec_vectors_match_rrdtool() {
     let (fixture, vectors) = load();
@@ -362,8 +441,6 @@ fn time_spec_vectors_match_rrdtool() {
     let mut failures = Vec::new();
     let mut divergent = Vec::new();
     for vector in &vectors {
-        let mut ok = true;
-        let mut detail = String::new();
         if vector.tagged("undefined") {
             // RRDtool crashes or its result depends on memory contents;
             // Rondi only has to finish without a signal.
@@ -372,56 +449,12 @@ fn time_spec_vectors_match_rrdtool() {
             }
             continue;
         }
-        if vector.same_as.is_some() {
-            if zone_available(&vector.tz) {
-                let (got, want) = run_equivalent(&rondi, &ro, vector);
-                if got != want || crashed(&got) {
-                    ok = false;
-                    detail = format!("spec   {got}\n  same_as {want}");
-                }
-            }
-            if live {
-                let (reference, got) = run_live_pair(&rondi, &ro, &up, vector);
-                if reference != got {
-                    ok = false;
-                    detail = format!("live   {reference}\n  rondi  {got}");
-                }
-            }
+        let (ok, detail) = if vector.same_as.is_some() {
+            check_same_as(&rondi, &ro, &up, live, vector)
         } else {
-            let got = run_steps(&rondi, &ro, &vector.steps, &vector.tz);
-            if crashed(&got) {
-                ok = false;
-                detail = format!("rondi  {got}");
-            } else if !vector.tagged("unstable")
-                && let Some(frozen) = vector.frozen()
-                && *frozen != got
-            {
-                ok = false;
-                detail = format!("frozen {frozen}\n  rondi  {got}");
-            }
-            if live {
-                let reference = run_steps(Path::new("rrdtool"), &up, &vector.steps, &vector.tz);
-                if !crashed(&reference) && reference != got {
-                    ok = false;
-                    detail = format!("live   {reference}\n  rondi  {got}");
-                }
-            }
-        }
-        let known = KNOWN_DIVERGENCES.iter().any(|(id, _)| *id == vector.id);
-        match (ok, known) {
-            (true, true) => failures.push(format!(
-                "{}: now matches RRDtool; remove it from KNOWN_DIVERGENCES",
-                vector.id
-            )),
-            (false, true) => divergent.push(vector.id.clone()),
-            (false, false) => failures.push(format!(
-                "{} TZ={} {:?}\n  {detail}",
-                vector.id,
-                vector.tz,
-                vector.steps.last().unwrap()
-            )),
-            (true, false) => {}
-        }
+            check_steps(&rondi, &ro, &up, live, vector)
+        };
+        record_outcome(vector, ok, &detail, &mut failures, &mut divergent);
     }
     if !divergent.is_empty() {
         eprintln!("known time specification divergences still present: {divergent:?}");

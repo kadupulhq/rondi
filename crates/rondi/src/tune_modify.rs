@@ -574,14 +574,10 @@ impl Model {
         }
     }
 
-    /// Applies a validated plan, producing the rewritten file (TM-20 to
-    /// TM-48).
-    fn apply(&self, plan: &Plan, max_bytes: usize) -> Result<Self, StoreError> {
-        let nan = unknown();
-        let input_sources = self.sources.len();
+    /// TM-23, TM-25: kept sources in order, then the added ones, with the
+    /// input source each output column reads.
+    fn output_sources(&self, plan: &Plan) -> (Vec<Option<usize>>, Vec<Source>) {
         let last = self.last_update();
-
-        // TM-23, TM-25: kept sources in order, then the added ones.
         let mut columns: Vec<Option<usize>> = Vec::new();
         let mut sources = Vec::new();
         for (index, source) in self.sources.iter().enumerate() {
@@ -602,6 +598,14 @@ impl Model {
             columns.push(None);
             sources.push(Source { def: *def, pdp });
         }
+        (columns, sources)
+    }
+
+    /// Applies a validated plan, producing the rewritten file (TM-20 to
+    /// TM-48).
+    fn apply(&self, plan: &Plan, max_bytes: usize) -> Result<Self, StoreError> {
+        let input_sources = self.sources.len();
+        let (columns, sources) = self.output_sources(plan);
         let width = sources.len();
 
         let kept: Vec<(usize, u64)> = plan
@@ -682,14 +686,8 @@ impl Model {
             }
             if width > 0 {
                 let skip = usize::try_from(old_rows - keep_rows).unwrap_or(0);
-                for row in skip..usize::try_from(old_rows).unwrap_or(0) {
-                    for column in &columns {
-                        values.push(match column {
-                            Some(source) => old[row * input_sources + source],
-                            None => nan,
-                        });
-                    }
-                }
+                let end = usize::try_from(old_rows).unwrap_or(0);
+                copy_old_rows(&old, &columns, input_sources, skip..end, &mut values);
             }
 
             let mut def = archive.def;
@@ -896,6 +894,26 @@ impl RowRange {
         (0..self.length).map(move |step| {
             ((u128::from(self.first) + u128::from(step)) % u128::from(rows)) as u64
         })
+    }
+}
+
+/// Appends the `rows` of `old` (laid out `input_sources` values per row) for
+/// each output column; added columns are unknown.
+fn copy_old_rows(
+    old: &[u64],
+    columns: &[Option<usize>],
+    input_sources: usize,
+    rows: std::ops::Range<usize>,
+    values: &mut Vec<u64>,
+) {
+    let nan = unknown();
+    for row in rows {
+        for column in columns {
+            values.push(match column {
+                Some(source) => old[row * input_sources + source],
+                None => nan,
+            });
+        }
     }
 }
 

@@ -4267,6 +4267,856 @@ fn deterministic_mixed_data_source_sequences_match_pinned_rrdtool() {
     }
 }
 
+type RenderOptions<'a> = &'a dyn Fn(&Path, &Path, &[&str], &[&str]) -> std::process::Output;
+
+fn check_layout_and_legend_options(
+    temp: &tempfile::TempDir,
+    alias: &Path,
+    render_options: RenderOptions<'_>,
+    image_dimensions: &dyn Fn(&Path) -> (u32, u32),
+) {
+    for (option, expected_size) in [
+        ("--only-graph", (200, 140)),
+        ("-j", (200, 140)),
+        ("--full-size-mode", (200, 140)),
+        ("-D", (200, 140)),
+    ] {
+        let our_path = temp.path().join(format!("layout-ours-{option}.png"));
+        let upstream_path = temp.path().join(format!("layout-upstream-{option}.png"));
+        let options = [option, "--title", "Load", "--vertical-label", "bits/s"];
+        for (program, path) in [
+            (alias, &our_path),
+            (std::path::Path::new("rrdtool"), &upstream_path),
+        ] {
+            let result = render_options(program, path, &options, &["LINE1:x#ff0000:load"]);
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert_eq!(
+                image_dimensions(path),
+                expected_size,
+                "option={option}, program={program:?}"
+            );
+        }
+    }
+    for (options, expect_legend) in [
+        (&["-g"][..], false),
+        (&["--force-rules-legend"][..], true),
+        (&["-F"][..], true),
+    ] {
+        let path = temp
+            .path()
+            .join(format!("rule-legend-{}.png", expect_legend));
+        let result = render_options(alias, &path, options, &["HRULE:100#ff0000:outside"]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let (_width, height) = image_dimensions(&path);
+        assert_eq!(height > 140 + 39, expect_legend, "options={options:?}");
+    }
+    let direction_paths = [
+        temp.path().join("legend-topdown.png"),
+        temp.path().join("legend-bottomup.png"),
+    ];
+    for (path, direction) in direction_paths.iter().zip(["topdown", "bottomup"]) {
+        let result = render_options(
+            alias,
+            path,
+            &[&format!("--legend-direction={direction}")],
+            // Both entries share one row without \\l, and reversing
+            // the direction only swaps rows.
+            &["LINE1:x#ff0000:first\\l", "LINE1:x#0000ff:second\\l"],
+        );
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
+
+fn check_legend_direction_rows(
+    temp: &tempfile::TempDir,
+    alias: &Path,
+    render_options: RenderOptions<'_>,
+) {
+    // RRDtool reverses vertical row positions, preserving order within a row.
+    // Compare the same-row case with the oracle, then exercise two rows.
+    for (case, elements) in [
+        (
+            "same-row",
+            vec!["LINE1:x#ff0000:first", "LINE1:x#0000ff:second"],
+        ),
+        (
+            "two-rows",
+            vec!["LINE1:x#ff0000:first\\l", "LINE1:x#0000ff:second\\l"],
+        ),
+    ] {
+        let mut equality = Vec::new();
+        for (program, label) in [
+            (std::path::Path::new("rrdtool"), "oracle"),
+            (alias, "rondi"),
+        ] {
+            let mut images = Vec::new();
+            for direction in ["topdown", "bottomup"] {
+                let path = temp.path().join(format!("{label}-{case}-{direction}.png"));
+                let result = render_options(
+                    program,
+                    &path,
+                    &[&format!("--legend-direction={direction}")],
+                    &elements,
+                );
+                assert!(
+                    result.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                images.push(std::fs::read(path).unwrap());
+            }
+            equality.push(images[0] == images[1]);
+        }
+        assert_eq!(equality[1], equality[0], "{case}");
+        assert_eq!(equality[0], case == "same-row", "oracle {case}");
+    }
+}
+
+fn check_color_and_visual_options(
+    temp: &tempfile::TempDir,
+    alias: &Path,
+    render_options: RenderOptions<'_>,
+    image_pixel: &dyn Fn(&Path, u32, u32) -> [u8; 3],
+) {
+    let baseline_path = temp.path().join("color-baseline.png");
+    let baseline = render_options(alias, &baseline_path, &[], &["LINE1:x#ff0000:load"]);
+    assert!(baseline.status.success());
+    let baseline_bytes = std::fs::read(&baseline_path).unwrap();
+    for (index, tag) in [
+        "BACK", "CANVAS", "SHADEA", "SHADEB", "GRID", "MGRID", "FONT", "AXIS", "FRAME", "ARROW",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let path = temp.path().join(format!("color-{tag}.png"));
+        let color = format!("{tag}#12ab34");
+        let color_arg = match index % 3 {
+            0 => vec!["--color".to_owned(), color.clone()],
+            1 => vec!["-c".to_owned(), color.clone()],
+            _ => vec![format!("--color={color}")],
+        };
+        let color_args = color_arg.iter().map(String::as_str).collect::<Vec<_>>();
+        let mut options = color_args;
+        if matches!(*tag, "SHADEA" | "SHADEB") {
+            options.extend(["--border", "2"]);
+        }
+        let elements = if *tag == "FRAME" {
+            &["TICK:x#ff0000:0.5:events"][..]
+        } else {
+            &["LINE1:x#ff0000:load"][..]
+        };
+        let result = render_options(alias, &path, &options, elements);
+        assert!(
+            result.status.success(),
+            "tag={tag}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_ne!(
+            std::fs::read(path).unwrap(),
+            baseline_bytes,
+            "color tag {tag} had no visible effect"
+        );
+    }
+    let back_path = temp.path().join("background-color.png");
+    let back_result = render_options(
+        alias,
+        &back_path,
+        &["--border", "0", "--color=BACK#12ab34"],
+        &["LINE1:x"],
+    );
+    assert!(back_result.status.success());
+    assert_eq!(image_pixel(&back_path, 0, 0), [0x12, 0xab, 0x34]);
+    let canvas_path = temp.path().join("canvas-color.png");
+    let canvas_result = render_options(
+        alias,
+        &canvas_path,
+        &["--only-graph", "-c", "CANVAS#12ab34"],
+        &["LINE1:x"],
+    );
+    assert!(canvas_result.status.success());
+    assert_eq!(image_pixel(&canvas_path, 10, 10), [0x12, 0xab, 0x34]);
+    let alpha_path = temp.path().join("background-alpha.png");
+    let alpha_result = render_options(
+        alias,
+        &alpha_path,
+        &["--border", "0", "--color", "BACK#ff000080"],
+        &["LINE1:x"],
+    );
+    assert!(alpha_result.status.success());
+    assert_eq!(image_pixel(&alpha_path, 0, 0), [255, 127, 127]);
+    for (option, value) in [("--grid-dash", "1:3"), ("--border", "0")] {
+        let path = temp.path().join(format!("option-{option}.png"));
+        let result = render_options(alias, &path, &[option, value], &["LINE1:x#ff0000:load"]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_ne!(
+            std::fs::read(path).unwrap(),
+            baseline_bytes,
+            "{option} should affect rendered pixels"
+        );
+    }
+    for (option, value) in [
+        ("--grid-dash", "bad"),
+        ("--color", "UNKNOWN#ffffff"),
+        ("--color", "BACK#xyz"),
+    ] {
+        let path = temp.path().join("invalid-graph-option.png");
+        let result = render_options(alias, &path, &[option, value], &["LINE1:x#ff0000:load"]);
+        assert!(
+            !result.status.success(),
+            "{option} {value} should be rejected"
+        );
+    }
+}
+
+fn check_scale_and_label_angle_options(
+    temp: &tempfile::TempDir,
+    alias: &Path,
+    render_options: RenderOptions<'_>,
+    image_dimensions: &dyn Fn(&Path) -> (u32, u32),
+) {
+    for (index, options) in [
+        vec!["-A"],
+        vec!["--alt-autoscale"],
+        vec!["-J"],
+        vec!["-M"],
+        vec![
+            "--rigid",
+            "--allow-shrink",
+            "--lower-limit",
+            "0",
+            "--upper-limit",
+            "100",
+        ],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let options = options.into_iter().collect::<Vec<_>>();
+        let path_ours = temp.path().join(format!("scale-ours-{index}.png"));
+        let path_upstream = temp.path().join(format!("scale-upstream-{index}.png"));
+        for program in [alias, std::path::Path::new("rrdtool")] {
+            let path = if program == alias {
+                &path_ours
+            } else {
+                &path_upstream
+            };
+            let result = render_options(program, path, &options, &["LINE1:x#ff0000:load"]);
+            assert!(
+                result.status.success(),
+                "program={program:?}, options={options:?}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+    }
+    for angle in ["90", "270", "45"] {
+        let path_ours = temp.path().join(format!("label-angle-ours-{angle}.png"));
+        let path_upstream = temp
+            .path()
+            .join(format!("label-angle-upstream-{angle}.png"));
+        let options = [
+            "--vertical-label",
+            "Throughput",
+            "--vertical-label-angle",
+            angle,
+        ];
+        for (program, path) in [
+            (alias, &path_ours),
+            (std::path::Path::new("rrdtool"), &path_upstream),
+        ] {
+            let result = render_options(program, path, &options, &["LINE1:x#ff0000:load"]);
+            assert!(
+                result.status.success(),
+                "angle={angle}, program={program:?}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+        assert_eq!(
+            image_dimensions(&path_ours),
+            image_dimensions(&path_upstream)
+        );
+    }
+    // RRDtool's number parser accepts "NaN" and RRDtool's graph option parser has no range check.
+    let nan_angle = render_options(
+        alias,
+        &temp.path().join("nan-angle.png"),
+        &["--vertical-label-angle", "NaN"],
+        &["LINE1:x#ff0000:load"],
+    );
+    assert!(nan_angle.status.success());
+}
+
+fn check_tick_fraction_rendering(temp: &tempfile::TempDir, alias: &Path, def: &str) {
+    for (fraction, should_draw) in [("0", false), ("0.5", true)] {
+        let ours_path = temp.path().join(format!("tick-{fraction}-rondi.png"));
+        let upstream_path = temp.path().join(format!("tick-{fraction}-rrdtool.png"));
+        let render = |program: &std::path::Path, path: &std::path::Path| {
+            Command::new(program)
+                .args([
+                    "graph",
+                    path.to_str().unwrap(),
+                    "--imgformat=PNG",
+                    "--width",
+                    "40",
+                    "--height",
+                    "30",
+                    "--start",
+                    "1000000010",
+                    "--end",
+                    "1000000050",
+                ])
+                .arg(def)
+                .arg(format!("TICK:x#ff0000:{fraction}"))
+                .output()
+                .unwrap()
+        };
+        for (program, path) in [
+            (alias, &ours_path),
+            (std::path::Path::new("rrdtool"), &upstream_path),
+        ] {
+            let output = render(program, path);
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let image = std::fs::read(path).unwrap();
+            let mut reader = png::Decoder::new(std::io::Cursor::new(image))
+                .read_info()
+                .unwrap();
+            let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+            let frame = reader.next_frame(&mut pixels).unwrap();
+            pixels.truncate(frame.buffer_size());
+            let draws_red = pixels
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .any(|pixel| pixel == &[255, 0, 0]);
+            assert_eq!(
+                draws_red, should_draw,
+                "program={program:?}, fraction={fraction}"
+            );
+        }
+    }
+}
+
+fn check_graphv_xml_and_json(alias: &Path, def: &str, graph_elements: &[Vec<&str>]) {
+    for format in ["XML", "JSON"] {
+        let imgformat = format!("--imgformat={format}");
+        let args = [
+            "graphv",
+            "-",
+            imgformat.as_str(),
+            "--start",
+            "1000000010",
+            "--end",
+            "1000000050",
+        ];
+        for elements in graph_elements {
+            let expected = Command::new("rrdtool")
+                .env("TZ", "UTC")
+                .args(args)
+                .arg(def)
+                .args(elements)
+                .output()
+                .unwrap();
+            let actual = Command::new(alias)
+                .env("TZ", "UTC")
+                .args(args)
+                .arg(def)
+                .args(elements)
+                .output()
+                .unwrap();
+            assert!(
+                expected.status.success(),
+                "{}",
+                String::from_utf8_lossy(&expected.stderr)
+            );
+            assert!(
+                actual.status.success(),
+                "{}",
+                String::from_utf8_lossy(&actual.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&actual.stdout),
+                String::from_utf8_lossy(&expected.stdout),
+                "format={format}, {elements:?}"
+            );
+        }
+    }
+}
+
+fn check_graph_file_and_native_png(
+    temp: &tempfile::TempDir,
+    alias: &Path,
+    def: &str,
+    graph_elements: &[Vec<&str>],
+) {
+    let expected_path = temp.path().join("expected.xml");
+    let actual_path = temp.path().join("actual.xml");
+    let args = [
+        "graph",
+        "--imgformat=XML",
+        "--start",
+        "1000000010",
+        "--end",
+        "1000000050",
+    ];
+    let expected = Command::new("rrdtool")
+        .arg("graph")
+        .arg(&expected_path)
+        .args(&args[1..])
+        .arg(def)
+        .args(&graph_elements[1])
+        .output()
+        .unwrap();
+    let actual = Command::new(alias)
+        .arg("graph")
+        .arg(&actual_path)
+        .args(&args[1..])
+        .arg(def)
+        .args(&graph_elements[1])
+        .output()
+        .unwrap();
+    assert!(
+        expected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&expected.stderr)
+    );
+    assert!(
+        actual.status.success(),
+        "{}",
+        String::from_utf8_lossy(&actual.stderr)
+    );
+    assert_eq!(
+        std::fs::read(actual_path).unwrap(),
+        std::fs::read(expected_path).unwrap()
+    );
+
+    let png_path = temp.path().join("native-graph.png");
+    let png = Command::new(alias)
+        .args([
+            "graph",
+            png_path.to_str().unwrap(),
+            "--imgformat=PNG",
+            "--width",
+            "160",
+            "--height",
+            "64",
+            "--title",
+            "Traffic",
+            "--vertical-label",
+            "bits/s",
+            "--start",
+            "1000000010",
+            "--end",
+            "1000000050",
+        ])
+        .arg(def)
+        .args(&graph_elements[1])
+        .output()
+        .unwrap();
+    assert!(
+        png.status.success(),
+        "{}",
+        String::from_utf8_lossy(&png.stderr)
+    );
+    let expected_png_path = temp.path().join("upstream-graph.png");
+    let expected_png = Command::new("rrdtool")
+        .args([
+            "graph",
+            expected_png_path.to_str().unwrap(),
+            "--imgformat=PNG",
+            "--width",
+            "160",
+            "--height",
+            "64",
+            "--title",
+            "Traffic",
+            "--vertical-label",
+            "bits/s",
+            "--start",
+            "1000000010",
+            "--end",
+            "1000000050",
+        ])
+        .arg(def)
+        .args(&graph_elements[1])
+        .output()
+        .unwrap();
+    assert!(
+        expected_png.status.success(),
+        "{}",
+        String::from_utf8_lossy(&expected_png.stderr)
+    );
+    let image = std::fs::read(png_path).unwrap();
+    let expected_image = std::fs::read(expected_png_path).unwrap();
+    let decoder = png::Decoder::new(std::io::Cursor::new(&image));
+    let mut reader = decoder.read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    let expected_decoder = png::Decoder::new(std::io::Cursor::new(&expected_image));
+    let mut expected_reader = expected_decoder.read_info().unwrap();
+    let mut expected_pixels = vec![0; expected_reader.output_buffer_size().unwrap()];
+    let expected_info = expected_reader.next_frame(&mut expected_pixels).unwrap();
+    assert_eq!(
+        (info.width, info.height),
+        (expected_info.width, expected_info.height)
+    );
+    let colors = pixels[..info.buffer_size()]
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .collect::<Vec<_>>();
+    assert!(colors.contains(&&[255, 0, 0]));
+    assert!(colors.contains(&&[0, 255, 0]));
+}
+
+fn check_stacked_area_rendering(
+    temp: &tempfile::TempDir,
+    alias: &Path,
+    def: &str,
+    graph_elements: &[Vec<&str>],
+) {
+    let stacked_images = [
+        temp.path().join("native-stacked.png"),
+        temp.path().join("rrdtool-stacked.png"),
+    ];
+    for (program, path) in [
+        (alias, stacked_images[0].as_path()),
+        (std::path::Path::new("rrdtool"), stacked_images[1].as_path()),
+    ] {
+        let rendered = Command::new(program)
+            .args([
+                "graph",
+                path.to_str().unwrap(),
+                "--imgformat=PNG",
+                "--width",
+                "160",
+                "--height",
+                "64",
+                "--start",
+                "1000000010",
+                "--end",
+                "1000000050",
+            ])
+            .arg(def)
+            .args(&graph_elements[2])
+            .output()
+            .unwrap();
+        assert!(
+            rendered.status.success(),
+            "{}: {}",
+            program.display(),
+            String::from_utf8_lossy(&rendered.stderr)
+        );
+    }
+    for path in stacked_images {
+        let data = std::fs::read(path).unwrap();
+        let decoder = png::Decoder::new(std::io::Cursor::new(data));
+        let mut reader = decoder.read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        let plot_colors = pixels[..info.buffer_size()]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(pixel_index, _)| {
+                let x = *pixel_index as u32 % info.width;
+                let y = *pixel_index as u32 / info.width;
+                (51..211).contains(&x) && (15..79).contains(&y)
+            })
+            .map(|(_, pixel)| pixel)
+            .collect::<Vec<_>>();
+        assert!(plot_colors.iter().any(|pixel| **pixel == [255, 0, 0]));
+        assert!(plot_colors.iter().any(|pixel| **pixel == [0, 0, 255]));
+    }
+}
+
+fn check_tick_marks_in_plot(temp: &tempfile::TempDir, alias: &Path, def: &str) {
+    let tick_images = [
+        temp.path().join("native-ticks.png"),
+        temp.path().join("rrdtool-ticks.png"),
+    ];
+    for (program, path) in [
+        (alias, tick_images[0].as_path()),
+        (std::path::Path::new("rrdtool"), tick_images[1].as_path()),
+    ] {
+        let tick = Command::new(program)
+            .args([
+                "graph",
+                path.to_str().unwrap(),
+                "--imgformat=PNG",
+                "--width",
+                "160",
+                "--height",
+                "64",
+                "--start",
+                "1000000010",
+                "--end",
+                "1000000050",
+            ])
+            .arg(def)
+            .arg("TICK:x#ff0000:0.25:Events")
+            .output()
+            .unwrap();
+        assert!(
+            tick.status.success(),
+            "{}: {}",
+            program.display(),
+            String::from_utf8_lossy(&tick.stderr)
+        );
+    }
+    for (image_index, path) in tick_images.into_iter().enumerate() {
+        let data = std::fs::read(path).unwrap();
+        let decoder = png::Decoder::new(std::io::Cursor::new(data));
+        let mut reader = decoder.read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        let red_ticks_in_plot = pixels[..info.buffer_size()]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(pixel_index, pixel)| {
+                let x = *pixel_index as u32 % info.width;
+                let y = *pixel_index as u32 / info.width;
+                *pixel == &[255, 0, 0] && (51..211).contains(&x) && (15..79).contains(&y)
+            })
+            .count();
+        assert!(
+            red_ticks_in_plot > 0,
+            "image {image_index} has no plot TICK marks"
+        );
+    }
+}
+
+fn check_hrule_in_plot(temp: &tempfile::TempDir, alias: &Path, def: &str) {
+    let rule_images = [
+        temp.path().join("native-hrule.png"),
+        temp.path().join("rrdtool-hrule.png"),
+    ];
+    for (program, path) in [
+        (alias, rule_images[0].as_path()),
+        (std::path::Path::new("rrdtool"), rule_images[1].as_path()),
+    ] {
+        let rule = Command::new(program)
+            .args([
+                "graph",
+                path.to_str().unwrap(),
+                "--imgformat=PNG",
+                "--width",
+                "160",
+                "--height",
+                "64",
+                "--start",
+                "1000000010",
+                "--end",
+                "1000000050",
+            ])
+            .arg(def)
+            .arg("LINE1:x#00ff00:Load")
+            .arg("HRULE:4#ff0000:Threshold")
+            .output()
+            .unwrap();
+        assert!(
+            rule.status.success(),
+            "{}: {}",
+            program.display(),
+            String::from_utf8_lossy(&rule.stderr)
+        );
+    }
+    for path in rule_images {
+        let data = std::fs::read(path).unwrap();
+        let decoder = png::Decoder::new(std::io::Cursor::new(data));
+        let mut reader = decoder.read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert!(
+            pixels[..info.buffer_size()]
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .enumerate()
+                .any(|(pixel_index, pixel)| {
+                    let x = pixel_index as u32 % info.width;
+                    let y = pixel_index as u32 / info.width;
+                    pixel == &[255, 0, 0] && (51..211).contains(&x) && (15..79).contains(&y)
+                })
+        );
+    }
+}
+
+fn check_vrule_in_plot(temp: &tempfile::TempDir, alias: &Path, def: &str) {
+    let vrule_images = [
+        temp.path().join("native-vrule.png"),
+        temp.path().join("rrdtool-vrule.png"),
+    ];
+    for (program, path) in [
+        (alias, vrule_images[0].as_path()),
+        (std::path::Path::new("rrdtool"), vrule_images[1].as_path()),
+    ] {
+        let rule = Command::new(program)
+            .args([
+                "graph",
+                path.to_str().unwrap(),
+                "--imgformat=PNG",
+                "--width",
+                "160",
+                "--height",
+                "64",
+                "--start",
+                "1000000010",
+                "--end",
+                "1000000050",
+            ])
+            .arg(def)
+            .arg("LINE1:x#00ff00:Load")
+            .arg("VRULE:1000000030#ff0000:Maintenance")
+            .output()
+            .unwrap();
+        assert!(
+            rule.status.success(),
+            "{}: {}",
+            program.display(),
+            String::from_utf8_lossy(&rule.stderr)
+        );
+    }
+    for path in vrule_images {
+        let data = std::fs::read(path).unwrap();
+        let decoder = png::Decoder::new(std::io::Cursor::new(data));
+        let mut reader = decoder.read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert!(
+            pixels[..info.buffer_size()]
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .enumerate()
+                .any(|(pixel_index, pixel)| {
+                    let x = pixel_index as u32 % info.width;
+                    let y = pixel_index as u32 / info.width;
+                    pixel == &[255, 0, 0] && (51..211).contains(&x) && (15..79).contains(&y)
+                })
+        );
+    }
+}
+
+fn check_no_legend_and_imginfo(
+    temp: &tempfile::TempDir,
+    alias: &Path,
+    def: &str,
+    graph_elements: &[Vec<&str>],
+) {
+    let no_legend = ["--width", "160", "--height", "64", "--no-legend"];
+    let actual_no_legend_path = temp.path().join("native-no-legend.png");
+    let expected_no_legend_path = temp.path().join("upstream-no-legend.png");
+    for (program, path) in [
+        (alias, actual_no_legend_path.as_path()),
+        (
+            std::path::Path::new("rrdtool"),
+            expected_no_legend_path.as_path(),
+        ),
+    ] {
+        let rendered = Command::new(program)
+            .arg("graph")
+            .arg(path)
+            .arg("--imgformat=PNG")
+            .args(no_legend)
+            .args(["--start", "1000000010", "--end", "1000000050"])
+            .arg(def)
+            .args(&graph_elements[1])
+            .output()
+            .unwrap();
+        assert!(
+            rendered.status.success(),
+            "{}",
+            String::from_utf8_lossy(&rendered.stderr)
+        );
+    }
+    let png_dimensions = |path: &std::path::Path| {
+        let data = std::fs::read(path).unwrap();
+        let decoder = png::Decoder::new(std::io::Cursor::new(data));
+        let reader = decoder.read_info().unwrap();
+        (reader.info().width, reader.info().height)
+    };
+    assert_eq!(
+        png_dimensions(&actual_no_legend_path),
+        png_dimensions(&expected_no_legend_path)
+    );
+
+    let ours_dir = temp.path().join("imginfo-ours");
+    let upstream_dir = temp.path().join("imginfo-upstream");
+    std::fs::create_dir_all(&ours_dir).unwrap();
+    std::fs::create_dir_all(&upstream_dir).unwrap();
+    let imginfo_format = "%%image:%s:%lu:%lu";
+    let render_imginfo = |program: &std::path::Path, path: &std::path::Path| {
+        Command::new(program)
+            .args(["graph", path.to_str().unwrap(), "--imgformat=PNG"])
+            .args([
+                "--width",
+                "200",
+                "--height",
+                "140",
+                "--start",
+                "1000000010",
+                "--end",
+                "1000000050",
+            ])
+            .args(["--imginfo", imginfo_format])
+            .arg(def)
+            .arg("LINE1:x#ff0000:load")
+            .output()
+            .unwrap()
+    };
+    let ours_imginfo = render_imginfo(alias, &ours_dir.join("same.png"));
+    let upstream_imginfo = render_imginfo(
+        std::path::Path::new("rrdtool"),
+        &upstream_dir.join("same.png"),
+    );
+    assert!(
+        ours_imginfo.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ours_imginfo.stderr)
+    );
+    assert!(
+        upstream_imginfo.status.success(),
+        "{}",
+        String::from_utf8_lossy(&upstream_imginfo.stderr)
+    );
+    assert_eq!(ours_imginfo.stdout, upstream_imginfo.stdout);
+    let invalid_imginfo = Command::new(alias)
+        .args([
+            "graph",
+            temp.path().join("invalid-imginfo.png").to_str().unwrap(),
+            "--imgformat=PNG",
+            "--imginfo",
+            "%s %u %u",
+        ])
+        .arg(def)
+        .arg("LINE1:x#ff0000:load")
+        .output()
+        .unwrap();
+    assert!(!invalid_imginfo.status.success());
+}
+
 #[test]
 fn rrdtool_graphv_xml_json_and_graph_file_match_xport_subset() {
     if !Command::new("rrdtool")
@@ -4358,338 +5208,11 @@ fn rrdtool_graphv_xml_json_and_graph_file_match_xport_subset() {
                 .output()
                 .unwrap()
         };
-    for (option, expected_size) in [
-        ("--only-graph", (200, 140)),
-        ("-j", (200, 140)),
-        ("--full-size-mode", (200, 140)),
-        ("-D", (200, 140)),
-    ] {
-        let our_path = temp.path().join(format!("layout-ours-{option}.png"));
-        let upstream_path = temp.path().join(format!("layout-upstream-{option}.png"));
-        let options = [option, "--title", "Load", "--vertical-label", "bits/s"];
-        for (program, path) in [
-            (alias.as_path(), &our_path),
-            (std::path::Path::new("rrdtool"), &upstream_path),
-        ] {
-            let result = render_options(program, path, &options, &["LINE1:x#ff0000:load"]);
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-            assert_eq!(
-                image_dimensions(path),
-                expected_size,
-                "option={option}, program={program:?}"
-            );
-        }
-    }
-    for (options, expect_legend) in [
-        (&["-g"][..], false),
-        (&["--force-rules-legend"][..], true),
-        (&["-F"][..], true),
-    ] {
-        let path = temp
-            .path()
-            .join(format!("rule-legend-{}.png", expect_legend));
-        let result = render_options(
-            alias.as_path(),
-            &path,
-            options,
-            &["HRULE:100#ff0000:outside"],
-        );
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let (_width, height) = image_dimensions(&path);
-        assert_eq!(height > 140 + 39, expect_legend, "options={options:?}");
-    }
-    let direction_paths = [
-        temp.path().join("legend-topdown.png"),
-        temp.path().join("legend-bottomup.png"),
-    ];
-    for (path, direction) in direction_paths.iter().zip(["topdown", "bottomup"]) {
-        let result = render_options(
-            alias.as_path(),
-            path,
-            &[&format!("--legend-direction={direction}")],
-            // Both entries share one row without \\l, and reversing
-            // the direction only swaps rows.
-            &["LINE1:x#ff0000:first\\l", "LINE1:x#0000ff:second\\l"],
-        );
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-    }
-    // RRDtool reverses vertical row positions, preserving order within a row.
-    // Compare the same-row case with the oracle, then exercise two rows.
-    for (case, elements) in [
-        (
-            "same-row",
-            vec!["LINE1:x#ff0000:first", "LINE1:x#0000ff:second"],
-        ),
-        (
-            "two-rows",
-            vec!["LINE1:x#ff0000:first\\l", "LINE1:x#0000ff:second\\l"],
-        ),
-    ] {
-        let mut equality = Vec::new();
-        for (program, label) in [
-            (std::path::Path::new("rrdtool"), "oracle"),
-            (alias.as_path(), "rondi"),
-        ] {
-            let mut images = Vec::new();
-            for direction in ["topdown", "bottomup"] {
-                let path = temp.path().join(format!("{label}-{case}-{direction}.png"));
-                let result = render_options(
-                    program,
-                    &path,
-                    &[&format!("--legend-direction={direction}")],
-                    &elements,
-                );
-                assert!(
-                    result.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&result.stderr)
-                );
-                images.push(std::fs::read(path).unwrap());
-            }
-            equality.push(images[0] == images[1]);
-        }
-        assert_eq!(equality[1], equality[0], "{case}");
-        assert_eq!(equality[0], case == "same-row", "oracle {case}");
-    }
-    let baseline_path = temp.path().join("color-baseline.png");
-    let baseline = render_options(
-        alias.as_path(),
-        &baseline_path,
-        &[],
-        &["LINE1:x#ff0000:load"],
-    );
-    assert!(baseline.status.success());
-    let baseline_bytes = std::fs::read(&baseline_path).unwrap();
-    for (index, tag) in [
-        "BACK", "CANVAS", "SHADEA", "SHADEB", "GRID", "MGRID", "FONT", "AXIS", "FRAME", "ARROW",
-    ]
-    .iter()
-    .enumerate()
-    {
-        let path = temp.path().join(format!("color-{tag}.png"));
-        let color = format!("{tag}#12ab34");
-        let color_arg = match index % 3 {
-            0 => vec!["--color".to_owned(), color.clone()],
-            1 => vec!["-c".to_owned(), color.clone()],
-            _ => vec![format!("--color={color}")],
-        };
-        let color_args = color_arg.iter().map(String::as_str).collect::<Vec<_>>();
-        let mut options = color_args;
-        if matches!(*tag, "SHADEA" | "SHADEB") {
-            options.extend(["--border", "2"]);
-        }
-        let elements = if *tag == "FRAME" {
-            &["TICK:x#ff0000:0.5:events"][..]
-        } else {
-            &["LINE1:x#ff0000:load"][..]
-        };
-        let result = render_options(alias.as_path(), &path, &options, elements);
-        assert!(
-            result.status.success(),
-            "tag={tag}: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert_ne!(
-            std::fs::read(path).unwrap(),
-            baseline_bytes,
-            "color tag {tag} had no visible effect"
-        );
-    }
-    let back_path = temp.path().join("background-color.png");
-    let back_result = render_options(
-        alias.as_path(),
-        &back_path,
-        &["--border", "0", "--color=BACK#12ab34"],
-        &["LINE1:x"],
-    );
-    assert!(back_result.status.success());
-    assert_eq!(image_pixel(&back_path, 0, 0), [0x12, 0xab, 0x34]);
-    let canvas_path = temp.path().join("canvas-color.png");
-    let canvas_result = render_options(
-        alias.as_path(),
-        &canvas_path,
-        &["--only-graph", "-c", "CANVAS#12ab34"],
-        &["LINE1:x"],
-    );
-    assert!(canvas_result.status.success());
-    assert_eq!(image_pixel(&canvas_path, 10, 10), [0x12, 0xab, 0x34]);
-    let alpha_path = temp.path().join("background-alpha.png");
-    let alpha_result = render_options(
-        alias.as_path(),
-        &alpha_path,
-        &["--border", "0", "--color", "BACK#ff000080"],
-        &["LINE1:x"],
-    );
-    assert!(alpha_result.status.success());
-    assert_eq!(image_pixel(&alpha_path, 0, 0), [255, 127, 127]);
-    for (option, value) in [("--grid-dash", "1:3"), ("--border", "0")] {
-        let path = temp.path().join(format!("option-{option}.png"));
-        let result = render_options(
-            alias.as_path(),
-            &path,
-            &[option, value],
-            &["LINE1:x#ff0000:load"],
-        );
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert_ne!(
-            std::fs::read(path).unwrap(),
-            baseline_bytes,
-            "{option} should affect rendered pixels"
-        );
-    }
-    for (option, value) in [
-        ("--grid-dash", "bad"),
-        ("--color", "UNKNOWN#ffffff"),
-        ("--color", "BACK#xyz"),
-    ] {
-        let path = temp.path().join("invalid-graph-option.png");
-        let result = render_options(
-            alias.as_path(),
-            &path,
-            &[option, value],
-            &["LINE1:x#ff0000:load"],
-        );
-        assert!(
-            !result.status.success(),
-            "{option} {value} should be rejected"
-        );
-    }
-    for (index, options) in [
-        vec!["-A"],
-        vec!["--alt-autoscale"],
-        vec!["-J"],
-        vec!["-M"],
-        vec![
-            "--rigid",
-            "--allow-shrink",
-            "--lower-limit",
-            "0",
-            "--upper-limit",
-            "100",
-        ],
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let options = options.into_iter().collect::<Vec<_>>();
-        let path_ours = temp.path().join(format!("scale-ours-{index}.png"));
-        let path_upstream = temp.path().join(format!("scale-upstream-{index}.png"));
-        for program in [alias.as_path(), std::path::Path::new("rrdtool")] {
-            let path = if program == alias.as_path() {
-                &path_ours
-            } else {
-                &path_upstream
-            };
-            let result = render_options(program, path, &options, &["LINE1:x#ff0000:load"]);
-            assert!(
-                result.status.success(),
-                "program={program:?}, options={options:?}: {}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-        }
-    }
-    for angle in ["90", "270", "45"] {
-        let path_ours = temp.path().join(format!("label-angle-ours-{angle}.png"));
-        let path_upstream = temp
-            .path()
-            .join(format!("label-angle-upstream-{angle}.png"));
-        let options = [
-            "--vertical-label",
-            "Throughput",
-            "--vertical-label-angle",
-            angle,
-        ];
-        for (program, path) in [
-            (alias.as_path(), &path_ours),
-            (std::path::Path::new("rrdtool"), &path_upstream),
-        ] {
-            let result = render_options(program, path, &options, &["LINE1:x#ff0000:load"]);
-            assert!(
-                result.status.success(),
-                "angle={angle}, program={program:?}: {}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-        }
-        assert_eq!(
-            image_dimensions(&path_ours),
-            image_dimensions(&path_upstream)
-        );
-    }
-    // RRDtool's number parser accepts "NaN" and RRDtool's graph option parser has no range check.
-    let nan_angle = render_options(
-        alias.as_path(),
-        &temp.path().join("nan-angle.png"),
-        &["--vertical-label-angle", "NaN"],
-        &["LINE1:x#ff0000:load"],
-    );
-    assert!(nan_angle.status.success());
-    for (fraction, should_draw) in [("0", false), ("0.5", true)] {
-        let ours_path = temp.path().join(format!("tick-{fraction}-rondi.png"));
-        let upstream_path = temp.path().join(format!("tick-{fraction}-rrdtool.png"));
-        let render = |program: &std::path::Path, path: &std::path::Path| {
-            Command::new(program)
-                .args([
-                    "graph",
-                    path.to_str().unwrap(),
-                    "--imgformat=PNG",
-                    "--width",
-                    "40",
-                    "--height",
-                    "30",
-                    "--start",
-                    "1000000010",
-                    "--end",
-                    "1000000050",
-                ])
-                .arg(&def)
-                .arg(format!("TICK:x#ff0000:{fraction}"))
-                .output()
-                .unwrap()
-        };
-        for (program, path) in [
-            (alias.as_path(), &ours_path),
-            (std::path::Path::new("rrdtool"), &upstream_path),
-        ] {
-            let output = render(program, path);
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let image = std::fs::read(path).unwrap();
-            let mut reader = png::Decoder::new(std::io::Cursor::new(image))
-                .read_info()
-                .unwrap();
-            let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
-            let frame = reader.next_frame(&mut pixels).unwrap();
-            pixels.truncate(frame.buffer_size());
-            let draws_red = pixels
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .any(|pixel| pixel == &[255, 0, 0]);
-            assert_eq!(
-                draws_red, should_draw,
-                "program={program:?}, fraction={fraction}"
-            );
-        }
-    }
+    check_layout_and_legend_options(&temp, &alias, &render_options, &image_dimensions);
+    check_legend_direction_rows(&temp, &alias, &render_options);
+    check_color_and_visual_options(&temp, &alias, &render_options, &image_pixel);
+    check_scale_and_label_angle_options(&temp, &alias, &render_options, &image_dimensions);
+    check_tick_fraction_rendering(&temp, &alias, &def);
     let graph_elements = [
         vec!["XPORT:x:Series"],
         vec!["AREA:x#ff0000:Area", "LINE1:x#00ff00:Line"],
@@ -4723,478 +5246,13 @@ fn rrdtool_graphv_xml_json_and_graph_file_match_xport_subset() {
             "PRINT:first:%F %T:strftime",
         ],
     ];
-    for format in ["XML", "JSON"] {
-        let imgformat = format!("--imgformat={format}");
-        let args = [
-            "graphv",
-            "-",
-            imgformat.as_str(),
-            "--start",
-            "1000000010",
-            "--end",
-            "1000000050",
-        ];
-        for elements in &graph_elements {
-            let expected = Command::new("rrdtool")
-                .env("TZ", "UTC")
-                .args(args)
-                .arg(&def)
-                .args(elements)
-                .output()
-                .unwrap();
-            let actual = Command::new(&alias)
-                .env("TZ", "UTC")
-                .args(args)
-                .arg(&def)
-                .args(elements)
-                .output()
-                .unwrap();
-            assert!(
-                expected.status.success(),
-                "{}",
-                String::from_utf8_lossy(&expected.stderr)
-            );
-            assert!(
-                actual.status.success(),
-                "{}",
-                String::from_utf8_lossy(&actual.stderr)
-            );
-            assert_eq!(
-                String::from_utf8_lossy(&actual.stdout),
-                String::from_utf8_lossy(&expected.stdout),
-                "format={format}, {elements:?}"
-            );
-        }
-    }
-
-    let expected_path = temp.path().join("expected.xml");
-    let actual_path = temp.path().join("actual.xml");
-    let args = [
-        "graph",
-        "--imgformat=XML",
-        "--start",
-        "1000000010",
-        "--end",
-        "1000000050",
-    ];
-    let expected = Command::new("rrdtool")
-        .arg("graph")
-        .arg(&expected_path)
-        .args(&args[1..])
-        .arg(&def)
-        .args(&graph_elements[1])
-        .output()
-        .unwrap();
-    let actual = Command::new(&alias)
-        .arg("graph")
-        .arg(&actual_path)
-        .args(&args[1..])
-        .arg(&def)
-        .args(&graph_elements[1])
-        .output()
-        .unwrap();
-    assert!(
-        expected.status.success(),
-        "{}",
-        String::from_utf8_lossy(&expected.stderr)
-    );
-    assert!(
-        actual.status.success(),
-        "{}",
-        String::from_utf8_lossy(&actual.stderr)
-    );
-    assert_eq!(
-        std::fs::read(actual_path).unwrap(),
-        std::fs::read(expected_path).unwrap()
-    );
-
-    let png_path = temp.path().join("native-graph.png");
-    let png = Command::new(&alias)
-        .args([
-            "graph",
-            png_path.to_str().unwrap(),
-            "--imgformat=PNG",
-            "--width",
-            "160",
-            "--height",
-            "64",
-            "--title",
-            "Traffic",
-            "--vertical-label",
-            "bits/s",
-            "--start",
-            "1000000010",
-            "--end",
-            "1000000050",
-        ])
-        .arg(&def)
-        .args(&graph_elements[1])
-        .output()
-        .unwrap();
-    assert!(
-        png.status.success(),
-        "{}",
-        String::from_utf8_lossy(&png.stderr)
-    );
-    let expected_png_path = temp.path().join("upstream-graph.png");
-    let expected_png = Command::new("rrdtool")
-        .args([
-            "graph",
-            expected_png_path.to_str().unwrap(),
-            "--imgformat=PNG",
-            "--width",
-            "160",
-            "--height",
-            "64",
-            "--title",
-            "Traffic",
-            "--vertical-label",
-            "bits/s",
-            "--start",
-            "1000000010",
-            "--end",
-            "1000000050",
-        ])
-        .arg(&def)
-        .args(&graph_elements[1])
-        .output()
-        .unwrap();
-    assert!(
-        expected_png.status.success(),
-        "{}",
-        String::from_utf8_lossy(&expected_png.stderr)
-    );
-    let image = std::fs::read(png_path).unwrap();
-    let expected_image = std::fs::read(expected_png_path).unwrap();
-    let decoder = png::Decoder::new(std::io::Cursor::new(&image));
-    let mut reader = decoder.read_info().unwrap();
-    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
-    let info = reader.next_frame(&mut pixels).unwrap();
-    let expected_decoder = png::Decoder::new(std::io::Cursor::new(&expected_image));
-    let mut expected_reader = expected_decoder.read_info().unwrap();
-    let mut expected_pixels = vec![0; expected_reader.output_buffer_size().unwrap()];
-    let expected_info = expected_reader.next_frame(&mut expected_pixels).unwrap();
-    assert_eq!(
-        (info.width, info.height),
-        (expected_info.width, expected_info.height)
-    );
-    let colors = pixels[..info.buffer_size()]
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .collect::<Vec<_>>();
-    assert!(colors.contains(&&[255, 0, 0]));
-    assert!(colors.contains(&&[0, 255, 0]));
-
-    let stacked_images = [
-        temp.path().join("native-stacked.png"),
-        temp.path().join("rrdtool-stacked.png"),
-    ];
-    for (program, path) in [
-        (alias.as_path(), stacked_images[0].as_path()),
-        (std::path::Path::new("rrdtool"), stacked_images[1].as_path()),
-    ] {
-        let rendered = Command::new(program)
-            .args([
-                "graph",
-                path.to_str().unwrap(),
-                "--imgformat=PNG",
-                "--width",
-                "160",
-                "--height",
-                "64",
-                "--start",
-                "1000000010",
-                "--end",
-                "1000000050",
-            ])
-            .arg(&def)
-            .args(&graph_elements[2])
-            .output()
-            .unwrap();
-        assert!(
-            rendered.status.success(),
-            "{}: {}",
-            program.display(),
-            String::from_utf8_lossy(&rendered.stderr)
-        );
-    }
-    for path in stacked_images {
-        let data = std::fs::read(path).unwrap();
-        let decoder = png::Decoder::new(std::io::Cursor::new(data));
-        let mut reader = decoder.read_info().unwrap();
-        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
-        let info = reader.next_frame(&mut pixels).unwrap();
-        let plot_colors = pixels[..info.buffer_size()]
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .enumerate()
-            .filter(|(pixel_index, _)| {
-                let x = *pixel_index as u32 % info.width;
-                let y = *pixel_index as u32 / info.width;
-                (51..211).contains(&x) && (15..79).contains(&y)
-            })
-            .map(|(_, pixel)| pixel)
-            .collect::<Vec<_>>();
-        assert!(plot_colors.iter().any(|pixel| **pixel == [255, 0, 0]));
-        assert!(plot_colors.iter().any(|pixel| **pixel == [0, 0, 255]));
-    }
-
-    let tick_images = [
-        temp.path().join("native-ticks.png"),
-        temp.path().join("rrdtool-ticks.png"),
-    ];
-    for (program, path) in [
-        (alias.as_path(), tick_images[0].as_path()),
-        (std::path::Path::new("rrdtool"), tick_images[1].as_path()),
-    ] {
-        let tick = Command::new(program)
-            .args([
-                "graph",
-                path.to_str().unwrap(),
-                "--imgformat=PNG",
-                "--width",
-                "160",
-                "--height",
-                "64",
-                "--start",
-                "1000000010",
-                "--end",
-                "1000000050",
-            ])
-            .arg(&def)
-            .arg("TICK:x#ff0000:0.25:Events")
-            .output()
-            .unwrap();
-        assert!(
-            tick.status.success(),
-            "{}: {}",
-            program.display(),
-            String::from_utf8_lossy(&tick.stderr)
-        );
-    }
-    for (image_index, path) in tick_images.into_iter().enumerate() {
-        let data = std::fs::read(path).unwrap();
-        let decoder = png::Decoder::new(std::io::Cursor::new(data));
-        let mut reader = decoder.read_info().unwrap();
-        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
-        let info = reader.next_frame(&mut pixels).unwrap();
-        let red_ticks_in_plot = pixels[..info.buffer_size()]
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .enumerate()
-            .filter(|(pixel_index, pixel)| {
-                let x = *pixel_index as u32 % info.width;
-                let y = *pixel_index as u32 / info.width;
-                *pixel == &[255, 0, 0] && (51..211).contains(&x) && (15..79).contains(&y)
-            })
-            .count();
-        assert!(
-            red_ticks_in_plot > 0,
-            "image {image_index} has no plot TICK marks"
-        );
-    }
-
-    let rule_images = [
-        temp.path().join("native-hrule.png"),
-        temp.path().join("rrdtool-hrule.png"),
-    ];
-    for (program, path) in [
-        (alias.as_path(), rule_images[0].as_path()),
-        (std::path::Path::new("rrdtool"), rule_images[1].as_path()),
-    ] {
-        let rule = Command::new(program)
-            .args([
-                "graph",
-                path.to_str().unwrap(),
-                "--imgformat=PNG",
-                "--width",
-                "160",
-                "--height",
-                "64",
-                "--start",
-                "1000000010",
-                "--end",
-                "1000000050",
-            ])
-            .arg(&def)
-            .arg("LINE1:x#00ff00:Load")
-            .arg("HRULE:4#ff0000:Threshold")
-            .output()
-            .unwrap();
-        assert!(
-            rule.status.success(),
-            "{}: {}",
-            program.display(),
-            String::from_utf8_lossy(&rule.stderr)
-        );
-    }
-    for path in rule_images {
-        let data = std::fs::read(path).unwrap();
-        let decoder = png::Decoder::new(std::io::Cursor::new(data));
-        let mut reader = decoder.read_info().unwrap();
-        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
-        let info = reader.next_frame(&mut pixels).unwrap();
-        assert!(
-            pixels[..info.buffer_size()]
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .enumerate()
-                .any(|(pixel_index, pixel)| {
-                    let x = pixel_index as u32 % info.width;
-                    let y = pixel_index as u32 / info.width;
-                    pixel == &[255, 0, 0] && (51..211).contains(&x) && (15..79).contains(&y)
-                })
-        );
-    }
-
-    let vrule_images = [
-        temp.path().join("native-vrule.png"),
-        temp.path().join("rrdtool-vrule.png"),
-    ];
-    for (program, path) in [
-        (alias.as_path(), vrule_images[0].as_path()),
-        (std::path::Path::new("rrdtool"), vrule_images[1].as_path()),
-    ] {
-        let rule = Command::new(program)
-            .args([
-                "graph",
-                path.to_str().unwrap(),
-                "--imgformat=PNG",
-                "--width",
-                "160",
-                "--height",
-                "64",
-                "--start",
-                "1000000010",
-                "--end",
-                "1000000050",
-            ])
-            .arg(&def)
-            .arg("LINE1:x#00ff00:Load")
-            .arg("VRULE:1000000030#ff0000:Maintenance")
-            .output()
-            .unwrap();
-        assert!(
-            rule.status.success(),
-            "{}: {}",
-            program.display(),
-            String::from_utf8_lossy(&rule.stderr)
-        );
-    }
-    for path in vrule_images {
-        let data = std::fs::read(path).unwrap();
-        let decoder = png::Decoder::new(std::io::Cursor::new(data));
-        let mut reader = decoder.read_info().unwrap();
-        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
-        let info = reader.next_frame(&mut pixels).unwrap();
-        assert!(
-            pixels[..info.buffer_size()]
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .enumerate()
-                .any(|(pixel_index, pixel)| {
-                    let x = pixel_index as u32 % info.width;
-                    let y = pixel_index as u32 / info.width;
-                    pixel == &[255, 0, 0] && (51..211).contains(&x) && (15..79).contains(&y)
-                })
-        );
-    }
-
-    let no_legend = ["--width", "160", "--height", "64", "--no-legend"];
-    let actual_no_legend_path = temp.path().join("native-no-legend.png");
-    let expected_no_legend_path = temp.path().join("upstream-no-legend.png");
-    for (program, path) in [
-        (alias.as_path(), actual_no_legend_path.as_path()),
-        (
-            std::path::Path::new("rrdtool"),
-            expected_no_legend_path.as_path(),
-        ),
-    ] {
-        let rendered = Command::new(program)
-            .arg("graph")
-            .arg(path)
-            .arg("--imgformat=PNG")
-            .args(no_legend)
-            .args(["--start", "1000000010", "--end", "1000000050"])
-            .arg(&def)
-            .args(&graph_elements[1])
-            .output()
-            .unwrap();
-        assert!(
-            rendered.status.success(),
-            "{}",
-            String::from_utf8_lossy(&rendered.stderr)
-        );
-    }
-    let png_dimensions = |path: &std::path::Path| {
-        let data = std::fs::read(path).unwrap();
-        let decoder = png::Decoder::new(std::io::Cursor::new(data));
-        let reader = decoder.read_info().unwrap();
-        (reader.info().width, reader.info().height)
-    };
-    assert_eq!(
-        png_dimensions(&actual_no_legend_path),
-        png_dimensions(&expected_no_legend_path)
-    );
-
-    let ours_dir = temp.path().join("imginfo-ours");
-    let upstream_dir = temp.path().join("imginfo-upstream");
-    std::fs::create_dir_all(&ours_dir).unwrap();
-    std::fs::create_dir_all(&upstream_dir).unwrap();
-    let imginfo_format = "%%image:%s:%lu:%lu";
-    let render_imginfo = |program: &std::path::Path, path: &std::path::Path| {
-        Command::new(program)
-            .args(["graph", path.to_str().unwrap(), "--imgformat=PNG"])
-            .args([
-                "--width",
-                "200",
-                "--height",
-                "140",
-                "--start",
-                "1000000010",
-                "--end",
-                "1000000050",
-            ])
-            .args(["--imginfo", imginfo_format])
-            .arg(&def)
-            .arg("LINE1:x#ff0000:load")
-            .output()
-            .unwrap()
-    };
-    let ours_imginfo = render_imginfo(alias.as_path(), &ours_dir.join("same.png"));
-    let upstream_imginfo = render_imginfo(
-        std::path::Path::new("rrdtool"),
-        &upstream_dir.join("same.png"),
-    );
-    assert!(
-        ours_imginfo.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ours_imginfo.stderr)
-    );
-    assert!(
-        upstream_imginfo.status.success(),
-        "{}",
-        String::from_utf8_lossy(&upstream_imginfo.stderr)
-    );
-    assert_eq!(ours_imginfo.stdout, upstream_imginfo.stdout);
-    let invalid_imginfo = Command::new(alias.as_path())
-        .args([
-            "graph",
-            temp.path().join("invalid-imginfo.png").to_str().unwrap(),
-            "--imgformat=PNG",
-            "--imginfo",
-            "%s %u %u",
-        ])
-        .arg(&def)
-        .arg("LINE1:x#ff0000:load")
-        .output()
-        .unwrap();
-    assert!(!invalid_imginfo.status.success());
+    check_graphv_xml_and_json(&alias, &def, &graph_elements);
+    check_graph_file_and_native_png(&temp, &alias, &def, &graph_elements);
+    check_stacked_area_rendering(&temp, &alias, &def, &graph_elements);
+    check_tick_marks_in_plot(&temp, &alias, &def);
+    check_hrule_in_plot(&temp, &alias, &def);
+    check_vrule_in_plot(&temp, &alias, &def);
+    check_no_legend_and_imginfo(&temp, &alias, &def, &graph_elements);
 }
 
 #[test]
@@ -8586,6 +8644,227 @@ fn png_gprint_legends_match_literal_comments_and_suppression() {
     assert_eq!(actual.stderr, expected.stderr);
 }
 
+type GraphRun<'a> = &'a dyn Fn(&std::path::Path, &[String], &[&str]) -> std::process::Output;
+
+fn value_print_lines(output: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(output)
+        .lines()
+        .filter(|line| line.starts_with("print["))
+        .map(str::to_owned)
+        .collect::<Vec<_>>()
+}
+
+fn check_duration_and_timestamp_values(run: GraphRun<'_>, alias: &std::path::Path) {
+    let duration_formats = [
+        "",
+        "%W %d %h %m %s %f",
+        "%D %H %M %S",
+        "%02H\\:%02m\\:%02s",
+        "%8.3S %08.2f",
+        "%.s %% %.3W",
+        "literal",
+    ];
+    for value in [
+        "0",
+        "-0",
+        "1234567.89",
+        "-1234567.89",
+        "604800999.99",
+        "UNKN",
+        "INF",
+        "NEGINF",
+    ] {
+        let mut elements = vec![
+            format!("CDEF:result=x,POP,{value},1,*"),
+            "VDEF:v=result,MAXIMUM".into(),
+        ];
+        for format in duration_formats {
+            elements.push(format!("PRINT:v:{format}:valstrfduration"));
+            if !format.is_empty() {
+                elements.push(format!("PRINT:v:format={format}:vformatter=duration"));
+            }
+        }
+        for format in ["", "%Y-%m-%d %H\\:%M\\:%S", "%s", "%% %F %T"] {
+            elements.push(format!("PRINT:v:{format}:valstrftime"));
+            if !format.is_empty() {
+                elements.push(format!("PRINT:v:format={format}:vformatter=timestamp"));
+            }
+        }
+        let expected = run(std::path::Path::new("rrdtool"), &elements, &[]);
+        let actual = run(alias, &elements, &[]);
+        assert!(
+            expected.status.success(),
+            "oracle {value}: {}",
+            String::from_utf8_lossy(&expected.stderr)
+        );
+        assert!(
+            actual.status.success(),
+            "rondi {value}: {}",
+            String::from_utf8_lossy(&actual.stderr)
+        );
+        assert_eq!(
+            value_print_lines(&actual.stdout),
+            value_print_lines(&expected.stdout),
+            "value {value}"
+        );
+    }
+}
+
+fn check_value_formatters_in_data_modes(run: GraphRun<'_>, alias: &std::path::Path) {
+    // Value timestamps use UTC; strftime continues to use the VDEF event time.
+    for mode in ["JSON", "XML"] {
+        for formatter in ["valstrftime", "valstrfduration"] {
+            for format in ["%0.2lf", "%F %T"] {
+                let elements = vec![
+                    "VDEF:v=x,MAXIMUM".into(),
+                    format!("PRINT:v:{format}:{formatter}"),
+                ];
+                let options = ["--imgformat", mode];
+                let expected = run(std::path::Path::new("rrdtool"), &elements, &options);
+                let actual = run(alias, &elements, &options);
+                assert_eq!(
+                    actual.status.code(),
+                    expected.status.code(),
+                    "{mode} {formatter} {format}"
+                );
+                assert_eq!(actual.stderr, expected.stderr);
+                if expected.status.success() {
+                    assert_eq!(
+                        value_print_lines(&actual.stdout),
+                        value_print_lines(&expected.stdout)
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn check_invalid_value_directives(run: GraphRun<'_>, alias: &std::path::Path) {
+    for directive in [
+        "PRINT:v:format=:vformatter=timestamp",
+        "PRINT:v:%Q:valstrfduration",
+        "PRINT:v:%.-1s:valstrfduration",
+        "PRINT:v:%:valstrfduration",
+        "PRINT:v:%0.2lf:vformatter=invalid",
+    ] {
+        let elements = vec!["VDEF:v=x,MAXIMUM".into(), directive.into()];
+        let expected = run(std::path::Path::new("rrdtool"), &elements, &[]);
+        let actual = run(alias, &elements, &[]);
+        assert!(!expected.status.success(), "{directive}");
+        assert_eq!(actual.status.code(), expected.status.code(), "{directive}");
+        assert_eq!(actual.stderr, expected.stderr, "{directive}");
+    }
+}
+
+fn check_print_directive(
+    run: GraphRun<'_>,
+    alias: &std::path::Path,
+    graph: &std::path::Path,
+    mode: &str,
+    directive: &str,
+) {
+    let elements = vec!["VDEF:v=x,MAXIMUM".into(), directive.into()];
+    let expected = run(
+        std::path::Path::new("rrdtool"),
+        &elements,
+        &["--imgformat", mode],
+    );
+    let actual = run(alias, &elements, &["--imgformat", mode]);
+    assert_eq!(
+        actual.status.code(),
+        expected.status.code(),
+        "{mode} {directive}"
+    );
+    assert_eq!(actual.stderr, expected.stderr, "{mode} {directive}");
+    if expected.status.success() {
+        assert_eq!(
+            value_print_lines(&actual.stdout),
+            value_print_lines(&expected.stdout),
+            "{mode} {directive}"
+        );
+        if mode != "PNG" {
+            // Compare complete exported metadata and row bytes too.
+            let expected = run(
+                std::path::Path::new("rrdtool"),
+                &elements,
+                &["--imgformat", mode],
+            );
+            assert!(expected.status.success());
+            let bytes = std::fs::read(graph).unwrap();
+            let actual = run(alias, &elements, &["--imgformat", mode]);
+            assert!(actual.status.success());
+            assert_eq!(std::fs::read(graph).unwrap(), bytes, "{mode} {directive}");
+        }
+    }
+}
+
+fn check_print_directives_in_all_modes(
+    run: GraphRun<'_>,
+    alias: &std::path::Path,
+    graph: &std::path::Path,
+) {
+    for mode in ["PNG", "JSON", "XML"] {
+        for directive in [
+            "PRINT:vname=v:format=%0.2lf",
+            "PRINT:vname=missing:format=%0.2lf",
+            "PRINT:missing:%0.2lf",
+            "PRINT:v:MAX:valstrfduration",
+            "PRINT:x:%0.2lf",
+            "PRINT:format=%0.2lf:cf=MAX:vname=x",
+            "PRINT:vname=v:%0.2lf",
+            "PRINT:vname=v:format=:%0.2lf",
+            "PRINT:vname=:v:%0.2lf",
+            "PRINT:vname=v:cf=LAST:format=%0.2lf",
+            "PRINT:vname=v:format=%0.2lf:format=%0.3lf",
+            "PRINT:vname=x:vname=v:format=%0.2lf",
+            "PRINT:x:%0.2lf:cf=BAD",
+            "PRINT:vname=v:format=%0.2lf:unused=1",
+            "PRINT:v:%H:vformatter=duration:valstrftime",
+            "PRINT:v:%F:strftime:strftime",
+        ] {
+            check_print_directive(run, alias, graph, mode, directive);
+        }
+    }
+}
+
+fn check_gprint_matches_comment(
+    run: GraphRun<'_>,
+    alias: &std::path::Path,
+    graph: &std::path::Path,
+) {
+    for program in [std::path::Path::new("rrdtool"), alias] {
+        for (gprint, comment) in [
+            (
+                "GPRINT:v:Elapsed %Hh %02mm %06.3ss\\l:valstrfduration",
+                "COMMENT:Elapsed 0h 20m 34.567s\\l",
+            ),
+            (
+                "GPRINT:v:%F %T\\l:valstrftime",
+                "COMMENT:1970-01-15 06\\:56\\:07\\l",
+            ),
+            (
+                "GPRINT:x:MAX:Elapsed %Hh %02mm %06.3ss\\l:vformatter=duration",
+                "COMMENT:Elapsed 0h 20m 34.567s\\l",
+            ),
+        ] {
+            let actual = run(program, &["VDEF:v=x,MAXIMUM".into(), gprint.into()], &[]);
+            assert!(
+                actual.status.success(),
+                "{gprint}: {}",
+                String::from_utf8_lossy(&actual.stderr)
+            );
+            let image = std::fs::read(graph).unwrap();
+            let expected = run(program, &["VDEF:v=x,MAXIMUM".into(), comment.into()], &[]);
+            assert!(expected.status.success());
+            assert!(
+                image == std::fs::read(graph).unwrap(),
+                "{} {gprint}",
+                program.display()
+            );
+        }
+    }
+}
+
 #[test]
 fn png_value_formatters_match_rrdtool() {
     if !Command::new("rrdtool")
@@ -8629,192 +8908,12 @@ fn png_value_formatters_match_rrdtool() {
             .output()
             .unwrap()
     };
-    let print_lines = |output: &[u8]| {
-        String::from_utf8_lossy(output)
-            .lines()
-            .filter(|line| line.starts_with("print["))
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-    let duration_formats = [
-        "",
-        "%W %d %h %m %s %f",
-        "%D %H %M %S",
-        "%02H\\:%02m\\:%02s",
-        "%8.3S %08.2f",
-        "%.s %% %.3W",
-        "literal",
-    ];
-    for value in [
-        "0",
-        "-0",
-        "1234567.89",
-        "-1234567.89",
-        "604800999.99",
-        "UNKN",
-        "INF",
-        "NEGINF",
-    ] {
-        let mut elements = vec![
-            format!("CDEF:result=x,POP,{value},1,*"),
-            "VDEF:v=result,MAXIMUM".into(),
-        ];
-        for format in duration_formats {
-            elements.push(format!("PRINT:v:{format}:valstrfduration"));
-            if !format.is_empty() {
-                elements.push(format!("PRINT:v:format={format}:vformatter=duration"));
-            }
-        }
-        for format in ["", "%Y-%m-%d %H\\:%M\\:%S", "%s", "%% %F %T"] {
-            elements.push(format!("PRINT:v:{format}:valstrftime"));
-            if !format.is_empty() {
-                elements.push(format!("PRINT:v:format={format}:vformatter=timestamp"));
-            }
-        }
-        let expected = run(std::path::Path::new("rrdtool"), &elements, &[]);
-        let actual = run(&alias, &elements, &[]);
-        assert!(
-            expected.status.success(),
-            "oracle {value}: {}",
-            String::from_utf8_lossy(&expected.stderr)
-        );
-        assert!(
-            actual.status.success(),
-            "rondi {value}: {}",
-            String::from_utf8_lossy(&actual.stderr)
-        );
-        assert_eq!(
-            print_lines(&actual.stdout),
-            print_lines(&expected.stdout),
-            "value {value}"
-        );
-    }
-    // Value timestamps use UTC; strftime continues to use the VDEF event time.
-    for mode in ["JSON", "XML"] {
-        for formatter in ["valstrftime", "valstrfduration"] {
-            for format in ["%0.2lf", "%F %T"] {
-                let elements = vec![
-                    "VDEF:v=x,MAXIMUM".into(),
-                    format!("PRINT:v:{format}:{formatter}"),
-                ];
-                let options = ["--imgformat", mode];
-                let expected = run(std::path::Path::new("rrdtool"), &elements, &options);
-                let actual = run(&alias, &elements, &options);
-                assert_eq!(
-                    actual.status.code(),
-                    expected.status.code(),
-                    "{mode} {formatter} {format}"
-                );
-                assert_eq!(actual.stderr, expected.stderr);
-                if expected.status.success() {
-                    assert_eq!(print_lines(&actual.stdout), print_lines(&expected.stdout));
-                }
-            }
-        }
-    }
-    for directive in [
-        "PRINT:v:format=:vformatter=timestamp",
-        "PRINT:v:%Q:valstrfduration",
-        "PRINT:v:%.-1s:valstrfduration",
-        "PRINT:v:%:valstrfduration",
-        "PRINT:v:%0.2lf:vformatter=invalid",
-    ] {
-        let elements = vec!["VDEF:v=x,MAXIMUM".into(), directive.into()];
-        let expected = run(std::path::Path::new("rrdtool"), &elements, &[]);
-        let actual = run(&alias, &elements, &[]);
-        assert!(!expected.status.success(), "{directive}");
-        assert_eq!(actual.status.code(), expected.status.code(), "{directive}");
-        assert_eq!(actual.stderr, expected.stderr, "{directive}");
-    }
-    for mode in ["PNG", "JSON", "XML"] {
-        for directive in [
-            "PRINT:vname=v:format=%0.2lf",
-            "PRINT:vname=missing:format=%0.2lf",
-            "PRINT:missing:%0.2lf",
-            "PRINT:v:MAX:valstrfduration",
-            "PRINT:x:%0.2lf",
-            "PRINT:format=%0.2lf:cf=MAX:vname=x",
-            "PRINT:vname=v:%0.2lf",
-            "PRINT:vname=v:format=:%0.2lf",
-            "PRINT:vname=:v:%0.2lf",
-            "PRINT:vname=v:cf=LAST:format=%0.2lf",
-            "PRINT:vname=v:format=%0.2lf:format=%0.3lf",
-            "PRINT:vname=x:vname=v:format=%0.2lf",
-            "PRINT:x:%0.2lf:cf=BAD",
-            "PRINT:vname=v:format=%0.2lf:unused=1",
-            "PRINT:v:%H:vformatter=duration:valstrftime",
-            "PRINT:v:%F:strftime:strftime",
-        ] {
-            let elements = vec!["VDEF:v=x,MAXIMUM".into(), directive.into()];
-            let expected = run(
-                std::path::Path::new("rrdtool"),
-                &elements,
-                &["--imgformat", mode],
-            );
-            let actual = run(&alias, &elements, &["--imgformat", mode]);
-            assert_eq!(
-                actual.status.code(),
-                expected.status.code(),
-                "{mode} {directive}"
-            );
-            assert_eq!(actual.stderr, expected.stderr, "{mode} {directive}");
-            if expected.status.success() {
-                assert_eq!(
-                    print_lines(&actual.stdout),
-                    print_lines(&expected.stdout),
-                    "{mode} {directive}"
-                );
-                if mode != "PNG" {
-                    // Compare complete exported metadata and row bytes too.
-                    let expected = run(
-                        std::path::Path::new("rrdtool"),
-                        &elements,
-                        &["--imgformat", mode],
-                    );
-                    assert!(expected.status.success());
-                    let bytes = std::fs::read(temp.path().join("graph.png")).unwrap();
-                    let actual = run(&alias, &elements, &["--imgformat", mode]);
-                    assert!(actual.status.success());
-                    assert_eq!(
-                        std::fs::read(temp.path().join("graph.png")).unwrap(),
-                        bytes,
-                        "{mode} {directive}"
-                    );
-                }
-            }
-        }
-    }
-    for program in [std::path::Path::new("rrdtool"), alias.as_path()] {
-        for (gprint, comment) in [
-            (
-                "GPRINT:v:Elapsed %Hh %02mm %06.3ss\\l:valstrfduration",
-                "COMMENT:Elapsed 0h 20m 34.567s\\l",
-            ),
-            (
-                "GPRINT:v:%F %T\\l:valstrftime",
-                "COMMENT:1970-01-15 06\\:56\\:07\\l",
-            ),
-            (
-                "GPRINT:x:MAX:Elapsed %Hh %02mm %06.3ss\\l:vformatter=duration",
-                "COMMENT:Elapsed 0h 20m 34.567s\\l",
-            ),
-        ] {
-            let actual = run(program, &["VDEF:v=x,MAXIMUM".into(), gprint.into()], &[]);
-            assert!(
-                actual.status.success(),
-                "{gprint}: {}",
-                String::from_utf8_lossy(&actual.stderr)
-            );
-            let image = std::fs::read(temp.path().join("graph.png")).unwrap();
-            let expected = run(program, &["VDEF:v=x,MAXIMUM".into(), comment.into()], &[]);
-            assert!(expected.status.success());
-            assert!(
-                image == std::fs::read(temp.path().join("graph.png")).unwrap(),
-                "{} {gprint}",
-                program.display()
-            );
-        }
-    }
+    check_duration_and_timestamp_values(&run, &alias);
+    check_value_formatters_in_data_modes(&run, &alias);
+    check_invalid_value_directives(&run, &alias);
+    let graph = temp.path().join("graph.png");
+    check_print_directives_in_all_modes(&run, &alias, &graph);
+    check_gprint_matches_comment(&run, &alias, &graph);
 }
 
 #[test]
