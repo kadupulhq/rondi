@@ -343,48 +343,56 @@ mod tests {
         found
     }
 
+    fn is_flag_word_char(ch: char) -> bool {
+        ch.is_alphanumeric() || ch == '_' || ch == '-'
+    }
+
+    /// Index just past a `--long-flag` starting at `idx`, if one starts there.
+    fn long_flag_end(chars: &[(usize, char)], idx: usize) -> Option<usize> {
+        if !(idx + 2 < chars.len()
+            && chars[idx + 1].1 == '-'
+            && chars[idx + 2].1.is_ascii_lowercase())
+        {
+            return None;
+        }
+        let mut end_idx = idx + 2;
+        while end_idx < chars.len()
+            && (chars[end_idx].1.is_ascii_lowercase()
+                || chars[end_idx].1.is_ascii_digit()
+                || chars[end_idx].1 == '-')
+        {
+            end_idx += 1;
+        }
+        Some(end_idx)
+    }
+
+    /// Index just past a `-x` short flag starting at `idx`, if one starts there.
+    fn short_flag_end(chars: &[(usize, char)], idx: usize) -> Option<usize> {
+        if idx + 1 < chars.len()
+            && chars[idx + 1].1.is_ascii_alphabetic()
+            && (idx + 2 >= chars.len() || !is_flag_word_char(chars[idx + 2].1))
+        {
+            Some(idx + 2)
+        } else {
+            None
+        }
+    }
+
     fn extract_cli_flags(text: &str) -> Vec<String> {
         let mut flags = Vec::new();
         let chars: Vec<(usize, char)> = text.char_indices().collect();
-        let is_word = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '-';
         let mut idx = 0;
         while idx < chars.len() {
             let (byte_pos, ch) = chars[idx];
-            if ch == '-' && (idx == 0 || !is_word(chars[idx - 1].1)) {
-                if idx + 2 < chars.len()
-                    && chars[idx + 1].1 == '-'
-                    && chars[idx + 2].1.is_ascii_lowercase()
-                {
-                    let mut end_idx = idx + 2;
-                    while end_idx < chars.len()
-                        && (chars[end_idx].1.is_ascii_lowercase()
-                            || chars[end_idx].1.is_ascii_digit()
-                            || chars[end_idx].1 == '-')
-                    {
-                        end_idx += 1;
-                    }
-                    let end_byte = if end_idx < chars.len() {
-                        chars[end_idx].0
-                    } else {
-                        text.len()
-                    };
-                    flags.push(text[byte_pos..end_byte].to_owned());
-                    idx = end_idx;
-                    continue;
-                }
-                if idx + 1 < chars.len()
-                    && chars[idx + 1].1.is_ascii_alphabetic()
-                    && (idx + 2 >= chars.len() || !is_word(chars[idx + 2].1))
-                {
-                    let end_byte = if idx + 2 < chars.len() {
-                        chars[idx + 2].0
-                    } else {
-                        text.len()
-                    };
-                    flags.push(text[byte_pos..end_byte].to_owned());
-                    idx += 2;
-                    continue;
-                }
+            if ch == '-'
+                && (idx == 0 || !is_flag_word_char(chars[idx - 1].1))
+                && let Some(end_idx) =
+                    long_flag_end(&chars, idx).or_else(|| short_flag_end(&chars, idx))
+            {
+                let end_byte = chars.get(end_idx).map_or(text.len(), |c| c.0);
+                flags.push(text[byte_pos..end_byte].to_owned());
+                idx = end_idx;
+                continue;
             }
             idx += 1;
         }

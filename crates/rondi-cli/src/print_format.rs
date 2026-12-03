@@ -88,41 +88,17 @@ pub(crate) fn format_print_items(
                 if let Some(vdef) = vdef {
                     shown_time = broken_down_time(vdef.time.unwrap_or(0), force_utc);
                 }
-                let value = im.print_value(index);
-                let element = &im.elements[index];
-                let text = if element.strftime {
-                    if vdef.is_some_and(|vdef| vdef.time.is_none()) {
-                        missing_time_text(&element.format)
-                    } else {
-                        strftime_bytes(&element.format, &shown_time, STRFTIME_CAPACITY)
-                    }
-                } else {
-                    match element.formatter {
-                        ValueFormatter::Timestamp => {
-                            let limit = if kind == Kind::Print {
-                                MOST_PRINT_BYTES
-                            } else {
-                                MOST_GPRINT_DIGITS
-                            };
-                            timestamp_text(&element.format, value, &decimal_point, limit)
-                        }
-                        ValueFormatter::Duration => {
-                            match format_duration(&element.format, value, &decimal_point) {
-                                Ok(text) => text,
-                                Err(DurationError::TooLong) => return Ok(PrintOutcome::Abandoned),
-                                Err(error) => return Err(error.to_string().into()),
-                            }
-                        }
-                        ValueFormatter::Numeric => {
-                            let format = PrintFormat::parse(&element.format)?;
-                            let printer = Printer::Host {
-                                decimal_point: &decimal_point,
-                            };
-                            let field = format.render(value, &mut scale, printer).field;
-                            im.elements[index].format = format.field().to_owned();
-                            numeric_text(kind, &field, format.field())?
-                        }
-                    }
+                let missing_time = vdef.is_some_and(|vdef| vdef.time.is_none());
+                let Some(text) = print_item_text(
+                    im,
+                    index,
+                    missing_time,
+                    &shown_time,
+                    &decimal_point,
+                    &mut scale,
+                )?
+                else {
+                    return Ok(PrintOutcome::Abandoned);
                 };
                 let text = String::from_utf8_lossy(&text).into_owned();
                 if kind == Kind::Print {
@@ -150,6 +126,51 @@ pub(crate) fn format_print_items(
         );
     }
     Ok(PrintOutcome::Finished { draws })
+}
+
+/// The bytes element `index` of `im` shows, or `None` when a duration
+/// needs more text than the C library can produce.
+fn print_item_text(
+    im: &mut Graph,
+    index: usize,
+    missing_time: bool,
+    shown_time: &libc::tm,
+    decimal_point: &str,
+    scale: &mut UnitScale,
+) -> Result<Option<Vec<u8>>, Box<dyn std::error::Error>> {
+    let kind = im.elements[index].kind;
+    let value = im.print_value(index);
+    let element = &im.elements[index];
+    if element.strftime {
+        return Ok(Some(if missing_time {
+            missing_time_text(&element.format)
+        } else {
+            strftime_bytes(&element.format, shown_time, STRFTIME_CAPACITY)
+        }));
+    }
+    let text = match element.formatter {
+        ValueFormatter::Timestamp => {
+            let limit = if kind == Kind::Print {
+                MOST_PRINT_BYTES
+            } else {
+                MOST_GPRINT_DIGITS
+            };
+            timestamp_text(&element.format, value, decimal_point, limit)
+        }
+        ValueFormatter::Duration => match format_duration(&element.format, value, decimal_point) {
+            Ok(text) => text,
+            Err(DurationError::TooLong) => return Ok(None),
+            Err(error) => return Err(error.to_string().into()),
+        },
+        ValueFormatter::Numeric => {
+            let format = PrintFormat::parse(&element.format)?;
+            let printer = Printer::Host { decimal_point };
+            let field = format.render(value, scale, printer).field;
+            im.elements[index].format = format.field().to_owned();
+            numeric_text(kind, &field, format.field())?
+        }
+    };
+    Ok(Some(text))
 }
 
 /// The bytes a numeric PRINT or GPRINT item shows.
