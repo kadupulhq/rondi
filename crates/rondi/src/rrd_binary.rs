@@ -673,82 +673,112 @@ pub fn tune_rrd_data_sources_file(
             .iter()
             .position(|source| source.name == change.name)
             .ok_or_else(|| StoreError::RrdUnsupported(format!("No DS called {}", change.name)))?;
-        for bound in [change.minimum, change.maximum].into_iter().flatten() {
-            if matches!(bound, RrdTuneBound::Value(value) if value.is_nan()) {
-                return Err(StoreError::RrdUnsupported(
-                    "NaN DS bounds must be expressed as U".into(),
-                ));
-            }
-        }
-        if let Some(kind) = &change.kind
-            && !matches!(
-                kind.as_str(),
-                "GAUGE" | "COUNTER" | "DERIVE" | "ABSOLUTE" | "DCOUNTER" | "DDERIVE"
-            )
-        {
-            return Err(StoreError::RrdUnsupported(format!(
-                "unsupported data source type: {kind}"
-            )));
-        }
-        if let Some(name) = &change.new_name
-            && (name.is_empty()
-                || name.len() > 19
-                || !name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'))
-        {
-            return Err(StoreError::RrdUnsupported(format!(
-                "invalid data source name: {name}"
-            )));
-        }
+        validate_tune_change(change)?;
         resolved.push((index, change));
     }
 
     for (index, change) in resolved {
-        let offset = STAT_HEAD_LEN + index * DS_DEF_LEN;
-        if let Some(heartbeat) = change.heartbeat {
-            file.seek(SeekFrom::Start((offset + 40) as u64))?;
-            file.write_all(&heartbeat.to_le_bytes())?;
-        }
-        if let Some(kind) = &change.kind
-            && kind != &info.data_sources[index].kind
-        {
-            if kind.len() >= 20 {
-                return Err(StoreError::RrdUnsupported(
-                    "data source type name is too long".into(),
-                ));
-            }
-            let mut type_bytes = [0_u8; 20];
-            type_bytes[..kind.len()].copy_from_slice(kind.as_bytes());
-            file.seek(SeekFrom::Start((offset + 20) as u64))?;
-            file.write_all(&type_bytes)?;
-            let pdp_start = STAT_HEAD_LEN
-                + info.data_sources.len() * DS_DEF_LEN
-                + info.archives.len() * RRA_DEF_LEN
-                + info.live_head_len;
-            let pdp_offset = pdp_start + index * PDP_PREP_LEN;
-            file.seek(SeekFrom::Start(pdp_offset as u64))?;
-            file.write_all(b"UNKN\0")?;
-        }
-        if let Some(name) = &change.new_name
-            && name != &info.data_sources[index].name
-        {
-            let mut name_bytes = [0_u8; 20];
-            name_bytes[..name.len()].copy_from_slice(name.as_bytes());
-            file.seek(SeekFrom::Start(offset as u64))?;
-            file.write_all(&name_bytes)?;
-        }
-        for (bound, relative_offset) in [(change.minimum, 48_u64), (change.maximum, 56_u64)] {
-            if let Some(bound) = bound {
-                let value = match bound {
-                    RrdTuneBound::Unbounded => rrd_nan(),
-                    RrdTuneBound::Value(value) => value,
-                };
-                file.seek(SeekFrom::Start((offset as u64) + relative_offset))?;
-                file.write_all(&value.to_le_bytes())?;
-            }
+        apply_tune_change(&mut file, &info, index, change)?;
+    }
+    Ok(())
+}
+
+/// The first reason `change` cannot be applied to a data source.
+fn validate_tune_change(change: &RrdDataSourceTune) -> Result<(), StoreError> {
+    for bound in [change.minimum, change.maximum].into_iter().flatten() {
+        if matches!(bound, RrdTuneBound::Value(value) if value.is_nan()) {
+            return Err(StoreError::RrdUnsupported(
+                "NaN DS bounds must be expressed as U".into(),
+            ));
         }
     }
+    if let Some(kind) = &change.kind
+        && !matches!(
+            kind.as_str(),
+            "GAUGE" | "COUNTER" | "DERIVE" | "ABSOLUTE" | "DCOUNTER" | "DDERIVE"
+        )
+    {
+        return Err(StoreError::RrdUnsupported(format!(
+            "unsupported data source type: {kind}"
+        )));
+    }
+    if let Some(name) = &change.new_name
+        && (name.is_empty()
+            || name.len() > 19
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'))
+    {
+        return Err(StoreError::RrdUnsupported(format!(
+            "invalid data source name: {name}"
+        )));
+    }
+    Ok(())
+}
+
+/// Writes the fields `change` sets for data source `index`, in file order.
+fn apply_tune_change(
+    file: &mut RrdFileLock,
+    info: &RrdInfo,
+    index: usize,
+    change: &RrdDataSourceTune,
+) -> Result<(), StoreError> {
+    let offset = STAT_HEAD_LEN + index * DS_DEF_LEN;
+    if let Some(heartbeat) = change.heartbeat {
+        file.seek(SeekFrom::Start((offset + 40) as u64))?;
+        file.write_all(&heartbeat.to_le_bytes())?;
+    }
+    if let Some(kind) = &change.kind
+        && kind != &info.data_sources[index].kind
+    {
+        write_tuned_kind(file, info, index, kind)?;
+    }
+    if let Some(name) = &change.new_name
+        && name != &info.data_sources[index].name
+    {
+        let mut name_bytes = [0_u8; 20];
+        name_bytes[..name.len()].copy_from_slice(name.as_bytes());
+        file.seek(SeekFrom::Start(offset as u64))?;
+        file.write_all(&name_bytes)?;
+    }
+    for (bound, relative_offset) in [(change.minimum, 48_u64), (change.maximum, 56_u64)] {
+        if let Some(bound) = bound {
+            let value = match bound {
+                RrdTuneBound::Unbounded => rrd_nan(),
+                RrdTuneBound::Value(value) => value,
+            };
+            file.seek(SeekFrom::Start((offset as u64) + relative_offset))?;
+            file.write_all(&value.to_le_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+/// Stores a new type name for data source `index` and resets its PDP
+/// preparation text to unknown.
+fn write_tuned_kind(
+    file: &mut RrdFileLock,
+    info: &RrdInfo,
+    index: usize,
+    kind: &str,
+) -> Result<(), StoreError> {
+    if kind.len() >= 20 {
+        return Err(StoreError::RrdUnsupported(
+            "data source type name is too long".into(),
+        ));
+    }
+    let offset = STAT_HEAD_LEN + index * DS_DEF_LEN;
+    let mut type_bytes = [0_u8; 20];
+    type_bytes[..kind.len()].copy_from_slice(kind.as_bytes());
+    file.seek(SeekFrom::Start((offset + 20) as u64))?;
+    file.write_all(&type_bytes)?;
+    let pdp_start = STAT_HEAD_LEN
+        + info.data_sources.len() * DS_DEF_LEN
+        + info.archives.len() * RRA_DEF_LEN
+        + info.live_head_len;
+    let pdp_offset = pdp_start + index * PDP_PREP_LEN;
+    file.seek(SeekFrom::Start(pdp_offset as u64))?;
+    file.write_all(b"UNKN\0")?;
     Ok(())
 }
 

@@ -238,7 +238,7 @@ fn normalize_locale_tag(raw: &str) -> Option<String> {
 impl Locale {
     /// All 65 supported CLI message locales in canonical order: the 20 Tier 1
     /// locales first, then the 45 further message locales.
-    pub const ALL: &'static [Locale] = &[
+    pub const ALL: &[Locale] = &[
         Self::En,
         Self::De,
         Self::Es,
@@ -358,7 +358,7 @@ impl FromStr for Locale {
 
 impl TimeLocale {
     /// All 73 supported pure-Rust `LC_TIME` locales in canonical order.
-    pub const ALL: &'static [TimeLocale] = &[
+    pub const ALL: &[TimeLocale] = &[
         Self::En,
         Self::De,
         Self::Es,
@@ -863,7 +863,19 @@ impl TimeLocale {
 
     /// Returns the pure-Rust CLDR `LC_TIME` formatting tables for this locale.
     pub const fn time_data(self) -> &'static TimeLocaleData {
-        use time_tables::*;
+        use time_tables::{
+            TIME_AF_ZA, TIME_AM_ET, TIME_AR, TIME_AR_EG, TIME_AR_MA, TIME_AR_SA, TIME_BG_BG,
+            TIME_BN_BD, TIME_BS_BA, TIME_CA_ES, TIME_CS_CZ, TIME_DA_DK, TIME_DE, TIME_EL_GR,
+            TIME_EN, TIME_EN_GB, TIME_ES, TIME_ES_MX, TIME_ET_EE, TIME_FA_IR, TIME_FI_FI,
+            TIME_FIL_PH, TIME_FR, TIME_FR_CA, TIME_FR_MA, TIME_FR_SN, TIME_GU_IN, TIME_HA_NG,
+            TIME_HE_IL, TIME_HI, TIME_HR_HR, TIME_HU_HU, TIME_ID, TIME_IG_NG, TIME_IT, TIME_JA,
+            TIME_KA_GE, TIME_KN_IN, TIME_KO, TIME_LT_LT, TIME_LV_LV, TIME_MG_MG, TIME_ML_IN,
+            TIME_MR_IN, TIME_MS_MY, TIME_NB_NO, TIME_NE_NP, TIME_NL, TIME_PA_IN, TIME_PL,
+            TIME_PT_BR, TIME_PT_PT, TIME_RO_RO, TIME_RU, TIME_RW_RW, TIME_SK_SK, TIME_SL_SI,
+            TIME_SO_SO, TIME_SR_RS, TIME_SV, TIME_SW_KE, TIME_TA_IN, TIME_TE_IN, TIME_TH_TH,
+            TIME_TR, TIME_UK, TIME_UR_PK, TIME_VI, TIME_XH_ZA, TIME_YO_NG, TIME_ZH_CN, TIME_ZH_TW,
+            TIME_ZU_ZA,
+        };
         match self {
             Self::En => &TIME_EN,
             Self::De => &TIME_DE,
@@ -1093,28 +1105,10 @@ fn format_strftime_into(
             out.push('%');
             break;
         }
-        let mut pad = PadStyle::Default;
-        let mut case_mod = CaseMod::Normal;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'-' => pad = PadStyle::None,
-                b'_' => pad = PadStyle::Space,
-                b'0' => pad = PadStyle::Zero,
-                b'^' => case_mod = CaseMod::Upper,
-                b'#' => case_mod = CaseMod::Swap,
-                _ => break,
-            }
-            i += 1;
-        }
-        let width_start = i;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
-        }
-        let width: Option<usize> = if i > width_start {
-            fmt[width_start..i].parse().ok()
-        } else {
-            None
-        };
+        let (flags_end, pad, case_mod) = parse_flags(bytes, i);
+        i = flags_end;
+        let (width_end, width) = parse_width(fmt, i);
+        i = width_end;
         if i < bytes.len() && matches!(bytes[i], b'E' | b'O') {
             i += 1;
         }
@@ -1124,137 +1118,203 @@ fn format_strftime_into(
         }
         let conv = bytes[i];
         i += 1;
-        match conv {
-            b'%' => out.push('%'),
-            b'n' => out.push('\n'),
-            b't' => out.push('\t'),
-            b'a' => push_text(
-                out,
-                data.weekdays_abbr[(dt.weekday % 7) as usize],
-                case_mod,
-                width,
-                pad,
-            ),
-            b'A' => push_text(
-                out,
-                data.weekdays_full[(dt.weekday % 7) as usize],
-                case_mod,
-                width,
-                pad,
-            ),
-            b'b' | b'h' => {
-                let idx = month_index(dt.month);
-                push_text(out, data.months_abbr[idx], case_mod, width, pad);
-            }
-            b'B' => {
-                let idx = month_index(dt.month);
-                push_text(out, data.months_full[idx], case_mod, width, pad);
-            }
-            b'p' => {
-                let s = if dt.hour < 12 { data.am } else { data.pm };
-                push_text(out, s, case_mod, width, pad);
-            }
-            b'P' => {
-                let s = if dt.hour < 12 {
-                    data.am_lower
-                } else {
-                    data.pm_lower
-                };
-                push_text(out, s, case_mod, width, pad);
-            }
-            b'c' => format_strftime_into(data.date_time_fmt, dt, locale, out, depth + 1),
-            b'x' => format_strftime_into(data.date_fmt, dt, locale, out, depth + 1),
-            b'X' => format_strftime_into(data.time_fmt, dt, locale, out, depth + 1),
-            b'r' => format_strftime_into(data.time_12h_fmt, dt, locale, out, depth + 1),
-            b'C' => push_int(out, i64::from(dt.year.div_euclid(100)), 2, b'0', pad, width),
-            b'd' => push_int(out, i64::from(dt.day), 2, b'0', pad, width),
-            b'e' => push_int(out, i64::from(dt.day), 2, b' ', pad, width),
-            b'D' => format_strftime_into("%m/%d/%y", dt, locale, out, depth + 1),
-            b'F' => format_strftime_into("%Y-%m-%d", dt, locale, out, depth + 1),
-            b'H' => push_int(out, i64::from(dt.hour), 2, b'0', pad, width),
-            b'k' => push_int(out, i64::from(dt.hour), 2, b' ', pad, width),
-            b'I' => {
-                let h12 = match dt.hour % 12 {
-                    0 => 12,
-                    h => h,
-                };
-                push_int(out, i64::from(h12), 2, b'0', pad, width);
-            }
-            b'l' => {
-                let h12 = match dt.hour % 12 {
-                    0 => 12,
-                    h => h,
-                };
-                push_int(out, i64::from(h12), 2, b' ', pad, width);
-            }
-            b'j' => push_int(out, i64::from(dt.yearday), 3, b'0', pad, width),
-            b'm' => push_int(out, i64::from(dt.month), 2, b'0', pad, width),
-            b'M' => push_int(out, i64::from(dt.minute), 2, b'0', pad, width),
-            b'R' => format_strftime_into("%H:%M", dt, locale, out, depth + 1),
-            b'S' => push_int(out, i64::from(dt.second), 2, b'0', pad, width),
-            b'T' => format_strftime_into("%H:%M:%S", dt, locale, out, depth + 1),
-            b'u' => {
-                let iso_wday = if dt.weekday == 0 { 7 } else { dt.weekday };
-                push_int(out, i64::from(iso_wday), 1, b'0', pad, width);
-            }
-            b'w' => push_int(out, i64::from(dt.weekday % 7), 1, b'0', pad, width),
-            b'U' => {
-                let yday0 = i32::from(dt.yearday.saturating_sub(1));
-                let w = (yday0 + 7 - i32::from(dt.weekday % 7)) / 7;
-                push_int(out, i64::from(w), 2, b'0', pad, width);
-            }
-            b'W' => {
-                let yday0 = i32::from(dt.yearday.saturating_sub(1));
-                let mon_wday = (i32::from(dt.weekday % 7) + 6) % 7;
-                let w = (yday0 + 7 - mon_wday) / 7;
-                push_int(out, i64::from(w), 2, b'0', pad, width);
-            }
-            b'V' => {
-                let (_, week) = iso_week_year(dt);
-                push_int(out, i64::from(week), 2, b'0', pad, width);
-            }
-            b'G' => {
-                let (iso_year, _) = iso_week_year(dt);
-                push_int(out, i64::from(iso_year), 4, b'0', pad, width);
-            }
-            b'g' => {
-                let (iso_year, _) = iso_week_year(dt);
-                push_int(
-                    out,
-                    i64::from(iso_year.rem_euclid(100)),
-                    2,
-                    b'0',
-                    pad,
-                    width,
-                );
-            }
-            b'y' => push_int(out, i64::from(dt.year.rem_euclid(100)), 2, b'0', pad, width),
-            b'Y' => push_int(out, i64::from(dt.year), 4, b'0', pad, width),
-            b'z' => {
-                let sign = if dt.utc_offset_secs < 0 { '-' } else { '+' };
-                let abs = dt.utc_offset_secs.unsigned_abs();
-                let hours = abs / 3_600;
-                let mins = (abs % 3_600) / 60;
-                let formatted = format!("{sign}{hours:02}{mins:02}");
-                out.push_str(&formatted);
-            }
-            b'Z' => push_text(out, &dt.tz_name, case_mod, width, pad),
-            b's' => {
-                let secs = dt.epoch_secs.unwrap_or_else(|| {
-                    let days = days_from_civil(dt.year, dt.month, dt.day);
-                    days * 86_400
-                        + i64::from(dt.hour) * 3_600
-                        + i64::from(dt.minute) * 60
-                        + i64::from(dt.second)
-                        - i64::from(dt.utc_offset_secs)
-                });
-                push_int(out, secs, 1, b'0', pad, width);
-            }
-            _ => {
-                out.push_str(&fmt[spec_start..i]);
-            }
+        let spec = Spec {
+            pad,
+            case_mod,
+            width,
+        };
+        if !format_conversion(out, dt, locale, data, depth, conv, spec) {
+            out.push_str(&fmt[spec_start..i]);
         }
     }
+}
+
+/// The flags after `%` starting at `from`: the position after them and the
+/// padding and case they select.
+fn parse_flags(bytes: &[u8], from: usize) -> (usize, PadStyle, CaseMod) {
+    let mut i = from;
+    let mut pad = PadStyle::Default;
+    let mut case_mod = CaseMod::Normal;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'-' => pad = PadStyle::None,
+            b'_' => pad = PadStyle::Space,
+            b'0' => pad = PadStyle::Zero,
+            b'^' => case_mod = CaseMod::Upper,
+            b'#' => case_mod = CaseMod::Swap,
+            _ => break,
+        }
+        i += 1;
+    }
+    (i, pad, case_mod)
+}
+
+/// The optional field width starting at `from`, with the position after it.
+fn parse_width(fmt: &str, from: usize) -> (usize, Option<usize>) {
+    let bytes = fmt.as_bytes();
+    let mut i = from;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    let width = if i > from {
+        fmt[from..i].parse().ok()
+    } else {
+        None
+    };
+    (i, width)
+}
+
+#[derive(Clone, Copy)]
+struct Spec {
+    pad: PadStyle,
+    case_mod: CaseMod,
+    width: Option<usize>,
+}
+
+/// Appends the expansion of conversion `conv`; false when it is not a
+/// known conversion.
+fn format_conversion(
+    out: &mut String,
+    dt: &DateTimeParts,
+    locale: TimeLocale,
+    data: &TimeLocaleData,
+    depth: u8,
+    conv: u8,
+    spec: Spec,
+) -> bool {
+    let Spec {
+        pad,
+        case_mod,
+        width,
+    } = spec;
+    match conv {
+        b'%' => out.push('%'),
+        b'n' => out.push('\n'),
+        b't' => out.push('\t'),
+        b'a' => push_text(
+            out,
+            data.weekdays_abbr[(dt.weekday % 7) as usize],
+            case_mod,
+            width,
+            pad,
+        ),
+        b'A' => push_text(
+            out,
+            data.weekdays_full[(dt.weekday % 7) as usize],
+            case_mod,
+            width,
+            pad,
+        ),
+        b'b' | b'h' => {
+            let idx = month_index(dt.month);
+            push_text(out, data.months_abbr[idx], case_mod, width, pad);
+        }
+        b'B' => {
+            let idx = month_index(dt.month);
+            push_text(out, data.months_full[idx], case_mod, width, pad);
+        }
+        b'p' => {
+            let s = if dt.hour < 12 { data.am } else { data.pm };
+            push_text(out, s, case_mod, width, pad);
+        }
+        b'P' => {
+            let s = if dt.hour < 12 {
+                data.am_lower
+            } else {
+                data.pm_lower
+            };
+            push_text(out, s, case_mod, width, pad);
+        }
+        b'c' => format_strftime_into(data.date_time_fmt, dt, locale, out, depth + 1),
+        b'x' => format_strftime_into(data.date_fmt, dt, locale, out, depth + 1),
+        b'X' => format_strftime_into(data.time_fmt, dt, locale, out, depth + 1),
+        b'r' => format_strftime_into(data.time_12h_fmt, dt, locale, out, depth + 1),
+        b'C' => push_int(out, i64::from(dt.year.div_euclid(100)), 2, b'0', pad, width),
+        b'd' => push_int(out, i64::from(dt.day), 2, b'0', pad, width),
+        b'e' => push_int(out, i64::from(dt.day), 2, b' ', pad, width),
+        b'D' => format_strftime_into("%m/%d/%y", dt, locale, out, depth + 1),
+        b'F' => format_strftime_into("%Y-%m-%d", dt, locale, out, depth + 1),
+        b'H' => push_int(out, i64::from(dt.hour), 2, b'0', pad, width),
+        b'k' => push_int(out, i64::from(dt.hour), 2, b' ', pad, width),
+        b'I' => push_int(out, i64::from(hour12(dt.hour)), 2, b'0', pad, width),
+        b'l' => push_int(out, i64::from(hour12(dt.hour)), 2, b' ', pad, width),
+        b'j' => push_int(out, i64::from(dt.yearday), 3, b'0', pad, width),
+        b'm' => push_int(out, i64::from(dt.month), 2, b'0', pad, width),
+        b'M' => push_int(out, i64::from(dt.minute), 2, b'0', pad, width),
+        b'R' => format_strftime_into("%H:%M", dt, locale, out, depth + 1),
+        b'S' => push_int(out, i64::from(dt.second), 2, b'0', pad, width),
+        b'T' => format_strftime_into("%H:%M:%S", dt, locale, out, depth + 1),
+        b'u' => {
+            let iso_wday = if dt.weekday == 0 { 7 } else { dt.weekday };
+            push_int(out, i64::from(iso_wday), 1, b'0', pad, width);
+        }
+        b'w' => push_int(out, i64::from(dt.weekday % 7), 1, b'0', pad, width),
+        b'U' => {
+            let yday0 = i32::from(dt.yearday.saturating_sub(1));
+            let w = (yday0 + 7 - i32::from(dt.weekday % 7)) / 7;
+            push_int(out, i64::from(w), 2, b'0', pad, width);
+        }
+        b'W' => {
+            let yday0 = i32::from(dt.yearday.saturating_sub(1));
+            let mon_wday = (i32::from(dt.weekday % 7) + 6) % 7;
+            let w = (yday0 + 7 - mon_wday) / 7;
+            push_int(out, i64::from(w), 2, b'0', pad, width);
+        }
+        b'V' => {
+            let (_, week) = iso_week_year(dt);
+            push_int(out, i64::from(week), 2, b'0', pad, width);
+        }
+        b'G' => {
+            let (iso_year, _) = iso_week_year(dt);
+            push_int(out, i64::from(iso_year), 4, b'0', pad, width);
+        }
+        b'g' => {
+            let (iso_year, _) = iso_week_year(dt);
+            push_int(
+                out,
+                i64::from(iso_year.rem_euclid(100)),
+                2,
+                b'0',
+                pad,
+                width,
+            );
+        }
+        b'y' => push_int(out, i64::from(dt.year.rem_euclid(100)), 2, b'0', pad, width),
+        b'Y' => push_int(out, i64::from(dt.year), 4, b'0', pad, width),
+        b'z' => push_utc_offset(out, dt.utc_offset_secs),
+        b'Z' => push_text(out, &dt.tz_name, case_mod, width, pad),
+        b's' => push_int(out, epoch_seconds(dt), 1, b'0', pad, width),
+        _ => return false,
+    }
+    true
+}
+
+/// The hour on a 12-hour clock, where midnight and noon are 12.
+fn hour12(hour: u8) -> u8 {
+    match hour % 12 {
+        0 => 12,
+        h => h,
+    }
+}
+
+fn push_utc_offset(out: &mut String, utc_offset_secs: i32) {
+    let sign = if utc_offset_secs < 0 { '-' } else { '+' };
+    let abs = utc_offset_secs.unsigned_abs();
+    let hours = abs / 3_600;
+    let mins = (abs % 3_600) / 60;
+    let formatted = format!("{sign}{hours:02}{mins:02}");
+    out.push_str(&formatted);
+}
+
+fn epoch_seconds(dt: &DateTimeParts) -> i64 {
+    dt.epoch_secs.unwrap_or_else(|| {
+        let days = days_from_civil(dt.year, dt.month, dt.day);
+        days * 86_400
+            + i64::from(dt.hour) * 3_600
+            + i64::from(dt.minute) * 60
+            + i64::from(dt.second)
+            - i64::from(dt.utc_offset_secs)
+    })
 }
 
 fn month_index(month: u8) -> usize {

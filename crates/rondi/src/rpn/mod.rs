@@ -164,7 +164,7 @@ enum Operator {
 }
 
 impl Operator {
-    const NAMES: &[(&'static str, Self)] = &[
+    const NAMES: &[(&str, Self)] = &[
         ("+", Self::Add),
         ("-", Self::Subtract),
         ("*", Self::Multiply),

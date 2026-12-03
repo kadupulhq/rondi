@@ -848,43 +848,107 @@ fn apply_arguments(
     skip_past_updates: bool,
     mut summaries: Option<&mut Vec<RrdUpdateSummary>>,
 ) -> Result<(), StoreError> {
-    let Command {
-        file,
-        info,
-        header,
-        layout,
-        order,
-        kinds,
-        archive_kinds,
-        group,
-        rows_in_file,
-        computed,
-        programs,
-        seasons,
-        triggered,
-        writes,
-    } = command;
-    let step = info.step;
-    let source_count = info.data_sources.len();
-    let row_len = source_count * VALUE_LEN;
     for index in 0..input.len() {
+        command.apply_argument(input, index, skip_past_updates, summaries.as_deref_mut())?;
+    }
+    Ok(())
+}
+
+/// The PDP state of every data source before and after one argument, and
+/// the PDPs that argument completes.
+struct Advanced {
+    before: Vec<PdpState>,
+    states: Vec<PdpState>,
+    completed: Vec<Completed>,
+}
+
+/// Advances every data source over `plan` by its amount.
+fn advance_sources(info: &RrdInfo, amounts: &[Option<f64>], plan: &StepPlan) -> Advanced {
+    let source_count = info.data_sources.len();
+    let mut before = Vec::with_capacity(source_count);
+    let mut states = Vec::with_capacity(source_count);
+    let mut completed = Vec::with_capacity(source_count);
+    for (source, &found) in info.data_sources.iter().zip(amounts) {
+        let mut state = PdpState {
+            unknown_seconds: source.unknown_seconds,
+            value: source.pdp_value,
+        };
+        before.push(state);
+        completed.push(advance(
+            &mut state,
+            found,
+            plan,
+            info.step,
+            source.heartbeat,
+        ));
+        states.push(state);
+    }
+    Advanced {
+        before,
+        states,
+        completed,
+    }
+}
+
+/// Puts the stored text and PDP state of data source `ds` into `header`.
+fn encode_source(
+    header: &mut [u8],
+    layout: &Layout,
+    argument: &Argument,
+    ds: usize,
+    state: &PdpState,
+) {
+    let offset = layout.pdp_entry(ds);
+    header[offset..offset + 30].copy_from_slice(&stored_text(&argument.readings[ds]));
+    put_u64(header, offset + 32, state.unknown_seconds);
+    put_f64(header, offset + 40, state.value);
+}
+
+/// Restores the PDP state of every source of a split update whose first run
+/// failed, as UP-25 gives it for a tail of 0.
+fn rewind_split(info: &RrdInfo, plan: &StepPlan, amounts: &[Option<f64>], advanced: &mut Advanced) {
+    let at_boundary = StepPlan { tail: 0.0, ..*plan };
+    for (ds, source) in info.data_sources.iter().enumerate() {
+        let mut state = advanced.before[ds];
+        advance(
+            &mut state,
+            amounts[ds],
+            &at_boundary,
+            info.step,
+            source.heartbeat,
+        );
+        advanced.states[ds] = state;
+    }
+}
+
+impl Command<'_> {
+    /// Applies argument `index` of `input`.
+    fn apply_argument(
+        &mut self,
+        input: &Input<'_, '_>,
+        index: usize,
+        skip_past_updates: bool,
+        summaries: Option<&mut Vec<RrdUpdateSummary>>,
+    ) -> Result<(), StoreError> {
+        let step = self.info.step;
+        let source_count = self.info.data_sources.len();
         // Provenance: specification (docs/compatibility/update.md UP-6 to UP-8).
         let argument = match input {
             Input::Text { arguments, .. } => {
-                parse_argument(arguments[index], source_count, order.as_deref(), now())
+                parse_argument(arguments[index], source_count, self.order.as_deref(), now())
                     .map_err(argument_error)?
             }
-            Input::Raw(updates) => raw_argument(&updates[index], computed)?,
+            Input::Raw(updates) => raw_argument(&updates[index], &self.computed)?,
         };
 
         // Provenance: specification (docs/compatibility/update.md UP-9).
         let last = Time {
-            secs: info.last_update,
-            usec: info.last_update_usec,
+            secs: self.info.last_update,
+            usec: self.info.last_update_usec,
         };
         if argument.time <= last {
             if skip_past_updates {
-                continue;
+                return Ok(());
             }
             return Err(StoreError::RrdExpression(format!(
                 "illegal attempt to update using time {} when last update time is {} (minimum one second step)",
@@ -893,13 +957,61 @@ fn apply_arguments(
         }
         let plan = plan(last, argument.time, step);
 
-        // Provenance: specification (docs/compatibility/update.md UP-10 to
-        // UP-18, UP-13, UP-34).
-        let mut amounts = Vec::with_capacity(source_count);
+        let amounts = self.read_amounts(&argument, &plan)?;
+
+        // Provenance: specification (docs/compatibility/update.md UP-19 to
+        // UP-25; compute.md CP-15).
+        let mut advanced = advance_sources(&self.info, &amounts, &plan);
+
+        // Provenance: specification (docs/compatibility/compute.md CP-12,
+        // CP-13, CP-16).
+        if let Err(error) = evaluate_computed(&self.programs, &mut advanced.completed) {
+            return self.store_computed_failure(&argument, &advanced.states, error);
+        }
+
+        // Provenance: specification (docs/compatibility/update.md UP-23,
+        // UP-28 to UP-32).
+        let mut rows: Vec<RowRange> = Vec::new();
+        let mut written = Vec::new();
+        let past_end = self.consolidate_runs(
+            &plan,
+            &amounts,
+            &mut advanced,
+            &mut rows,
+            summaries.is_some().then_some(&mut written),
+        );
+
+        self.store_argument(&argument, &advanced, rows, past_end)?;
+        if let Some(summaries) = summaries {
+            summaries.append(&mut written);
+        }
+        if past_end {
+            let unwritten = std::io::Error::from_raw_os_error(0);
+            return Err(StoreError::RrdExpression(format!(
+                "writing rrd: {}",
+                rrd_strerror(&unwritten)
+            )));
+        }
+
+        self.info.last_update = argument.time.secs;
+        self.info.last_update_usec = argument.time.usec;
+        Ok(())
+    }
+
+    /// The amount of every reading of `argument`. A reading that fails
+    /// keeps the stored texts of the readings before it.
+    // Provenance: specification (docs/compatibility/update.md UP-10 to
+    // UP-18, UP-13, UP-34).
+    fn read_amounts(
+        &mut self,
+        argument: &Argument,
+        plan: &StepPlan,
+    ) -> Result<Vec<Option<f64>>, StoreError> {
+        let mut amounts = Vec::with_capacity(self.info.data_sources.len());
         for (ds, reading) in argument.readings.iter().enumerate() {
-            let source = &info.data_sources[ds];
+            let source = &self.info.data_sources[ds];
             let found = amount(
-                kinds[ds],
+                self.kinds[ds],
                 reading,
                 &source.raw_last_value,
                 plan.interval,
@@ -911,133 +1023,118 @@ fn apply_arguments(
                 Ok(value) => amounts.push(value),
                 Err(message) => {
                     for (earlier, text) in argument.readings[..ds].iter().enumerate() {
-                        let offset = layout.pdp_entry(earlier);
-                        header[offset..offset + 30].copy_from_slice(&stored_text(text));
+                        let offset = self.layout.pdp_entry(earlier);
+                        self.header[offset..offset + 30].copy_from_slice(&stored_text(text));
                     }
-                    writes.header(file, header, layout.pdp, layout.cdp)?;
+                    self.writes.header(
+                        self.file,
+                        &self.header,
+                        self.layout.pdp,
+                        self.layout.cdp,
+                    )?;
                     return Err(StoreError::RrdExpression(message));
                 }
             }
         }
+        Ok(amounts)
+    }
 
-        // Provenance: specification (docs/compatibility/update.md UP-19 to
-        // UP-25; compute.md CP-15).
-        let mut before = Vec::with_capacity(source_count);
-        let mut states = Vec::with_capacity(source_count);
-        let mut completed = Vec::with_capacity(source_count);
-        for (source, &found) in info.data_sources.iter().zip(&amounts) {
-            let mut state = PdpState {
-                unknown_seconds: source.unknown_seconds,
-                value: source.pdp_value,
-            };
-            before.push(state);
-            completed.push(advance(&mut state, found, &plan, step, source.heartbeat));
-            states.push(state);
-        }
-
-        let encode_source = |header: &mut [u8], ds: usize, state: &PdpState| {
-            let offset = layout.pdp_entry(ds);
-            header[offset..offset + 30].copy_from_slice(&stored_text(&argument.readings[ds]));
-            put_u64(header, offset + 32, state.unknown_seconds);
-            put_f64(header, offset + 40, state.value);
-        };
-
-        // Provenance: specification (docs/compatibility/compute.md CP-12,
-        // CP-13, CP-16).
-        if let Err(error) = evaluate_computed(programs, &mut completed) {
-            for (ds, state) in states.iter().enumerate() {
-                if kinds[ds] != DsKind::Compute {
-                    encode_source(header, ds, state);
-                }
+    /// Stores the PDP state of every source that is not computed, then
+    /// reports `error` from evaluating the computed ones.
+    fn store_computed_failure(
+        &mut self,
+        argument: &Argument,
+        states: &[PdpState],
+        error: String,
+    ) -> Result<(), StoreError> {
+        for (ds, state) in states.iter().enumerate() {
+            if self.kinds[ds] != DsKind::Compute {
+                encode_source(&mut self.header, &self.layout, argument, ds, state);
             }
-            writes.header(file, header, layout.pdp, layout.cdp)?;
-            return Err(StoreError::RrdExpression(error));
         }
+        self.writes
+            .header(self.file, &self.header, self.layout.pdp, self.layout.cdp)?;
+        Err(StoreError::RrdExpression(error))
+    }
 
-        // Provenance: specification (docs/compatibility/update.md UP-23,
-        // UP-28 to UP-32).
-        let mut rows: Vec<RowRange> = Vec::new();
-        let mut written = Vec::new();
-        let mut past_end = false;
-        let runs = runs(&plan, step, &completed);
+    /// Consolidates each run of the argument into the archives, and says
+    /// whether a row fell past the end of the file.
+    fn consolidate_runs(
+        &mut self,
+        plan: &StepPlan,
+        amounts: &[Option<f64>],
+        advanced: &mut Advanced,
+        rows: &mut Vec<RowRange>,
+        mut written: Option<&mut Vec<RrdUpdateSummary>>,
+    ) -> bool {
+        let step = self.info.step;
+        let runs = runs(plan, step, &advanced.completed);
         for (position, run) in runs.iter().enumerate() {
             let early_first_row = position == 0 && plan.early_first_print;
             let consolidated = consolidate_all(
-                &mut info.archives,
-                archive_kinds,
+                &mut self.info.archives,
+                &self.archive_kinds,
                 run,
                 step,
                 early_first_row,
-                rows_in_file,
-                &mut rows,
-                summaries.is_some().then_some(&mut written),
-                group
+                &self.rows_in_file,
+                rows,
+                written.as_deref_mut(),
+                self.group
                     .as_ref()
-                    .map(|group| (group, &mut *seasons, &mut *triggered)),
+                    .map(|group| (group, &mut self.seasons, &mut self.triggered)),
             );
             if consolidated.is_err() {
-                past_end = true;
                 // Compatibility: a split update failing in its first run
                 // keeps the PDP state UP-25 gives for a tail of 0.
                 // Provenance: specification (docs/compatibility/update.md UP-38).
                 if position == 0 && plan.split {
-                    let at_boundary = StepPlan { tail: 0.0, ..plan };
-                    for (ds, source) in info.data_sources.iter().enumerate() {
-                        let mut state = before[ds];
-                        advance(
-                            &mut state,
-                            amounts[ds],
-                            &at_boundary,
-                            step,
-                            source.heartbeat,
-                        );
-                        states[ds] = state;
-                    }
+                    rewind_split(&self.info, plan, amounts, advanced);
                 }
-                break;
+                return true;
             }
         }
+        false
+    }
 
-        // Provenance: specification (docs/compatibility/update.md UP-33,
-        // UP-38). When a row falls past the end of the file, the PDP and
-        // CDP state, current rows and earlier rows are written but the last
-        // update time is not, and the update fails.
+    /// Writes the argument's PDP and CDP state, current rows and rows.
+    // Provenance: specification (docs/compatibility/update.md UP-33,
+    // UP-38). When a row falls past the end of the file, the PDP and
+    // CDP state, current rows and earlier rows are written but the last
+    // update time is not, and the update fails.
+    fn store_argument(
+        &mut self,
+        argument: &Argument,
+        advanced: &Advanced,
+        rows: Vec<RowRange>,
+        past_end: bool,
+    ) -> Result<(), StoreError> {
+        let row_len = self.info.data_sources.len() * VALUE_LEN;
         if !past_end {
-            put_u64(header, layout.live, argument.time.secs as u64);
-            if info.live_head_len >= 16 {
-                put_u64(header, layout.live + 8, argument.time.usec);
+            put_u64(
+                &mut self.header,
+                self.layout.live,
+                argument.time.secs as u64,
+            );
+            if self.info.live_head_len >= 16 {
+                put_u64(&mut self.header, self.layout.live + 8, argument.time.usec);
             }
         }
-        for (ds, state) in states.iter().enumerate() {
-            encode_source(header, ds, state);
-            let source = &mut info.data_sources[ds];
+        for (ds, state) in advanced.states.iter().enumerate() {
+            encode_source(&mut self.header, &self.layout, argument, ds, state);
+            let source = &mut self.info.data_sources[ds];
             let text = stored_text(&argument.readings[ds]);
             let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
             source.raw_last_value = text[..end].to_vec();
             source.unknown_seconds = state.unknown_seconds;
             source.pdp_value = state.value;
         }
-        encode_archives(header, layout, info);
-        writes.header(file, header, layout.live, layout.end)?;
-        writes.rows(file, &info.archives, row_len, rows)?;
-        if past_end {
-            if let Some(summaries) = summaries.as_deref_mut() {
-                summaries.append(&mut written);
-            }
-            let unwritten = std::io::Error::from_raw_os_error(0);
-            return Err(StoreError::RrdExpression(format!(
-                "writing rrd: {}",
-                rrd_strerror(&unwritten)
-            )));
-        }
-
-        info.last_update = argument.time.secs;
-        info.last_update_usec = argument.time.usec;
-        if let Some(summaries) = summaries.as_deref_mut() {
-            summaries.append(&mut written);
-        }
+        encode_archives(&mut self.header, &self.layout, &self.info);
+        self.writes
+            .header(self.file, &self.header, self.layout.live, self.layout.end)?;
+        self.writes
+            .rows(self.file, &self.info.archives, row_len, rows)
     }
-    Ok(())
 }
 
 #[cfg(test)]
