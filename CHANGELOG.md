@@ -16,6 +16,7 @@ follows [Semantic Versioning](VERSIONING.md).
 - The `rrd_queries` benchmark uses a small standard-library harness instead of Criterion, which compiled C through `alloca`. Baselines and filters still work; HTML reports are gone.
 - System calls go through `rustix` instead of hand-written `libc` calls: descriptor-relative file operations, locks, `statvfs`, the `mmap` probe, directory reading, the rrdcached pid file, journal and Unix socket staging. On Linux these reach the kernel directly. Locale and time formatting, C number formatting and parsing, account lookups, privilege changes, signal masks and `getaddrinfo` stay on the C library (see `docs/DEPENDENCIES.md`). `fs2` is no longer a dependency.
 - Breaking: `rondi::safe_fs::open_at` and `open_file` take `rustix::fs::OFlags` and `Mode` instead of C integers, and `safe_fs::custom_flags` converts flags for `OpenOptionsExt::custom_flags`.
+- `tune -h`, `-i`, `-a`, `-d` and `-r` are reimplemented from `docs/compatibility/tune-header.md`, shared by the CLI and rrdcached `TUNE`. They now work on files with `COMPUTE` sources, refusing only the four changes that would overwrite a `COMPUTE` formula; a type changed twice in one command stores what RRDtool stores; and rrdcached `TUNE` reads heartbeats as RRDtool does (signed, saturating). Breaking: `rondi::tune_rrd_data_sources`, `tune_rrd_data_sources_file`, `RrdTuneBound` and `RrdDataSourceTune` are replaced by `rondi::tune_header`, `tune_header_file` and `HeaderOption`.
 
 ### Security
 
