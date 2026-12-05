@@ -145,6 +145,19 @@ is read. RRDtool has no such limit and maps the file instead; such a header
 needs a file of at least 64 MiB, which no vector stores. Unit tests in
 `crates/rondi/src/rrd_open.rs` pin the text.
 
+**OP-12** (black-box; must). The text fields of the header (a DS's name
+and type, an archive's CF and a DS's `last_ds`) are read from the field's
+start to the first NUL byte. A field with no NUL is read on into the bytes
+after it: a 20-byte name continues into the type field
+(`abcdefghijklmnopqrstGAUGE`), a 20-byte type into the heartbeat and a
+30-byte `last_ds` into the PDP state. `info`, `lastupdate`, `dump`,
+`update --template` and errors that quote the text use the whole text;
+`fetch` cuts names further (`fetch.md` FE-12). Rondi policy: a text runs at
+most 1 MiB past its field and stops at the end of the header, and once a
+file's texts have together run 16 MiB past their fields, later texts end
+at their fields; RRDtool reads on into the rows. Vectors: the `text-*`
+inputs of the open suite.
+
 ## 4. Current-row words
 
 **OP-10** (black-box; must). `info` prints each archive's current-row word

@@ -435,6 +435,48 @@
 433-dump-cf-nonul-dump	same	-	dump-cf-nonul	dump	dump-cf-nonul.rrd
 434-dump-line-cap-dump	same	-	dump-line-cap	dump	dump-line-cap.rrd
 435-dump-eof-nonul-dump	same	-	dump-eof-nonul	dump	dump-eof-nonul.rrd
-436-missing-info	same	-	-	info	missing.rrd
-437-missing-fetch	same	-	-	fetch	missing.rrd	AVERAGE	-s	999999990	-e	1000000100
-438-missing-dump	same	-	-	dump	missing.rrd
+436-text-name-nonul-info	same	-	text-name-nonul	info	text-name-nonul.rrd
+437-text-name-nonul-first	same	-	text-name-nonul	first	text-name-nonul.rrd
+438-text-name-nonul-first1	same	-	text-name-nonul	first	--rraindex	1	text-name-nonul.rrd
+439-text-name-nonul-last	same	-	text-name-nonul	last	text-name-nonul.rrd
+440-text-name-nonul-lastupdate	same	-	text-name-nonul	lastupdate	text-name-nonul.rrd
+441-text-name-nonul-fetch	same	-	text-name-nonul	fetch	text-name-nonul.rrd	AVERAGE	-s	999999990	-e	1000000100
+442-text-name-nonul-dump	same	-	text-name-nonul	dump	text-name-nonul.rrd
+443-text-name19-info	same	-	text-name19	info	text-name19.rrd
+444-text-name19-first	same	-	text-name19	first	text-name19.rrd
+445-text-name19-first1	same	-	text-name19	first	--rraindex	1	text-name19.rrd
+446-text-name19-last	same	-	text-name19	last	text-name19.rrd
+447-text-name19-lastupdate	same	-	text-name19	lastupdate	text-name19.rrd
+448-text-name19-fetch	same	-	text-name19	fetch	text-name19.rrd	AVERAGE	-s	999999990	-e	1000000100
+449-text-name19-dump	same	-	text-name19	dump	text-name19.rrd
+450-text-name-utf8-info	same	-	text-name-utf8	info	text-name-utf8.rrd
+451-text-name-utf8-first	same	-	text-name-utf8	first	text-name-utf8.rrd
+452-text-name-utf8-first1	same	-	text-name-utf8	first	--rraindex	1	text-name-utf8.rrd
+453-text-name-utf8-last	same	-	text-name-utf8	last	text-name-utf8.rrd
+454-text-name-utf8-lastupdate	same	-	text-name-utf8	lastupdate	text-name-utf8.rrd
+455-text-name-utf8-fetch	same	-	text-name-utf8	fetch	text-name-utf8.rrd	AVERAGE	-s	999999990	-e	1000000100
+456-text-name-utf8-dump	same	-	text-name-utf8	dump	text-name-utf8.rrd
+457-text-type-nonul-info	same	-	text-type-nonul	info	text-type-nonul.rrd
+458-text-type-nonul-first	same	-	text-type-nonul	first	text-type-nonul.rrd
+459-text-type-nonul-first1	same	-	text-type-nonul	first	--rraindex	1	text-type-nonul.rrd
+460-text-type-nonul-last	same	-	text-type-nonul	last	text-type-nonul.rrd
+461-text-type-nonul-lastupdate	same	-	text-type-nonul	lastupdate	text-type-nonul.rrd
+462-text-type-nonul-fetch	same	-	text-type-nonul	fetch	text-type-nonul.rrd	AVERAGE	-s	999999990	-e	1000000100
+463-text-type-nonul-dump	same	-	text-type-nonul	dump	text-type-nonul.rrd
+464-text-lastds-nonul-info	same	-	text-lastds-nonul	info	text-lastds-nonul.rrd
+465-text-lastds-nonul-first	same	-	text-lastds-nonul	first	text-lastds-nonul.rrd
+466-text-lastds-nonul-first1	same	-	text-lastds-nonul	first	--rraindex	1	text-lastds-nonul.rrd
+467-text-lastds-nonul-last	same	-	text-lastds-nonul	last	text-lastds-nonul.rrd
+468-text-lastds-nonul-lastupdate	same	-	text-lastds-nonul	lastupdate	text-lastds-nonul.rrd
+469-text-lastds-nonul-fetch	same	-	text-lastds-nonul	fetch	text-lastds-nonul.rrd	AVERAGE	-s	999999990	-e	1000000100
+470-text-lastds-nonul-dump	same	-	text-lastds-nonul	dump	text-lastds-nonul.rrd
+471-text-cf-nonul-info	same	-	text-cf-nonul	info	text-cf-nonul.rrd
+472-text-cf-nonul-first	same	-	text-cf-nonul	first	text-cf-nonul.rrd
+473-text-cf-nonul-first1	same	-	text-cf-nonul	first	--rraindex	1	text-cf-nonul.rrd
+474-text-cf-nonul-last	same	-	text-cf-nonul	last	text-cf-nonul.rrd
+475-text-cf-nonul-lastupdate	same	-	text-cf-nonul	lastupdate	text-cf-nonul.rrd
+476-text-cf-nonul-fetch	same	-	text-cf-nonul	fetch	text-cf-nonul.rrd	AVERAGE	-s	999999990	-e	1000000100
+477-text-cf-nonul-dump	same	-	text-cf-nonul	dump	text-cf-nonul.rrd
+478-missing-info	same	-	-	info	missing.rrd
+479-missing-fetch	same	-	-	fetch	missing.rrd	AVERAGE	-s	999999990	-e	1000000100
+480-missing-dump	same	-	-	dump	missing.rrd

@@ -7450,24 +7450,1277 @@ ERROR: unknown consolidation function 'CCCCCCCCCCCCCCCCCCCCDDDD'
 
 @@ 435-dump-eof-nonul-dump same:dump-eof-nonul.rrd 0
 
-@@ 436-missing-info status 1
-1
-@@ 436-missing-info stdout 0
+@@ 436-text-name-nonul-info status 1
+0
+@@ 436-text-name-nonul-info stdout 1200
+filename = "text-name-nonul.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[abcdefghijklmnopqrstGAUGE].index = 0
+ds[abcdefghijklmnopqrstGAUGE].type = "GAUGE"
+ds[abcdefghijklmnopqrstGAUGE].minimal_heartbeat = 20
+ds[abcdefghijklmnopqrstGAUGE].min = NaN
+ds[abcdefghijklmnopqrstGAUGE].max = NaN
+ds[abcdefghijklmnopqrstGAUGE].last_ds = "5"
+ds[abcdefghijklmnopqrstGAUGE].value = 0.0000000000e+00
+ds[abcdefghijklmnopqrstGAUGE].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
 
-@@ 436-missing-info stderr 56
+@@ 436-text-name-nonul-info stderr 0
+
+@@ 436-text-name-nonul-info same:text-name-nonul.rrd 0
+
+@@ 437-text-name-nonul-first status 1
+0
+@@ 437-text-name-nonul-first stdout 11
+1000000050
+
+@@ 437-text-name-nonul-first stderr 0
+
+@@ 437-text-name-nonul-first same:text-name-nonul.rrd 0
+
+@@ 438-text-name-nonul-first1 status 1
+0
+@@ 438-text-name-nonul-first1 stdout 11
+1000000020
+
+@@ 438-text-name-nonul-first1 stderr 0
+
+@@ 438-text-name-nonul-first1 same:text-name-nonul.rrd 0
+
+@@ 439-text-name-nonul-last status 1
+0
+@@ 439-text-name-nonul-last stdout 11
+1000000090
+
+@@ 439-text-name-nonul-last stderr 0
+
+@@ 439-text-name-nonul-last same:text-name-nonul.rrd 0
+
+@@ 440-text-name-nonul-lastupdate status 1
+0
+@@ 440-text-name-nonul-lastupdate stdout 55
+ abcdefghijklmnopqrstGAUGE b
+
+1000000090: 5 1000000090
+
+@@ 440-text-name-nonul-lastupdate stderr 0
+
+@@ 440-text-name-nonul-lastupdate same:text-name-nonul.rrd 0
+
+@@ 441-text-name-nonul-fetch status 1
+0
+@@ 441-text-name-nonul-fetch stdout 423
+            abcdefghijklmnopqrs                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 441-text-name-nonul-fetch stderr 0
+
+@@ 441-text-name-nonul-fetch same:text-name-nonul.rrd 0
+
+@@ 442-text-name-nonul-dump status 1
+0
+@@ 442-text-name-nonul-dump stdout 3012
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> abcdefghijklmnopqrstGAUGE </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 442-text-name-nonul-dump stderr 0
+
+@@ 442-text-name-nonul-dump same:text-name-nonul.rrd 0
+
+@@ 443-text-name19-info status 1
+0
+@@ 443-text-name19-info stdout 1148
+filename = "text-name19.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[abcdefghijklmnopqrs].index = 0
+ds[abcdefghijklmnopqrs].type = "GAUGE"
+ds[abcdefghijklmnopqrs].minimal_heartbeat = 20
+ds[abcdefghijklmnopqrs].min = NaN
+ds[abcdefghijklmnopqrs].max = NaN
+ds[abcdefghijklmnopqrs].last_ds = "5"
+ds[abcdefghijklmnopqrs].value = 0.0000000000e+00
+ds[abcdefghijklmnopqrs].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 443-text-name19-info stderr 0
+
+@@ 443-text-name19-info same:text-name19.rrd 0
+
+@@ 444-text-name19-first status 1
+0
+@@ 444-text-name19-first stdout 11
+1000000050
+
+@@ 444-text-name19-first stderr 0
+
+@@ 444-text-name19-first same:text-name19.rrd 0
+
+@@ 445-text-name19-first1 status 1
+0
+@@ 445-text-name19-first1 stdout 11
+1000000020
+
+@@ 445-text-name19-first1 stderr 0
+
+@@ 445-text-name19-first1 same:text-name19.rrd 0
+
+@@ 446-text-name19-last status 1
+0
+@@ 446-text-name19-last stdout 11
+1000000090
+
+@@ 446-text-name19-last stderr 0
+
+@@ 446-text-name19-last same:text-name19.rrd 0
+
+@@ 447-text-name19-lastupdate status 1
+0
+@@ 447-text-name19-lastupdate stdout 49
+ abcdefghijklmnopqrs b
+
+1000000090: 5 1000000090
+
+@@ 447-text-name19-lastupdate stderr 0
+
+@@ 447-text-name19-lastupdate same:text-name19.rrd 0
+
+@@ 448-text-name19-fetch status 1
+0
+@@ 448-text-name19-fetch stdout 423
+            abcdefghijklmnopqrs                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 448-text-name19-fetch stderr 0
+
+@@ 448-text-name19-fetch same:text-name19.rrd 0
+
+@@ 449-text-name19-dump status 1
+0
+@@ 449-text-name19-dump stdout 3006
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> abcdefghijklmnopqrs </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 449-text-name19-dump stderr 0
+
+@@ 449-text-name19-dump same:text-name19.rrd 0
+
+@@ 450-text-name-utf8-info status 1
+0
+@@ 450-text-name-utf8-info stdout 1143
+filename = "text-name-utf8.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[ééééééééé].index = 0
+ds[ééééééééé].type = "GAUGE"
+ds[ééééééééé].minimal_heartbeat = 20
+ds[ééééééééé].min = NaN
+ds[ééééééééé].max = NaN
+ds[ééééééééé].last_ds = "5"
+ds[ééééééééé].value = 0.0000000000e+00
+ds[ééééééééé].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 450-text-name-utf8-info stderr 0
+
+@@ 450-text-name-utf8-info same:text-name-utf8.rrd 0
+
+@@ 451-text-name-utf8-first status 1
+0
+@@ 451-text-name-utf8-first stdout 11
+1000000050
+
+@@ 451-text-name-utf8-first stderr 0
+
+@@ 451-text-name-utf8-first same:text-name-utf8.rrd 0
+
+@@ 452-text-name-utf8-first1 status 1
+0
+@@ 452-text-name-utf8-first1 stdout 11
+1000000020
+
+@@ 452-text-name-utf8-first1 stderr 0
+
+@@ 452-text-name-utf8-first1 same:text-name-utf8.rrd 0
+
+@@ 453-text-name-utf8-last status 1
+0
+@@ 453-text-name-utf8-last stdout 11
+1000000090
+
+@@ 453-text-name-utf8-last stderr 0
+
+@@ 453-text-name-utf8-last same:text-name-utf8.rrd 0
+
+@@ 454-text-name-utf8-lastupdate status 1
+0
+@@ 454-text-name-utf8-lastupdate stdout 48
+ ééééééééé b
+
+1000000090: 5 1000000090
+
+@@ 454-text-name-utf8-lastupdate stderr 0
+
+@@ 454-text-name-utf8-lastupdate same:text-name-utf8.rrd 0
+
+@@ 455-text-name-utf8-fetch status 1
+0
+@@ 455-text-name-utf8-fetch stdout 423
+             ééééééééé                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 455-text-name-utf8-fetch stderr 0
+
+@@ 455-text-name-utf8-fetch same:text-name-utf8.rrd 0
+
+@@ 456-text-name-utf8-dump status 1
+0
+@@ 456-text-name-utf8-dump stdout 3005
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> ééééééééé </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 456-text-name-utf8-dump stderr 0
+
+@@ 456-text-name-utf8-dump same:text-name-utf8.rrd 0
+
+@@ 457-text-type-nonul-info status 1
+1
+@@ 457-text-type-nonul-info stdout 1024
+filename = "text-type-nonul.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGEGAUGEGAUGEGAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 457-text-type-nonul-info stderr 65
+ERROR: unknown data acquisition function 'GAUGEGAUGEGAUGEGAUGE'
+
+@@ 457-text-type-nonul-info same:text-type-nonul.rrd 0
+
+@@ 458-text-type-nonul-first status 1
+0
+@@ 458-text-type-nonul-first stdout 11
+1000000050
+
+@@ 458-text-type-nonul-first stderr 0
+
+@@ 458-text-type-nonul-first same:text-type-nonul.rrd 0
+
+@@ 459-text-type-nonul-first1 status 1
+0
+@@ 459-text-type-nonul-first1 stdout 11
+1000000020
+
+@@ 459-text-type-nonul-first1 stderr 0
+
+@@ 459-text-type-nonul-first1 same:text-type-nonul.rrd 0
+
+@@ 460-text-type-nonul-last status 1
+0
+@@ 460-text-type-nonul-last stdout 11
+1000000090
+
+@@ 460-text-type-nonul-last stderr 0
+
+@@ 460-text-type-nonul-last same:text-type-nonul.rrd 0
+
+@@ 461-text-type-nonul-lastupdate status 1
+0
+@@ 461-text-type-nonul-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 461-text-type-nonul-lastupdate stderr 0
+
+@@ 461-text-type-nonul-lastupdate same:text-type-nonul.rrd 0
+
+@@ 462-text-type-nonul-fetch status 1
+0
+@@ 462-text-type-nonul-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 462-text-type-nonul-fetch stderr 0
+
+@@ 462-text-type-nonul-fetch same:text-type-nonul.rrd 0
+
+@@ 463-text-type-nonul-dump status 1
+1
+@@ 463-text-type-nonul-dump stdout 3004
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGEGAUGEGAUGEGAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 463-text-type-nonul-dump stderr 65
+ERROR: unknown data acquisition function 'GAUGEGAUGEGAUGEGAUGE'
+
+@@ 463-text-type-nonul-dump same:text-type-nonul.rrd 0
+
+@@ 464-text-lastds-nonul-info status 1
+0
+@@ 464-text-lastds-nonul-info stdout 1041
+filename = "text-lastds-nonul.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "111111111111111111111111111111yy"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 464-text-lastds-nonul-info stderr 0
+
+@@ 464-text-lastds-nonul-info same:text-lastds-nonul.rrd 0
+
+@@ 465-text-lastds-nonul-first status 1
+0
+@@ 465-text-lastds-nonul-first stdout 11
+1000000050
+
+@@ 465-text-lastds-nonul-first stderr 0
+
+@@ 465-text-lastds-nonul-first same:text-lastds-nonul.rrd 0
+
+@@ 466-text-lastds-nonul-first1 status 1
+0
+@@ 466-text-lastds-nonul-first1 stdout 11
+1000000020
+
+@@ 466-text-lastds-nonul-first1 stderr 0
+
+@@ 466-text-lastds-nonul-first1 same:text-lastds-nonul.rrd 0
+
+@@ 467-text-lastds-nonul-last status 1
+0
+@@ 467-text-lastds-nonul-last stdout 11
+1000000090
+
+@@ 467-text-lastds-nonul-last stderr 0
+
+@@ 467-text-lastds-nonul-last same:text-lastds-nonul.rrd 0
+
+@@ 468-text-lastds-nonul-lastupdate status 1
+0
+@@ 468-text-lastds-nonul-lastupdate stdout 62
+ a b
+
+1000000090: 111111111111111111111111111111yy 1000000090
+
+@@ 468-text-lastds-nonul-lastupdate stderr 0
+
+@@ 468-text-lastds-nonul-lastupdate same:text-lastds-nonul.rrd 0
+
+@@ 469-text-lastds-nonul-fetch status 1
+0
+@@ 469-text-lastds-nonul-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 469-text-lastds-nonul-fetch stderr 0
+
+@@ 469-text-lastds-nonul-fetch same:text-lastds-nonul.rrd 0
+
+@@ 470-text-lastds-nonul-dump status 1
+0
+@@ 470-text-lastds-nonul-dump stdout 3019
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>111111111111111111111111111111yy</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 470-text-lastds-nonul-dump stderr 0
+
+@@ 470-text-lastds-nonul-dump same:text-lastds-nonul.rrd 0
+
+@@ 471-text-cf-nonul-info status 1
+1
+@@ 471-text-cf-nonul-info stdout 1028
+filename = "text-cf-nonul.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAXXXXXXXXXXXXXXXXXXDDDD"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 471-text-cf-nonul-info stderr 66
+ERROR: unknown consolidation function 'MAXXXXXXXXXXXXXXXXXXDDDD'
+
+@@ 471-text-cf-nonul-info same:text-cf-nonul.rrd 0
+
+@@ 472-text-cf-nonul-first status 1
+0
+@@ 472-text-cf-nonul-first stdout 11
+1000000050
+
+@@ 472-text-cf-nonul-first stderr 0
+
+@@ 472-text-cf-nonul-first same:text-cf-nonul.rrd 0
+
+@@ 473-text-cf-nonul-first1 status 1
+0
+@@ 473-text-cf-nonul-first1 stdout 11
+1000000020
+
+@@ 473-text-cf-nonul-first1 stderr 0
+
+@@ 473-text-cf-nonul-first1 same:text-cf-nonul.rrd 0
+
+@@ 474-text-cf-nonul-last status 1
+0
+@@ 474-text-cf-nonul-last stdout 11
+1000000090
+
+@@ 474-text-cf-nonul-last stderr 0
+
+@@ 474-text-cf-nonul-last same:text-cf-nonul.rrd 0
+
+@@ 475-text-cf-nonul-lastupdate status 1
+0
+@@ 475-text-cf-nonul-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 475-text-cf-nonul-lastupdate stderr 0
+
+@@ 475-text-cf-nonul-lastupdate same:text-cf-nonul.rrd 0
+
+@@ 476-text-cf-nonul-fetch status 1
+1
+@@ 476-text-cf-nonul-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 476-text-cf-nonul-fetch stderr 66
+ERROR: unknown consolidation function 'MAXXXXXXXXXXXXXXXXXXDDDD'
+
+@@ 476-text-cf-nonul-fetch same:text-cf-nonul.rrd 0
+
+@@ 477-text-cf-nonul-dump status 1
+1
+@@ 477-text-cf-nonul-dump stdout 3010
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAXXXXXXXXXXXXXXXXXXDDDD</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 477-text-cf-nonul-dump stderr 66
+ERROR: unknown consolidation function 'MAXXXXXXXXXXXXXXXXXXDDDD'
+
+@@ 477-text-cf-nonul-dump same:text-cf-nonul.rrd 0
+
+@@ 478-missing-info status 1
+1
+@@ 478-missing-info stdout 0
+
+@@ 478-missing-info stderr 56
 ERROR: opening 'missing.rrd': No such file or directory
 
-@@ 437-missing-fetch status 1
+@@ 479-missing-fetch status 1
 1
-@@ 437-missing-fetch stdout 0
+@@ 479-missing-fetch stdout 0
 
-@@ 437-missing-fetch stderr 56
+@@ 479-missing-fetch stderr 56
 ERROR: opening 'missing.rrd': No such file or directory
 
-@@ 438-missing-dump status 1
+@@ 480-missing-dump status 1
 1
-@@ 438-missing-dump stdout 0
+@@ 480-missing-dump stdout 0
 
-@@ 438-missing-dump stderr 56
+@@ 480-missing-dump stderr 56
 ERROR: opening 'missing.rrd': No such file or directory
 

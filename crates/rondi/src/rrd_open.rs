@@ -206,14 +206,6 @@ impl<'a> Bytes<'a> {
         Ok(words)
     }
 
-    /// A NUL-padded text field of `width` bytes, up to its first NUL.
-    fn text(self, at: usize, width: usize) -> Result<&'a [u8], StoreError> {
-        let field = self
-            .span(at..at.checked_add(width).ok_or_else(truncated)?)?
-            .0;
-        Ok(until_nul(field))
-    }
-
     /// The `index`-th record of `len` bytes.
     fn record(self, index: usize, len: usize) -> Result<Bytes<'a>, StoreError> {
         let start = index.checked_mul(len).ok_or_else(truncated)?;
@@ -225,6 +217,49 @@ impl<'a> Bytes<'a> {
 /// the layout and the decoder disagree.
 fn truncated() -> StoreError {
     StoreError::RrdFormat("header record is shorter than its layout".into())
+}
+
+/// Reads the definition and PDP texts of a header (OP-12): each runs from
+/// its field to the first NUL, past the field's end if the field has none.
+// Compatibility: RRDtool reads a text field with no NUL on into the bytes
+// after it, so a 20-byte name continues into the type field.
+// Provenance: black-box; docs/compatibility/open.md OP-12.
+// Rondi policy (OP-12): a text runs at most TEXT_OVERRUN_LIMIT bytes past
+// its field and stops at the end of the header, and once a file's texts
+// have together run TEXT_OVERRUN_BUDGET bytes past their fields, later
+// texts are cut at their fields, so a header with no NUL bytes cannot make
+// the scan quadratic.
+struct HeaderTexts<'a> {
+    header: &'a [u8],
+    budget: usize,
+}
+
+const TEXT_OVERRUN_LIMIT: usize = 1 << 20;
+const TEXT_OVERRUN_BUDGET: usize = 16 << 20;
+
+impl<'a> HeaderTexts<'a> {
+    fn new(header: &'a [u8]) -> Self {
+        Self {
+            header,
+            budget: TEXT_OVERRUN_BUDGET,
+        }
+    }
+
+    /// The text of the `width`-byte field at header offset `at`.
+    fn text(&mut self, at: usize, width: usize) -> Result<&'a [u8], StoreError> {
+        let end = at.checked_add(width).ok_or_else(truncated)?;
+        let field = self.header.get(at..end).ok_or_else(truncated)?;
+        if field.contains(&0) || self.budget == 0 {
+            return Ok(until_nul(field));
+        }
+        let reach = TEXT_OVERRUN_LIMIT
+            .min(self.budget)
+            .min(self.header.len() - end);
+        let past = &self.header[end..end + reach];
+        let extra = past.iter().position(|&b| b == 0).unwrap_or(past.len());
+        self.budget -= extra;
+        Ok(&self.header[at..end + extra])
+    }
 }
 
 fn until_nul(field: &[u8]) -> &[u8] {
@@ -398,8 +433,9 @@ pub(crate) fn read_info_and_header(
         )));
     }
 
-    let data_sources = decode_data_sources(bytes, &layout, ds)?;
-    let archives = decode_archives(bytes, &layout, ds, rra, &data_offsets)?;
+    let mut texts = HeaderTexts::new(bytes.span(0..layout.end())?.0);
+    let data_sources = decode_data_sources(bytes, &layout, ds, &mut texts)?;
+    let archives = decode_archives(bytes, &layout, ds, rra, &data_offsets, &mut texts)?;
     let live_head = bytes.span(layout.live_head.clone())?;
     let info = RrdInfo {
         version: lossy(&version_text),
@@ -423,18 +459,21 @@ fn decode_data_sources(
     bytes: Bytes<'_>,
     layout: &Layout,
     ds: usize,
+    texts: &mut HeaderTexts<'_>,
 ) -> Result<Vec<RrdDataSourceInfo>, StoreError> {
     let defs = bytes.span(layout.ds_defs.clone())?;
     let preps = bytes.span(layout.pdp_preps.clone())?;
+    let def_at = |index: usize| layout.ds_defs.start + index * DS_DEF_LEN;
     let names = (0..ds)
-        .map(|index| defs.record(index, DS_DEF_LEN)?.text(0, NAME_LEN))
+        .map(|index| texts.text(def_at(index), NAME_LEN))
         .collect::<Result<Vec<_>, _>>()?;
     (0..ds)
         .map(|index| {
             let def = defs.record(index, DS_DEF_LEN)?;
             let prep = preps.record(index, PDP_PREP_LEN)?;
-            let kind = def.text(NAME_LEN, NAME_LEN)?;
-            let last_value = prep.text(0, LAST_DS_LEN)?;
+            let kind = texts.text(def_at(index) + NAME_LEN, NAME_LEN)?;
+            let last_value =
+                texts.text(layout.pdp_preps.start + index * PDP_PREP_LEN, LAST_DS_LEN)?;
             let bound = |at| def.f64(at).map(|value| (!value.is_nan()).then_some(value));
             // A computed source keeps its expression where the other types
             // keep heartbeat and bounds (CP-5); an undecodable one has no
@@ -476,6 +515,7 @@ fn decode_archives(
     ds: usize,
     rra: usize,
     data_offsets: &[u64],
+    texts: &mut HeaderTexts<'_>,
 ) -> Result<Vec<RrdArchiveInfo>, StoreError> {
     let defs = bytes.span(layout.rra_defs.clone())?;
     let preps = bytes.span(layout.cdp_preps.clone())?;
@@ -483,7 +523,8 @@ fn decode_archives(
     (0..rra)
         .map(|index| {
             let def = defs.record(index, RRA_DEF_LEN)?;
-            let consolidation = def.text(0, NAME_LEN)?;
+            let consolidation =
+                texts.text(layout.rra_defs.start + index * RRA_DEF_LEN, NAME_LEN)?;
             let param_words = def.words(PARAMS_AT)?;
             let cdp_prep = (0..ds)
                 .map(|source| {
@@ -842,5 +883,31 @@ mod tests {
             Layout::new(1 << 40, 1 << 40, 16, usize::MAX),
             Err(Section::CdpPrep)
         );
+    }
+
+    #[test]
+    fn a_text_without_nul_runs_to_the_next_nul() {
+        let header = b"abcdefghijklmnopqrstGAUGE\0\0\0zz";
+        let mut texts = HeaderTexts::new(header);
+        assert_eq!(texts.text(0, 20).unwrap(), b"abcdefghijklmnopqrstGAUGE");
+        assert_eq!(texts.text(20, 5).unwrap(), b"GAUGE");
+        assert_eq!(texts.text(25, 3).unwrap(), b"");
+    }
+
+    #[test]
+    fn a_text_stops_at_the_end_of_the_header() {
+        let mut texts = HeaderTexts::new(b"abcdefgh");
+        assert_eq!(texts.text(0, 4).unwrap(), b"abcdefgh");
+        assert!(texts.text(6, 4).is_err());
+    }
+
+    #[test]
+    fn overruns_are_limited_per_text_and_per_file() {
+        let header = vec![b'a'; 3 * TEXT_OVERRUN_LIMIT];
+        let mut texts = HeaderTexts::new(&header);
+        assert_eq!(texts.text(0, 20).unwrap().len(), 20 + TEXT_OVERRUN_LIMIT);
+        texts.budget = 5;
+        assert_eq!(texts.text(0, 20).unwrap().len(), 25);
+        assert_eq!(texts.text(0, 20).unwrap().len(), 20);
     }
 }

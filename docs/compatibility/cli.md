@@ -507,8 +507,10 @@ source, separated by single spaces, exactly as it was given to `update`
 reformatted, so it does not follow the locale.
 
 **CLI-66** (doc, bb; must). `fetch` prints a header line of 11 spaces
-followed by each data source name right-aligned in a 20-character field
-(so the first name ends in column 31), an empty line, then
+followed by each data source name (its first 19 bytes, `fetch.md` FE-12)
+right-aligned in a 20-byte field (so the first name ends in column 31; a
+name with non-ASCII characters gets fewer spaces than characters would
+give), an empty line, then
 one line per row: the row time right-aligned in 10 characters, `: `, and
 each value separated by single spaces in the C `%.10e` form
 (`1.3333333333e+00`), or `nan` for unknown values. The value form follows

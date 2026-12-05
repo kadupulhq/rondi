@@ -1834,6 +1834,14 @@ the start of each row, `····<row><t>`, the time and `</t>`, is limited to
 241-letter label the row reads `····<row><t>LLL…</<v>…`. JSON rows have no
 such limit (`exportdoc-100` to `-109`, `-089`).
 
+**GR-113** (bb; must). A DEF's data source name, given positionally or
+as `ds=`, is cut to its first 19 bytes and compared with the fetched names
+(`fetch.md` FE-12), so `DEF:x=f.rrd:abcdefghijklmnopqrsXYZ:AVERAGE` reads
+a source named `abcdefghijklmnopqrs`. A name that matches none fails with
+`ERROR: No DS called '<first 19 bytes>' in '<file>'`. A cut inside a UTF-8
+character prints U+FFFD in Rondi where RRDtool prints the raw byte
+(`COMPATIBILITY_DEFECTS.md` RD-022).
+
 ## 13. Limits
 
 **GR-90** (bb; platform-specific). Image bytes are not part of the
