@@ -157,7 +157,7 @@ directory as `<dir>`.
 | `ruleexport` | `HRULE` and `VRULE` in the `<rules>` section of XML and JSON exports (GR-99) |
 | `duration` | a value format under the `duration` axis formatter (GR-25) |
 | `repeat` | options that may be given once, `--graph-type` and `-I` (GR-18, GR-19) |
-| `exportdoc` | the layout of the export documents and `graphv` keys: meta sections, element kinds, value and string text, and the edge cases of GR-108 to GR-111 (GR-102 to GR-111) |
+| `exportdoc` | the layout of the export documents and `graphv` keys: meta sections, element kinds, value and string text, and the edge cases of GR-108 to GR-112 (GR-102 to GR-112) |
 
 ## 1. Command line
 
@@ -1551,7 +1551,9 @@ exported), using the legend as column name (column order: GR-94):
   the data (`data-002`).
 - With no exportable element the error is
   `ERROR: no XPORT found, nothing to do` (`data-055`, `-057`, `-058`,
-  `print-036`).
+  `print-036`). A named output file is created first, or truncated, and
+  left empty; `graph` and `graphv` print nothing on standard output
+  (`exportdoc-095`, `-096`, `-098`, `-099`).
 - XML and JSON add `<prints>`/`"prints"` and `<gprints>`/`"gprints"` with
   the print values and the legend entries by kind (`line`, `area`,
   `gprint`, `comment`, `align`; GR-105). The JSON is not valid JSON as
@@ -1591,6 +1593,11 @@ graph or data export finished:
   GR-80 and the export goes to standard output (`jsontime-007`).
 - The three keys follow `image_info` (`jsontime-003`) and are printed
   also when `--lazy` stopped the key list early (`jsontime-010`).
+- The print output is repeated once the export is written: `graph` with a
+  file name prints its print lines a second time after the first ones,
+  and `graphv` prints the `print[n]` keys again after `graph_step`,
+  before `datapoints` (`exportdoc-090`, `-092`, `-093`, `-094`, `-097`).
+  `graph -` prints only the image (`exportdoc-091`).
 - With no exportable element the file is truncated to zero bytes,
   `graphv` prints `datapoints = BLOB_SIZE:0` without the three keys, and
   the run fails with `ERROR: no XPORT found, nothing to do`
@@ -1780,7 +1787,10 @@ the label is built piece by piece, each literal byte and each whole
 conversion in turn, and stops before the first piece that would take it
 past 253 bytes: a label of 254 bytes whose last two come from `%M` keeps
 only the 252 literal bytes before it (`exportdoc-063` to `-068`, with
-Linux expectations for `-065` to `-068`).
+Linux expectations for `-065` to `-068`). Both cuts count bytes, not
+characters: a cut inside a UTF-8 sequence keeps the bytes before the cut
+as they are, so the output need not be valid UTF-8 (`exportdoc-088`,
+`-089`).
 
 **GR-110** (bb; compat). A `PRINT` or `GPRINT` whose format the numeric
 check of format-strings.md FS-9 refuses — a `valstrftime` or
@@ -1798,6 +1808,14 @@ that has no time (an `AVERAGE`, for example) repeats the text of the
 print or gprint item before it in element order, whatever that item was,
 or is empty when it is the first (`exportdoc-084` to `-087`). The time
 shown by later `:strftime` items is format-strings.md FS-30's.
+
+**GR-112** (bb; compat). The `start` and `end` lines of the XML and JSON
+meta (GR-102, GR-103) are limited to 255 bytes, their line feed included.
+A longer line, possible only with a long LFM label (GR-86, GR-109), is cut
+after 255 bytes, which drops its closing text and its line feed, so the
+next line continues it: with a 239-letter label the JSON `start` line ends
+in the label's letters and `····"end":` follows on the same line. The
+data rows have no such limit (`exportdoc-100` to `-109`, `-089`).
 
 ## 13. Limits
 

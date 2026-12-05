@@ -1759,6 +1759,30 @@ def exportdoc_cases() -> None:
                   ['PRINT:v:%H%M:strftime', 'GPRINT:a:%M:strftime',
                    'PRINT:a:%3.1lf', 'PRINT:a:%S:strftime']]:
         run('exportdoc', 'xport', *short, DEFX, vmax, vavg, 'XPORT:x', *items)
+    # A label cut inside a multi-byte character keeps the raw bytes (GR-109).
+    for fmt in ['CSV', 'JSON']:
+        run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:x',
+            '--x-grid', 'MINUTE:1:MINUTE:1:MINUTE:1:0:' + 'L' * 253 + '\u00e9%M',
+            '-a', fmt)
+    # --add-jsontime repeats the print output (GR-87).
+    prints = ['PRINT:x:AVERAGE:%lf', 'PRINT:x:MAX:m%lf']
+    for command in ['graph', 'graphv']:
+        written('exportdoc', [command, 'o.out', '--add-jsontime', *short, DEFX,
+                              'LINE1:x#ff0000:l', *prints], 'o.out')
+        run('exportdoc', command, '-', '--add-jsontime', *short, DEFX,
+            'LINE1:x#ff0000:l', *prints)
+    # No exportable element: a missing output file is created empty (GR-86,
+    # GR-87).
+    for command in ['graph', 'graphv']:
+        for opts in [['--add-jsontime'], ['-a', 'JSON'], ['-a', 'CSV']]:
+            written('exportdoc', [command, 'new.out', *opts, *short, DEFX,
+                                  prints[0]], 'new.out')
+    # The start and end meta lines are limited to 255 bytes (GR-112).
+    for size in [235, 236, 238, 239, 241]:
+        for fmt in ['XML', 'JSON']:
+            run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:x',
+                '--x-grid', 'MINUTE:1:MINUTE:1:MINUTE:1:0:' + 'L' * size,
+                '-a', fmt)
 
 
 # Groups added after the first capture; --add appends them to the table
