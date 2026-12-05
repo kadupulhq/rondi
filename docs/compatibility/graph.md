@@ -157,6 +157,7 @@ directory as `<dir>`.
 | `ruleexport` | `HRULE` and `VRULE` in the `<rules>` section of XML and JSON exports (GR-99) |
 | `duration` | a value format under the `duration` axis formatter (GR-25) |
 | `repeat` | options that may be given once, `--graph-type` and `-I` (GR-18, GR-19) |
+| `exportdoc` | the layout of the export documents and `graphv` keys: meta sections, element kinds, value and string text (GR-102 to GR-107) |
 
 ## 1. Command line
 
@@ -1553,10 +1554,11 @@ exported), using the legend as column name (column order: GR-94):
   `print-036`).
 - XML and JSON add `<prints>`/`"prints"` and `<gprints>`/`"gprints"` with
   the print values and the legend entries by kind (`line`, `area`,
-  `gprint`, `comment`). The JSON is not valid JSON as produced (missing
-  and doubled commas); it is reproduced byte for byte (`data-015`).
+  `gprint`, `comment`, `align`; GR-105). The JSON is not valid JSON as
+  produced (missing and doubled commas); it is reproduced byte for byte
+  (`data-015`, GR-103).
 - Legend text is not escaped in XML or CSV and is backslash-escaped in
-  JSON (`data-051` to `-053`).
+  JSON (`data-051` to `-053`; GR-107).
 - `--x-grid` with an LFM changes the time column and the `start`/`end`
   meta entries to that strftime format (`data-005`, `-033`); `--step`
   changes the step (`data-006`). The times are formatted in the local
@@ -1628,6 +1630,139 @@ drawing element in `xport` adds no column; its legend appears under
 freely; a `TICK` adds none, also when other columns exist; an element
 without legend gives a column with an empty name; a stacked element's
 column holds its own values, not the stacked sum (`data-065`, `-066`).
+
+### Export document layout
+
+GR-102 to GR-107 give the bytes of the export documents of GR-86 and
+GR-89 and of the `graphv` keys of GR-82, so that they can be written from
+this text alone. `⏎` stands for a line feed, `·` for one space where
+spaces matter, and `<…>` for a value described after the template.
+
+**GR-102** (bb; compat). XML (`xport`, `--imgformat XML` and `XMLENUM`):
+
+```text
+<?xml version="1.0" encoding="ISO-8859-1"?>⏎
+⏎
+<xport>⏎
+··<meta>⏎
+····<start><start></start>⏎
+····<end><end></end>⏎
+····<step><step></step>⏎
+····<rows><rows></rows>⏎
+····<columns><columns></columns>⏎
+····<legend>⏎
+······<entry><legend></entry>⏎          one per column
+····</legend>⏎
+····<prints>⏎                           only with a PRINT
+········<print><text></print>⏎          one per PRINT
+····</prints>⏎
+····<gprints>⏎                          only with an entry (GR-105)
+········<<kind>><text></<kind>>⏎
+····</gprints>⏎
+····<rules>⏎                            only with a rule (GR-99)
+········<hrule|vrule><value></…>⏎
+····</rules>⏎
+··</meta>⏎
+··<data>⏎
+····<row><t><time></t><v><value></v>…</row>⏎    one per row
+··</data>⏎
+</xport>⏎
+```
+
+`<t>` is written by `xport --showtime` and by every `graph` XML export,
+never by `xport` without `--showtime` (`exportdoc-002`, `-046`,
+`ruleexport-003`). The meta sections follow GR-99 and GR-105
+(`exportdoc-004` to `-016`, `-017`, `xport-001`). With `xport --enumds`
+and with `XMLENUM` the value tags are numbered from 0 per row:
+`<v0>…</v0><v1>…` (`exportdoc-046`, `-048`).
+
+**GR-103** (bb; compat). JSON (`xport --json`, `--imgformat JSON` and
+`JSONTIME`):
+
+```text
+{·"about":·"RRDtool·graph·JSON·output",⏎
+··"meta":·{⏎
+····"start":·<start>,⏎
+····"end":·<end>,⏎
+····"step":·<step>,⏎
+····"legend":·[⏎
+······"<legend>",⏎                      entries joined by ",⏎"
+······"<legend>"⏎
+··········]⏎
+····"prints":·[⏎                        only with a PRINT
+········{·"print":·"<text>"·},⏎         entries joined by ",⏎"
+········{·"print":·"<text>"·}⏎
+········],⏎
+····,"gprints":·[⏎                      only with an entry (GR-105)
+········{·"<kind>":·"<text>"·}⏎
+········]⏎
+····,"rules":·[⏎                        only with a rule (GR-99)
+········{·"hrule":·"<value>"·}⏎
+········]⏎
+·····},⏎
+··"data":·[⏎
+····[·<values>·],⏎                      rows joined by ",⏎"
+····[·<values>·]⏎
+··]⏎
+}⏎
+```
+
+So `prints` follows the legend without a comma and ends in `],`, and
+`gprints` and `rules` each begin with `,`; the result is not valid JSON
+whenever one of the three is present (`exportdoc-001`, `-003`, `-005`,
+`-007`, `-009`, `-011`, `-013`, `-015`, `data-015`). There is no `rows`
+or `columns` entry. `<values>` are the row's values joined by `,·`; when
+the row has a time it comes first as a quoted string followed by `,` with
+no space: `[·"1000000020",1.0000000000e+00,·2.0000000000e+00·]`. A row has
+a time with `xport --showtime` and with `JSONTIME`, not with `JSON`.
+`--enumds` changes nothing in JSON (`exportdoc-043` to `-045`); `JSON`
+rows have no time and `JSONTIME` rows have one (`exportdoc-041`, `-042`). `<start>` and `<end>` are unquoted numbers unless an LFM
+formats them (GR-86).
+
+**GR-104** (bb; compat). CSV, TSV and SSV: a header line, then one line
+per row, each ended by a carriage return and a line feed. The separator
+is `,`, a tab or `;`. The header is `"time"` and then each column's legend
+between double quotes; a row is the time, unquoted, and then each value
+between double quotes. Nothing inside the quotes is escaped
+(`exportdoc-034` to `-036`, `-039`, `data-051`).
+
+**GR-105** (bb; compat). The `gprints` entries, one per element in
+element order:
+
+| Element | Kind | Text |
+|---|---|---|
+| `LINE`, also with `:STACK` | `line` | the legend |
+| `AREA`, also with `:STACK` | `area` | two spaces, then the legend; empty when the legend is empty |
+| `STACK` | the kind of the element it is stacked on | as for that kind |
+| `GPRINT` | `gprint` | the formatted text |
+| `COMMENT` | `comment` | the text |
+| `TEXTALIGN` | `align` | the alignment word |
+
+An element without legend still gives an entry with empty text. `TICK`,
+`HRULE`, `VRULE`, `PRINT`, `XPORT`, `SHIFT` and the definitions give no
+entry; a `PRINT` goes to `prints` and a rule to `rules`. The two spaces of
+`area` appear only here, not in the legend list or the CSV header
+(`exportdoc-017`, `-018`, `data-015`).
+
+**GR-106** (bb; compat). Value text. A finite value is written as C's
+`%.10e` (`1.0000000000e+00`, `-3.3333333334e+00`); the `rules` entries
+are the exception and follow GR-99. An unknown value is
+`NaN` in XML and in the delimited formats and `null` in JSON; positive and
+negative infinity are `inf` and `-inf` in XML and in the delimited formats
+and `null` in JSON (`exportdoc-037` to `-042`, `xport-001`).
+
+**GR-107** (bb; compat). String text. In JSON the legend entries and the
+print and gprint texts are written between double quotes with these
+replacements: `"` → `\"`, `\` → `\\`, line feed → `\n`, carriage return →
+`\r`, tab → `\t`, backspace → `\b`, form feed → `\f`, and any other byte
+below 0x20 → `\u00` and two lowercase hex digits. Every other byte, `/`,
+DEL and bytes above 0x7f included, is copied (`exportdoc-019` to `-032`,
+`data-053`). A time formatted by an LFM is quoted but not escaped
+(GR-86). XML and the delimited formats copy every string unchanged, `<`,
+`&` and `"` included (`exportdoc-033` to `-036`, `data-051`, `-052`). The
+`graphv` keys of GR-82 also copy their text unchanged between the double
+quotes: a `"` in a print, legend or `image_info` is not escaped
+(`exportdoc-047`).
 
 ## 13. Limits
 
