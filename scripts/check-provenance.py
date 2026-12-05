@@ -37,9 +37,6 @@ from pathlib import Path
 # Pre-policy files that docs/provenance-audit.md leaves unremediated, with
 # what remains to be rewritten. Remove an entry when its module is replaced.
 LEGACY: dict[str, str] = {
-    "crates/rondi-cli/src/main.rs": (
-        "the tune RRA# scanner, rewrite scheduled"
-    ),
     "crates/rondi/src/rrd_binary.rs": "pending human review, rewrite scheduled for 0.2",
 }
 
