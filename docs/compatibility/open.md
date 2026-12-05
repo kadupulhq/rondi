@@ -111,7 +111,9 @@ is 8 × *ds* × the sum of all row counts. A file shorter than the header size
 plus that length fails with
 `'<path>' is too small (should be <length> bytes)`, where `<length>` is the
 header size plus the row length (`short-data1`, `short-data8`,
-`header-only`: all `1328`). Bytes after the rows are ignored by every
+`header-only`: all `1328`), printed as a signed 64-bit number: a length of
+2^63 or more shows as negative (2^60 − 1 rows of one value give
+`-9223372036854775232`). Bytes after the rows are ignored by every
 command (`extra1`, and `extra8`, which appends eight `0xff` bytes). A file
 with no archives opens (`rra0`; its live head is then read from where the
 archive definitions were, so `last` prints a meaningless time); what each

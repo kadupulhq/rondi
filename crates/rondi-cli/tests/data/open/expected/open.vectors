@@ -8703,24 +8703,90 @@ ERROR: unknown consolidation function 'MAXXXXXXXXXXXXXXXXXXDDDD'
 
 @@ 477-text-cf-nonul-dump same:text-cf-nonul.rrd 0
 
-@@ 478-missing-info status 1
+@@ 478-rows-signed-info status 1
 1
-@@ 478-missing-info stdout 0
+@@ 478-rows-signed-info stdout 0
 
-@@ 478-missing-info stderr 56
+@@ 478-rows-signed-info stderr 77
+ERROR: 'rows-signed.rrd' is too small (should be -4611686018427386656 bytes)
+
+@@ 478-rows-signed-info same:rows-signed.rrd 0
+
+@@ 479-rows-signed-first status 1
+1
+@@ 479-rows-signed-first stdout 3
+-1
+
+@@ 479-rows-signed-first stderr 77
+ERROR: 'rows-signed.rrd' is too small (should be -4611686018427386656 bytes)
+
+@@ 479-rows-signed-first same:rows-signed.rrd 0
+
+@@ 480-rows-signed-first1 status 1
+1
+@@ 480-rows-signed-first1 stdout 3
+-1
+
+@@ 480-rows-signed-first1 stderr 77
+ERROR: 'rows-signed.rrd' is too small (should be -4611686018427386656 bytes)
+
+@@ 480-rows-signed-first1 same:rows-signed.rrd 0
+
+@@ 481-rows-signed-last status 1
+1
+@@ 481-rows-signed-last stdout 3
+-1
+
+@@ 481-rows-signed-last stderr 77
+ERROR: 'rows-signed.rrd' is too small (should be -4611686018427386656 bytes)
+
+@@ 481-rows-signed-last same:rows-signed.rrd 0
+
+@@ 482-rows-signed-lastupdate status 1
+1
+@@ 482-rows-signed-lastupdate stdout 0
+
+@@ 482-rows-signed-lastupdate stderr 77
+ERROR: 'rows-signed.rrd' is too small (should be -4611686018427386656 bytes)
+
+@@ 482-rows-signed-lastupdate same:rows-signed.rrd 0
+
+@@ 483-rows-signed-fetch status 1
+1
+@@ 483-rows-signed-fetch stdout 0
+
+@@ 483-rows-signed-fetch stderr 77
+ERROR: 'rows-signed.rrd' is too small (should be -4611686018427386656 bytes)
+
+@@ 483-rows-signed-fetch same:rows-signed.rrd 0
+
+@@ 484-rows-signed-dump status 1
+1
+@@ 484-rows-signed-dump stdout 0
+
+@@ 484-rows-signed-dump stderr 77
+ERROR: 'rows-signed.rrd' is too small (should be -4611686018427386656 bytes)
+
+@@ 484-rows-signed-dump same:rows-signed.rrd 0
+
+@@ 485-missing-info status 1
+1
+@@ 485-missing-info stdout 0
+
+@@ 485-missing-info stderr 56
 ERROR: opening 'missing.rrd': No such file or directory
 
-@@ 479-missing-fetch status 1
+@@ 486-missing-fetch status 1
 1
-@@ 479-missing-fetch stdout 0
+@@ 486-missing-fetch stdout 0
 
-@@ 479-missing-fetch stderr 56
+@@ 486-missing-fetch stderr 56
 ERROR: opening 'missing.rrd': No such file or directory
 
-@@ 480-missing-dump status 1
+@@ 487-missing-dump status 1
 1
-@@ 480-missing-dump stdout 0
+@@ 487-missing-dump stdout 0
 
-@@ 480-missing-dump stderr 56
+@@ 487-missing-dump stderr 56
 ERROR: opening 'missing.rrd': No such file or directory
 

@@ -427,9 +427,13 @@ pub(crate) fn read_info_and_header(
         data_end = data_end.wrapping_add(count.wrapping_mul(row_len));
     }
     if file_len < data_end {
+        // Compatibility: the required size is printed as a signed number,
+        // so a size of 2^63 or more shows as negative.
+        // Provenance: black-box; docs/compatibility/open.md OP-8.
         return Err(StoreError::RrdFile(format!(
-            "'{}' is too small (should be {data_end} bytes)",
-            path.display()
+            "'{}' is too small (should be {} bytes)",
+            path.display(),
+            data_end as i64
         )));
     }
 
