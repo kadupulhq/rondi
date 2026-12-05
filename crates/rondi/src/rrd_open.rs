@@ -154,6 +154,21 @@ impl Layout {
     }
 }
 
+/// The largest header Rondi reads into memory (OP-11).
+const MAX_HEADER_LEN: usize = 64 * 1024 * 1024;
+
+/// Refuses a header larger than [`MAX_HEADER_LEN`] before it is read.
+// Provenance: specification (docs/compatibility/open.md OP-11, a Rondi
+// resource limit).
+fn check_header_size(size: usize) -> Result<(), StoreError> {
+    if size > MAX_HEADER_LEN {
+        return Err(StoreError::RrdFile(format!(
+            "RRD header of {size} bytes exceeds Rondi's 64 MiB limit"
+        )));
+    }
+    Ok(())
+}
+
 /// A bounds-checked view of a byte span, read by offset. Every read past
 /// its end is an error rather than a panic.
 #[derive(Clone, Copy)]
@@ -289,16 +304,20 @@ pub(crate) fn read_info_and_header(
             "RRD files can only be read on 64-bit little-endian hosts".into(),
         ));
     }
-    let file_len = file.metadata()?.len();
+    let metadata = file.metadata()?;
+    let file_len = metadata.len();
     // Provenance: black-box; docs/compatibility/open.md OP-1 (an empty
-    // file or a directory fails as the system's mapping call does).
-    probe_mapping(file, file_len).map_err(|error| {
-        StoreError::RrdFile(format!(
-            "mmaping file '{}': {}",
-            path.display(),
-            rrd_strerror(&error)
-        ))
-    })?;
+    // file or a directory fails as the system's mapping call does). A
+    // non-empty regular file always maps, so only the others are probed.
+    if file_len == 0 || !metadata.is_file() {
+        probe_mapping(file, file_len).map_err(|error| {
+            StoreError::RrdFile(format!(
+                "mmaping file '{}': {}",
+                path.display(),
+                rrd_strerror(&error)
+            ))
+        })?;
+    }
     // A length beyond `usize` cannot be reached here (64-bit hosts only),
     // and would only make every section fit.
     let file_size = usize::try_from(file_len).unwrap_or(usize::MAX);
@@ -347,6 +366,7 @@ pub(crate) fn read_info_and_header(
     let step = head.u64(STEP_AT)?;
     let layout =
         Layout::new(ds_count, rra_count, live_head_len, file_size).map_err(Section::past_end)?;
+    check_header_size(layout.end())?;
 
     header.resize(layout.end(), 0);
     reader.read_exact(&mut header[STAT_HEAD_LEN..])?;
@@ -494,9 +514,10 @@ fn decode_archives(
 }
 
 /// Asks the system to map the whole file and unmaps it at once, so a file
-/// it cannot map (an empty file, a directory) fails with the system's own
-/// error. The mapping is never read, so a concurrent truncation cannot
-/// fault; the file's contents are read with ordinary reads.
+/// it cannot map fails with the system's own error. Called only for an
+/// empty file or one that is not a regular file (a directory, a device),
+/// so an ordinary `.rrd` file is never mapped (docs/DEPENDENCIES.md rule
+/// 8). The mapping is never read; the contents come from ordinary reads.
 #[cfg(unix)]
 fn probe_mapping(file: &File, len: u64) -> io::Result<()> {
     use rustix::mm::{MapFlags, ProtFlags, mmap, munmap};
@@ -748,9 +769,65 @@ mod tests {
                 &rows.to_le_bytes(),
             );
             // Only the wrapped total is checked (ID-001): 2^61 rows of 8
-            // bytes wrap to nothing and open.
-            let _ = open(&bytes);
+            // bytes wrap to nothing and 2^64 - 1 rows to 8 bytes short, so
+            // both open; 2^60 rows need 2^63 bytes.
+            match open(&bytes) {
+                Ok(info) => {
+                    assert_ne!(rows, 1 << 60);
+                    assert_eq!(info.archives[0].rows, rows);
+                }
+                Err(error) => {
+                    assert_eq!(rows, 1 << 60);
+                    assert!(error.contains("is too small"), "{error}");
+                }
+            }
         }
+    }
+
+    #[test]
+    fn header_size_is_capped_at_64_mib() {
+        assert!(check_header_size(MAX_HEADER_LEN).is_ok());
+        assert_eq!(
+            check_header_size(MAX_HEADER_LEN + 1)
+                .unwrap_err()
+                .to_string(),
+            "RRD header of 67108865 bytes exceeds Rondi's 64 MiB limit"
+        );
+    }
+
+    #[test]
+    fn a_large_header_is_refused_before_it_is_read() {
+        // 4194304 sources and one archive, in a sparse file that holds
+        // every section (the header alone is 1308623120 bytes).
+        let mut bytes = valid_file()[..STAT_HEAD_LEN].to_vec();
+        put(&mut bytes, DS_COUNT_AT, &4_194_304_u64.to_le_bytes());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.rrd");
+        std::fs::write(&path, &bytes).unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(1_308_623_120)
+            .unwrap();
+        let mut file = File::open(&path).unwrap();
+        assert_eq!(
+            read_info(&mut file, Path::new("t.rrd"))
+                .unwrap_err()
+                .to_string(),
+            "RRD header of 1308623120 bytes exceeds Rondi's 64 MiB limit"
+        );
+    }
+
+    #[test]
+    fn a_directory_fails_to_map() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = File::open(dir.path()).unwrap();
+        let error = read_info(&mut file, Path::new("d")).unwrap_err();
+        assert!(
+            error.to_string().starts_with("mmaping file 'd': "),
+            "{error}"
+        );
     }
 
     #[test]
