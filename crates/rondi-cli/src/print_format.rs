@@ -15,7 +15,7 @@ use rondi::format_value::{
 use rondi::graph::{Graph, Kind, ValueFormatter};
 
 // `super`, not `crate`: the fuzz crate includes the CLI as a submodule.
-use super::{GraphInfo, InfoValue};
+use super::graph_report::GraphReport;
 
 /// How the print pass ended.
 pub(crate) enum PrintOutcome {
@@ -49,19 +49,19 @@ const MOST_PRINTF_BYTES: u64 = i32::MAX as u64;
 const MOST_GPRINT_DIGITS: u64 = 199;
 
 /// RRDtool formats times into a 200-byte buffer.
-const STRFTIME_CAPACITY: usize = 200;
+pub(crate) const STRFTIME_CAPACITY: usize = 200;
 
 /// The value format of `:valstrftime` when none is given (FS-31).
 const DEFAULT_TIMESTAMP_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
 /// Formats every PRINT and GPRINT item of `im` in element order, records
-/// PRINT text as `print[n]` info entries, stores GPRINT text as the item's
+/// PRINT text as `print[n]` keys of `report`, stores GPRINT text as the item's
 /// legend and gives HRULE/VRULE items their VDEF value or time.
 pub(crate) fn format_print_items(
     im: &mut Graph,
     si_base: u32,
     force_utc: bool,
-    info: &mut GraphInfo,
+    report: &mut GraphReport,
 ) -> Result<PrintOutcome, Box<dyn std::error::Error>> {
     let decimal_point = locale_decimal_point();
     let mut scale = UnitScale::new(si_base);
@@ -74,7 +74,6 @@ pub(crate) fn format_print_items(
     // Provenance: black-box compatibility test (PRINT:x:AVERAGE:%F:strftime
     // after PRINT:v:%lf prints the date of v, after an AVERAGE VDEF 1970).
     let mut shown_time = broken_down_time(now, force_utc);
-    let mut print_count = 0_usize;
     let mut draws = false;
     for index in 0..im.elements.len() {
         let kind = im.elements[index].kind;
@@ -102,8 +101,7 @@ pub(crate) fn format_print_items(
                 };
                 let text = String::from_utf8_lossy(&text).into_owned();
                 if kind == Kind::Print {
-                    info.push(format!("print[{print_count}]"), InfoValue::Str(text));
-                    print_count += 1;
+                    report.print(text);
                 } else {
                     im.elements[index].legend = text;
                 }
