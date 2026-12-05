@@ -1818,20 +1818,57 @@ fn errno_of(error: &std::io::Error) -> libc::c_int {
 
 /// Write only an owned, singly linked regular file.
 fn write_output_file(path: &str, bytes: &[u8]) -> Result<(), OutputError> {
+    open_truncated_output(path)?
+        .write_all(bytes)
+        .map_err(|error| OutputError::Write(errno_of(&error)))
+}
+
+/// Opens an output file as [`write_output_file`] does, emptied and ready
+/// for writing.
+fn open_truncated_output(path: &str) -> Result<std::fs::File, OutputError> {
+    truncate_output(open_output(path)?)
+}
+
+/// Opens an output file as [`write_output_file`] does, without emptying it.
+fn open_output(path: &str) -> Result<std::fs::File, OutputError> {
     // Errors without an errno are the refusals open_output_file raises.
-    let mut file = rondi::open_output_file(std::path::Path::new(path), false).map_err(|error| {
+    rondi::open_output_file(std::path::Path::new(path), false).map_err(|error| {
         error.raw_os_error().map_or_else(
             || OutputError::Refused(error.to_string()),
             OutputError::Open,
         )
-    })?;
+    })
+}
+
+/// Empties an opened output file.
+fn truncate_output(file: std::fs::File) -> Result<std::fs::File, OutputError> {
     // ftruncate fails on a device such as /dev/null.
     if file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         file.set_len(0)
             .map_err(|error| OutputError::Write(errno_of(&error)))?;
     }
-    file.write_all(bytes)
-        .map_err(|error| OutputError::Write(errno_of(&error)))
+    Ok(file)
+}
+
+/// A writer that keeps the errno of its first failed write, so a failure of
+/// the output can be told apart from a failure to read the input.
+struct TrackedWriter<W> {
+    inner: W,
+    failed: Option<libc::c_int>,
+}
+
+impl<W: Write> Write for TrackedWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.inner.write(bytes).inspect_err(|error| {
+            self.failed.get_or_insert(errno_of(error));
+        })
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush().inspect_err(|error| {
+            self.failed.get_or_insert(errno_of(error));
+        })
+    }
 }
 
 fn rrdtool_xport(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
@@ -3905,10 +3942,24 @@ fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         send_rrdcached_flush(&address, &positional[0])?;
     }
     ensure_rrd_file_exists(std::path::Path::new(&positional[0]))?;
-    let xml = rondi::dump_rrd_file_with_header_bytes(&positional[0], header)?;
+    // The input is opened and checked before the output file is touched,
+    // so an input that fails leaves an existing output file in place
+    // (dump.md DU-13, RD-026). The document is then streamed.
+    let mut dump = rondi::RrdDump::open_path(&positional[0])?;
     if let Some(output) = positional.get(1) {
-        match write_output_file(output, &xml) {
-            Ok(()) => {}
+        let file = match open_output(output).and_then(|file| {
+            // Rondi policy: the dump is streamed from the input, so an
+            // output that is the input file itself is refused before it is
+            // emptied (COMPATIBILITY_DEFECTS.md RD-026).
+            if dump.is_input(&file) {
+                return Err(OutputError::Refused(format!(
+                    "refusing to write the dump over its input '{}'",
+                    positional[0]
+                )));
+            }
+            truncate_output(file)
+        }) {
+            Ok(file) => file,
             // RRDtool's dump returns -1 from a failed fopen without setting
             // an error, so rrdtool reports nothing and exits 0.
             Err(OutputError::Open(_)) => return Ok(()),
@@ -3918,14 +3969,24 @@ fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
             Err(error) => return Err(error.into()),
+        };
+        let mut out = TrackedWriter {
+            inner: std::io::BufWriter::new(file),
+            failed: None,
+        };
+        let written = dump.write_to(header, &mut out);
+        if let Some(errno) = out.failed {
+            return Err(format!("error writing output file: {}", system_error_text(errno)).into());
         }
+        written?;
     } else {
-        std::io::stdout().write_all(&xml)?;
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        dump.write_to(header, &mut out)?;
     }
-    // dump finishes the dump before RRDtool sees the error
-    // a rejected DS type or CF name left behind.
-    match rondi::rrd_name_error(&inspect_rrd(&positional[0])?) {
-        Some(message) => Err(RawMessage(message).into()),
+    // The whole document is written before the error an unknown DS type or
+    // consolidation function leaves behind (DU-13).
+    match dump.name_error() {
+        Some(message) => Err(RawMessage(message.to_vec()).into()),
         None => Ok(()),
     }
 }

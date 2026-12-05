@@ -8,7 +8,7 @@ definition and updates, and how `Store::restore`
 a document. It was written from the `rrddump(1)` manual of
 RRDtool 1.11.0 and black-box runs of `rrdtool dump`, `rrdtool restore` and
 `rrdtool update`; no RRDtool source was read. The `.rrd` dump in
-`rrd_binary.rs` is not derived from it. The document's grammar as a reader
+`crates/rondi/src/rrd_dump.rs` is written from the section below. The document's grammar as a reader
 sees it is in [restore.md](restore.md).
 
 ## Terms
@@ -127,7 +127,143 @@ step has had, and the store's row limit; otherwise the restore fails with
 `InvalidConfig`. Values are as the dump shows them, rounded to 11
 significant digits, as they are for `rrdtool restore`.
 
+## `rrdtool dump` of an `.rrd` file
+
+DU-1 to DU-5 and DU-7 also describe `rrdtool dump` of an `.rrd` file. The
+rules below say where each item comes from in the file, whose layout is in
+`create.md` section 10 and whose state words are named in `update.md`
+(Terms). They were found by black-box runs of `rrdtool dump` 1.11.0 and are
+checked by `crates/rondi-cli/tests/rrd_read_differential.rs` and the vector
+suites listed under Tests.
+
+**DU-13** (black-box; must). The file is opened by `open.md`. The command
+line, the `--header` choices and the optional output file are those of
+`cli.md` CLI-32. DU-14 replaces DU-4's fixed `<version>0003</version>`,
+and DU-16 replaces DU-7's stamps and its NS-11 positions.
+
+The output file is opened as `COMPATIBILITY_DEFECTS.md` RD-026 describes.
+Before reading the input, RRDtool deletes an existing output file of that
+name and creates it only after the input opens, so an input that fails to
+open (missing, a directory, a bad cookie, a short file) leaves no output
+file; Rondi leaves an existing output file in place (RD-026). A file that
+opens but holds an unknown DS type or CF still produces the whole
+document, on standard output or in the output file, and then fails with
+`unknown data acquisition function '<type>'` or
+`unknown consolidation function '<cf>'`; Rondi does the same. When
+several names are unknown, the error names the last unknown function, or
+the last unknown DS type when every function is known; the name is the
+text of DU-15, so a type with no NUL carries the bytes after its field
+(probes on macOS arm64: unknown types in both DS and an unknown function
+in archive 0 report the function; unknown types only report the second
+DS; a 20-byte type `TTTTTTTTTTTTTTTTTTTT` followed by a heartbeat of 20
+reports `'TTTTTTTTTTTTTTTTTTTT\x14'`). With
+`--daemon` naming a daemon that cannot be reached, RRDtool writes the
+whole document and then exits 1; Rondi reports the connection error and
+writes nothing (Rondi policy: a dump the caller asked to flush first is
+not written unflushed).
+Rondi streams the document, so an input that fails after the output file
+was opened (a read error, or a file truncated while it is dumped) leaves
+the part already written in the output file, and the command exits 1.
+
+**DU-14** (black-box; must). `<version>` prints `0003` when the version
+value of `open.md` OP-6 is 3 or less, and otherwise the version text as
+stored: `0004`, `0005`, and also ` 4`, `+4`, `4zz` or `+005` (the open
+vectors `v1`, `v2`, `ver-plus3`, `ver-0003x`, `ver0004`, `ver0005`,
+`ver-5abc`, and probes).
+
+**DU-15** (black-box; must). The items come from the file:
+
+- `<step>`: the database step; `<lastupdate>`: the last update's whole
+  seconds as a signed decimal (the microseconds are not shown).
+- Per DS: `<name>` and `<type>` as the text of the definition's fields;
+  `<minimal_heartbeat>`, `<min>` and `<max>` from the definition;
+  `<last_ds>` the stored text (UP-13); `<value>` the PDP value *v* and
+  `<unknown_sec>` the unknown seconds *u* of the PDP state.
+- Per archive: `<cf>`, `<pdp_per_row>` and `<xff>` from the definition;
+  per archive and DS, `<primary_value>`, `<secondary_value>`, `<value>`
+  and `<unknown_datapoints>` are the CDP state's words 8, 9, 0 and 1.
+
+How items print:
+
+- **Integers** (`<step>`, `<minimal_heartbeat>`, `<unknown_sec>`,
+  `<pdp_per_row>`, `<unknown_datapoints>`, the `D seconds` comment) print
+  as unsigned 64-bit decimals: a stored heartbeat of −5 prints
+  `18446744073709551611`. Only `<lastupdate>` and the row stamps are
+  signed.
+- **Doubles** print as DU-2 says, whatever the NaN's bits (`NaN`), except
+  `<xff>`, whose NaN prints `nan` (`holt-winters.md` HW-4 value forms).
+  −0, infinities and subnormals (`0.0000000000e-308`) print as DU-2 and
+  `format-strings.md` FS-52 give them.
+- **Text** (`<name>`, `<type>`, `<cf>`, `<last_ds>`, the version) is
+  copied as raw bytes, without XML escaping: `<`, `&`, `"`, control bytes
+  and bytes above 0x7F appear as stored. Each text runs from the start of
+  its field to the first NUL byte, and bytes after that NUL are ignored.
+  A field with no NUL is read on past its end until a NUL: a 20-byte name
+  with no NUL continues into the type field, and a 30-byte `last_ds` with
+  no NUL continues into the two padding bytes after it, the unknown-seconds
+  word and on into the PDP value. Rondi policy: a text with no NUL
+  before the end of the file ends there (the reference reads on into the
+  zero-filled rest of its mapping, so the two agree unless the file
+  length is a multiple of the page size; vector `dump-eof-nonul`), and a
+  text kept for the error message of DU-13 or as a name in a `COMPUTE`
+  expression is cut after 1 MiB; once the names and the expressions
+  built from them reach 16 MiB in all, further expressions show each
+  name only as the text of its field.
+- **Long lines**: the `<name>`, `<type>` and `<last_ds>` lines are cut after their first 255 bytes, counting the
+  leading tabs, the tags and the newline; a longer line loses its end and
+  runs straight into the next line (black-box, macOS arm64, Linux aarch64
+  and x86_64: a `last_ds` of 240 bytes prints as
+  `\t\t<last_ds>`, the 240 bytes and `</la`; one of 300 bytes as 244 of
+  them; a name or type run through the next definition also stops at 255
+  bytes; vector `dump-line-cap`). The `<version>` and `<cf>` texts
+  cannot grow that long in a file that opens; Rondi cuts their lines the
+  same way. The `<cdef>` line of
+  CP-9 is not cut (a 392-byte line was printed whole), and neither are
+  row lines.
+
+Holt-Winters archives print the items of `holt-winters.md` HW-4 and
+`COMPUTE` sources those of `compute.md` CP-8 and CP-9.
+
+**DU-16** (black-box; must). `<database>` prints every row of the archive,
+starting at the row `open.md` OP-10 gives for `dump` (the row after the
+current-row word, or row 0 when that is past the archive) and wrapping at
+the end of the archive. Each value is the stored double: rows never
+written are `NaN` because `create` filled them with unknowns (CR-44), not
+because `dump` tracks them. The stamps use unsigned 64-bit arithmetic:
+the archive step is *D* = *p*·*S* mod 2^64; the newest stamp is
+*L* = *lu* − ((*lu* mod 2^64) mod *D*), with *lu* the last update's whole
+seconds taken as an unsigned word; row *k* from the newest is stamped
+*L* − *k*·*D* mod 2^64, printed signed. A last update of −15 with
+*D* = 10 gives a newest stamp of −16, and a step of
+6148914691236517206 with *p* = 3 gives *D* = 2. When *D* is 0 the result
+is **undefined**; Rondi fails before writing anything, as it does for an
+archive of no rows or rows past the end of the file (open.md OP-9). A
+file with no data sources (left by `tune`) prints an empty `<row></row>`
+per row; Rondi refuses one whose row count exceeds the file length,
+since such rows take no space (Rondi policy).
+
+**DU-17** (black-box; must). The local-time comments (DU-3) are printed
+when the local year (in the process's zone) lies between −2147481748 and 2147485547, the years a
+32-bit year count from 1900 can hold: a last update of
+−67768040609740800 prints a year of −2147481748 in UTC, while in a zone
+west of UTC the same time falls before that year. Outside that range the
+comment is **undefined** (RRDtool prints unrelated digits). On Linux
+(aarch64 and x86_64) the year above 2147483647 wraps: 21 December
+2147485547 prints as year `-2147481749`, so only years up to 2147483647
+print the same on every covered platform (vector `dump-lu-max`, 1 June
+2147483647). The comment is the C library's local time and `%Y-%m-%d
+%H:%M:%S %z` text; on macOS `%z` shows the zone's standard offset plus
+an hour in daylight time rather than its local mean time offset
+(`1800-05-31 16:07:02 -0800` in `America/Los_Angeles`). Rondi formats
+the comments with the same C library calls, and a time the C library
+cannot convert prints in UTC (Rondi policy).
+
 ## Tests
+
+The `.rrd` dump is implemented in `crates/rondi/src/rrd_dump.rs`, whose
+unit tests cover DU-15 and DU-16; the `dump-*` inputs of the open vectors
+(`crates/rondi-cli/tests/data/open`, `scripts/gen-open-vectors.py`)
+replay DU-13 to DU-17 against the reference.
 
 `crates/rondi/tests/native_differential.rs` dumps each random `.rondi`
 database and compares the text line for line with `rrdtool dump` of the
