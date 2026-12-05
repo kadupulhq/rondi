@@ -157,7 +157,7 @@ directory as `<dir>`.
 | `ruleexport` | `HRULE` and `VRULE` in the `<rules>` section of XML and JSON exports (GR-99) |
 | `duration` | a value format under the `duration` axis formatter (GR-25) |
 | `repeat` | options that may be given once, `--graph-type` and `-I` (GR-18, GR-19) |
-| `exportdoc` | the layout of the export documents and `graphv` keys: meta sections, element kinds, value and string text (GR-102 to GR-107) |
+| `exportdoc` | the layout of the export documents and `graphv` keys: meta sections, element kinds, value and string text, and the edge cases of GR-108 to GR-112 (GR-102 to GR-112) |
 
 ## 1. Command line
 
@@ -1551,7 +1551,16 @@ exported), using the legend as column name (column order: GR-94):
   the data (`data-002`).
 - With no exportable element the error is
   `ERROR: no XPORT found, nothing to do` (`data-055`, `-057`, `-058`,
-  `print-036`).
+  `print-036`). A named output file is created first, or truncated, and
+  left empty; `graph` and `graphv` print nothing on standard output
+  (`exportdoc-095`, `-096`, `-098`, `-099`).
+- A data export to a named file opens it, creating or truncating it,
+  once the command line and the time range are accepted and before any
+  data are read. An error after that point, such as an RRD file that
+  cannot be opened, an unknown data source or an RPN error, leaves the
+  file empty. An error in the command line (an unknown vname, a bad time
+  range) leaves no file, and so does any error of a PNG graph or of
+  `--add-jsontime` alone (`exportdoc-112` to `-119`).
 - XML and JSON add `<prints>`/`"prints"` and `<gprints>`/`"gprints"` with
   the print values and the legend entries by kind (`line`, `area`,
   `gprint`, `comment`, `align`; GR-105). The JSON is not valid JSON as
@@ -1591,6 +1600,11 @@ graph or data export finished:
   GR-80 and the export goes to standard output (`jsontime-007`).
 - The three keys follow `image_info` (`jsontime-003`) and are printed
   also when `--lazy` stopped the key list early (`jsontime-010`).
+- The print output is repeated once the export is written: `graph` with a
+  file name prints its print lines a second time after the first ones,
+  and `graphv` prints the `print[n]` keys again after `graph_step`,
+  before `datapoints` (`exportdoc-090`, `-092`, `-093`, `-094`, `-097`).
+  `graph -` prints only the image (`exportdoc-091`).
 - With no exportable element the file is truncated to zero bytes,
   `graphv` prints `datapoints = BLOB_SIZE:0` without the three keys, and
   the run fails with `ERROR: no XPORT found, nothing to do`
@@ -1763,6 +1777,62 @@ DEL and bytes above 0x7f included, is copied (`exportdoc-019` to `-032`,
 `graphv` keys of GR-82 also copy their text unchanged between the double
 quotes: a `"` in a print, legend or `image_info` is not escaped
 (`exportdoc-047`).
+
+**GR-108** (bb; compat). Leading white space. A column name (the
+legend list, the CSV, TSV and SSV header, the `XPORT` legend included) and
+the text of a `line` entry start after any leading space, tab, line feed,
+vertical tab, form feed and carriage return of the legend. An `area` entry
+is two spaces and then the whole legend, its own leading white space
+kept; `comment` and `gprint` entries keep theirs (`exportdoc-049` to
+`-062`).
+
+**GR-109** (bb; compat, undefined beyond 253 bytes). A time label
+formatted by an `--x-grid` LFM (GR-86) is written whole when it is at
+most 253 bytes long (`exportdoc-063`, `-064`). A longer label overflows
+the reference's label buffer, and what it writes then is **undefined**:
+on macOS the label came out cut after 254 bytes, also in the middle of a
+conversion's text or of a UTF-8 sequence; on Linux it depends on the C
+library and on memory left in the buffer (the Debian image of
+`docker/Dockerfile.test` and the Ubuntu 24.04 CI runner, both building
+the pinned 1.11.0, write different bytes for `exportdoc-065`). Rondi cuts
+after 254 bytes on hosts other than Linux and, on Linux, builds the label
+piece by piece, each literal byte and each whole conversion in turn,
+stopping before the first piece that would take it past 253 bytes; it
+writes the bytes it keeps as they are, so the output need not be valid
+UTF-8 (`exportdoc-065` to `-068`, `-088`, tagged `undefined`). The limit
+applies to the `start` and `end` meta entries and to the time column of
+XML and the delimited formats; JSONTIME rows keep their whole label,
+also of 255 and 260 bytes (`exportdoc-110`, `-111`). A JSON `start` or
+`end` entry with an overflowing label shows no overflowed byte, because
+GR-112 cuts its line first (`exportdoc-089`).
+
+**GR-110** (bb; compat). A `PRINT` or `GPRINT` whose format the numeric
+check of format-strings.md FS-9 refuses — a `valstrftime` or
+`valstrfduration` format, or `%s%%` — makes an XML or JSON export fail
+with `ERROR: bad format for PRINT in "<format>'` (the quotes do not
+match), exit 1. The document is written up to and including the legend
+list first: `xport` prints it on standard output, and `graph` with a file
+name writes it to the file; `graph -` writes nothing. CSV, TSV and SSV
+exports have no print texts and do not fail here, though `%s%%` is
+refused earlier by the format check of the delimited export
+(`exportdoc-069` to `-083`).
+
+**GR-111** (bb; compat). A `:strftime` `PRINT` or `GPRINT` over a VDEF
+that has no time (an `AVERAGE`, for example) repeats the text of the
+print or gprint item before it in element order, whatever that item was,
+or is empty when it is the first (`exportdoc-084` to `-087`). The time
+shown by later `:strftime` items is format-strings.md FS-30's.
+
+**GR-112** (bb; compat). The `start` and `end` lines of the XML and JSON
+meta (GR-102, GR-103) are limited to 255 bytes, their line feed included.
+A longer line, possible only with a long LFM label (GR-86, GR-109), is cut
+after 255 bytes, which drops its closing text and its line feed, so the
+next line continues it: with a 239-letter label the JSON `start` line ends
+in the label's letters and `····"end":` follows on the same line. In XML
+the start of each row, `····<row><t>`, the time and `</t>`, is limited to
+255 bytes in the same way, and the values follow it unchanged: with a
+241-letter label the row reads `····<row><t>LLL…</<v>…`. JSON rows have no
+such limit (`exportdoc-100` to `-109`, `-089`).
 
 ## 13. Limits
 

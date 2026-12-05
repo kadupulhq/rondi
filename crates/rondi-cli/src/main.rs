@@ -1,6 +1,9 @@
 /// C library conversions RRDtool's command parsers call, either through
 /// libc itself or as Rust implementations that match RRDtool 1.11.0.
 mod cparse;
+/// The data export documents of `xport` and `graph --imgformat`, written
+/// from docs/compatibility/graph.md.
+mod export_document;
 /// Fetch row values in RRDtool's printf spelling, without the C library.
 mod fetch_format;
 /// The `rrdtool` front end: command selection, option scanning, error
@@ -10,6 +13,9 @@ mod frontend;
 /// docs/compatibility/graph.md. Options that only change pixels are
 /// checked and then left unused.
 mod graph_args;
+/// What `graph` and `graphv` print once a graph is done, written from
+/// docs/compatibility/graph.md.
+mod graph_report;
 /// Pure-Rust message localization for the CLI front ends.
 mod i18n;
 /// Text of graph PRINT and GPRINT items, written from
@@ -18,8 +24,10 @@ mod print_format;
 /// The `rrdcached` personality: reads the daemon's options and starts it.
 mod rrdcached;
 
+use export_document::{ExportStyle, RenderedExport, render_export};
 use frontend::{OptionScanner, OptionSpec, RawMessage, system_error_text};
-use print_format::{PrintOutcome, local_tm, printf_double as c_printf_double};
+use graph_report::GraphReport;
+use print_format::{PrintOutcome, printf_double as c_printf_double};
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use rondi::time::{
@@ -30,7 +38,6 @@ use rondi::{
     Store, StoreOptions, Update, dump_rrd_file_with_header, fetch_rrd_rows, first_rrd_time,
     parse_rrd_scaled_duration, resize_rrd_file, restore_rrd_file, update_rrd_text,
 };
-use std::fmt::Write as FmtWrite;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -1013,7 +1020,7 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
     let mut output = GraphOutput {
         filename,
         to_memory: filename == "-",
-        info: GraphInfo::default(),
+        report: GraphReport::default(),
         image: None,
         save_error: None,
         duration_error: false,
@@ -1031,30 +1038,30 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
     push_graph_image_info(&options, &mut output)?;
     let GraphOutput {
         to_memory,
-        mut info,
+        mut report,
         image,
         save_error,
         duration_error,
         ..
     } = output;
     if let Some(image) = image {
-        info.push("image", InfoValue::Blob(image));
+        report.blob("image", image);
     }
     let export_error = if options.add_jsontime {
-        export_jsontime(&mut im, &mut info, filename, options.base, time_format)?
+        export_jsontime(&mut im, &mut report, filename, options.base, time_format)?
     } else {
         None
     };
     let mut stdout = std::io::stdout().lock();
     if verbose {
-        info.print(&mut stdout)?;
+        report.write_keys(&mut stdout)?;
     } else {
         // RRDtool only recognizes the separate `--imginfo`/`-f` spelling
         // when deciding whether to print the canvas size.
         let imginfo_flag = args[2..]
             .iter()
             .any(|argument| argument == "--imginfo" || argument == "-f");
-        info.print_graph(&mut stdout, to_memory, imginfo_flag)?;
+        report.write_summary(&mut stdout, to_memory, !imginfo_flag)?;
     }
     if let Some(message) = save_error.or(export_error) {
         return Err(message.into());
@@ -1072,7 +1079,7 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
 struct GraphOutput<'a> {
     filename: &'a str,
     to_memory: bool,
-    info: GraphInfo,
+    report: GraphReport,
     image: Option<Vec<u8>>,
     save_error: Option<String>,
     duration_error: bool,
@@ -1111,38 +1118,29 @@ fn graph_data_output(
     data_format: graph_args::DataFormat,
     output: &mut GraphOutput,
 ) -> Result<std::ops::ControlFlow<()>, Box<dyn std::error::Error>> {
-    use graph_args::DataFormat;
-    let xport_format = match data_format {
-        DataFormat::Xml => XportFormat::Xml { flags: 2 },
-        DataFormat::XmlEnum => XportFormat::Xml { flags: 6 },
-        DataFormat::Json => XportFormat::Xml { flags: 1 },
-        DataFormat::JsonTime => XportFormat::Xml { flags: 3 },
-        DataFormat::Csv => XportFormat::Separated(','),
-        DataFormat::Tsv => XportFormat::Separated('\t'),
-        DataFormat::Ssv => XportFormat::Separated(';'),
-    };
     let to_memory = output.to_memory;
-    let time_format = options.x_label_format.as_deref();
+    let style = ExportStyle::graph(data_format, options.x_label_format.as_deref());
+    // GR-86: the named file is created or truncated once the command line
+    // is accepted and before any data are read, so an error from here on,
+    // including an export with nothing to write, leaves it empty.
+    if !to_memory
+        && let Err(OutputError::Refused(message)) = write_output_file(output.filename, &[])
+    {
+        return Err(message.into());
+    }
     flush_and_prepare_data(im)?;
     let data = im.export(true)?;
-    output
-        .info
-        .push("graph_start", InfoValue::Count(data.start));
-    output.info.push("graph_end", InfoValue::Count(data.end));
-    output
-        .info
-        .push("graph_step", InfoValue::Count(data.step as i64));
-    let (text, error) = match xport_format {
-        XportFormat::Xml { flags } => {
-            format_xport_xmljson(flags, im, &data, options.base, to_memory, time_format)
-        }
-        XportFormat::Separated(separator) => (format_xport_sv(separator, &data, time_format), None),
-    };
+    output.report.integer("graph_start", data.start);
+    output.report.integer("graph_end", data.end);
+    output.report.integer("graph_step", data.step as i64);
+    let RenderedExport {
+        bytes: text, error, ..
+    } = render_export(im, &data, &style, options.base);
     // RRDtool's graph export only streams to the file when it could be opened;
     // otherwise the buffered data is returned like the "-" image.
     let mut buffered = to_memory;
     if !to_memory {
-        match write_output_file(output.filename, text.as_bytes()) {
+        match write_output_file(output.filename, &text) {
             Err(OutputError::Refused(message)) => return Err(message.into()),
             Err(OutputError::Open(_)) => buffered = true,
             Ok(()) | Err(OutputError::Write(_)) => {}
@@ -1152,10 +1150,10 @@ fn graph_data_output(
         return Err(error.into());
     }
     if buffered {
-        output.image = Some(text.into_bytes());
+        output.image = Some(text);
     }
     if let PrintOutcome::Abandoned =
-        print_format::format_print_items(im, options.base, options.utc, &mut output.info)?
+        print_format::format_print_items(im, options.base, options.utc, &mut output.report)?
     {
         pending_error(im)?;
         return Ok(std::ops::ControlFlow::Break(()));
@@ -1173,14 +1171,18 @@ fn graph_image_output(
 ) -> Result<std::ops::ControlFlow<()>, Box<dyn std::error::Error>> {
     use std::ops::ControlFlow;
     flush_and_prepare_data(im)?;
-    let graph_elements =
-        match print_format::format_print_items(im, options.base, options.utc, &mut output.info)? {
-            PrintOutcome::Finished { draws } => draws,
-            PrintOutcome::Abandoned => {
-                pending_error(im)?;
-                return Ok(ControlFlow::Break(()));
-            }
-        };
+    let graph_elements = match print_format::format_print_items(
+        im,
+        options.base,
+        options.utc,
+        &mut output.report,
+    )? {
+        PrintOutcome::Finished { draws } => draws,
+        PrintOutcome::Abandoned => {
+            pending_error(im)?;
+            return Ok(ControlFlow::Break(()));
+        }
+    };
     // Nothing more is done when no element draws.
     if !graph_elements {
         return Ok(ControlFlow::Continue(()));
@@ -1200,7 +1202,7 @@ fn graph_image_output(
         ("graph_start", im.start),
         ("graph_end", im.end),
     ] {
-        output.info.push(key, InfoValue::Count(value));
+        output.report.integer(key, value);
     }
     let kept = options.lazy
         && !output.to_memory
@@ -1212,35 +1214,32 @@ fn graph_image_output(
         &scale_values(im, frame.graph_width),
         &range_options(options),
     );
-    output.info.push("value_min", InfoValue::Val(range.min));
-    output.info.push("value_max", InfoValue::Val(range.max));
+    output.report.number("value_min", range.min);
+    output.report.number("value_max", range.max);
     // An infinite limit leaves no scale to draw: RRDtool returns
     // nothing, with no file, no output and a zero exit status.
     if range_options(options).abandons() {
         return Ok(ControlFlow::Break(()));
     }
     output.duration_error = options.unusable_duration_format();
-    let legends = graph_legends(&frame, &mut output.info);
+    let legends = graph_legends(&frame, &mut output.report);
     paint_graph_png(im, options, &frame, &range, &legends, output)?;
     Ok(ControlFlow::Continue(()))
 }
 
-fn graph_legends(frame: &rondi::layout::Frame, info: &mut GraphInfo) -> Vec<GraphLegend> {
+fn graph_legends(frame: &rondi::layout::Frame, report: &mut GraphReport) -> Vec<GraphLegend> {
     let mut legends = Vec::new();
     for (count, item) in frame.legend.iter().enumerate() {
-        info.push(
-            format!("legend[{count}]"),
-            InfoValue::Str(item.text.clone()),
-        );
-        info.push(
+        report.text(format!("legend[{count}]"), item.text.clone());
+        report.text(
             format!("coords[{count}]"),
-            InfoValue::Str(format!(
+            format!(
                 "{},{},{},{}",
                 c_printf_double("%.0f", item.left),
                 c_printf_double("%.0f", item.bottom - item.height),
                 c_printf_double("%.0f", item.left + item.width),
                 c_printf_double("%.0f", item.bottom)
-            )),
+            ),
         );
         legends.push(GraphLegend {
             x: item.left,
@@ -1364,14 +1363,14 @@ fn push_graph_image_info(
             .unwrap_or(filename)
     };
     let scaled = |size: i64| c_double_to_long(options.zoom * size as f64);
-    output.info.push(
+    output.report.text(
         "image_info",
-        InfoValue::Str(format_imginfo(
+        format_imginfo(
             format,
             basename,
             scaled(output.image_size.0),
             scaled(output.image_size.1),
-        )?),
+        )?,
     );
     Ok(())
 }
@@ -1380,7 +1379,7 @@ fn push_graph_image_info(
 /// the graph. Returns the error to report once the keys are printed.
 fn export_jsontime(
     im: &mut rondi::graph::Graph,
-    info: &mut GraphInfo,
+    report: &mut GraphReport,
     filename: &str,
     si_base: u32,
     time_format: Option<&str>,
@@ -1397,25 +1396,33 @@ fn export_jsontime(
             {
                 return Err(message.into());
             }
-            info.push("datapoints", InfoValue::Blob(Vec::new()));
+            report.blob("datapoints", Vec::new());
             return Ok(Some(error.to_string()));
         }
     };
-    info.push("graph_start", InfoValue::Count(data.start));
-    info.push("graph_end", InfoValue::Count(data.end));
-    info.push("graph_step", InfoValue::Count(data.step as i64));
-    let (output, error) = format_xport_xmljson(3, im, &data, si_base, to_memory, time_format);
+    report.integer("graph_start", data.start);
+    report.integer("graph_end", data.end);
+    report.integer("graph_step", data.step as i64);
+    let style = ExportStyle::graph(graph_args::DataFormat::JsonTime, time_format);
+    let RenderedExport {
+        bytes,
+        prints,
+        error,
+    } = render_export(im, &data, &style, si_base);
+    // GR-87: the print output is repeated, numbered from 0 again, before
+    // the data.
+    report.repeat_prints(prints);
     let mut blob = Vec::new();
     if to_memory {
-        blob = output.into_bytes();
+        blob = bytes;
     } else {
-        match write_output_file(filename, output.as_bytes()) {
+        match write_output_file(filename, &bytes) {
             Err(OutputError::Refused(message)) => return Err(message.into()),
-            Err(OutputError::Open(_)) => blob = output.into_bytes(),
+            Err(OutputError::Open(_)) => blob = bytes,
             Ok(()) | Err(OutputError::Write(_)) => {}
         }
     }
-    info.push("datapoints", InfoValue::Blob(blob));
+    report.blob("datapoints", blob);
     Ok(error)
 }
 
@@ -1712,93 +1719,6 @@ fn pending_error(im: &rondi::graph::Graph) -> Result<(), Box<dyn std::error::Err
     }
 }
 
-enum XportFormat {
-    Xml { flags: u8 },
-    Separated(char),
-}
-
-#[derive(Debug)]
-enum InfoValue {
-    Val(f64),
-    Count(i64),
-    Str(String),
-    Blob(Vec<u8>),
-}
-
-/// The ordered info list a graphv run builds.
-#[derive(Default)]
-struct GraphInfo {
-    entries: Vec<(String, InfoValue)>,
-}
-
-impl GraphInfo {
-    fn push(&mut self, key: impl Into<String>, value: InfoValue) {
-        self.entries.push((key.into(), value));
-    }
-
-    /// Info output.
-    fn print(&self, out: &mut impl Write) -> std::io::Result<()> {
-        for (key, value) in &self.entries {
-            write!(out, "{key} = ")?;
-            match value {
-                InfoValue::Val(value) if value.is_nan() => writeln!(out, "NaN")?,
-                InfoValue::Val(value) => writeln!(out, "{}", c_printf_double("%0.10e", *value))?,
-                // u_cnt is an unsigned long printed with %lu.
-                InfoValue::Count(value) => writeln!(out, "{}", *value as u64)?,
-                InfoValue::Str(value) => writeln!(out, "\"{value}\"")?,
-                InfoValue::Blob(value) => {
-                    writeln!(out, "BLOB_SIZE:{}", value.len())?;
-                    out.write_all(value)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// The graph command: the WxH line,
-    /// image_info and PRINT lines, or the image itself for `-`.
-    fn print_graph(
-        &self,
-        out: &mut impl Write,
-        to_memory: bool,
-        imginfo_flag: bool,
-    ) -> std::io::Result<()> {
-        let count = |key: &str| {
-            self.entries.iter().find_map(|(name, value)| match value {
-                InfoValue::Count(value) if name == key => Some(*value),
-                _ => None,
-            })
-        };
-        let mut lines = Vec::new();
-        for (key, value) in &self.entries {
-            if let (true, InfoValue::Str(text)) = (key == "image_info", value) {
-                lines.push(text.as_str());
-            }
-        }
-        for (key, value) in &self.entries {
-            match value {
-                InfoValue::Str(text) if key.starts_with("print") => lines.push(text.as_str()),
-                InfoValue::Blob(bytes) if key == "image" => out.write_all(bytes)?,
-                _ => {}
-            }
-        }
-        if !to_memory && !imginfo_flag {
-            writeln!(
-                out,
-                "{}x{}",
-                count("image_width").unwrap_or(0),
-                count("image_height").unwrap_or(0)
-            )?;
-        }
-        if !to_memory {
-            for line in lines {
-                writeln!(out, "{line}")?;
-            }
-        }
-        Ok(())
-    }
-}
-
 struct GraphImageRequest<'a> {
     start: i64,
     end: i64,
@@ -1920,7 +1840,7 @@ fn rrdtool_xport(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let (output, error) = render_xport(args)?;
-    print!("{output}");
+    std::io::stdout().lock().write_all(&output)?;
     match error {
         Some(error) => Err(error.into()),
         None => Ok(()),
@@ -1929,7 +1849,7 @@ fn rrdtool_xport(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
 /// The xport document and, when formatting a PRINT failed part way, the
 /// error RRDtool reports after writing the head of the document.
-fn render_xport(args: &[String]) -> Result<(String, Option<String>), Box<dyn std::error::Error>> {
+fn render_xport(args: &[String]) -> Result<(Vec<u8>, Option<String>), Box<dyn std::error::Error>> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs() as i64;
@@ -1954,9 +1874,9 @@ fn render_xport(args: &[String]) -> Result<(String, Option<String>), Box<dyn std
     }
     flush_and_prepare_data(&mut im)?;
     let data = im.export(false)?;
-    let flags = u8::from(json) | (u8::from(show_time) << 1) | (u8::from(enum_ds) << 2);
-    let (output, error) = format_xport_xmljson(flags, &mut im, &data, 1000, false, None);
-    Ok((output, error.or_else(|| im.pending_error.clone())))
+    let style = ExportStyle::xport(json, show_time, enum_ds);
+    let RenderedExport { bytes, error, .. } = render_export(&mut im, &data, &style, 1000);
+    Ok((bytes, error.or_else(|| im.pending_error.clone())))
 }
 
 /// Turns graph elements into the native renderer's series, with one column
@@ -3129,423 +3049,6 @@ fn draw_styled_line(
     f64::from(distance)
 }
 
-/// JSON string escaping as RRDtool 1.11.0 writes it in xport output.
-fn escape_json(text: &str) -> String {
-    let mut output = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '"' | '\\' => {
-                output.push('\\');
-                output.push(ch);
-            }
-            '\u{8}' => output.push_str("\\b"),
-            '\u{c}' => output.push_str("\\f"),
-            '\n' => output.push_str("\\n"),
-            '\r' => output.push_str("\\r"),
-            '\t' => output.push_str("\\t"),
-            ch if (ch as u32) < 0x20 => write!(output, "\\u{:04x}", ch as u32).unwrap(),
-            ch => output.push(ch),
-        }
-    }
-    output
-}
-
-/// Collects the PRINT, GPRINT and rule elements for xport output. Elements are visited in definition
-/// order and written to separate prints, gprints and rules lists. A numeric
-/// format error is reported after the head of the document was written.
-fn format_xport_addprints(
-    json: bool,
-    output: &mut String,
-    im: &mut rondi::graph::Graph,
-    si_base: u32,
-) -> Result<(), String> {
-    use rondi::graph::Kind;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs() as i64);
-    let mut prints = XportPrints {
-        json,
-        vdef_time: local_tm(now),
-        si_scale: rondi::format_value::UnitScale::new(si_base),
-        last_text: String::new(),
-        prints: String::new(),
-        gprints: String::new(),
-        rules: String::new(),
-    };
-    for i in 0..im.elements.len() {
-        let element = &im.elements[i];
-        match element.kind {
-            Kind::Print | Kind::Gprint => prints.push_print(im, i)?,
-            Kind::Comment => {
-                let text = xport_text(json, &element.legend);
-                prints
-                    .gprints
-                    .push_str(&xport_entry(json, "comment", &text));
-            }
-            Kind::Line => {
-                let legend = element
-                    .legend
-                    .trim_start_matches(|ch: char| ch.is_ascii_whitespace());
-                let text = xport_text(json, legend);
-                prints.gprints.push_str(&xport_entry(json, "line", &text));
-            }
-            Kind::Area => prints
-                .gprints
-                .push_str(&xport_entry(json, "area", &element.legend)),
-            Kind::TextAlign => {
-                let align = match element.align {
-                    rondi::graph::TextAlign::Left => "left",
-                    rondi::graph::TextAlign::Right => "right",
-                    rondi::graph::TextAlign::Center => "center",
-                    rondi::graph::TextAlign::Justified => "justified",
-                };
-                prints.gprints.push_str(&xport_entry(json, "align", align));
-            }
-            // Compatibility: the rules section lists a horizontal rule as a
-            // zero in the value format and a vertical rule as the integer 0,
-            // whatever position the rule has.
-            // Provenance: black-box compatibility test (graph-ruleexport-001 to -024).
-            Kind::Hrule => {
-                prints
-                    .rules
-                    .push_str(&xport_entry(json, "hrule", &format_xport_value(0.0)))
-            }
-            Kind::Vrule => prints.rules.push_str(&xport_entry(json, "vrule", "0")),
-            _ => {}
-        }
-    }
-    let sections = [
-        ("prints", prints.prints, true),
-        ("gprints", prints.gprints, false),
-        ("rules", prints.rules, false),
-    ];
-    for (name, data, first) in sections {
-        if data.is_empty() {
-            continue;
-        }
-        write_xport_section(output, json, name, &data, first);
-    }
-    Ok(())
-}
-
-/// The print lists `format_xport_addprints` builds, and the state carried
-/// from one PRINT or GPRINT to the next.
-struct XportPrints {
-    json: bool,
-    vdef_time: libc::tm,
-    si_scale: rondi::format_value::UnitScale,
-    // Compatibility: a VDEF without a time repeats the text the previous
-    // time-formatted entry printed.
-    // Provenance: black-box compatibility test (graphv print keys).
-    last_text: String,
-    prints: String,
-    gprints: String,
-    rules: String,
-}
-
-impl XportPrints {
-    fn push_print(&mut self, im: &mut rondi::graph::Graph, i: usize) -> Result<(), String> {
-        use rondi::graph::Kind;
-        let element = &im.elements[i];
-        let source = element.source.map(|index| &im.elements[index]);
-        if let Some(source) = source.filter(|source| source.kind == Kind::Vdef) {
-            self.vdef_time = local_tm(source.vdef.time.unwrap_or(0));
-        }
-        let never = source.is_some_and(|source| source.vdef.time.is_none());
-        let value = im.print_value(i);
-        let element = &im.elements[i];
-        if element.strftime {
-            if !never {
-                self.last_text =
-                    print_format::strftime_text(&element.format, &self.vdef_time, 1024);
-            }
-        } else {
-            // The format is validated before `%S` is rewritten.
-            let original = element.format.clone();
-            let mut format = original.clone();
-            match print_format::xport_print_text(value, &mut format, &mut self.si_scale) {
-                Ok(text) => self.last_text = text,
-                Err(_) => {
-                    return Err(format!("bad format for PRINT in \"{original}'"));
-                }
-            }
-            im.elements[i].format = format;
-        }
-        let text = if self.json {
-            escape_json(&self.last_text)
-        } else {
-            self.last_text.clone()
-        };
-        let (tag, buffer) = if im.elements[i].kind == Kind::Print {
-            ("print", &mut self.prints)
-        } else {
-            ("gprint", &mut self.gprints)
-        };
-        buffer.push_str(&xport_entry(self.json, tag, &text));
-        Ok(())
-    }
-}
-
-fn xport_entry(json: bool, tag: &str, text: &str) -> String {
-    if json {
-        format!(",\n        {{ \"{tag}\": \"{text}\" }}")
-    } else {
-        format!("        <{tag}>{text}</{tag}>\n")
-    }
-}
-
-fn xport_text(json: bool, text: &str) -> String {
-    if json {
-        escape_json(text)
-    } else {
-        text.to_owned()
-    }
-}
-
-fn write_xport_section(output: &mut String, json: bool, name: &str, data: &str, first: bool) {
-    if json {
-        if first {
-            writeln!(output, "    \"{name}\": [").unwrap();
-            output.push_str(&data[2..]);
-            output.push_str("\n        ],\n");
-        } else {
-            writeln!(output, "    ,\"{name}\": [").unwrap();
-            output.push_str(&data[2..]);
-            output.push_str("\n        ]\n");
-        }
-    } else {
-        writeln!(output, "    <{name}>").unwrap();
-        output.push_str(data);
-        writeln!(output, "    </{name}>").unwrap();
-    }
-}
-
-/// Writes the xport XML or JSON document. Flags: 1 JSON, 2 show time, 4
-/// enumerate value tags. RRDtool only removes a trailing comma after the
-/// meta lists when the document is built in memory (`graph -`); xport and
-/// graph files stream it out. On a format error the partial document and
-/// the message are both returned.
-fn format_xport_xmljson(
-    flags: u8,
-    im: &mut rondi::graph::Graph,
-    data: &rondi::graph::Export,
-    si_base: u32,
-    in_memory: bool,
-    time_format: Option<&str>,
-) -> (String, Option<String>) {
-    let layout = XportLayout {
-        json: flags & 1 != 0,
-        show_time: flags & 2 != 0,
-        enum_ds: flags & 4 != 0,
-        step: data.step as i64,
-        time_format,
-    };
-    let json = layout.json;
-    let mut output = String::new();
-    write_xport_meta_head(&mut output, &layout, data);
-    write_xport_legend(&mut output, json, data);
-    if let Err(error) = format_xport_addprints(json, &mut output, im, si_base) {
-        return (output, Some(error));
-    }
-    if in_memory && output.as_bytes().get(output.len().wrapping_sub(2)) == Some(&b',') {
-        let last = output.pop().unwrap_or('\n');
-        output.pop();
-        output.push(last);
-    }
-    output.push_str(if json {
-        "     },\n  \"data\": [\n"
-    } else {
-        "  </meta>\n  <data>\n"
-    });
-    for (row_index, row) in data.rows.iter().enumerate() {
-        write_xport_row(&mut output, &layout, data, row_index, row);
-    }
-    output.push_str(if json {
-        "  ]\n}\n"
-    } else {
-        "  </data>\n</xport>\n"
-    });
-    (output, None)
-}
-
-/// The `format_xport_xmljson` flags and the time settings every row uses.
-struct XportLayout<'a> {
-    json: bool,
-    show_time: bool,
-    enum_ds: bool,
-    step: i64,
-    time_format: Option<&'a str>,
-}
-
-impl XportLayout<'_> {
-    fn stamp(&self, time: i64) -> String {
-        export_time(time, self.time_format)
-    }
-
-    // Formatted times are text, which JSON quotes.
-    fn meta_stamp(&self, time: i64) -> String {
-        match self.time_format {
-            Some(_) if self.json => format!("\"{}\"", self.stamp(time)),
-            _ => self.stamp(time),
-        }
-    }
-}
-
-fn write_xport_meta_head(output: &mut String, layout: &XportLayout, data: &rondi::graph::Export) {
-    let step = layout.step;
-    if layout.json {
-        output.push_str("{ \"about\": \"RRDtool graph JSON output\",\n  \"meta\": {\n");
-        writeln!(
-            output,
-            "    \"start\": {},",
-            layout.meta_stamp(data.start + step)
-        )
-        .unwrap();
-        writeln!(output, "    \"end\": {},", layout.meta_stamp(data.end)).unwrap();
-        writeln!(output, "    \"step\": {step},").unwrap();
-        output.push_str("    \"legend\": [\n");
-    } else {
-        output.push_str("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n\n<xport>\n  <meta>\n");
-        writeln!(
-            output,
-            "    <start>{}</start>",
-            layout.stamp(data.start + step)
-        )
-        .unwrap();
-        writeln!(output, "    <end>{}</end>", layout.stamp(data.end)).unwrap();
-        writeln!(output, "    <step>{step}</step>").unwrap();
-        writeln!(output, "    <rows>{}</rows>", data.rows.len()).unwrap();
-        writeln!(output, "    <columns>{}</columns>", data.legends.len()).unwrap();
-        output.push_str("    <legend>\n");
-    }
-}
-
-fn write_xport_legend(output: &mut String, json: bool, data: &rondi::graph::Export) {
-    for (index, legend) in data.legends.iter().enumerate() {
-        let entry = legend.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
-        if json {
-            let comma = if index + 1 < data.legends.len() {
-                ","
-            } else {
-                ""
-            };
-            writeln!(output, "      \"{}\"{comma}", escape_json(entry)).unwrap();
-        } else {
-            writeln!(output, "      <entry>{entry}</entry>").unwrap();
-        }
-    }
-    output.push_str(if json {
-        "          ]\n"
-    } else {
-        "    </legend>\n"
-    });
-}
-
-fn write_xport_row(
-    output: &mut String,
-    layout: &XportLayout,
-    data: &rondi::graph::Export,
-    row_index: usize,
-    row: &[f64],
-) {
-    let step = layout.step;
-    let time = data.start + (row_index as i64 + 1) * step;
-    if layout.json {
-        output.push_str("    [ ");
-        if layout.show_time {
-            write!(output, "\"{}\",", layout.stamp(time)).unwrap();
-        }
-    } else if layout.show_time {
-        write!(output, "    <row><t>{}</t>", layout.stamp(time)).unwrap();
-    } else {
-        output.push_str("    <row>");
-    }
-    for (column, value) in row.iter().enumerate() {
-        if layout.json {
-            write_xport_json_value(output, *value, column + 1 < row.len());
-        } else {
-            write_xport_xml_value(output, *value, layout.enum_ds, column);
-        }
-    }
-    if layout.json {
-        output.push_str(if time <= data.end - step {
-            " ],\n"
-        } else {
-            " ]\n"
-        });
-    } else {
-        output.push_str("</row>\n");
-    }
-}
-
-fn write_xport_json_value(output: &mut String, value: f64, more: bool) {
-    if value.is_nan() || value.is_infinite() {
-        output.push_str("null");
-    } else {
-        rondi::format_value::push_data_value(output, value);
-    }
-    if more {
-        output.push_str(", ");
-    }
-}
-
-fn write_xport_xml_value(output: &mut String, value: f64, enum_ds: bool, column: usize) {
-    let push_tag = |output: &mut String, close: bool| {
-        output.push_str(if close { "</v" } else { "<v" });
-        if enum_ds {
-            write!(output, "{column}").unwrap();
-        }
-        output.push('>');
-    };
-    push_tag(output, false);
-    if value.is_nan() {
-        output.push_str("NaN");
-    } else {
-        rondi::format_value::push_data_value(output, value);
-    }
-    push_tag(output, true);
-}
-
-/// A data export's time: the number, or with an `--x-grid` label format
-/// that format in the local zone, even under `--utc` (GR-86).
-fn export_time(time: i64, format: Option<&str>) -> String {
-    match format {
-        // The longest label RRDtool's buffer holds; longer text is cut.
-        Some(format) => print_format::strftime_text(format, &local_tm(time), 256),
-        None => time.to_string(),
-    }
-}
-
-/// Writes xport output as CSV, TSV or SSV.
-fn format_xport_sv(
-    separator: char,
-    data: &rondi::graph::Export,
-    time_format: Option<&str>,
-) -> String {
-    let mut output = String::from("\"time\"");
-    for legend in &data.legends {
-        let entry = legend.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
-        write!(output, "{separator}\"{entry}\"").unwrap();
-    }
-    output.push_str("\r\n");
-    let step = data.step as i64;
-    for (row_index, row) in data.rows.iter().enumerate() {
-        let time = data.start + (row_index as i64 + 1) * step;
-        output.push_str(&export_time(time, time_format));
-        for value in row {
-            if value.is_nan() {
-                write!(output, "{separator}\"NaN\"").unwrap();
-            } else {
-                write!(output, "{separator}\"").unwrap();
-                rondi::format_value::push_data_value(&mut output, *value);
-                output.push('"');
-            }
-        }
-        output.push_str("\r\n");
-    }
-    output
-}
-
 fn rrdtool_update(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     rrdtool_update_impl(args, false)
 }
@@ -4075,13 +3578,6 @@ fn send_rrdcached_update_on_stream(
         .unwrap_or(response)
         .to_owned()
         .into())
-}
-
-/// xport and graph data values use RRDtool's own printf, which is not
-/// correctly rounded and never signs -0. updatev uses libc printf and
-/// keeps the sign.
-fn format_xport_value(value: f64) -> String {
-    rondi::format_value::data_value(value)
 }
 
 fn format_rrd_scientific(value: f64) -> String {
@@ -5494,33 +4990,6 @@ async fn server_mode(
         );
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod xml_output_tests {
-    use super::format_xport_xmljson;
-
-    // RRDtool writes these text nodes unescaped, so the document is not
-    // well-formed XML when they contain markup characters.
-    #[test]
-    fn writes_graph_xport_text_nodes_verbatim() {
-        let mut im = rondi::graph::Graph::new(1_000_000_000, 1_000_000_010, 10);
-        let script = ["DEF:rate=unused.rrd:x:AVERAGE", "COMMENT:<ok & done>"].map(String::from);
-        im.parse_elements(&script, &|_, _, start, end| Ok((start, end)))
-            .unwrap();
-        let data = rondi::graph::Export {
-            start: 100,
-            end: 110,
-            step: 10,
-            legends: vec!["load & <peak>".to_owned()],
-            rows: vec![vec![2.0]],
-        };
-        let (xml, error) = format_xport_xmljson(0, &mut im, &data, 1000, false, None);
-
-        assert_eq!(error, None);
-        assert!(xml.contains("<entry>load & <peak></entry>"));
-        assert!(xml.contains("<comment><ok & done></comment>"));
-    }
 }
 
 #[cfg(test)]

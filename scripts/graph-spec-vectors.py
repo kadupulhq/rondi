@@ -1726,6 +1726,84 @@ def exportdoc_cases() -> None:
         'COMMENT:z\\ w', '--imginfo', '<img "%s" %lu %lu>')
     run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:L',
         'AREA:x#00ff00', 'STACK:x#0000ff', '-a', 'XMLENUM')
+    # Leading white space of column names and LINE entries (GR-108).
+    for legend in ['  two', '\tt', '\nn', '\x0bv', '\x0cf', '\rr', ' i n']:
+        run('exportdoc', 'xport', *short, DEFX, f'XPORT:x:{legend}',
+            f'LINE1:x#ff0000:{legend}', f'AREA:x#00ff00:{legend}',
+            f'COMMENT:{legend}')
+        run('exportdoc', 'graph', '-', *short, DEFX,
+            f'LINE1:x#ff0000:{legend}', '-a', 'CSV')
+    # Time labels longer than the label buffer (GR-109).
+    # From 254 bytes the label overflows the reference's buffer on Linux,
+    # where the result depends on the C library and on memory: undefined.
+    for size in [250, 253, 254, 255, 274, 480]:
+        run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:x',
+            '--x-grid', 'MINUTE:1:MINUTE:1:MINUTE:1:0:' + 'L' * (size - 2)
+            + '%M', '-a', 'CSV', tags=['undefined'] if size >= 254 else None)
+    # A print format the numeric check refuses (GR-110).
+    vmax = 'VDEF:v=x,MAXIMUM'
+    for item in ['PRINT:v:%Y:valstrftime', 'GPRINT:v:%H:valstrfduration',
+                 'PRINT:v:%s%%']:
+        run('exportdoc', 'xport', *short, DEFX, vmax, 'XPORT:x', item)
+        run('exportdoc', 'xport', *short, '--json', DEFX, vmax, 'XPORT:x',
+            item)
+        run('exportdoc', 'graph', '-', *short, DEFX, vmax,
+            'LINE1:x#ff0000:x', item, '-a', 'XML')
+        written('exportdoc', ['graph', 'o.xml', *short, DEFX, vmax,
+                              'LINE1:x#ff0000:x', item, '-a', 'XML'], 'o.xml')
+        run('exportdoc', 'graph', '-', *short, DEFX, vmax,
+            'LINE1:x#ff0000:x', item, '-a', 'CSV')
+    # `:strftime` over a VDEF without a time (GR-111).
+    vavg = 'VDEF:a=x,AVERAGE'
+    for items in [['PRINT:a:%H%M:strftime'],
+                  ['PRINT:v:%H%M:strftime', 'PRINT:a:%H%M:strftime'],
+                  ['PRINT:v:%3.1lf', 'PRINT:a:%H%M:strftime'],
+                  ['PRINT:v:%H%M:strftime', 'GPRINT:a:%M:strftime',
+                   'PRINT:a:%3.1lf', 'PRINT:a:%S:strftime']]:
+        run('exportdoc', 'xport', *short, DEFX, vmax, vavg, 'XPORT:x', *items)
+    # A label cut inside a multi-byte character keeps the raw bytes (GR-109).
+    for fmt in ['CSV', 'JSON']:
+        run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:x',
+            '--x-grid', 'MINUTE:1:MINUTE:1:MINUTE:1:0:' + 'L' * 253 + '\u00e9%M',
+            '-a', fmt, tags=['undefined'] if fmt == 'CSV' else None)
+    # --add-jsontime repeats the print output (GR-87).
+    prints = ['PRINT:x:AVERAGE:%lf', 'PRINT:x:MAX:m%lf']
+    for command in ['graph', 'graphv']:
+        written('exportdoc', [command, 'o.out', '--add-jsontime', *short, DEFX,
+                              'LINE1:x#ff0000:l', *prints], 'o.out')
+        run('exportdoc', command, '-', '--add-jsontime', *short, DEFX,
+            'LINE1:x#ff0000:l', *prints)
+    # No exportable element: a missing output file is created empty (GR-86,
+    # GR-87).
+    for command in ['graph', 'graphv']:
+        for opts in [['--add-jsontime'], ['-a', 'JSON'], ['-a', 'CSV']]:
+            written('exportdoc', [command, 'new.out', *opts, *short, DEFX,
+                                  prints[0]], 'new.out')
+    # The start and end meta lines are limited to 255 bytes (GR-112).
+    for size in [235, 236, 238, 239, 241]:
+        for fmt in ['XML', 'JSON']:
+            run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:x',
+                '--x-grid', 'MINUTE:1:MINUTE:1:MINUTE:1:0:' + 'L' * size,
+                '-a', fmt)
+    # JSONTIME row labels are not cut (GR-109, GR-112).
+    for size in [255, 260]:
+        run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:x',
+            '--x-grid', 'MINUTE:1:MINUTE:1:MINUTE:1:0:' + 'L' * size,
+            '-a', 'JSONTIME')
+    # A data export to a file opens it before the data are read (GR-86).
+    missing = 'DEF:x=nope.rrd:x:AVERAGE'
+    for command, out, opts, defs in [
+            ('graph', 'new.out', ['-a', 'CSV'], [missing]),
+            ('graph', 'new.out', ['-a', 'JSON'], ['DEF:x=f.rrd:nods:AVERAGE']),
+            ('graph', 'new.out', ['-a', 'XML'], [DEFX, 'CDEF:z=x,POP,POP']),
+            ('graph', 'notes.txt', ['-a', 'XML'], [missing]),
+            ('graphv', 'new.out', ['-a', 'JSON'], [missing]),
+            ('graph', 'new.out', ['-a', 'CSV'], [DEFX, 'LINE1:q#ff0000']),
+            ('graph', 'new.out', ['-a', 'PNG'], [missing]),
+            ('graph', 'new.out', ['--add-jsontime'], [missing])]:
+        line = [] if any(d.startswith('LINE') for d in defs) else \
+            ['LINE1:x#ff0000:l' if 'CDEF:z' not in defs[-1] else 'LINE1:z#ff0000:l']
+        written('exportdoc', [command, out, *opts, *short, *defs, *line], out)
 
 
 # Groups added after the first capture; --add appends them to the table
