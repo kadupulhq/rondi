@@ -170,7 +170,7 @@ struct Stamps {
 
 impl Stamps {
     /// The stamps of a window read from an archive with `step`-second rows.
-    // Provenance: fetch.md FE-5 (rows stamped at the ends of their
+    // Provenance: specification; fetch.md FE-5 (rows stamped at the ends of their
     // intervals, from floor(s / D)·D + D to floor(e / D)·D + D) and
     // graph.md GR-48. A start more than a row after the end is refused as
     // rrdcached.md RC-71a records; a start after the end but in the same
@@ -251,11 +251,11 @@ impl Span {
 const STANDARD_FUNCTIONS: [&[u8]; 4] = [b"AVERAGE", b"MIN", b"MAX", b"LAST"];
 
 /// The archive a fetch reads (FE-2 to FE-4).
-// Provenance: fetch.md FE-2 (candidates: the requested function, or one
-// PDP per row); black-box compatibility test (csrc_header.rs and probes:
-// the one-PDP fallback holds only between AVERAGE, MIN, MAX and LAST, not
-// for Holt-Winters functions or archives); FE-4 (largest overlap, then the row length nearest the
-// resolution, then the archive defined first).
+// Provenance: specification; fetch.md FE-2 (candidates: the requested
+// function, or one PDP per row; the one-PDP fallback holds only between
+// AVERAGE, MIN, MAX and LAST, not for Holt-Winters functions or archives,
+// as csrc_header.rs and probes show) and FE-4 (largest overlap, then the
+// row length nearest the resolution, then the archive defined first).
 fn choose_archive(
     info: &RrdInfo,
     consolidation: &str,
@@ -296,8 +296,8 @@ fn choose_archive(
 // word plus one, modulo 2^64 and then modulo the row count, even when the
 // word is out of range. This gives row 1 and row 0 for words 5 and 99 of a
 // five-row archive, row 0 for 2^64 - 1, and the rows the relabelled open
-// vectors pin for a word of 0x3ff0000000000000. Other words of 2^32 or more
-// are undefined in open.md OP-10.
+// vectors pin for a word of 0x3ff0000000000000. Words from 2^63 - 1 to
+// 2^64 - 2 are undefined in open.md OP-10.
 // Provenance: black-box; open.md OP-10, fetch.md FE-10, the open vectors.
 fn oldest_row(current: u64, rows: u64) -> u64 {
     current.wrapping_add(1) % rows
@@ -451,7 +451,7 @@ pub fn first_rrd_time(path: impl AsRef<Path>, archive_index: usize) -> Result<i6
 }
 
 /// [`first_rrd_time`] for a header already read.
-// Provenance: documentation, black-box; cli.md CLI-64 (L − (rows − 1)·D,
+// Provenance: specification; cli.md CLI-64 (L − (rows − 1)·D,
 // with L the last update rounded down to the archive's row length).
 pub fn first_rrd_time_from_info(info: &RrdInfo, archive_index: usize) -> Result<i64, StoreError> {
     let archive = info

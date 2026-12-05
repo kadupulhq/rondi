@@ -41,8 +41,9 @@ with *p* = 1 whatever its function, since a one-PDP row is the PDP under
 every function. This fallback holds only between `AVERAGE`, `MIN`, `MAX`
 and `LAST`: a `MAX` fetch does not read a one-PDP `HWPREDICT` archive, and
 a `HWPREDICT` fetch does not read a one-PDP `AVERAGE` archive (black-box
-probes of RRDtool 1.11.0 and `csrc_header.rs`). A `MAX` fetch of a database whose only archives are
-`AVERAGE` with *p* = 3 and `AVERAGE` with *p* = 1 reads the second. With no
+probes of RRDtool 1.11.0 and `csrc_header.rs`). A `MAX` fetch of a
+database whose only archives are `AVERAGE` with *p* = 3 and `AVERAGE`
+with *p* = 1 reads the second. With no
 candidate the fetch fails with
 `ERROR: the RRD does not contain an RRA matching the chosen CF`.
 
@@ -91,8 +92,11 @@ vectors.
 `rrdtool fetch <file> <CF> [options]`, with the options of `cli.md`
 (`--resolution|-r`, `--start|-s`, `--end|-e`, `--align-start|-a`,
 `--daemon|-d`). Fewer than two words after the options fail with
-`Usage: rrdtool fetch <file> <CF> [options]`. The CF must be exactly
-`AVERAGE`, `MIN`, `MAX` or `LAST`; anything else, lower case included,
+`Usage: rrdtool fetch <file> <CF> [options]`. The CF must be the exact
+name of a consolidation function: `AVERAGE`, `MIN`, `MAX`, `LAST` or one
+of the Holt-Winters names `HWPREDICT`, `MHWPREDICT`, `SEASONAL`,
+`DEVSEASONAL`, `DEVPREDICT` and `FAILURES` (which FE-2 then matches only
+against archives of that function). Anything else, lower case included,
 fails with `unknown consolidation function '<CF>'`. The file is opened by
 the rules of `open.md`.
 
