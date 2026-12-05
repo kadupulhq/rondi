@@ -179,7 +179,8 @@ impl ArchiveState {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Accumulator {
     pub unknown_pdps: u64,
-    #[serde(with = "accumulator_value")]
+    // `with` drops serde's missing-field-as-None rule for options; restore it.
+    #[serde(default, with = "accumulator_value")]
     pub value: Option<f64>,
 }
 
@@ -299,4 +300,19 @@ pub struct RrdFetchResult {
 pub struct RrdFetchRow {
     pub timestamp: i64,
     pub values: Vec<Option<f64>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Accumulator;
+
+    #[test]
+    fn accumulator_without_a_value_reads_as_unknown() {
+        let read: Accumulator = serde_json::from_str(r#"{"unknown_pdps":3}"#).unwrap();
+        assert_eq!(read.unknown_pdps, 3);
+        assert_eq!(read.value, None);
+        let read: Accumulator =
+            serde_json::from_str(r#"{"unknown_pdps":0,"value":"-inf"}"#).unwrap();
+        assert_eq!(read.value, Some(f64::NEG_INFINITY));
+    }
 }
