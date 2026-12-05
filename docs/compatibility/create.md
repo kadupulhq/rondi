@@ -527,7 +527,8 @@ Every vector was recorded twice with different environment sizes.
 RRD. It is opened after the `--no-overwrite` check (CR-62) and before any
 definition is read. If it cannot be opened or is not an RRD, the command
 fails with `Cannot open template RRD <name>` (missing file, directory, text
-file), regardless of the later words.
+file; [`open.md`](open.md) lists what makes a file not an RRD),
+regardless of the later words.
 
 **CR-49** (documentation, black-box; must). The template supplies the step
 (unless `--step` is given) and the last update time (unless `--start` is

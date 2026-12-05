@@ -9,7 +9,8 @@
         expected/open.linux-<arch>.vectors holding the cases whose result
         differs from the stored recording.
 
-The inputs are one valid file, a genuine version-1 file and copies of the
+The inputs are one valid file, the same file in the version-1 and -2
+layout and copies of the
 valid file with one header field, the length or the version changed. Each
 case runs one read command (`info`, `first`, `last`, `lastupdate`, `fetch`
 or `dump`) on one input. The rules are in docs/compatibility/open.md.
@@ -88,24 +89,24 @@ def inputs(base):
         "base": base,
         "v1": bytes(v1),
         "v2": bytes(v2),
-        # OP-1, OP-2: too short for the 128-byte header.
+        # OP-2, OP-3: too short for the 128-byte header.
         "empty": b"",
         "text": b"hello rrd\n",
         "cookie3": b"RRD",
         "cookie4": b"RRD\0",
         "short127": base[:127],
         "short127-badcookie": edit((0, b"XRD\0"), cut=127),
-        # OP-3: cookie.
+        # OP-4: cookie.
         "badcookie": edit((0, b"XRD\0")),
         "cookie-nonul": edit((0, b"RRDX")),
         "badcookie-float": edit((0, b"XRD\0"), (16, struct.pack("<d", 1.5))),
         "badcookie-ver9": edit((0, b"XRD\0"), (4, b"0009\0")),
-        # OP-4: float cookie.
+        # OP-5: float cookie.
         "float": edit((16, struct.pack("<d", 1.5))),
         "float-neg": edit((16, struct.pack("<d", -8.642135e130))),
         "float-ver9": edit((16, struct.pack("<d", 1.5)), (4, b"0009\0")),
         "float-short": edit((16, struct.pack("<d", 1.5)), cut=200),
-        # OP-5: version.
+        # OP-6: version.
         "ver0004": edit((4, b"0004\0")),
         "ver0005": edit((4, b"0005\0")),
         "ver0006": edit((4, b"0006\0")),
@@ -117,13 +118,13 @@ def inputs(base):
         "ver-5abc": edit((4, b"5abc\0")),
         "ver-0003x": edit((4, b"0003x")),
         "ver9-short": edit((4, b"0009\0"), cut=200),
-        # OP-5: a version of 2 or less selects the shorter live head even
+        # OP-6: a version of 2 or less selects the shorter live head even
         # when the rest of the file was written as version 3.
         "relabel0001": edit((4, b"0001\0")),
         "relabel-empty": edit((4, b"\0\0\0\0\0")),
         "relabel-neg": edit((4, b"-1\0\0\0")),
         "relabel-abcd": edit((4, b"abcd\0")),
-        # OP-6: sections in order.
+        # OP-7: sections in order.
         "short-dsdef": base[:DS_DEFS],
         "short-rradef": base[:RRA_DEFS + 10],
         "short-livehead": base[:LIVE_HEAD + 8],
@@ -134,18 +135,18 @@ def inputs(base):
         "rra3": edit((32, q(3))),
         "ds-huge": edit((24, q(1 << 40))),
         "rra-huge": edit((32, q(1 << 40))),
-        # OP-7: data size and trailing bytes.
+        # OP-8: data size and trailing bytes.
         "short-data1": base[:rows_end - 1],
         "short-data8": base[:rows_end - 8],
         "header-only": base[:RRA_PTRS + 16],
         "extra1": edit(extra=b"\0"),
         "extra8": edit(extra=b"\xff" * 8),
         "rra0": edit((32, q(0))),
-        # OP-9: a current-row word outside the archive.
+        # OP-10: a current-row word outside the archive.
         "curptr5": edit((RRA_PTRS, q(5))),
         "curptr99": edit((RRA_PTRS, q(99))),
         "curptr-max": edit((RRA_PTRS, q(-1))),
-        # OP-8: undefined in the reference.
+        # OP-9: undefined in the reference.
         "ds0": edit((24, q(0))),
         "ds-wrap": edit((24, q(2**61))),
         "ds-max": edit((24, q(-1))),
@@ -159,11 +160,11 @@ def inputs(base):
 
 
 # Inputs whose reference results are not a rule: wrapped sizes, zero
-# divisors and row counts past the file. Rondi must exit 0 or 1 (OP-8).
+# divisors and row counts past the file. Rondi must exit 0 or 1 (OP-9).
 UNDEFINED = {"ds0", "ds-wrap", "ds-max", "rra-wrap", "step0", "rows0",
              "pdp0", "rows-huge", "rows-max"}
 # A relabelled file's current-row word is read from the wrong place and is
-# so large that `dump`'s row offset overflows (OP-9).
+# so large that `dump`'s row offset overflows (OP-10).
 UNDEFINED_CASES = {(name, "dump") for name in
                    ("relabel0001", "relabel-empty", "relabel-neg", "relabel-abcd")}
 # Documented divergences Rondi still has: (input, command) -> note.

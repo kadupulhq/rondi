@@ -23,8 +23,9 @@ and **reference-source-inspection** (none in this document); **must**,
 - *ds* and *rra* are the DS and archive counts at header offsets 24 and 32,
   *n* an archive's row count, *c* its current-row word.
 - Error output is `ERROR: <message>` and a newline on standard error and
-  exit status 1. The rules give only `<message>`; `<path>` is the path as
-  given on the command line.
+  exit status 1; `first` and `last` also print `-1` on standard output
+  first ([`cli.md`](cli.md) CLI-36). The rules give only `<message>`;
+  `<path>` is the path as given on the command line.
 - Vector ids are `<number>-<input>-<command>`, for example
   `015-v2-first`; the rules cite an input name for all of its cases, or
   `<input>-<command>` for one. Every input is read with `info`, `first`,
@@ -59,7 +60,7 @@ version wins over a short file (`ver9-short`).
 
 **OP-3** (black-box; must). A non-empty file shorter than 128 bytes fails
 with `reached EOF while loading header rrd->stat_head`, whatever it holds
-(`text`, `cookie3`, `cookie4`, `short127`).
+(`text`, `cookie3`, `cookie4`, `short127`; also CLI-76).
 
 **OP-4** (black-box; must). Bytes 0 to 3 must be `RRD` and a NUL. Otherwise
 the open fails with `'<path>' is not an RRD file` (`badcookie`, and
@@ -83,8 +84,9 @@ up to the first other character; no digits give 0.
   `rrd_version`.
 - A value below 3, including 0, a negative value and text without digits,
   selects the old layout: the live head is 8 bytes, the last update only,
-  and the microseconds read as 0 (`v1` and `v2`, which are genuine old
-  files). Otherwise the live head is the 16 bytes of CR-41. A version-3 file
+  and the microseconds read as 0 (`v1` and `v2`: the base file in the old
+  layout, built by changing the version and removing the microseconds
+  field). Otherwise the live head is the 16 bytes of CR-41. A version-3 file
   whose field is changed to such a value is read with the old layout, so
   every later section comes from 8 bytes earlier (`relabel0001`,
   `relabel-empty`, `relabel-neg`, `relabel-abcd`).
@@ -111,8 +113,9 @@ plus that length fails with
 header size plus the row length (`short-data1`, `short-data8`,
 `header-only`: all `1328`). Bytes after the rows are ignored by every
 command (`extra1`, and `extra8`, which appends eight `0xff` bytes). A file
-with no archives opens (`rra0`); what each command then does is pinned by
-its vectors (`first` fails with `invalid rraindex number`, `fetch` with
+with no archives opens (`rra0`; its live head is then read from where the
+archive definitions were, so `last` prints a meaningless time); what each
+command then does is pinned by its vectors (`first` fails with `invalid rraindex number`, `fetch` with
 `the RRD does not contain an RRA matching the chosen CF`, and `info`,
 `last`, `lastupdate` and `dump` succeed).
 
@@ -139,9 +142,11 @@ count (for example `dump`, `fetch` and `first`); `info`, `last` and
 *c* as stored. When *c* is not below the archive's row count *n*, the read
 commands still open the file (`curptr5`, `curptr99`, `curptr-max`):
 
-- `fetch` treats row ((*c* + 1) mod 2^64) mod *n* as the oldest, so with
-  *n* = 5, *c* = 5 starts at row 1, *c* = 99 at row 0 and *c* = 2^64 − 1
-  at row 0.
+- `fetch` treats row (*c* + 1) mod *n* as the oldest for *c* below 2^32
+  (with *n* = 5, *c* = 5 starts at row 1 and *c* = 99 at row 0), and row 0
+  for *c* = 2^64 − 1. For other *c* of 2^32 or more the result is
+  **undefined**: probes show *c* = 2^63 − 1 starting at row 0 and values
+  from 2^63 up printing numbers from outside the archive.
 - `dump` starts at row *c* + 1 (mod 2^64) when that is below *n*, and at row
   0 otherwise: all three inputs start at row 0.
 - `first`, `last` and `lastupdate` do not depend on *c*.
@@ -160,8 +165,8 @@ every other `fetch` vector; `open.linux-x86_64.vectors` records the 17
 
 ## Known divergences
 
-- **OP-div-1**: for *c* = 2^64 − 1 Rondi's `fetch` starts at row 1, taking
-  *c* modulo *n* before adding 1 (`curptr-max-fetch`).
+- **OP-div-1**: for *c* = 2^64 − 1 Rondi's `fetch` starts at row 1 instead
+  of row 0 (`curptr-max-fetch`).
 
 ## Tests
 
