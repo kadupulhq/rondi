@@ -287,12 +287,16 @@ mod tests {
 
     #[test]
     fn rrdtool_errors_keep_their_text() {
-        let text = xml(&database()).replace("<step>10</step>", "<step>x</step>");
-        let Err(StoreError::Rrd(message)) = database_from_xml(text.as_bytes(), false) else {
-            panic!("a bad step must fail");
-        };
-        // RRDtool's text, with its `ling` (restore.md RS-43).
-        assert_eq!(message, "ling 19: get_xml_ulong from 'x' Invalid argument");
+        // Only macOS rejects a step with no digits; Linux reads it as 0
+        // (restore.md RS-36).
+        if cfg!(target_os = "macos") {
+            let text = xml(&database()).replace("<step>10</step>", "<step>x</step>");
+            let Err(StoreError::Rrd(message)) = database_from_xml(text.as_bytes(), false) else {
+                panic!("a bad step must fail");
+            };
+            // RRDtool's text, with its `ling` (restore.md RS-43).
+            assert_eq!(message, "ling 19: get_xml_ulong from 'x' Invalid argument");
+        }
         let text = xml(&database()).replace("<type> COUNTER </type>", "<type> BOGUS </type>");
         assert!(matches!(
             database_from_xml(text.as_bytes(), false),
