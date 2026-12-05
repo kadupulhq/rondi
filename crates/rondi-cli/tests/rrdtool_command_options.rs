@@ -96,7 +96,11 @@ fn run(program: &Path, dir: &Path, args: &[&OsStr], stdin: &[u8], env: &[(&str, 
         command.env(key, value);
     }
     let mut child = command.spawn().unwrap();
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    // A program that rejects its arguments can exit before reading its
+    // input; the broken pipe that leaves is not part of the comparison.
+    if let Err(error) = child.stdin.take().unwrap().write_all(stdin) {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+    }
     let out = child.wait_with_output().unwrap();
     Run {
         stdout: normalize(&out.stdout),
