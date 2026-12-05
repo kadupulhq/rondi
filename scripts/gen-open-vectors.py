@@ -186,6 +186,8 @@ def inputs(base):
         "text-type-nonul": edit((DS_DEFS + 20, b"GAUGE" * 4)),
         "text-lastds-nonul": edit((PDP_PREP, b"1" * 30 + b"yy")),
         "text-cf-nonul": edit((RRA_DEFS + 120, b"MAX" + b"X" * 17 + b"DDDD")),
+        # OP-8: a required size of 2^63 or more prints as a negative number.
+        "rows-signed": edit((RRA_DEFS + 24, q(2**59 + 2**58))),
     }
 
 

@@ -477,6 +477,13 @@
 475-text-cf-nonul-lastupdate	same	-	text-cf-nonul	lastupdate	text-cf-nonul.rrd
 476-text-cf-nonul-fetch	same	-	text-cf-nonul	fetch	text-cf-nonul.rrd	AVERAGE	-s	999999990	-e	1000000100
 477-text-cf-nonul-dump	same	-	text-cf-nonul	dump	text-cf-nonul.rrd
-478-missing-info	same	-	-	info	missing.rrd
-479-missing-fetch	same	-	-	fetch	missing.rrd	AVERAGE	-s	999999990	-e	1000000100
-480-missing-dump	same	-	-	dump	missing.rrd
+478-rows-signed-info	same	-	rows-signed	info	rows-signed.rrd
+479-rows-signed-first	same	-	rows-signed	first	rows-signed.rrd
+480-rows-signed-first1	same	-	rows-signed	first	--rraindex	1	rows-signed.rrd
+481-rows-signed-last	same	-	rows-signed	last	rows-signed.rrd
+482-rows-signed-lastupdate	same	-	rows-signed	lastupdate	rows-signed.rrd
+483-rows-signed-fetch	same	-	rows-signed	fetch	rows-signed.rrd	AVERAGE	-s	999999990	-e	1000000100
+484-rows-signed-dump	same	-	rows-signed	dump	rows-signed.rrd
+485-missing-info	same	-	-	info	missing.rrd
+486-missing-fetch	same	-	-	fetch	missing.rrd	AVERAGE	-s	999999990	-e	1000000100
+487-missing-dump	same	-	-	dump	missing.rrd
