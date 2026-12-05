@@ -1801,8 +1801,10 @@ stopping before the first piece that would take it past 253 bytes; it
 writes the bytes it keeps as they are, so the output need not be valid
 UTF-8 (`exportdoc-065` to `-068`, `-088`, tagged `undefined`). The limit
 applies to the `start` and `end` meta entries and to the time column of
-XML and the delimited formats; JSONTIME rows keep labels of at least 260
-bytes whole (`exportdoc-089`, `-110`, `-111`).
+XML and the delimited formats; JSONTIME rows keep their whole label,
+also of 255 and 260 bytes (`exportdoc-110`, `-111`). A JSON `start` or
+`end` entry with an overflowing label shows no overflowed byte, because
+GR-112 cuts its line first (`exportdoc-089`).
 
 **GR-110** (bb; compat). A `PRINT` or `GPRINT` whose format the numeric
 check of format-strings.md FS-9 refuses — a `valstrftime` or
