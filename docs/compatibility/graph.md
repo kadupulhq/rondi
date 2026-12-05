@@ -157,7 +157,7 @@ directory as `<dir>`.
 | `ruleexport` | `HRULE` and `VRULE` in the `<rules>` section of XML and JSON exports (GR-99) |
 | `duration` | a value format under the `duration` axis formatter (GR-25) |
 | `repeat` | options that may be given once, `--graph-type` and `-I` (GR-18, GR-19) |
-| `exportdoc` | the layout of the export documents and `graphv` keys: meta sections, element kinds, value and string text (GR-102 to GR-107) |
+| `exportdoc` | the layout of the export documents and `graphv` keys: meta sections, element kinds, value and string text, and the edge cases of GR-108 to GR-111 (GR-102 to GR-111) |
 
 ## 1. Command line
 
@@ -1763,6 +1763,41 @@ DEL and bytes above 0x7f included, is copied (`exportdoc-019` to `-032`,
 `graphv` keys of GR-82 also copy their text unchanged between the double
 quotes: a `"` in a print, legend or `image_info` is not escaped
 (`exportdoc-047`).
+
+**GR-108** (bb; compat). Leading white space. A column name (the
+legend list, the CSV, TSV and SSV header, the `XPORT` legend included) and
+the text of a `line` entry start after any leading space, tab, line feed,
+vertical tab, form feed and carriage return of the legend. An `area` entry
+is two spaces and then the whole legend, its own leading white space
+kept; `comment` and `gprint` entries keep theirs (`exportdoc-049` to
+`-062`).
+
+**GR-109** (bb; compat, platform-specific). A time label formatted by an
+`--x-grid` LFM (GR-86), in a row or in the `start` and `end` meta entries,
+has a length limit. On macOS the formatted label is cut after 254 bytes,
+also in the middle of a conversion's text. On Linux (x86_64 and aarch64)
+the label is built piece by piece, each literal byte and each whole
+conversion in turn, and stops before the first piece that would take it
+past 253 bytes: a label of 254 bytes whose last two come from `%M` keeps
+only the 252 literal bytes before it (`exportdoc-063` to `-068`, with
+Linux expectations for `-065` to `-068`).
+
+**GR-110** (bb; compat). A `PRINT` or `GPRINT` whose format the numeric
+check of format-strings.md FS-9 refuses — a `valstrftime` or
+`valstrfduration` format, or `%s%%` — makes an XML or JSON export fail
+with `ERROR: bad format for PRINT in "<format>'` (the quotes do not
+match), exit 1. The document is written up to and including the legend
+list first: `xport` prints it on standard output, and `graph` with a file
+name writes it to the file; `graph -` writes nothing. CSV, TSV and SSV
+exports have no print texts and do not fail here, though `%s%%` is
+refused earlier by the format check of the delimited export
+(`exportdoc-069` to `-083`).
+
+**GR-111** (bb; compat). A `:strftime` `PRINT` or `GPRINT` over a VDEF
+that has no time (an `AVERAGE`, for example) repeats the text of the
+print or gprint item before it in element order, whatever that item was,
+or is empty when it is the first (`exportdoc-084` to `-087`). The time
+shown by later `:strftime` items is format-strings.md FS-30's.
 
 ## 13. Limits
 
