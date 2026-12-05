@@ -137,8 +137,8 @@ count (for example `dump`, `fetch` and `first`); `info`, `last` and
 `lastupdate` succeed on the inputs that still parse.
 
 **OP-11** (rondi policy; must). Rondi reads the header into memory, so it
-caps the header size at 64 MiB (67108864 bytes), enough for about 290000
-data sources. A file whose header sections all fit in the file (OP-7) but
+caps the header size at 64 MiB (67108864 bytes), enough for about 215000
+data sources with one archive. A file whose header sections all fit in the file (OP-7) but
 whose header size is larger fails with
 `RRD header of <size> bytes exceeds Rondi's 64 MiB limit` before the header
 is read. RRDtool has no such limit and maps the file instead; such a header
