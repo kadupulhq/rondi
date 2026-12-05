@@ -24,14 +24,6 @@ pub(crate) fn atol(value: &str) -> i64 {
     i64::from(unsafe { libc::atol(value.as_ptr()) })
 }
 
-pub(crate) fn buffer_text(buffer: &[u8]) -> String {
-    let end = buffer
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(buffer.len());
-    String::from_utf8_lossy(&buffer[..end]).into_owned()
-}
-
 /// RRDtool's decimal string conversion. The second value is the end of the
 /// conversion; 0 means none, which also covers an out-of-range exponent.
 fn rrd_strtod(text: &[u8]) -> (f64, usize) {

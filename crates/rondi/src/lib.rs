@@ -23,6 +23,7 @@ mod rrd_restore;
 pub mod safe_fs;
 pub(crate) mod storage;
 pub mod time;
+mod tune_header;
 mod tune_modify;
 mod update;
 pub mod vdef;
@@ -34,14 +35,13 @@ pub use format::{
 pub use hw_tune::{HwTuneOption, tune_holt_winters, tune_holt_winters_file};
 pub use locale::{Locale, TimeLocale};
 pub use rrd_binary::{
-    RrdArchiveInfo, RrdCdpPrepInfo, RrdDataSourceInfo, RrdDataSourceTune, RrdDumpHeader,
-    RrdFetchRows, RrdInfo, RrdResizeAction, RrdTuneBound, cf_conv_error, create_rrd_file,
-    dst_conv_error, dump_rrd_file, dump_rrd_file_with_header, dump_rrd_file_with_header_bytes,
-    dump_rrd_open_file, dump_rrd_open_file_bytes, fetch_rrd_file, fetch_rrd_open_file,
-    fetch_rrd_open_rows, fetch_rrd_rows, first_rrd_time, first_rrd_time_from_info,
-    inspect_rrd_file, inspect_rrd_open_file, is_rrd_locking_mode, open_output_file,
-    parse_rrd_scaled_duration, rrd_name_error, tune_rrd_data_sources, tune_rrd_data_sources_file,
-    with_rrd_locking,
+    RrdArchiveInfo, RrdCdpPrepInfo, RrdDataSourceInfo, RrdDumpHeader, RrdFetchRows, RrdInfo,
+    RrdResizeAction, cf_conv_error, create_rrd_file, dst_conv_error, dump_rrd_file,
+    dump_rrd_file_with_header, dump_rrd_file_with_header_bytes, dump_rrd_open_file,
+    dump_rrd_open_file_bytes, fetch_rrd_file, fetch_rrd_open_file, fetch_rrd_open_rows,
+    fetch_rrd_rows, first_rrd_time, first_rrd_time_from_info, inspect_rrd_file,
+    inspect_rrd_open_file, is_rrd_locking_mode, open_output_file, parse_rrd_scaled_duration,
+    rrd_name_error, with_rrd_locking,
 };
 pub use rrd_create::{CreateOptions, create_rrd};
 #[cfg(unix)]
@@ -52,6 +52,7 @@ pub use rrd_restore::{
     RestoreError, RestoreInput, RestoreInteger, RestoreScope, restore_rrd_file, restore_rrd_input,
 };
 pub use storage::{DEFAULT_IDEMPOTENCY_WINDOW, DEFAULT_MAX_ROWS, Store, StoreError, StoreOptions};
+pub use tune_header::{HeaderOption, find_data_source, tune_header, tune_header_file};
 pub use tune_modify::{RrdRowChange, RrdStructureOp, modify_rrd_file};
 pub use update::{
     RrdRawUpdate, RrdUpdateSummary, update_rrd_file, update_rrd_file_precise, update_rrd_raw_batch,
