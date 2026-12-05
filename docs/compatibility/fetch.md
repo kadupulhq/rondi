@@ -76,8 +76,54 @@ the caller's. A fetch whose result would have more than 10,000,000 rows,
 or whose stamps would not be representable, is refused, as graph.md GR-92
 and RD-017 refuse such fetches for graphs.
 
+## The `rrdtool fetch` command on an `.rrd` file
+
+FE-1 to FE-5 also describe `rrdtool fetch` on an `.rrd` file. These rules
+add what the command does around them. They were found by black-box runs
+of `rrdtool fetch` 1.11.0 and are checked by
+`crates/rondi-cli/tests/rrd_read_differential.rs` and the `cli-commands`
+vectors.
+
+**FE-7** (documentation, black-box; must). The synopsis is
+`rrdtool fetch <file> <CF> [options]`, with the options of `cli.md`
+(`--resolution|-r`, `--start|-s`, `--end|-e`, `--align-start|-a`,
+`--daemon|-d`). Fewer than two words after the options fail with
+`Usage: rrdtool fetch <file> <CF> [options]`. The CF must be exactly
+`AVERAGE`, `MIN`, `MAX` or `LAST`; anything else, lower case included,
+fails with `unknown consolidation function '<CF>'`. The file is opened by
+the rules of `open.md`.
+
+**FE-8** (documentation, black-box; must). `--start` and `--end` are
+at-style times (`time-spec.md`). The end defaults to now and the start to
+`end-1d`, 86400 seconds earlier. Each may be given relative to the other;
+both relative fails with
+`the start and end times cannot be specified relative to each other`.
+`--resolution` is a duration in seconds with the suffixes of `cli.md`;
+without it *r* is the database step *S*.
+
+**FE-9** (documentation, black-box; must). `--align-start` matters only
+together with `--resolution`. With both, the start and the end are each
+moved down by *s* mod *r* before the archive is chosen, and the fetch then
+behaves as FE-2 to FE-5 with the moved window: 878 random windows over
+steps of 10, 60 and 300 seconds and resolutions from 1 to 3600 seconds,
+with and without `--align-start`, all agree with this. Without
+`--resolution`, `--align-start` changes nothing (300 of 300 windows).
+
+**FE-10** (black-box; must). The rows of the archive read are taken in age
+order starting after its current-row word, as `open.md` OP-10 states for a
+word outside the archive. The output is printed by `cli.md` CLI-66; the
+command prints every row of the result, with no limit on their number.
+
+**FE-11** (rondi policy). The library calls that collect the result of an
+`.rrd` fetch in memory (`fetch_rrd_rows`, `fetch_rrd_open_rows` and the
+fetch behind them) refuse a result of more than 10,000,000 rows with
+`RRD fetch output exceeds the 10 million row safety limit`; the command of
+FE-10 streams its rows and is not limited.
+
 ## Tests
 
+`crates/rondi-cli/tests/rrd_read_differential.rs` compares random
+`.rrd` fetches, with and without `-r` and `-a`, between RRDtool and Rondi.
 `crates/rondi/tests/native_differential.rs` fetches random windows,
 consolidation functions and resolutions from the random `.rondi`
 databases it builds and compares the step, stamps and values with
