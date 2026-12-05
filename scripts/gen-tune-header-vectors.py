@@ -9,10 +9,12 @@ described in docs/compatibility/tune-header.md.
         Create the input files with the reference rrdtool, run every case
         and replace the vectors.
 
-    scripts/gen-tune-header-vectors.py overrides --platform linux [--rrdtool PATH]
+    scripts/gen-tune-header-vectors.py overrides --platform linux-x86_64 [--rrdtool PATH]
         Replay the committed inputs on another platform and write
         expected/<input>.<platform>.vectors for the cases whose outcome
-        differs there.
+        differs there. The platform is `linux-` and the architecture name
+        Rust uses (`x86_64`, `aarch64`). The x86_64 NaN sign is folded as
+        tune_header_spec.rs folds it, so it alone makes no override.
 
 The vector format, the reference runs and the input handling are those of
 scripts/gen-tune-modify-vectors.py, which this script imports. Only the
@@ -242,6 +244,29 @@ def write(rrdtool):
         print(f"wrote {len(lines) - 1} cases")
 
 
+NEGATIVE_NAN = (0xFFF8 << 48).to_bytes(8, "little")
+POSITIVE_NAN = (0x7FF8 << 48).to_bytes(8, "little")
+
+
+def folded(sections, original):
+    """The vector as tune_header_spec.rs compares it on x86_64: an
+    `unchanged` file stands for the input bytes, and every negative quiet
+    NaN word of the file bytes is made positive."""
+    out = dict(sections)
+    if "unchanged" in out:
+        del out["unchanged"]
+        out["file"] = original
+    for name in ("file", "prefix"):
+        data = out.get(name)
+        if data is None:
+            continue
+        words = [data[i:i + 8] for i in range(0, len(data) - len(data) % 8, 8)]
+        tail = data[len(words) * 8:]
+        out[name] = b"".join(POSITIVE_NAN if w == NEGATIVE_NAN else w
+                             for w in words) + tail
+    return out
+
+
 def overrides(rrdtool, platform):
     expected = os.path.join(DATA, "expected")
     stored = {name[:-4]: os.path.join(DATA, "inputs", name)
@@ -260,7 +285,8 @@ def overrides(rrdtool, platform):
             with open(stored[inp], "rb") as handle:
                 original = handle.read()
             blob = render(cid, original, result, prefix)
-            if tm.parse_vectors(blob)[cid] == recorded[cid]:
+            seen = folded(tm.parse_vectors(blob)[cid], original)
+            if seen == folded(recorded[cid], original):
                 continue
             differing.append(cid)
             packed[inp] = packed.get(inp, b"") + blob
@@ -274,7 +300,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("mode", choices=["write", "overrides"])
     parser.add_argument("--rrdtool", default="rrdtool")
-    parser.add_argument("--platform", default="linux")
+    parser.add_argument("--platform", default="linux-x86_64")
     opts = parser.parse_args()
     version = tm.run(opts.rrdtool, ["--version"])[1].decode()
     if not version.startswith("RRDtool 1.11.0 "):

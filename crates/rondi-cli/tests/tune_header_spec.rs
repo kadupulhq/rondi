@@ -97,7 +97,8 @@ fn parse_vectors(bytes: &[u8], into: &mut BTreeMap<String, BTreeMap<String, Vec<
 }
 
 /// The recorded results by case id: `expected/<input>.vectors`, with
-/// `expected/<input>.linux.vectors` replacing cases on Linux.
+/// `expected/<input>.linux-<arch>.vectors` replacing cases on Linux for that
+/// architecture.
 fn load_vectors() -> BTreeMap<String, Vector> {
     let dir = Path::new(DATA).join("expected");
     let mut names: Vec<String> = std::fs::read_dir(&dir)
@@ -110,7 +111,8 @@ fn load_vectors() -> BTreeMap<String, Vector> {
         parse_vectors(&std::fs::read(dir.join(name)).unwrap(), &mut raw);
     }
     if cfg!(target_os = "linux") {
-        for name in names.iter().filter(|name| name.ends_with(".linux.vectors")) {
+        let suffix = format!(".linux-{}.vectors", std::env::consts::ARCH);
+        for name in names.iter().filter(|name| name.ends_with(&suffix)) {
             let mut overrides = BTreeMap::new();
             parse_vectors(&std::fs::read(dir.join(name)).unwrap(), &mut overrides);
             raw.extend(overrides);

@@ -162,3 +162,12 @@ vectors (tune-modify.md), and every vector keeps the file's bytes.
 and, when the pinned RRDtool is installed, against RRDtool. The TH-11 cases
 are marked `refuse-own`: Rondi must fail, leave the bytes the earlier
 options wrote, and print the TH-11 message.
+
+`expected/<input>.linux-<arch>.vectors` replace cases on Linux for one
+architecture; `scripts/gen-tune-header-vectors.py overrides --platform
+linux-x86_64`, run in the CI image on that architecture, records them. On
+x86_64 an unknown bound is that platform's default NaN, which is
+negative (tune-modify.md TM-29); the replay reads it as the positive one,
+so the NaN sign makes no override. Linux
+x86_64 has two: cases 089 and 090 store a 41-digit bound whose last bit
+rounds differently there (numbers.md NM-6). Linux aarch64 has none.
