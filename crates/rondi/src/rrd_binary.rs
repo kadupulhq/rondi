@@ -1,7 +1,6 @@
 //! Read and fetch support for RRDtool versions 0003-0005 on the common 64-bit
 //! little-endian layout. Operations reject source/archive features they do not implement.
 
-use crate::format::{RrdFetchResult, RrdFetchRow};
 use crate::storage::StoreError;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -262,346 +261,6 @@ pub fn inspect_rrd_open_file(file: File, path: &Path) -> Result<RrdInfo, StoreEr
     read_info(&mut file, path)
 }
 
-pub(crate) fn fetch_path(
-    path: &Path,
-    consolidation: &str,
-    requested_start: i64,
-    requested_end: i64,
-    requested_step: u64,
-) -> Result<RrdFetchResult, StoreError> {
-    if requested_step == 0 || requested_end < requested_start {
-        return Err(StoreError::RrdUnsupported(
-            "RRD fetch requires a positive resolution and end >= start".into(),
-        ));
-    }
-    fetch_rrd_open_file(
-        open_rrd_read(path)?,
-        path,
-        consolidation,
-        requested_start,
-        requested_end,
-        requested_step,
-    )
-}
-
-/// Collected fetches hold every row in memory, so they stop here; the
-/// `rrdtool fetch` command streams through [`fetch_rrd_rows`] instead.
-const MAX_COLLECTED_FETCH_ROWS: usize = 10_000_000;
-
-/// Fetch from an already opened descriptor under a shared RRD lock.
-pub fn fetch_rrd_open_file(
-    file: File,
-    path: &Path,
-    consolidation: &str,
-    requested_start: i64,
-    requested_end: i64,
-    requested_step: u64,
-) -> Result<RrdFetchResult, StoreError> {
-    let fetch = prepare_fetch(
-        file,
-        path,
-        consolidation,
-        requested_start,
-        requested_end,
-        requested_step,
-        Some(MAX_COLLECTED_FETCH_ROWS),
-    )?;
-    if fetch.len() > MAX_COLLECTED_FETCH_ROWS {
-        return Err(StoreError::RrdUnsupported(
-            "RRD fetch output exceeds the 10 million row safety limit".into(),
-        ));
-    }
-    let rows = fetch.rows().collect();
-    Ok(RrdFetchResult {
-        start: fetch.start,
-        end: fetch.end,
-        step: fetch.step,
-        data_sources: fetch.data_sources,
-        rows,
-    })
-}
-
-/// A fetch whose rows are produced on demand, as RRDtool fills its data
-/// area. Only the stored rows inside the archive are held, so memory is
-/// bounded by the file rather than by the requested range.
-#[derive(Debug)]
-pub struct RrdFetchRows {
-    /// The aligned request start RRDtool reports.
-    pub start: i64,
-    /// The aligned request end RRDtool reports.
-    pub end: i64,
-    pub step: u64,
-    pub data_sources: Vec<String>,
-    /// The error for the last archive whose consolidation function name
-    /// is unknown, which `rrdtool fetch` reports after printing the rows.
-    pub consolidation_name_error: Option<Vec<u8>>,
-    count: usize,
-    first_timestamp: i64,
-    step_i64: i64,
-    first_index: i128,
-    first_stored: i128,
-    row_count: i128,
-    in_archive_range: bool,
-    stored: Vec<u8>,
-    ds_count: usize,
-}
-
-impl RrdFetchRows {
-    /// The number of rows [`Self::rows`] yields.
-    pub fn len(&self) -> usize {
-        self.count
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.count == 0
-    }
-
-    pub fn rows(&self) -> impl Iterator<Item = RrdFetchRow> + '_ {
-        let row_bytes = self.ds_count * VALUE_LEN;
-        (0..self.count).map(move |offset| {
-            let index = self.first_index + offset as i128;
-            // prepare_fetch checked that every timestamp fits.
-            let timestamp = self.first_timestamp + self.step_i64 * offset as i64;
-            let values = if index < 0 || index >= self.row_count || !self.in_archive_range {
-                vec![None; self.ds_count]
-            } else {
-                let at = (index - self.first_stored) as usize * row_bytes;
-                self.stored[at..at + row_bytes]
-                    .as_chunks::<VALUE_LEN>()
-                    .0
-                    .iter()
-                    .map(|chunk| {
-                        let value = f64::from_le_bytes(*chunk);
-                        // RRDtool copies stored rows as they are; only
-                        // NaN means unknown, so infinities reach the caller.
-                        (!value.is_nan()).then_some(value)
-                    })
-                    .collect()
-            };
-            RrdFetchRow { timestamp, values }
-        })
-    }
-}
-
-/// Opens `path` and prepares a fetch without materialising its rows.
-pub fn fetch_rrd_rows(
-    path: impl AsRef<Path>,
-    consolidation: &str,
-    start: i64,
-    end: i64,
-    resolution: u64,
-) -> Result<RrdFetchRows, StoreError> {
-    let path = path.as_ref();
-    if resolution == 0 || end < start {
-        return Err(StoreError::RrdUnsupported(
-            "RRD fetch requires a positive resolution and end >= start".into(),
-        ));
-    }
-    prepare_fetch(
-        open_rrd_read(path)?,
-        path,
-        consolidation,
-        start,
-        end,
-        resolution,
-        None,
-    )
-}
-
-/// [`fetch_rrd_rows`] on a file the caller opened, under a shared RRD lock
-/// released when the result is built. `path` names it in errors. As in
-/// For fetch, an end before the start fails only when the aligned
-/// range is empty.
-pub fn fetch_rrd_open_rows(
-    file: File,
-    path: &Path,
-    consolidation: &str,
-    start: i64,
-    end: i64,
-    resolution: u64,
-) -> Result<RrdFetchRows, StoreError> {
-    prepare_fetch(file, path, consolidation, start, end, resolution, None)
-}
-
-fn prepare_fetch(
-    file: File,
-    path: &Path,
-    consolidation: &str,
-    requested_start: i64,
-    requested_end: i64,
-    requested_step: u64,
-    row_limit: Option<usize>,
-) -> Result<RrdFetchRows, StoreError> {
-    // Fetch itself accepts an end before the start; only the aligned
-    // range below can fail. rrdtool fetch checks the order before calling it.
-    if requested_step == 0 {
-        return Err(StoreError::RrdUnsupported(
-            "RRD fetch requires a positive resolution and end >= start".into(),
-        ));
-    }
-    let mut file = RrdFileLock::shared(file)?;
-    file.seek(SeekFrom::Start(0))?;
-    let info = read_info(&mut file, path)?;
-    let archive_index = choose_archive(
-        &info,
-        consolidation,
-        requested_start,
-        requested_end,
-        requested_step,
-    )?;
-    let archive = &info.archives[archive_index];
-    // A damaged row_cnt that the wrapped size check on open lets through
-    // would otherwise drive the row arithmetic below past the file.
-    require_rows_in_file(&info, archive, file.metadata()?.len())?;
-    let step = info
-        .step
-        .checked_mul(archive.pdp_per_row)
-        .ok_or_else(|| rrd_error("RRD archive step overflows"))?;
-    let step_i64 = i64::try_from(step).map_err(|_| rrd_error("RRD archive step overflows"))?;
-    let start = requested_start
-        .checked_sub(
-            requested_start
-                .checked_rem_euclid(step_i64)
-                .ok_or_else(divides_by_zero)?,
-        )
-        .ok_or_else(|| rrd_error("RRD fetch start overflows"))?;
-    let mut end = requested_end
-        .checked_add(
-            step_i64
-                - requested_end
-                    .checked_rem_euclid(step_i64)
-                    .ok_or_else(divides_by_zero)?,
-        )
-        .ok_or_else(|| rrd_error("RRD fetch end overflows"))?;
-    if end < start {
-        // The unsigned row count wraps to a size malloc cannot satisfy.
-        return Err(StoreError::Rrd("malloc fetch data area".into()));
-    }
-    // The rows a fetch returns end after `start` and by `end`, one per
-    // step (graph.md GR-92: exactly 10,000,000 rows are within the limit).
-    let range_rows = end
-        .checked_sub(start)
-        .and_then(|span| usize::try_from(span / step_i64).ok())
-        .ok_or_else(|| rrd_error("RRD fetch range is too large"))?;
-    if row_limit.is_some_and(|limit| range_rows > limit) {
-        return Err(StoreError::RrdUnsupported(
-            "RRD fetch range exceeds the 10 million row safety limit".into(),
-        ));
-    }
-
-    let archive_end = info
-        .last_update
-        .checked_sub(
-            info.last_update
-                .checked_rem_euclid(step_i64)
-                .ok_or_else(divides_by_zero)?,
-        )
-        .ok_or_else(|| rrd_error("RRD archive end overflows"))?;
-    let archive_start = archive_end
-        .checked_sub(
-            step_i64
-                // RRDtool computes row_cnt - 1 unsigned, so an empty
-                // archive starts one step after its end. Row counts are bound
-                // by the file length, which keeps the cast in range.
-                .checked_mul(archive.rows.wrapping_sub(1) as i64)
-                .ok_or_else(|| rrd_error("RRD archive time range overflows"))?,
-        )
-        .ok_or_else(|| rrd_error("RRD archive time range overflows"))?;
-    let start_offset =
-        (i128::from(start) + i128::from(step) - i128::from(archive_start)) / i128::from(step);
-    let end_offset = (i128::from(archive_end) - i128::from(end)) / i128::from(step);
-    let row_count = i128::from(archive.rows);
-    let mut pointer = 0_i128;
-    let in_archive_range =
-        start <= archive_end && i128::from(end) >= i128::from(archive_start) - i128::from(step);
-    if in_archive_range {
-        pointer = if start_offset <= 0 {
-            i128::from(archive.current_row) + 1
-        } else {
-            i128::from(archive.current_row) + 1 + start_offset
-        }
-        .checked_rem_euclid(row_count)
-        .ok_or_else(divides_by_zero)?;
-    }
-
-    // The rows inside the archive form one circular run starting at
-    // `pointer`; read it in at most two pieces instead of one read per row.
-    let row_bytes = info.data_sources.len() * VALUE_LEN;
-    let stored_rows = if in_archive_range {
-        let first = start_offset.max(0);
-        let last = (row_count - end_offset).min(row_count);
-        usize::try_from((last - first).max(0)).map_err(|_| rrd_error("RRD row count overflows"))?
-    } else {
-        0
-    };
-    let mut stored = vec![0_u8; stored_rows * row_bytes];
-    let mut filled = 0;
-    let mut segment_start = pointer;
-    while filled < stored.len() {
-        let segment_rows =
-            (row_count - segment_start).min(((stored.len() - filled) / row_bytes) as i128);
-        let offset = archive
-            .data_offset
-            .checked_add(
-                u64::try_from(segment_start)
-                    .map_err(|_| rrd_error("RRD row offset overflows"))?
-                    .checked_mul(row_bytes as u64)
-                    .ok_or_else(|| rrd_error("RRD row offset overflows"))?,
-            )
-            .ok_or_else(|| rrd_error("RRD row offset overflows"))?;
-        let length = segment_rows as usize * row_bytes;
-        file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(&mut stored[filled..filled + length])?;
-        filled += length;
-        segment_start = 0;
-    }
-
-    let first_index = start_offset;
-    let count = usize::try_from((row_count - end_offset - first_index).max(0))
-        .map_err(|_| rrd_error("RRD result is too large"))?;
-    let first_timestamp = start
-        .checked_add(step_i64)
-        .ok_or_else(|| rrd_error("RRD fetch timestamp overflows"))?;
-    // Every row timestamp and the one after the last must fit, so rows()
-    // can compute them unchecked.
-    i64::try_from(count)
-        .ok()
-        .and_then(|count| step_i64.checked_mul(count))
-        .and_then(|span| first_timestamp.checked_add(span))
-        .ok_or_else(|| rrd_error("RRD fetch timestamp overflows"))?;
-    // RRDtool reports the aligned request bounds, not the first/last emitted
-    // row timestamps.
-    end = start
-        .checked_add(
-            step_i64
-                .checked_mul(
-                    i64::try_from(count).map_err(|_| rrd_error("RRD result is too large"))?,
-                )
-                .ok_or_else(|| rrd_error("RRD fetch range overflows"))?,
-        )
-        .ok_or_else(|| rrd_error("RRD fetch range overflows"))?;
-    Ok(RrdFetchRows {
-        start,
-        end,
-        step,
-        ds_count: info.data_sources.len(),
-        consolidation_name_error: info
-            .archives
-            .iter()
-            .rev()
-            .find_map(|archive| cf_conv_error(&archive.raw_consolidation)),
-        data_sources: info.data_sources.into_iter().map(|ds| ds.name).collect(),
-        count,
-        first_timestamp,
-        step_i64,
-        first_index,
-        first_stored: start_offset.max(0),
-        row_count,
-        in_archive_range,
-        stored,
-    })
-}
-
 /// Refuses an archive whose rows, sized without wrapping, do not fit in the
 /// file. RRDtool accepts such a file because it checks only the wrapped
 /// total; the readers that walk every row then hang or read outside the
@@ -630,19 +289,6 @@ pub(crate) fn require_rows_in_file(
 pub enum RrdResizeAction {
     Grow,
     Shrink,
-}
-
-/// Fetch data from an existing RRDtool file by path. The file is opened
-/// without following a symlink and held under RRDtool-compatible shared
-/// advisory locking for the duration of the read.
-pub fn fetch_rrd_file(
-    path: impl AsRef<Path>,
-    consolidation: &str,
-    start: i64,
-    end: i64,
-    resolution: u64,
-) -> Result<RrdFetchResult, StoreError> {
-    fetch_path(path.as_ref(), consolidation, start, end, resolution)
 }
 
 /// Inspect the bounded metadata header of a supported RRDtool file.
@@ -704,44 +350,6 @@ pub fn rrd_name_error(info: &RrdInfo) -> Option<Vec<u8>> {
             .rev()
             .find_map(|source| dst_conv_error(&source.raw_kind))
     })
-}
-
-/// Return RRDtool's first-row timestamp for an archive index.
-pub fn first_rrd_time(path: impl AsRef<Path>, archive_index: usize) -> Result<i64, StoreError> {
-    let info = inspect_path(path.as_ref())?;
-    first_rrd_time_from_info(&info, archive_index)
-}
-
-/// Compute an archive's first timestamp from its inspected metadata.
-pub fn first_rrd_time_from_info(info: &RrdInfo, archive_index: usize) -> Result<i64, StoreError> {
-    let archive = info
-        .archives
-        .get(archive_index)
-        .ok_or_else(|| StoreError::Rrd("invalid rraindex number".into()))?;
-    // RRDtool negates the unsigned row_cnt - 1, so an empty archive
-    // starts one resolution after its end.
-    rra_row_time(
-        info,
-        archive,
-        (archive.rows.wrapping_sub(1) as i64).wrapping_neg(),
-    )
-}
-
-/// The time of the row `timer` resolutions before an archive's newest one,
-/// computed as RRDtool do: `last_up % (pdp_cnt *
-/// pdp_step)` converts last_up to unsigned long, and all of it wraps.
-fn rra_row_time(info: &RrdInfo, archive: &RrdArchiveInfo, timer: i64) -> Result<i64, StoreError> {
-    let resolution = archive.pdp_per_row.wrapping_mul(info.step);
-    if resolution == 0 {
-        return Err(divides_by_zero());
-    }
-    let last = info.last_update as u64;
-    let offset = timer
-        .wrapping_mul(archive.pdp_per_row as i64)
-        .wrapping_mul(info.step as i64);
-    Ok(last
-        .wrapping_sub(last % resolution)
-        .wrapping_add(offset as u64) as i64)
 }
 
 /// Dump a supported v3 RRDtool file in the upstream XML format.
@@ -949,7 +557,7 @@ pub fn dump_rrd_open_file_bytes(
                 )
                 .ok_or_else(|| rrd_error("RRD row offset overflows"))?;
             file.seek(SeekFrom::Start(offset))?;
-            let timestamp = rra_row_time(&info, archive, row as i64 - (rows as i64 - 1))?;
+            let timestamp = row_end_time(&info, archive, (rows - 1 - row) as u64)?;
             write!(
                 out,
                 "\t\t\t<!-- {} / {} --> <row>",
@@ -1018,74 +626,17 @@ fn rrd_local_timestamp(timestamp: i64) -> Result<String, StoreError> {
     String::from_utf8(bytes.to_vec()).map_err(|_| rrd_error("local timestamp is not UTF-8"))
 }
 
+// `fetch` and `first` live in `rrd_fetch`.
+use crate::rrd_fetch::row_end_time;
+pub use crate::rrd_fetch::{
+    RrdFetchRows, fetch_rrd_file, fetch_rrd_open_file, fetch_rrd_open_rows, fetch_rrd_rows,
+    first_rrd_time, first_rrd_time_from_info,
+};
+
 // The reader that opens and checks a file lives in `rrd_open`.
 pub(crate) use crate::rrd_open::{
     open_rrd_read, read_info, read_info_and_header, rrd_strerror, version_number,
 };
-
-fn choose_archive(
-    info: &RrdInfo,
-    requested_cf: &str,
-    start: i64,
-    end: i64,
-    requested_step: u64,
-) -> Result<usize, StoreError> {
-    let is_basic_cf = |name: &str| matches!(name, "AVERAGE" | "MIN" | "MAX" | "LAST");
-    let mut best_full: Option<(usize, u128)> = None;
-    let mut best_partial: Option<(usize, i128, u128)> = None;
-    for (index, archive) in info.archives.iter().enumerate() {
-        let direct_match = archive.consolidation == requested_cf;
-        let interval_one_match = archive.pdp_per_row == 1
-            && is_basic_cf(requested_cf)
-            && is_basic_cf(&archive.consolidation);
-        if !direct_match && !interval_one_match {
-            continue;
-        }
-        let archive_step = info
-            .step
-            .checked_mul(archive.pdp_per_row)
-            .ok_or_else(|| rrd_error("RRD archive step overflows"))?;
-        let archive_step_i64 =
-            i64::try_from(archive_step).map_err(|_| rrd_error("RRD archive step overflows"))?;
-        let archive_end = info
-            .last_update
-            .checked_sub(
-                info.last_update
-                    .checked_rem_euclid(archive_step_i64)
-                    .ok_or_else(divides_by_zero)?,
-            )
-            .ok_or_else(|| rrd_error("RRD archive end overflows"))?;
-        let span = archive_step_i64
-            .checked_mul(
-                i64::try_from(archive.rows).map_err(|_| rrd_error("RRD row count overflows"))?,
-            )
-            .ok_or_else(|| rrd_error("RRD archive time range overflows"))?;
-        let archive_start = archive_end
-            .checked_sub(span)
-            .ok_or_else(|| rrd_error("RRD archive time range overflows"))?;
-        let step_diff = u128::from(archive_step.abs_diff(requested_step));
-        if archive_start <= start {
-            if best_full.is_none_or(|(_, best_diff)| step_diff < best_diff) {
-                best_full = Some((index, step_diff));
-            }
-        } else {
-            let match_span = i128::from(end)
-                - i128::from(start)
-                - (i128::from(archive_start) - i128::from(start));
-            if best_partial.is_none_or(|(_, best_match, best_diff)| {
-                match_span > best_match || (match_span == best_match && step_diff < best_diff)
-            }) {
-                best_partial = Some((index, match_span, step_diff));
-            }
-        }
-    }
-    best_full
-        .map(|(index, _)| index)
-        .or_else(|| best_partial.map(|(index, _, _)| index))
-        .ok_or_else(|| {
-            StoreError::Rrd("the RRD does not contain an RRA matching the chosen CF".into())
-        })
-}
 
 /// A descriptor holding RRDtool's whole-file `fcntl` lock.
 ///
@@ -1202,7 +753,7 @@ fn rrd_lock_mode() -> RrdLockMode {
 
 impl RrdFileLock {
     #[cfg(unix)]
-    fn shared(file: File) -> Result<Self, StoreError> {
+    pub(crate) fn shared(file: File) -> Result<Self, StoreError> {
         Self::lock(file, false)
     }
 
@@ -1253,7 +804,7 @@ impl RrdFileLock {
     }
 
     #[cfg(not(unix))]
-    fn shared(_file: File) -> Result<Self, StoreError> {
+    pub(crate) fn shared(_file: File) -> Result<Self, StoreError> {
         Err(StoreError::RrdUnsupported(
             "RRDtool-compatible advisory locking is unavailable on this platform".into(),
         ))

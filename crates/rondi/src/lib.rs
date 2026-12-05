@@ -21,6 +21,7 @@ mod rpn;
 mod rrd_binary;
 mod rrd_create;
 mod rrd_definitions;
+mod rrd_fetch;
 mod rrd_number;
 mod rrd_open;
 mod rrd_resize;

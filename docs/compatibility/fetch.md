@@ -5,8 +5,8 @@ consolidation function, a window and a resolution, and which rows it
 returns. It was written from the `rrdfetch(1)` manual of RRDtool 1.11.0
 and black-box runs of `rrdtool fetch` and `rrdtool dump`; no RRDtool source
 was read. The `.rondi` store follows it in `Store::fetch_range`
-(`crates/rondi/src/queries.rs`). The `.rrd` reader in `rrd_binary.rs` is
-not derived from it.
+(`crates/rondi/src/queries.rs`), and the `.rrd` fetch in
+`crates/rondi/src/rrd_fetch.rs` is written from it.
 
 The manual says only that fetch "will try to match your request, but it
 will return data even if no absolute match is possible". The rules below
@@ -38,7 +38,10 @@ accepted and returns one row.
 **FE-2** (black-box; must). The *candidates* are the archives whose
 consolidation function is the requested one, together with every archive
 with *p* = 1 whatever its function, since a one-PDP row is the PDP under
-every function. A `MAX` fetch of a database whose only archives are
+every function. This fallback holds only between `AVERAGE`, `MIN`, `MAX`
+and `LAST`: a `MAX` fetch does not read a one-PDP `HWPREDICT` archive, and
+a `HWPREDICT` fetch does not read a one-PDP `AVERAGE` archive (black-box
+probes of RRDtool 1.11.0 and `csrc_header.rs`). A `MAX` fetch of a database whose only archives are
 `AVERAGE` with *p* = 3 and `AVERAGE` with *p* = 1 reads the second. With no
 candidate the fetch fails with
 `ERROR: the RRD does not contain an RRA matching the chosen CF`.
@@ -115,10 +118,12 @@ word outside the archive. The output is printed by `cli.md` CLI-66; the
 command prints every row of the result, with no limit on their number.
 
 **FE-11** (rondi policy). The library calls that collect the result of an
-`.rrd` fetch in memory (`fetch_rrd_rows`, `fetch_rrd_open_rows` and the
-fetch behind them) refuse a result of more than 10,000,000 rows with
-`RRD fetch output exceeds the 10 million row safety limit`; the command of
-FE-10 streams its rows and is not limited.
+`.rrd` fetch in memory (`fetch_rrd_file` and `fetch_rrd_open_file`)
+refuse a result of more than 10,000,000 rows, before reading any row, with
+`RRD fetch range exceeds the 10 million row safety limit` (the text of
+RD-017 and graph.md GR-92). The streaming calls (`fetch_rrd_rows` and
+`fetch_rrd_open_rows`) are not limited: the command of FE-10 prints every
+row, and rrdcached `FETCH` applies its own limit.
 
 ## Tests
 
@@ -128,4 +133,5 @@ FE-10 streams its rows and is not limited.
 consolidation functions and resolutions from the random `.rondi`
 databases it builds and compares the step, stamps and values with
 `rrdtool fetch` on the equivalent `.rrd` file. Unit tests in
-`crates/rondi/src/queries.rs` cover FE-1 to FE-6.
+`crates/rondi/src/queries.rs` cover FE-1 to FE-6, and those in
+`crates/rondi/src/rrd_fetch.rs` the `.rrd` fetch and `first`.

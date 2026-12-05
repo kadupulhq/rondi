@@ -177,9 +177,6 @@ every other `fetch` vector; `open.linux-x86_64.vectors` records the 17
 - **OP-11**: a header larger than 64 MiB is refused (a Rondi resource
   limit, not an RRDtool behavior).
 
-- **OP-div-1**: for *c* = 2^64 − 1 Rondi's `fetch` starts at row 1 instead
-  of row 0 (`curptr-max-fetch`).
-
 ## Tests
 
 `crates/rondi-cli/tests/open_spec_vectors.rs` replays the vectors in
