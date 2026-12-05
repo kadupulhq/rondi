@@ -7,7 +7,8 @@ argument syntax, validation and error text, the resulting file, and how new
 rows and consolidation state are filled. It does not cover the header-only
 options (`--heartbeat`, `--minimum`, `--maximum`, `--data-source-type`,
 `--data-source-rename` and the Holt-Winters parameters) except where they
-interact with a structure change.
+interact with a structure change; those are in [tune-header.md](tune-header.md)
+and [holt-winters.md](holt-winters.md).
 
 Every rule carries a provenance tag:
 
