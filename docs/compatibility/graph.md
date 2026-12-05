@@ -1786,20 +1786,23 @@ is two spaces and then the whole legend, its own leading white space
 kept; `comment` and `gprint` entries keep theirs (`exportdoc-049` to
 `-062`).
 
-**GR-109** (bb; compat, platform-specific). A time label formatted by an
-`--x-grid` LFM (GR-86), in a row or in the `start` and `end` meta entries,
-has a length limit. On macOS the formatted label is cut after 254 bytes,
-also in the middle of a conversion's text. On Linux (x86_64 and aarch64)
-the label is built piece by piece, each literal byte and each whole
-conversion in turn, and stops before the first piece that would take it
-past 253 bytes: a label of 254 bytes whose last two come from `%M` keeps
-only the 252 literal bytes before it (`exportdoc-063` to `-068`, with
-Linux expectations for `-065` to `-068`). The cut applies to the
-`start` and `end` meta entries and to the time column of XML and the
-delimited formats; JSONTIME rows keep the whole label (`exportdoc-110`,
-`-111`). Both cuts count bytes, not characters: a cut inside a UTF-8 sequence keeps the bytes before the cut
-as they are, so the output need not be valid UTF-8 (`exportdoc-088`,
-`-089`).
+**GR-109** (bb; compat, undefined beyond 253 bytes). A time label
+formatted by an `--x-grid` LFM (GR-86) is written whole when it is at
+most 253 bytes long (`exportdoc-063`, `-064`). A longer label overflows
+the reference's label buffer, and what it writes then is **undefined**:
+on macOS the label came out cut after 254 bytes, also in the middle of a
+conversion's text or of a UTF-8 sequence; on Linux it depends on the C
+library and on memory left in the buffer (the Debian image of
+`docker/Dockerfile.test` and the Ubuntu 24.04 CI runner, both building
+the pinned 1.11.0, write different bytes for `exportdoc-065`). Rondi cuts
+after 254 bytes on hosts other than Linux and, on Linux, builds the label
+piece by piece, each literal byte and each whole conversion in turn,
+stopping before the first piece that would take it past 253 bytes; it
+writes the bytes it keeps as they are, so the output need not be valid
+UTF-8 (`exportdoc-065` to `-068`, `-088`, tagged `undefined`). The limit
+applies to the `start` and `end` meta entries and to the time column of
+XML and the delimited formats; JSONTIME rows keep labels of at least 260
+bytes whole (`exportdoc-089`, `-110`, `-111`).
 
 **GR-110** (bb; compat). A `PRINT` or `GPRINT` whose format the numeric
 check of format-strings.md FS-9 refuses — a `valstrftime` or

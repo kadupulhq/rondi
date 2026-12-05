@@ -1734,10 +1734,12 @@ def exportdoc_cases() -> None:
         run('exportdoc', 'graph', '-', *short, DEFX,
             f'LINE1:x#ff0000:{legend}', '-a', 'CSV')
     # Time labels longer than the label buffer (GR-109).
+    # From 254 bytes the label overflows the reference's buffer on Linux,
+    # where the result depends on the C library and on memory: undefined.
     for size in [250, 253, 254, 255, 274, 480]:
         run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:x',
             '--x-grid', 'MINUTE:1:MINUTE:1:MINUTE:1:0:' + 'L' * (size - 2)
-            + '%M', '-a', 'CSV')
+            + '%M', '-a', 'CSV', tags=['undefined'] if size >= 254 else None)
     # A print format the numeric check refuses (GR-110).
     vmax = 'VDEF:v=x,MAXIMUM'
     for item in ['PRINT:v:%Y:valstrftime', 'GPRINT:v:%H:valstrfduration',
@@ -1763,7 +1765,7 @@ def exportdoc_cases() -> None:
     for fmt in ['CSV', 'JSON']:
         run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:x',
             '--x-grid', 'MINUTE:1:MINUTE:1:MINUTE:1:0:' + 'L' * 253 + '\u00e9%M',
-            '-a', fmt)
+            '-a', fmt, tags=['undefined'] if fmt == 'CSV' else None)
     # --add-jsontime repeats the print output (GR-87).
     prints = ['PRINT:x:AVERAGE:%lf', 'PRINT:x:MAX:m%lf']
     for command in ['graph', 'graphv']:
