@@ -33,7 +33,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00
@@ -241,7 +241,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00
@@ -449,7 +449,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00
@@ -1581,7 +1581,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00
@@ -1789,7 +1789,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00
@@ -2327,7 +2327,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00
@@ -2535,7 +2535,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00
@@ -2743,7 +2743,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00
@@ -3069,7 +3069,7 @@ rra[1].cdp_prep[1].unknown_datapoints = 4607182418800017408
 
 @@ 201-relabel0001-fetch status 1
 0
-@@ 201-relabel0001-fetch stdout 424
+@@ 201-relabel0001-fetch stdout 423
                               a                   b
 
 1000000000: nan nan
@@ -3078,7 +3078,7 @@ rra[1].cdp_prep[1].unknown_datapoints = 4607182418800017408
 1000000030: nan nan
 1000000040: nan nan
 1000000050: 1.0000000000e+00 5.0000000000e+00
-1000000060: 1.4821969375e-323 0.0000000000e+00
+1000000060: 0.0000000000e+00 0.0000000000e+00
 1000000070: 1.0000000000e+00 3.0000000000e+00
 1000000080: 1.0000000000e+00 6.0000000000e+00
 1000000090: 1.0000000000e+00 2.0000000000e+00
@@ -3182,7 +3182,7 @@ rra[1].cdp_prep[1].unknown_datapoints = 4607182418800017408
 
 @@ 208-relabel-empty-fetch status 1
 0
-@@ 208-relabel-empty-fetch stdout 424
+@@ 208-relabel-empty-fetch stdout 423
                               a                   b
 
 1000000000: nan nan
@@ -3191,7 +3191,7 @@ rra[1].cdp_prep[1].unknown_datapoints = 4607182418800017408
 1000000030: nan nan
 1000000040: nan nan
 1000000050: 1.0000000000e+00 5.0000000000e+00
-1000000060: 1.4821969375e-323 0.0000000000e+00
+1000000060: 0.0000000000e+00 0.0000000000e+00
 1000000070: 1.0000000000e+00 3.0000000000e+00
 1000000080: 1.0000000000e+00 6.0000000000e+00
 1000000090: 1.0000000000e+00 2.0000000000e+00
@@ -3295,7 +3295,7 @@ rra[1].cdp_prep[1].unknown_datapoints = 4607182418800017408
 
 @@ 215-relabel-neg-fetch status 1
 0
-@@ 215-relabel-neg-fetch stdout 424
+@@ 215-relabel-neg-fetch stdout 423
                               a                   b
 
 1000000000: nan nan
@@ -3304,7 +3304,7 @@ rra[1].cdp_prep[1].unknown_datapoints = 4607182418800017408
 1000000030: nan nan
 1000000040: nan nan
 1000000050: 1.0000000000e+00 5.0000000000e+00
-1000000060: 1.4821969375e-323 0.0000000000e+00
+1000000060: 0.0000000000e+00 0.0000000000e+00
 1000000070: 1.0000000000e+00 3.0000000000e+00
 1000000080: 1.0000000000e+00 6.0000000000e+00
 1000000090: 1.0000000000e+00 2.0000000000e+00
@@ -3408,7 +3408,7 @@ rra[1].cdp_prep[1].unknown_datapoints = 4607182418800017408
 
 @@ 222-relabel-abcd-fetch status 1
 0
-@@ 222-relabel-abcd-fetch stdout 424
+@@ 222-relabel-abcd-fetch stdout 423
                               a                   b
 
 1000000000: nan nan
@@ -3417,7 +3417,7 @@ rra[1].cdp_prep[1].unknown_datapoints = 4607182418800017408
 1000000030: nan nan
 1000000040: nan nan
 1000000050: 1.0000000000e+00 5.0000000000e+00
-1000000060: 1.4821969375e-323 0.0000000000e+00
+1000000060: 0.0000000000e+00 0.0000000000e+00
 1000000070: 1.0000000000e+00 3.0000000000e+00
 1000000080: 1.0000000000e+00 6.0000000000e+00
 1000000090: 1.0000000000e+00 2.0000000000e+00
@@ -4327,7 +4327,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00
@@ -4535,7 +4535,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00
@@ -4865,7 +4865,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00
@@ -5073,7 +5073,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00
@@ -5281,7 +5281,7 @@ rra[0].cdp_prep[1].value = NaN
 rra[0].cdp_prep[1].unknown_datapoints = 0
 rra[1].cf = "MAX"
 rra[1].rows = 4
-rra[1].cur_row = 3
+rra[1].cur_row = 0
 rra[1].pdp_per_row = 2
 rra[1].xff = 5.0000000000e-01
 rra[1].cdp_prep[0].value = 5.0000000000e+00

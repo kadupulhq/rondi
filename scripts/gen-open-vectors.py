@@ -54,15 +54,16 @@ def build_base(rrdtool, tmp):
                     "DS:a:GAUGE:20:U:U", "DS:b:COUNTER:20:0:U",
                     "RRA:AVERAGE:0.5:1:5", "RRA:MAX:0.5:2:4"],
                    check=True, env=ENV)
+    # create picks each archive's current row at random (CR-46); fix them
+    # before the updates so that the inputs are the same on every run.
+    with open(path, "r+b") as fh:
+        fh.seek(RRA_PTRS)
+        fh.write(struct.pack("<QQ", 4, 3))
     for t in range(1000000000, 1000000100, 10):
         subprocess.run([rrdtool, "update", path, f"{t}:{t % 7}:{t}"],
                        check=True, env=ENV)
     with open(path, "rb") as fh:
-        data = bytearray(fh.read())
-    # create picks each archive's current row at random (CR-46); fix them so
-    # that the inputs, and the rows the commands print, are reproducible.
-    struct.pack_into("<QQ", data, RRA_PTRS, 4, 3)
-    return bytes(data)
+        return fh.read()
 
 
 def inputs(base):
