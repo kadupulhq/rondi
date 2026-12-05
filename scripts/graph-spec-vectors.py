@@ -1681,10 +1681,57 @@ def ruleexport_cases() -> None:
                 *rules, '-a', fmt)
 
 
+def exportdoc_cases() -> None:
+    """The byte layout of the export documents and of the graphv keys
+    (GR-102 to GR-107): which meta sections appear and how they are
+    joined, the element kinds, value text and string escaping."""
+    short = ['--start', T0, '--end', '1000000180']
+    meta = {'P': 'PRINT:x:AVERAGE:p%2.0lf', 'G': 'COMMENT:c',
+            'R': 'HRULE:5#00ff00'}
+    for combo in ['', 'P', 'G', 'R', 'PG', 'PR', 'GR', 'PGR']:
+        extra = [meta[key] for key in combo]
+        run('exportdoc', 'xport', *short, '--json', DEFX, 'XPORT:x:xx',
+            *extra)
+        run('exportdoc', 'xport', *short, DEFX, 'XPORT:x:xx', *extra)
+    kinds = ['LINE1:x#ff0000:L1', 'LINE3:x#ff0000:L3', 'AREA:x#ff0000:AR',
+             'STACK:x#ff0000:ST', 'LINE1:x#ff0000:L', 'STACK:x#00ff00:S',
+             'TICK:x#000000:1:TK', 'HRULE:5#00ff00:HR',
+             'VRULE:1000000060#00ff00:VR', 'GPRINT:x:LAST:G%2.0lf',
+             'COMMENT:CM', 'TEXTALIGN:left', 'LINE1:x#ff0000',
+             'AREA:x#ff0000']
+    run('exportdoc', 'xport', *short, DEFX, 'XPORT:x', *kinds)
+    run('exportdoc', 'xport', *short, '--json', DEFX, 'XPORT:x', *kinds)
+    for legend in ['q"b', 'b\\s', 'n\nl', 't\tt', 'r\rr', 'f\ff', 'b\bb',
+                   'c\x01c', 'c\x1fc', 'd\x7fd', 's/l', 'u\u00e9u', "a'<&>"]:
+        run('exportdoc', 'xport', *short, '--json', DEFX, f'XPORT:x:{legend}')
+    run('exportdoc', 'xport', *short, '--json', DEFX, 'XPORT:x',
+        'PRINT:x:AVERAGE:p"r\\%2.0lf', 'COMMENT:q"b\tt')
+    run('exportdoc', 'xport', *short, DEFX, 'XPORT:x:q"b<&>')
+    for fmt in ['CSV', 'TSV', 'SSV']:
+        run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:x\ty"z',
+            '-a', fmt)
+    infinite = ['CDEF:p=x,0,/', 'CDEF:n=x,-1,*,0,/']
+    run('exportdoc', 'xport', *short, DEFX, *infinite, 'XPORT:p', 'XPORT:n')
+    run('exportdoc', 'xport', *short, '--json', DEFX, *infinite, 'XPORT:p',
+        'XPORT:n')
+    for fmt in ['CSV', 'XML', 'JSON', 'JSONTIME']:
+        run('exportdoc', 'graph', '-', *short, DEFX, *infinite,
+            'LINE1:p#ff0000:p', 'LINE1:n#0000ff:n', '-a', fmt)
+    for opts in [['--json', '--enumds'], ['--json', '-t'],
+                 ['--json', '--enumds', '-t'], ['--enumds', '-t']]:
+        run('exportdoc', 'xport', *short, *opts, DEFX, 'XPORT:x',
+            'XPORT:x:b')
+    run('exportdoc', 'graphv', 'o.png', *short, DEFX,
+        'PRINT:x:AVERAGE:q"b %2.0lf', 'LINE1:x#ff0000:L"x', 'COMMENT:c\tt',
+        'COMMENT:z\\ w', '--imginfo', '<img "%s" %lu %lu>')
+    run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:L',
+        'AREA:x#00ff00', 'STACK:x#0000ff', '-a', 'XMLENUM')
+
+
 # Groups added after the first capture; --add appends them to the table
 # without regenerating the others.
 LATER_GROUPS = ['order', 'scan', 'lazy', 'jsontime', 'xgridtime', 'duration',
-                'repeat', 'ruleexport']
+                'repeat', 'ruleexport', 'exportdoc']
 
 
 def all_cases() -> list[dict]:
@@ -1724,6 +1771,7 @@ def all_cases() -> list[dict]:
     duration_cases()
     repeat_cases()
     ruleexport_cases()
+    exportdoc_cases()
     counters: dict[str, int] = {}
     for entry in CASES:
         n = counters.get(entry['group'], 0) + 1
