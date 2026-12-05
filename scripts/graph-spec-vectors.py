@@ -1783,6 +1783,25 @@ def exportdoc_cases() -> None:
             run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:x',
                 '--x-grid', 'MINUTE:1:MINUTE:1:MINUTE:1:0:' + 'L' * size,
                 '-a', fmt)
+    # JSONTIME row labels are not cut (GR-109, GR-112).
+    for size in [255, 260]:
+        run('exportdoc', 'graph', '-', *short, DEFX, 'LINE1:x#ff0000:x',
+            '--x-grid', 'MINUTE:1:MINUTE:1:MINUTE:1:0:' + 'L' * size,
+            '-a', 'JSONTIME')
+    # A data export to a file opens it before the data are read (GR-86).
+    missing = 'DEF:x=nope.rrd:x:AVERAGE'
+    for command, out, opts, defs in [
+            ('graph', 'new.out', ['-a', 'CSV'], [missing]),
+            ('graph', 'new.out', ['-a', 'JSON'], ['DEF:x=f.rrd:nods:AVERAGE']),
+            ('graph', 'new.out', ['-a', 'XML'], [DEFX, 'CDEF:z=x,POP,POP']),
+            ('graph', 'notes.txt', ['-a', 'XML'], [missing]),
+            ('graphv', 'new.out', ['-a', 'JSON'], [missing]),
+            ('graph', 'new.out', ['-a', 'CSV'], [DEFX, 'LINE1:q#ff0000']),
+            ('graph', 'new.out', ['-a', 'PNG'], [missing]),
+            ('graph', 'new.out', ['--add-jsontime'], [missing])]:
+        line = [] if any(d.startswith('LINE') for d in defs) else \
+            ['LINE1:x#ff0000:l' if 'CDEF:z' not in defs[-1] else 'LINE1:z#ff0000:l']
+        written('exportdoc', [command, out, *opts, *short, *defs, *line], out)
 
 
 # Groups added after the first capture; --add appends them to the table

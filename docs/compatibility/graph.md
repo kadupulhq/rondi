@@ -1554,6 +1554,13 @@ exported), using the legend as column name (column order: GR-94):
   `print-036`). A named output file is created first, or truncated, and
   left empty; `graph` and `graphv` print nothing on standard output
   (`exportdoc-095`, `-096`, `-098`, `-099`).
+- A data export to a named file opens it, creating or truncating it,
+  once the command line and the time range are accepted and before any
+  data are read. An error after that point, such as an RRD file that
+  cannot be opened, an unknown data source or an RPN error, leaves the
+  file empty. An error in the command line (an unknown vname, a bad time
+  range) leaves no file, and so does any error of a PNG graph or of
+  `--add-jsontime` alone (`exportdoc-112` to `-119`).
 - XML and JSON add `<prints>`/`"prints"` and `<gprints>`/`"gprints"` with
   the print values and the legend entries by kind (`line`, `area`,
   `gprint`, `comment`, `align`; GR-105). The JSON is not valid JSON as
@@ -1787,8 +1794,10 @@ the label is built piece by piece, each literal byte and each whole
 conversion in turn, and stops before the first piece that would take it
 past 253 bytes: a label of 254 bytes whose last two come from `%M` keeps
 only the 252 literal bytes before it (`exportdoc-063` to `-068`, with
-Linux expectations for `-065` to `-068`). Both cuts count bytes, not
-characters: a cut inside a UTF-8 sequence keeps the bytes before the cut
+Linux expectations for `-065` to `-068`). The cut applies to the
+`start` and `end` meta entries and to the time column of XML and the
+delimited formats; JSONTIME rows keep the whole label (`exportdoc-110`,
+`-111`). Both cuts count bytes, not characters: a cut inside a UTF-8 sequence keeps the bytes before the cut
 as they are, so the output need not be valid UTF-8 (`exportdoc-088`,
 `-089`).
 
