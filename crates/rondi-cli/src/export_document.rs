@@ -16,14 +16,33 @@ use rondi::format_value::{PrintFormat, UnitScale, push_data_value};
 use rondi::graph::{Export, Graph, Kind, TextAlign};
 
 use super::graph_args::DataFormat;
-use super::print_format::{STRFTIME_CAPACITY, local_tm, strftime_text, xport_print_text};
+use super::print_format::{
+    STRFTIME_CAPACITY, local_tm, strftime_bytes, strftime_text, xport_print_text,
+};
 
-/// The longest time label of an export row or of the `start`/`end` meta
-/// entries.
-// Compatibility: a longer `--x-grid` label is cut to this many bytes.
-// Provenance: black-box compatibility test (a 274-byte and a 480-byte label
-// format in `graph -a CSV -x`, macOS reference).
-const TIME_LABEL_CAPACITY: usize = 254;
+/// How a long `--x-grid` time label is cut (GR-109).
+// Compatibility: macOS keeps the first 254 bytes of the label, also in the
+// middle of a conversion's text; Linux adds the label's pieces (each
+// literal byte, each whole conversion) while it stays within 253 bytes.
+// Provenance: specification; docs/compatibility/graph.md GR-109
+// (exportdoc-063 to -068 and their Linux expectations).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LabelLimit {
+    /// Cut the whole label after this many bytes.
+    Bytes(usize),
+    /// Stop before the first piece that would go past this many bytes.
+    Pieces(usize),
+}
+
+/// The limit of the platform Rondi runs on.
+const HOST_LABEL_LIMIT: LabelLimit = if cfg!(target_os = "linux") {
+    LabelLimit::Pieces(253)
+} else {
+    LabelLimit::Bytes(254)
+};
+
+/// Room for the text of one conversion of a label.
+const CONVERSION_CAPACITY: usize = 1024;
 
 /// The layout of a document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -604,12 +623,73 @@ fn push_value(out: &mut String, value: f64, notation: Notation) {
 fn push_time(out: &mut String, time: i64, format: Option<&str>) {
     match format {
         Some(format) => {
-            out.push_str(&strftime_text(format, &local_tm(time), TIME_LABEL_CAPACITY));
+            let label = time_label(format, &local_tm(time), HOST_LABEL_LIMIT);
+            out.push_str(&String::from_utf8_lossy(&label));
         }
         None => {
             let _ = write!(out, "{time}");
         }
     }
+}
+
+/// `format` applied to `tm` by the C library's `strftime`, piece by
+/// piece, within `limit` (GR-109).
+fn time_label(format: &str, tm: &libc::tm, limit: LabelLimit) -> Vec<u8> {
+    let mut label = Vec::new();
+    for piece in label_pieces(format) {
+        let text = if piece.starts_with('%') {
+            strftime_bytes(piece, tm, CONVERSION_CAPACITY)
+        } else {
+            piece.as_bytes().to_vec()
+        };
+        if let LabelLimit::Pieces(most) = limit
+            && label.len() + text.len() > most
+        {
+            break;
+        }
+        label.extend_from_slice(&text);
+    }
+    if let LabelLimit::Bytes(most) = limit {
+        label.truncate(most);
+    }
+    label
+}
+
+/// Splits a strftime format into its pieces: each literal character and
+/// each whole conversion (`%`, optional flags, width and `E`/`O`
+/// modifier, then the conversion character). A `%` that ends the format
+/// is a piece of its own.
+fn label_pieces(format: &str) -> impl Iterator<Item = &str> {
+    let mut rest = format;
+    std::iter::from_fn(move || {
+        let mut chars = rest.char_indices();
+        let (_, first) = chars.next()?;
+        let mut end = first.len_utf8();
+        if first == '%' {
+            let after = &rest[1..];
+            let prefix = after
+                .find(|c: char| {
+                    !matches!(c, '_' | '-' | '0' | '^' | '#' | '+') && !c.is_ascii_digit()
+                })
+                .unwrap_or(after.len());
+            let mut tail = after[prefix..].chars();
+            let mut length = 1 + prefix;
+            match tail.next() {
+                Some(modifier @ ('E' | 'O')) => {
+                    length += modifier.len_utf8();
+                    if let Some(conversion) = tail.next() {
+                        length += conversion.len_utf8();
+                    }
+                }
+                Some(conversion) => length += conversion.len_utf8(),
+                None => {}
+            }
+            end = length;
+        }
+        let (piece, remainder) = rest.split_at(end);
+        rest = remainder;
+        Some(piece)
+    })
 }
 
 /// A `start` or `end` meta time in JSON: a number, or a quoted label
@@ -659,8 +739,10 @@ fn push_json_string(out: &mut String, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::super::graph_args::DataFormat;
+    use super::super::print_format::utc_tm;
     use super::{
-        EntryKind, ExportDocument, ExportFormat, ExportStyle, LegendEntry, Rule, push_json_string,
+        EntryKind, ExportDocument, ExportFormat, ExportStyle, LabelLimit, LegendEntry, Rule,
+        label_pieces, push_json_string, time_label,
     };
     use rondi::graph::{Export, Graph};
 
@@ -798,6 +880,42 @@ mod tests {
             "{ \"about\": \"RRDtool graph JSON output\",\n  \"meta\": {\n\
              \x20   \"start\": 1000000020,\n    \"end\": 1000000080,\n    \"step\": 60,\n\
              \x20   \"legend\": [\n      \"L\"\n          ]\n"
+        );
+    }
+
+    #[test]
+    fn labels_split_into_literal_bytes_and_whole_conversions() {
+        let pieces: Vec<&str> = label_pieces("a%Y%-d%Ec%%é%5H%").collect();
+        assert_eq!(pieces, ["a", "%Y", "%-d", "%Ec", "%%", "é", "%5H", "%"]);
+    }
+
+    #[test]
+    fn macos_cuts_long_labels_inside_a_conversion() {
+        let tm = utc_tm(1_000_000_000);
+        let format = format!("{}%M", "x".repeat(252));
+        let label = time_label(&format, &tm, LabelLimit::Bytes(254));
+        assert_eq!(label, format!("{}46", "x".repeat(252)).as_bytes());
+        let label = time_label(
+            &format!("{}%Y", "x".repeat(252)),
+            &tm,
+            LabelLimit::Bytes(254),
+        );
+        assert_eq!(label, format!("{}20", "x".repeat(252)).as_bytes());
+        assert_eq!(time_label("%Y-%m", &tm, LabelLimit::Bytes(254)), b"2001-09");
+    }
+
+    #[test]
+    fn linux_stops_before_a_piece_that_does_not_fit() {
+        let tm = utc_tm(1_000_000_000);
+        let format = format!("{}%M", "x".repeat(252));
+        let label = time_label(&format, &tm, LabelLimit::Pieces(253));
+        assert_eq!(label, "x".repeat(252).as_bytes());
+        let format = format!("{}%Mabc", "x".repeat(250));
+        let label = time_label(&format, &tm, LabelLimit::Pieces(253));
+        assert_eq!(label, format!("{}46a", "x".repeat(250)).as_bytes());
+        assert_eq!(
+            time_label("%Y-%m", &tm, LabelLimit::Pieces(253)),
+            b"2001-09"
         );
     }
 
