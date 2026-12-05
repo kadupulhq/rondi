@@ -101,7 +101,7 @@ pub(crate) fn read_template_definitions(path: &Path) -> Result<TemplateDefinitio
     let ds_count = info.data_sources.len();
     let rra_count = info.archives.len();
     let live_start = STAT_HEAD_LEN + ds_count * DS_DEF_LEN + rra_count * RRA_DEF_LEN;
-    let mut header = vec![0; live_start + 8];
+    let mut header = vec![0; live_start];
     file.seek(SeekFrom::Start(0))?;
     file.read_exact(&mut header)?;
     let definitions = |start: usize, count: usize, length: usize| {
@@ -114,7 +114,7 @@ pub(crate) fn read_template_definitions(path: &Path) -> Result<TemplateDefinitio
     };
     Ok(TemplateDefinitions {
         pdp_step: info.step,
-        last_up: i64_at(&header, live_start)?,
+        last_up: info.last_update,
         ds_defs: definitions(STAT_HEAD_LEN, ds_count, DS_DEF_LEN),
         rra_defs: definitions(
             STAT_HEAD_LEN + ds_count * DS_DEF_LEN,
@@ -811,7 +811,7 @@ pub fn dump_rrd_open_file_bytes(
         RrdDumpHeader::Xsd => out.extend_from_slice(b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- Round Robin Database Dump -->\n<rrd xmlns=\"https://oss.oetiker.ch/rrdtool/rrdtool-dump.xml\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n\txsi:schemaLocation=\"https://oss.oetiker.ch/rrdtool/rrdtool-dump.xml https://oss.oetiker.ch/rrdtool/rrdtool-dump.xsd\">\n"),
     }
     // RRDtool writes 0003 for every version up to 3.
-    let version = if c_atoi(info.version.as_bytes()) <= 3 {
+    let version = if version_number(info.version.as_bytes()) <= 3 {
         "0003"
     } else {
         info.version.as_str()
@@ -1018,346 +1018,10 @@ fn rrd_local_timestamp(timestamp: i64) -> Result<String, StoreError> {
     String::from_utf8(bytes.to_vec()).map_err(|_| rrd_error("local timestamp is not UTF-8"))
 }
 
-/// RRDtool maps the file and reads the header piece by
-/// piece, failing with these texts in this order before anything else looks
-/// at the contents.
-pub(crate) fn read_info(file: &mut File, path: &Path) -> Result<RrdInfo, StoreError> {
-    let (info, header, _) = read_info_and_header(file, path)?;
-    // Callers read on from the end of the header.
-    file.seek(SeekFrom::Start(header.len() as u64))?;
-    Ok(info)
-}
-
-/// [`read_info`], also returning the header bytes it read and the file
-/// length, for a caller that needs both and would otherwise read them
-/// again. It reads with positioned reads and leaves the file position
-/// alone.
-pub(crate) fn read_info_and_header(
-    file: &File,
-    path: &Path,
-) -> Result<(RrdInfo, Vec<u8>, u64), StoreError> {
-    use std::os::unix::fs::FileExt;
-    let name = path.display();
-    let metadata = file.metadata().map_err(|error| {
-        StoreError::RrdFile(format!("fstat '{name}': {}", rrd_strerror(&error)))
-    })?;
-    let file_len = metadata.len();
-    if file_len == 0 || !metadata.is_file() {
-        probe_mmap(file, file_len).map_err(|error| {
-            StoreError::RrdFile(format!("mmaping file '{name}': {}", rrd_strerror(&error)))
-        })?;
-    }
-    let mut offset = 0_u64;
-    let load = |offset: &mut u64, what: &str, size: usize, count: u64| match (size as u64)
-        .checked_mul(count)
-        .and_then(|wanted| offset.checked_add(wanted))
-    {
-        Some(end) if end <= file_len => {
-            *offset = end;
-            Ok(())
-        }
-        _ => Err(StoreError::RrdFile(format!(
-            "reached EOF while loading header {what}"
-        ))),
-    };
-    load(&mut offset, "rrd->stat_head", STAT_HEAD_LEN, 1)?;
-    let mut stat_head = [0_u8; STAT_HEAD_LEN];
-    file.read_exact_at(&mut stat_head, 0)?;
-    if stat_head[0..4] != *b"RRD\0" {
-        return Err(StoreError::RrdFile(format!("'{name}' is not an RRD file")));
-    }
-    if f64_at(&stat_head, 16)? != FLOAT_COOKIE {
-        return Err(StoreError::RrdFile(
-            "This RRD was created on another architecture".into(),
-        ));
-    }
-    let version_field = &stat_head[4..];
-    let version_field = &version_field[..version_field
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(version_field.len())];
-    let version = c_atoi(version_field);
-    if version > 5 {
-        return Err(StoreError::RrdFile(format!(
-            "can't handle RRD file version {}",
-            String::from_utf8_lossy(version_field)
-        )));
-    }
-    let ds_count = u64_at(&stat_head, 24)?;
-    let rra_count = u64_at(&stat_head, 32)?;
-    load(&mut offset, "rrd->ds_def", DS_DEF_LEN, ds_count)?;
-    let rra_def_start = offset;
-    load(&mut offset, "rrd->rra_def", RRA_DEF_LEN, rra_count)?;
-    if version < 3 {
-        load(&mut offset, "rrd->legacy_last_up", 8, 1)?;
-    } else {
-        load(&mut offset, "rrd->live_head", LIVE_HEAD_LEN, 1)?;
-    }
-    load(&mut offset, "rrd->pdp_prep", PDP_PREP_LEN, ds_count)?;
-    load(
-        &mut offset,
-        "rrd->cdp_prep",
-        CDP_PREP_LEN,
-        rra_count.saturating_mul(ds_count),
-    )?;
-    load(&mut offset, "rrd->rra_ptr", RRA_PTR_LEN, rra_count)?;
-    let header_len =
-        usize::try_from(offset).map_err(|_| rrd_error("RRD metadata header exceeds host size"))?;
-    let mut header = vec![0; header_len];
-    header[..STAT_HEAD_LEN].copy_from_slice(&stat_head);
-    file.read_exact_at(&mut header[STAT_HEAD_LEN..], STAT_HEAD_LEN as u64)?;
-    let row_count = (0..rra_count as usize).fold(0_u64, |total, index| {
-        let row_cnt = rra_def_start as usize + index * RRA_DEF_LEN + 24;
-        total.wrapping_add(u64::from_le_bytes(
-            header[row_cnt..row_cnt + 8].try_into().unwrap(),
-        ))
-    });
-    let correct_len = offset.wrapping_add(
-        (VALUE_LEN as u64)
-            .wrapping_mul(row_count)
-            .wrapping_mul(ds_count),
-    );
-    if correct_len > file_len {
-        return Err(StoreError::RrdFile(format!(
-            "'{name}' is too small (should be {} bytes)",
-            correct_len as i64
-        )));
-    }
-    let info = inspect_parts(
-        &header,
-        usize::try_from(file_len).map_err(|_| rrd_error("RRD file length exceeds host size"))?,
-    )?;
-    Ok((info, header, file_len))
-}
-
-/// RRDtool maps every file it opens; an empty file or a directory fails
-/// there with the kernel's errno.
-#[cfg(unix)]
-fn probe_mmap(file: &File, length: u64) -> std::io::Result<()> {
-    use rustix::mm::{MapFlags, ProtFlags};
-    let length = usize::try_from(length).map_err(|_| rustix::io::Errno::NOMEM)?;
-    // SAFETY: a fresh read-only private mapping chosen by the kernel, so it
-    // cannot overlap existing memory; it is never dereferenced.
-    let mapped = unsafe {
-        rustix::mm::mmap(
-            std::ptr::null_mut(),
-            length,
-            ProtFlags::READ,
-            MapFlags::PRIVATE,
-            file,
-            0,
-        )
-    }?;
-    // SAFETY: `mapped` is the mapping created above with this length.
-    unsafe { rustix::mm::munmap(mapped, length) }?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn probe_mmap(_file: &File, length: u64) -> std::io::Result<()> {
-    if length == 0 {
-        return Err(std::io::ErrorKind::InvalidInput.into());
-    }
-    Ok(())
-}
-
-/// C `atoi` over a NUL-trimmed byte field.
-fn c_atoi(field: &[u8]) -> i64 {
-    let text = String::from_utf8_lossy(field);
-    i64::from(crate::rrd_number::c_strtol(&text, 10).0 as i32)
-}
-
-/// The version text read as C `atoi`.
-pub(crate) fn version_number(field: &[u8]) -> i64 {
-    c_atoi(field)
-}
-
-/// The strerror text for an I/O error.
-pub(crate) fn rrd_strerror(error: &std::io::Error) -> String {
-    match error.raw_os_error() {
-        // SAFETY: strerror returns a valid NUL-terminated string.
-        Some(code) => unsafe {
-            std::ffi::CStr::from_ptr(libc::strerror(code))
-                .to_string_lossy()
-                .into_owned()
-        },
-        None => error.to_string(),
-    }
-}
-
-/// Decode a header that passed the open checks. RRDtool validates nothing
-/// beyond those, so neither does this: a zero step, an out-of-range xff,
-/// cur_row past row_cnt or an empty name are reported as stored.
-fn inspect_parts(bytes: &[u8], file_len: usize) -> Result<RrdInfo, StoreError> {
-    if !cfg!(target_pointer_width = "64") || cfg!(target_endian = "big") {
-        return Err(StoreError::RrdUnsupported(
-            "RRD v3 probe currently requires a 64-bit little-endian target".into(),
-        ));
-    }
-    require(bytes, 0, STAT_HEAD_LEN)?;
-    let version = fixed_string(bytes, 4, 5)?;
-    let ds_count = usize_at(bytes, 24)?;
-    let rra_count = usize_at(bytes, 32)?;
-    let step = u64_at(bytes, 40)?;
-    let ds_start = STAT_HEAD_LEN;
-    let rra_start = checked_add(ds_start, checked_mul(ds_count, DS_DEF_LEN)?)?;
-    let live_start = checked_add(rra_start, checked_mul(rra_count, RRA_DEF_LEN)?)?;
-    let last_update = i64_at(bytes, live_start)?;
-    // Before version 3 the live head is a bare time_t.
-    let (live_head_len, last_update_usec) = if c_atoi(version.as_bytes()) < 3 {
-        (8, 0)
-    } else {
-        (LIVE_HEAD_LEN, u64_at(bytes, checked_add(live_start, 8)?)?)
-    };
-    let pdp_start = checked_add(live_start, live_head_len)?;
-    let cdp_start = checked_add(pdp_start, checked_mul(ds_count, PDP_PREP_LEN)?)?;
-    let pointer_start = checked_add(
-        cdp_start,
-        checked_mul(checked_mul(ds_count, rra_count)?, CDP_PREP_LEN)?,
-    )?;
-    let data_start = checked_add(pointer_start, checked_mul(rra_count, RRA_PTR_LEN)?)?;
-    require(bytes, data_start, 0)?;
-
-    let mut data_sources = Vec::with_capacity(ds_count);
-    for index in 0..ds_count {
-        let start = checked_add(ds_start, checked_mul(index, DS_DEF_LEN)?)?;
-        let raw_name = fixed_bytes(bytes, start, 20)?;
-        let raw_kind = fixed_bytes(bytes, checked_add(start, 20)?, 20)?;
-        let heartbeat = u64_at(bytes, checked_add(start, 40)?)?;
-        // NaN means unbounded; infinite bounds are kept as RRDtool prints them.
-        let minimum = Some(f64_at(bytes, checked_add(start, 48)?)?).filter(|v| !v.is_nan());
-        let maximum = Some(f64_at(bytes, checked_add(start, 56)?)?).filter(|v| !v.is_nan());
-        // last_ds holds raw sample text that RRDtool cut at 29 bytes.
-        let raw_last_value = fixed_bytes(
-            bytes,
-            checked_add(pdp_start, checked_mul(index, PDP_PREP_LEN)?)?,
-            30,
-        )?;
-        let program = if raw_kind == b"COMPUTE" {
-            let start = checked_add(start, 40)?;
-            require(bytes, start, crate::rpn::COMPUTE_PROGRAM_LEN)?;
-            crate::rpn::ComputeProgram::from_bytes(
-                &bytes[start..start + crate::rpn::COMPUTE_PROGRAM_LEN],
-            )
-        } else {
-            None
-        };
-        data_sources.push(RrdDataSourceInfo {
-            name: String::from_utf8_lossy(&raw_name).into_owned(),
-            kind: String::from_utf8_lossy(&raw_kind).into_owned(),
-            heartbeat,
-            minimum,
-            maximum,
-            last_value: String::from_utf8_lossy(&raw_last_value).into_owned(),
-            raw_name,
-            raw_kind,
-            raw_last_value,
-            pdp_value: f64_at(
-                bytes,
-                checked_add(
-                    checked_add(pdp_start, checked_mul(index, PDP_PREP_LEN)?)?,
-                    40,
-                )?,
-            )?,
-            unknown_seconds: u64_at(
-                bytes,
-                checked_add(
-                    checked_add(pdp_start, checked_mul(index, PDP_PREP_LEN)?)?,
-                    32,
-                )?,
-            )?,
-            cdef: None,
-            program,
-        });
-    }
-    // CP-8: variables are shown by name, so every name must be known first.
-    let names: Vec<Vec<u8>> = if data_sources.iter().any(RrdDataSourceInfo::is_computed) {
-        data_sources
-            .iter()
-            .map(|source| source.raw_name.clone())
-            .collect()
-    } else {
-        Vec::new()
-    };
-    for source in &mut data_sources {
-        if source.is_computed() {
-            source.cdef = Some(source.program.as_ref().map_or_else(Vec::new, |program| {
-                program.render(|index| names.get(index).map(Vec::as_slice))
-            }));
-        }
-    }
-
-    let mut archives = Vec::with_capacity(rra_count);
-    // RRDtool and every reader size the archives in unsigned
-    // long arithmetic that wraps, and check only the wrapped total against
-    // the file length. A huge row_cnt therefore still opens; the readers
-    // below refuse rows that fall outside the file instead of reading them.
-    let mut archive_data_start = data_start as u64;
-    for index in 0..rra_count {
-        let start = checked_add(rra_start, checked_mul(index, RRA_DEF_LEN)?)?;
-        let raw_consolidation = fixed_bytes(bytes, start, 20)?;
-        let rows = u64_at(bytes, checked_add(start, 24)?)?;
-        let pdp_per_row = u64_at(bytes, checked_add(start, 32)?)?;
-        let xff = f64_at(bytes, checked_add(start, 40)?)?;
-        let param_words = words_at(bytes, checked_add(start, 40)?)?;
-        let current_row = u64_at(
-            bytes,
-            checked_add(pointer_start, checked_mul(index, RRA_PTR_LEN)?)?,
-        )?;
-        let archive_bytes = rows
-            .wrapping_mul(ds_count as u64)
-            .wrapping_mul(VALUE_LEN as u64);
-        let data_offset = archive_data_start;
-        archive_data_start = archive_data_start.wrapping_add(archive_bytes);
-        let mut cdp_prep = Vec::with_capacity(ds_count);
-        for ds_index in 0..ds_count {
-            let prep_offset = checked_add(
-                cdp_start,
-                checked_mul(
-                    checked_add(checked_mul(index, ds_count)?, ds_index)?,
-                    CDP_PREP_LEN,
-                )?,
-            )?;
-            // value, unknown_datapoints, primary_value and secondary_value
-            // are words 0, 1, 8 and 9 of the entry.
-            let words = words_at(bytes, prep_offset)?;
-            cdp_prep.push(RrdCdpPrepInfo {
-                words,
-                value: f64::from_bits(words[0]),
-                unknown_datapoints: words[1],
-                primary_value: f64::from_bits(words[8]),
-                secondary_value: f64::from_bits(words[9]),
-            });
-        }
-        archives.push(RrdArchiveInfo {
-            consolidation: String::from_utf8_lossy(&raw_consolidation).into_owned(),
-            raw_consolidation,
-            rows,
-            pdp_per_row,
-            xff,
-            param_words,
-            current_row,
-            cdp_prep,
-            data_offset,
-        });
-    }
-    if archive_data_start > file_len as u64 {
-        return Err(StoreError::RrdFormat(
-            "RRD file is shorter than its declared archive layout".into(),
-        ));
-    }
-
-    Ok(RrdInfo {
-        version,
-        step,
-        last_update,
-        last_update_usec,
-        header_size: data_start,
-        live_head_len,
-        data_sources,
-        archives,
-    })
-}
+// The reader that opens and checks a file lives in `rrd_open`.
+pub(crate) use crate::rrd_open::{
+    open_rrd_read, read_info, read_info_and_header, rrd_strerror, version_number,
+};
 
 fn choose_archive(
     info: &RrdInfo,
@@ -1641,28 +1305,6 @@ impl Drop for RrdFileLock {
     }
 }
 
-fn fixed_string(bytes: &[u8], offset: usize, length: usize) -> Result<String, StoreError> {
-    Ok(String::from_utf8_lossy(&fixed_bytes(bytes, offset, length)?).into_owned())
-}
-
-/// A NUL-terminated fixed-width header field, up to its first NUL.
-fn fixed_bytes(bytes: &[u8], offset: usize, length: usize) -> Result<Vec<u8>, StoreError> {
-    require(bytes, offset, length)?;
-    let field = &bytes[offset..offset + length];
-    let end = field
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(field.len());
-    Ok(field[..end].to_vec())
-}
-
-// RRDtool opens operator-supplied .rrd paths normally, following symlinks.
-// Keep that compatibility behavior separate from the stricter native-store
-// helpers, which intentionally refuse symlinked database files.
-fn open_rrd_read(path: &Path) -> Result<File, StoreError> {
-    File::open(path).map_err(|error| open_error(path, &error))
-}
-
 pub(crate) fn open_rrd_write(path: &Path) -> Result<File, StoreError> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true).write(true);
@@ -1800,62 +1442,6 @@ fn open_error(path: &Path, error: &std::io::Error) -> StoreError {
         path.display(),
         rrd_strerror(error)
     ))
-}
-
-fn usize_at(bytes: &[u8], offset: usize) -> Result<usize, StoreError> {
-    usize::try_from(u64_at(bytes, offset)?).map_err(|_| rrd_error("RRD count exceeds host size"))
-}
-
-/// Ten little-endian words from `offset`, with one bounds check.
-fn words_at(bytes: &[u8], offset: usize) -> Result<[u64; 10], StoreError> {
-    require(bytes, offset, 80)?;
-    let mut words = [0; 10];
-    for (word, chunk) in words
-        .iter_mut()
-        .zip(bytes[offset..offset + 80].as_chunks::<8>().0)
-    {
-        *word = u64::from_le_bytes(*chunk);
-    }
-    Ok(words)
-}
-
-fn u64_at(bytes: &[u8], offset: usize) -> Result<u64, StoreError> {
-    require(bytes, offset, 8)?;
-    Ok(u64::from_le_bytes(
-        bytes[offset..offset + 8].try_into().unwrap(),
-    ))
-}
-
-fn i64_at(bytes: &[u8], offset: usize) -> Result<i64, StoreError> {
-    require(bytes, offset, 8)?;
-    Ok(i64::from_le_bytes(
-        bytes[offset..offset + 8].try_into().unwrap(),
-    ))
-}
-
-fn f64_at(bytes: &[u8], offset: usize) -> Result<f64, StoreError> {
-    require(bytes, offset, 8)?;
-    Ok(f64::from_le_bytes(
-        bytes[offset..offset + 8].try_into().unwrap(),
-    ))
-}
-
-fn require(bytes: &[u8], offset: usize, length: usize) -> Result<(), StoreError> {
-    let end = checked_add(offset, length)?;
-    if end > bytes.len() {
-        return Err(StoreError::RrdFormat("truncated RRD file".into()));
-    }
-    Ok(())
-}
-
-fn checked_add(left: usize, right: usize) -> Result<usize, StoreError> {
-    left.checked_add(right)
-        .ok_or_else(|| rrd_error("RRD offset overflows"))
-}
-
-fn checked_mul(left: usize, right: usize) -> Result<usize, StoreError> {
-    left.checked_mul(right)
-        .ok_or_else(|| rrd_error("RRD length overflows"))
 }
 
 /// RRDtool opens files with a zero step, pdp_cnt or row_cnt and then divides

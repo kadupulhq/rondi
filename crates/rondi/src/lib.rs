@@ -22,6 +22,7 @@ mod rrd_binary;
 mod rrd_create;
 mod rrd_definitions;
 mod rrd_number;
+mod rrd_open;
 mod rrd_resize;
 mod rrd_restore;
 #[cfg(unix)]

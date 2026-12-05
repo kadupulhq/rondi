@@ -37,7 +37,7 @@ from pathlib import Path
 # Pre-policy files that docs/provenance-audit.md leaves unremediated, with
 # what remains to be rewritten. Remove an entry when its module is replaced.
 LEGACY: dict[str, str] = {
-    "crates/rondi/src/rrd_binary.rs": "pending human review, rewrite scheduled for 0.2",
+    "crates/rondi/src/rrd_binary.rs": "reader replaced from open.md; first/last, fetch and dump pending review",
 }
 
 C_FILE = re.compile(r"\b[A-Za-z0-9_]+\.[ch]\b(?![A-Za-z0-9_])")
