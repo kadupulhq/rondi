@@ -804,13 +804,20 @@ fn info_reply(joined: &[u8], info: &rondi::RrdInfo) -> Result<Vec<u8>, String> {
         let bound = |value: Option<f64>| info_float(value.unwrap_or(f64::NAN));
         line(&key("index"), 1, index.to_string().as_bytes());
         line(&key("type"), 2, &source.raw_kind);
-        line(
-            &key("minimal_heartbeat"),
-            1,
-            source.heartbeat.to_string().as_bytes(),
-        );
-        line(&key("min"), 0, bound(source.minimum).as_bytes());
-        line(&key("max"), 0, bound(source.maximum).as_bytes());
+        // Compatibility: a COMPUTE source shows its expression where the
+        // other types show heartbeat and bounds, as `rrdtool info` does
+        // (compute.md CP-9). Provenance: black-box; rrdcached.md RC-60.
+        if let Some(cdef) = &source.cdef {
+            line(&key("cdef"), 2, cdef);
+        } else {
+            line(
+                &key("minimal_heartbeat"),
+                1,
+                source.heartbeat.to_string().as_bytes(),
+            );
+            line(&key("min"), 0, bound(source.minimum).as_bytes());
+            line(&key("max"), 0, bound(source.maximum).as_bytes());
+        }
         line(&key("last_ds"), 2, &source.raw_last_value);
         line(&key("value"), 0, info_float(source.pdp_value).as_bytes());
         line(

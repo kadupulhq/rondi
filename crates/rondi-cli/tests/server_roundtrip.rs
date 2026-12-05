@@ -2778,6 +2778,24 @@ fn rrdcached_alias_journals_updates_and_flushes_on_fetch() {
     assert!(info_body.contains("rrd_version 2 0003\n"));
     assert!(info_body.contains("ds[load].type 2 GAUGE\n"));
     assert!(info_body.contains("rra[0].cf 2 AVERAGE\n"));
+    // RC-60: a COMPUTE source shows its expression, not heartbeat and
+    // bounds, as `rrdtool info` does.
+    assert_eq!(
+        rrdcached_request(
+            &mut reader,
+            "CREATE compute.rrd -b 1000000000 -s 10 DS:load:GAUGE:20:U:U \
+             DS:twice:COMPUTE:load,2,* RRA:AVERAGE:0.5:1:8\n"
+        ),
+        "0 RRD created OK\n"
+    );
+    let header = rrdcached_request(&mut reader, "INFO compute.rrd\n");
+    let lines: usize = header.split(' ').next().unwrap().parse().unwrap();
+    let mut compute_body = String::new();
+    for _ in 0..lines {
+        reader.read_line(&mut compute_body).unwrap();
+    }
+    assert!(compute_body.contains("ds[twice].type 2 COMPUTE\nds[twice].cdef 2 load,2,*\n"));
+    assert!(!compute_body.contains("ds[twice].minimal_heartbeat"));
     assert_eq!(
         rrdcached_request(
             &mut reader,

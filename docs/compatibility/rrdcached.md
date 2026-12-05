@@ -467,7 +467,9 @@ of `a.rrd` adds 28 bytes; see rrdcached-daemon.md). (`cache-013` to
 **RC-60** (documentation, black-box; must). `INFO <file>` answers
 `<n> Info for <path> follows` and *n* lines `<key> <type> <value>`, where
 type 0 is a floating-point value printed like `%.10e` or `NaN`, 1 an
-integer and 2 a string. The keys are those of `rrdtool info`. The cache is
+integer and 2 a string. The keys are those of `rrdtool info`, so a
+`COMPUTE` source has `ds[<name>].cdef 2 <expression>` in place of its
+heartbeat and bounds (`compute.md` CP-9). The cache is
 not flushed first, so pending values are not shown. Without a name:
 `-1 Usage: INFO <filename>`; file errors come from the RRD reader
 (`-1 RRD Error: opening '<path>': No such file or directory`).
