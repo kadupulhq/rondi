@@ -168,6 +168,7 @@ architecture; `scripts/gen-tune-header-vectors.py overrides --platform
 linux-x86_64`, run in the CI image on that architecture, records them. On
 x86_64 an unknown bound is that platform's default NaN, which is
 negative (tune-modify.md TM-29); the replay reads it as the positive one,
-so the NaN sign makes no override. Linux
-x86_64 has two: cases 089 and 090 store a 41-digit bound whose last bit
-rounds differently there (numbers.md NM-6). Linux aarch64 has none.
+so the NaN sign makes no override. Linux x86_64 has two overrides,
+cases 089 and 090: their 41-digit bound (read by numbers.md NM-6)
+rounds differently in the last bit, because NM-1's multiply-add is
+separate on x86_64 and fused on aarch64. Linux aarch64 has none.
