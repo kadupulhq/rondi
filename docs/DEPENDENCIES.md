@@ -76,6 +76,10 @@ These are approved for the graph renderer's text path ([plans/graph-rendering.md
 
 Both crates: wrap font loading, shaping and drawing in `catch_unwind` at Rondi's text boundary and fall back to a built-in font, since neither guarantees it cannot panic; and fuzz the exact load, shape and draw path Rondi uses, with overflow checks on.
 
+### Exceptions to the age rule
+
+**`pin-project-lite` 0.2.19** (transitive, through `hyper` and `http-body-util`). Published 2026-12-02 and adopted 2026-12-05, before the 14 days of rule 5, because the maintainer yanked every earlier release for a soundness bug in the `pin_project!` macro's parsing, so the advisory check failed on 0.2.17. Upgrade review (rule 10): the changes are in the macro's input validation. It now rejects `project_replace` together with `PinnedDrop`, a handwritten `Drop` when `PinnedDrop` is disabled by `cfg`, `PinnedDrop` for a different type, and unknown trait names in `#[project(!Unpin)]`. The new `unsafe` is a private marker trait implemented by the generated code; one `Pin::new_unchecked` moved without change. No new runtime dependencies (the dev-dependency `rustversion` became `build-context`). The exception ends on 2026-12-16, when the release turns 14 days old.
+
 ### Rejected
 
 | Crate | Reviewed | Reason |
