@@ -127,6 +127,52 @@ step has had, and the store's row limit; otherwise the restore fails with
 `InvalidConfig`. Values are as the dump shows them, rounded to 11
 significant digits, as they are for `rrdtool restore`.
 
+## `rrdtool dump` of an `.rrd` file
+
+DU-1 to DU-5 and DU-7 also describe `rrdtool dump` of an `.rrd` file. The
+rules below say where each item comes from in the file, whose layout is in
+`create.md` section 10 and whose state words are named in `update.md`
+(Terms). They were found by black-box runs of `rrdtool dump` 1.11.0 and are
+checked by `crates/rondi-cli/tests/rrd_read_differential.rs` and the vector
+suites listed under Tests.
+
+**DU-13** (black-box; must). The file is opened by `open.md`. The command
+line, the `--header` choices and the optional output file are those of
+`cli.md` CLI-32.
+
+The output file is opened as `COMPATIBILITY_DEFECTS.md` RD-026 describes.
+A missing input fails before the output file is created.
+
+**DU-14** (black-box; must). `<version>` prints `0003` when the version
+value of `open.md` OP-6 is 3 or less, and otherwise the version text as
+stored: `0004`, `0005`, and also ` 4`, `+4`, `4zz` or `+005` (the open
+vectors `v1`, `v2`, `ver-plus3`, `ver-0003x`, `ver0004`, `ver0005`,
+`ver-5abc`, and probes).
+
+**DU-15** (black-box; must). The items come from the file:
+
+- `<step>`: the database step; `<lastupdate>`: the whole seconds of the
+  last update (the microseconds are not shown).
+- Per DS: `<name>` and `<type>` as the text of the definition's fields;
+  `<minimal_heartbeat>`, `<min>` and `<max>` from the definition;
+  `<last_ds>` the stored text (UP-13; at most 29 bytes, so a longer
+  reading shows its first 29); `<value>` the PDP value *v* and
+  `<unknown_sec>` the unknown seconds *u* of the PDP state.
+- Per archive: `<cf>`, `<pdp_per_row>` and `<xff>` from the definition;
+  per archive and DS, `<primary_value>`, `<secondary_value>`, `<value>`
+  and `<unknown_datapoints>` are the CDP state's words 8, 9, 0 and 1.
+- Any NaN prints `NaN`, whatever its bits; −0 prints as DU-2 formats it.
+
+Holt-Winters archives print the items of `holt-winters.md` HW-4 and
+`COMPUTE` sources those of `compute.md` CP-8.
+
+**DU-16** (black-box; must). `<database>` prints every row of the archive
+as DU-7 stamps them, starting at the row `open.md` OP-10 gives for `dump`
+(the row after the current-row word, or row 0 when that is past the
+archive) and wrapping at the end of the archive. Each value is the stored
+double: rows never written are `NaN` because `create` filled them with
+unknowns (CR-44), not because `dump` tracks them.
+
 ## Tests
 
 `crates/rondi/tests/native_differential.rs` dumps each random `.rondi`
