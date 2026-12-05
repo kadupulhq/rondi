@@ -1814,8 +1814,11 @@ meta (GR-102, GR-103) are limited to 255 bytes, their line feed included.
 A longer line, possible only with a long LFM label (GR-86, GR-109), is cut
 after 255 bytes, which drops its closing text and its line feed, so the
 next line continues it: with a 239-letter label the JSON `start` line ends
-in the label's letters and `····"end":` follows on the same line. The
-data rows have no such limit (`exportdoc-100` to `-109`, `-089`).
+in the label's letters and `····"end":` follows on the same line. In XML
+the start of each row, `····<row><t>`, the time and `</t>`, is limited to
+255 bytes in the same way, and the values follow it unchanged: with a
+241-letter label the row reads `····<row><t>LLL…</<v>…`. JSON rows have no
+such limit (`exportdoc-100` to `-109`, `-089`).
 
 ## 13. Limits
 
