@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
-use super::consolidate::{ArchiveKind, RowRange, advance_rows, next_row};
+use super::consolidate::{ArchiveKind, RowQueue, advance_rows, next_row};
 use super::pdp::Run;
 use crate::holt_winters::{MAX_WINDOW_LEN, Role, cdp, param};
 use crate::rrd_binary::{RrdArchiveInfo, RrdCdpPrepInfo, RrdInfo, VALUE_LEN, rrd_mul_add, rrd_nan};
@@ -253,7 +253,7 @@ pub(crate) fn smooth(
     archives: &mut [RrdArchiveInfo],
     seasons: &mut Seasons,
     version: &str,
-    rows_out: &mut Vec<RowRange>,
+    rows_out: &mut RowQueue,
 ) {
     let model = Model {
         multiplicative: group.multiplicative,
@@ -287,7 +287,7 @@ fn smooth_archive(
     store: &mut SeasonRows,
     target: &Smoothed,
     version: &str,
-    rows_out: &mut Vec<RowRange>,
+    rows_out: &mut RowQueue,
 ) {
     let archive = &archives[target.index];
     let period = archive.rows;
@@ -319,18 +319,9 @@ fn smooth_archive(
         }
     }
     store.values = smoothed;
-    rows_out.extend(
-        store
-            .values
-            .chunks(sources)
-            .enumerate()
-            .map(|(row, values)| RowRange {
-                archive: target.index,
-                first_row: row as u64,
-                count: 1,
-                values: values.to_vec(),
-            }),
-    );
+    for (row, values) in store.values.chunks(sources).enumerate() {
+        rows_out.push(target.index, row as u64, 1, values);
+    }
 }
 
 /// Fills DS `ds` of `smoothed` with the centred circular running mean of
@@ -1110,7 +1101,7 @@ fn clear_history(prep: &mut RrdCdpPrepInfo, window: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::update::consolidate::{RowRange, consolidate_all};
+    use crate::update::consolidate::{RowQueue, consolidate_all};
     use crate::update::{RrdUpdateSummary, update_rrd_text};
     use std::path::{Path, PathBuf};
 
@@ -1546,7 +1537,13 @@ mod tests {
         }
         let group = Group::find(&kinds(&archives)).unwrap();
         let mut rows = seasons(&[-1.0, -2.0, -4.0, 1.0], &[3.0, 1.0, 2.0, 6.0]);
-        smooth(&group, &mut archives, &mut rows, "0004", &mut Vec::new());
+        smooth(
+            &group,
+            &mut archives,
+            &mut rows,
+            "0004",
+            &mut RowQueue::default(),
+        );
         assert!(rows.seasonal.values.iter().all(|v| v.is_nan()));
         // The mean −1.5 is still added to the intercept.
         let intercept = archives[0].cdp_prep[0].word_f64(cdp::INTERCEPT);
@@ -1886,7 +1883,7 @@ mod tests {
         let seasonal = [1.0, 2.0, 4.0, 9.0];
         let deviation = [3.0, 1.0, 2.0, 6.0];
         let mut rows = seasons(&seasonal, &deviation);
-        let mut out = Vec::new();
+        let mut out = RowQueue::default();
         smooth(&group, &mut archives, &mut rows, "0004", &mut out);
 
         let smoothed = centred(&seasonal, 1);
@@ -1902,7 +1899,11 @@ mod tests {
         assert!(close(&[intercept], &[10.0 + mean]));
         // Every row of both archives is queued once, in row order; the
         // prefetched coefficients stay.
-        let queued: Vec<(usize, u64)> = out.iter().map(|r| (r.archive, r.first_row)).collect();
+        let queued: Vec<(usize, u64)> = out
+            .ranges
+            .iter()
+            .map(|r| (r.archive, r.first_row))
+            .collect();
         assert_eq!(
             queued,
             vec![
@@ -1916,7 +1917,7 @@ mod tests {
                 (2, 3)
             ]
         );
-        assert!(out.iter().all(|r| r.count == 1));
+        assert!(out.ranges.iter().all(|r| r.count == 1));
         assert_eq!(archives[1].cdp_prep[0].word_f64(cdp::SEASONAL), 2.0);
 
         // MHWPREDICT divides by the mean and still adds it to the intercept.
@@ -1928,7 +1929,13 @@ mod tests {
         }
         let group = Group::find(&kinds(&archives)).unwrap();
         let mut rows = seasons(&seasonal, &deviation);
-        smooth(&group, &mut archives, &mut rows, "0004", &mut Vec::new());
+        smooth(
+            &group,
+            &mut archives,
+            &mut rows,
+            "0004",
+            &mut RowQueue::default(),
+        );
         let expected: Vec<f64> = smoothed.iter().map(|v| v / mean).collect();
         assert!(close(&rows.seasonal.values, &expected));
         let intercept = archives[0].cdp_prep[0].word_f64(cdp::INTERCEPT);
@@ -1940,9 +1947,9 @@ mod tests {
             archives[index].param_words[param::SMOOTHING_WINDOW] = f(0.5);
         }
         let mut rows = seasons(&seasonal, &deviation);
-        let mut out = Vec::new();
+        let mut out = RowQueue::default();
         smooth(&group, &mut archives, &mut rows, "0003", &mut out);
-        assert!(out.is_empty());
+        assert!(out.ranges.is_empty());
         assert_eq!(rows.seasonal.values, seasonal.to_vec());
     }
 
@@ -1963,7 +1970,7 @@ mod tests {
         let mut rows = seasons(&seasonal, &deviation);
         rows.seasonal.sources = 2;
         rows.deviation.sources = 2;
-        let mut out = Vec::new();
+        let mut out = RowQueue::default();
         smooth(&group, &mut archives, &mut rows, "0004", &mut out);
         // SEASONAL is left alone for both DSs, and so is the intercept.
         let bits = |values: &[f64]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
@@ -1971,7 +1978,7 @@ mod tests {
         assert_eq!(archives[0].cdp_prep[0].word_f64(cdp::INTERCEPT), 10.0);
         assert_eq!(archives[0].cdp_prep[1].word_f64(cdp::INTERCEPT), 10.0);
         // DEVSEASONAL is judged on its own rows and smoothed for both.
-        assert!(out.iter().all(|range| range.archive == 2));
+        assert!(out.ranges.iter().all(|range| range.archive == 2));
         assert_eq!(out.len(), 4);
         let ds0: Vec<f64> = rows.deviation.values.iter().step_by(2).copied().collect();
         let ds1: Vec<f64> = rows
@@ -2111,15 +2118,16 @@ mod tests {
     /// Every write of `rows` and `summaries` for archive `index`.
     fn of_archive(
         index: usize,
-        rows: &[RowRange],
+        rows: &RowQueue,
         summaries: &[RrdUpdateSummary],
         name: &str,
     ) -> Writes {
         let bits = |values: &[f64]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
         (
-            rows.iter()
+            rows.ranges
+                .iter()
                 .filter(|range| range.archive == index)
-                .map(|range| (range.first_row, range.count, bits(&range.values)))
+                .map(|range| (range.first_row, range.count, bits(rows.values(range))))
                 .collect(),
             summaries
                 .iter()
@@ -2147,8 +2155,8 @@ mod tests {
         let group = Group::find(&mixed_kinds).unwrap();
         let mut rows = seasons(&[7.0, 8.0, 9.0, 10.0], &[5.0, 6.0, 7.0, 8.0]);
         let mut triggered = false;
-        let (mut alone_rows, mut alone_summaries) = (Vec::new(), Vec::new());
-        let (mut mixed_rows, mut mixed_summaries) = (Vec::new(), Vec::new());
+        let (mut alone_rows, mut alone_summaries) = (RowQueue::default(), Vec::new());
+        let (mut mixed_rows, mut mixed_summaries) = (RowQueue::default(), Vec::new());
         for (pdp, value) in [3.0, rrd_nan(), 5.5, 1e300, -2.0, 0.0, 7.0]
             .iter()
             .enumerate()
@@ -2190,7 +2198,10 @@ mod tests {
         );
         // Each Holt-Winters archive wrote one row per PDP, after the
         // classic archive's rows of the same run.
-        assert_eq!(mixed_rows.iter().filter(|r| r.archive == 1).count(), 7);
+        assert_eq!(
+            mixed_rows.ranges.iter().filter(|r| r.archive == 1).count(),
+            7
+        );
         assert_eq!(mixed_summaries[0].consolidation, "HWPREDICT");
     }
 

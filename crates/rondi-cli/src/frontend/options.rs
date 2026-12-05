@@ -307,12 +307,19 @@ impl<K: Copy> Iterator for OptionScanner<'_, K> {
             return Some(self.scan_letter(offset));
         }
         loop {
-            let word = self.words.get(self.next)?.clone();
-            self.next += 1;
-            if self.saw_separator {
+            let word = self.words.get(self.next)?;
+            let operand = self.saw_separator
+                || !(word.starts_with("--") || (word.len() > 1 && word.starts_with('-')));
+            if operand {
+                // Only an option word is read again (by scan_letter), so
+                // an operand can move out of the list.
+                let word = std::mem::take(&mut self.words[self.next]);
+                self.next += 1;
                 self.operands.push(word);
                 continue;
             }
+            let word = word.clone();
+            self.next += 1;
             if word == "--" {
                 self.saw_separator = true;
                 continue;
@@ -321,11 +328,8 @@ impl<K: Copy> Iterator for OptionScanner<'_, K> {
                 self.option_words.push(word.clone());
                 return Some(self.scan_long(&word));
             }
-            if word.len() > 1 && word.starts_with('-') {
-                self.option_words.push(word);
-                return Some(self.scan_letter(1));
-            }
-            self.operands.push(word);
+            self.option_words.push(word);
+            return Some(self.scan_letter(1));
         }
     }
 }

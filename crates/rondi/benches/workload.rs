@@ -39,12 +39,38 @@ fn main() {
             .unwrap();
     }
     let update_elapsed = update_started.elapsed();
+    store
+        .create(
+            "durable",
+            DatabaseConfig {
+                step: 1,
+                heartbeat: 2,
+                rows: RETAINED_ROWS,
+                start,
+            },
+        )
+        .unwrap();
+    let durable_started = Instant::now();
+    for index in 1..=UPDATES {
+        store
+            .update_durable(
+                "durable",
+                Update {
+                    timestamp: start + index as i64,
+                    value: Some((index % 100) as f64),
+                },
+                &format!("request-{index}"),
+            )
+            .unwrap();
+    }
+    let durable_elapsed = durable_started.elapsed();
     let fetch_started = Instant::now();
     for _ in 0..FETCHES {
         std::hint::black_box(store.fetch("load").unwrap());
     }
     let fetch_elapsed = fetch_started.elapsed();
     report("update", UPDATES, update_elapsed);
+    report("durable_update", UPDATES, durable_elapsed);
     report("fetch", FETCHES, fetch_elapsed);
     println!("retained_rows={RETAINED_ROWS}");
     drop(store);

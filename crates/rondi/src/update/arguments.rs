@@ -5,10 +5,11 @@ use crate::time::{parse_time_spec, parse_update_time_unclamped};
 
 /// One parsed update argument.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Argument {
+pub(crate) struct Argument<'a> {
     pub time: Time,
-    /// Reading texts in DS order; `"U"` for a DS the template leaves unnamed.
-    pub readings: Vec<String>,
+    /// Reading texts in DS order, borrowed from the argument; `"U"` for a
+    /// DS the template leaves unnamed.
+    pub readings: Vec<&'a str>,
 }
 
 /// Why an argument was rejected. Both texts lack the `<file>: ` prefix.
@@ -81,12 +82,12 @@ fn parse_time(time_text: &str, at_form: bool, now: Time) -> Result<Time, Argumen
 
 /// Parses one argument for a file with `ds_count` data sources (UP-5 to
 /// UP-8). The reading count is checked before the time is parsed.
-pub(crate) fn parse_argument(
-    argument: &str,
+pub(crate) fn parse_argument<'a>(
+    argument: &'a str,
     ds_count: usize,
     order: Option<&[usize]>,
     now: Time,
-) -> Result<Argument, ArgumentError> {
+) -> Result<Argument<'a>, ArgumentError> {
     let Some((time_text, value_text)) = split(argument) else {
         return Err(ArgumentError::Message(format!(
             "expected timestamp not found in data source from {argument}"
@@ -108,14 +109,14 @@ pub(crate) fn parse_argument(
     }
     let time = parse_time(time_text, argument.contains('@'), now)?;
     let readings = match order {
-        None => pieces.iter().map(|text| (*text).to_string()).collect(),
+        None => pieces,
         Some(order) => {
             // Compatibility: a DS named twice takes the later reading.
             // Provenance: black-box compatibility test (vector tpl-last-wins).
-            let mut readings = vec!["U".to_string(); ds_count];
-            for (&ds, text) in order.iter().zip(&pieces) {
+            let mut readings = vec!["U"; ds_count];
+            for (&ds, &text) in order.iter().zip(&pieces) {
                 if let Some(slot) = readings.get_mut(ds) {
-                    *slot = (*text).to_string();
+                    *slot = text;
                 }
             }
             readings

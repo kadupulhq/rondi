@@ -1,29 +1,31 @@
 //! `update` and `updatev`: readings become amounts, PDPs, archive rows and
 //! file bytes (docs/compatibility/update.md, compute.md CP-10 to CP-16).
 
-mod amount;
+#![forbid(unsafe_code)]
+
+pub(crate) mod amount;
 mod arguments;
 mod consolidate;
 mod holt_winters;
 mod pdp;
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use amount::{DsKind, amount, stored_text};
 use arguments::{Argument, ArgumentError, parse_argument, template_order};
-use consolidate::{ArchiveKind, RowRange, consolidate_all};
+use consolidate::{ArchiveKind, RowQueue, RowRange, consolidate_all};
 use holt_winters::{Group, Seasons, smooth};
-use pdp::{Completed, PdpState, StepPlan, Time, advance, plan, runs};
+use pdp::{Completed, PdpState, StepPlan, Time, advance, plan, runs_into};
 
 use crate::holt_winters::{MAX_WINDOW_LEN, Role, param};
 use crate::rpn::ComputeProgram;
 use crate::rrd_binary::{
     CDP_PREP_LEN, DS_DEF_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RRA_PTR_LEN, RrdArchiveInfo, RrdFileLock,
-    RrdInfo, STAT_HEAD_LEN, VALUE_LEN, divides_by_zero, open_rrd_write, read_info, rrd_nan,
-    rrd_strerror,
+    RrdInfo, STAT_HEAD_LEN, VALUE_LEN, divides_by_zero, open_rrd_write, read_info_and_header,
+    rrd_nan, rrd_strerror,
 };
 use crate::storage::StoreError;
 
@@ -363,9 +365,10 @@ fn put_f64(bytes: &mut [u8], offset: usize, value: f64) {
     put_u64(bytes, offset, value.to_bits());
 }
 
+/// Writes `bytes` at `offset` with one positioned write; the file position
+/// is left alone, as every read here seeks first.
 fn write_at(file: &mut File, offset: u64, bytes: &[u8]) -> Result<(), StoreError> {
-    file.seek(SeekFrom::Start(offset))?;
-    file.write_all(bytes)?;
+    file.write_all_at(bytes, offset)?;
     Ok(())
 }
 
@@ -388,7 +391,10 @@ fn argument_error(error: ArgumentError) -> StoreError {
 
 /// One raw update as an argument. `computed` marks each data source that
 /// is computed; the value given for one is replaced by `U`.
-fn raw_argument(update: &RrdRawUpdate<'_>, computed: &[bool]) -> Result<Argument, StoreError> {
+fn raw_argument<'a>(
+    update: &RrdRawUpdate<'a>,
+    computed: &[bool],
+) -> Result<Argument<'a>, StoreError> {
     let sources = computed.len();
     if update.values.len() != sources {
         return Err(StoreError::RrdExpression(format!(
@@ -407,8 +413,8 @@ fn raw_argument(update: &RrdRawUpdate<'_>, computed: &[bool]) -> Result<Argument
             .iter()
             .zip(computed)
             .map(|(value, &computed)| match value {
-                Some(text) if !computed => text.to_string(),
-                _ => "U".to_string(),
+                Some(text) if !computed => *text,
+                _ => "U",
             })
             .collect(),
     })
@@ -470,57 +476,36 @@ fn evaluate_computed(
     Ok(())
 }
 
-/// Where a command's file writes go. Without Holt-Winters archives each
-/// write happens when the argument makes it. With them, writes are held
-/// until the command ends, and the smoothing pass's rows (HW-18) are queued
-/// after every other row of the command.
+/// A command's file writes, held until it ends. Nothing reads archive rows
+/// back while a command runs (Holt-Winters seasons are loaded before its
+/// first argument), and the file stays locked exclusively for the whole
+/// command, so storing its net changes once at the end leaves the same
+/// bytes as storing each argument's changes in turn, with far fewer
+/// writes. The smoothing pass's rows (HW-18) are queued after every other
+/// row of the command.
 struct Writes {
-    hold: bool,
-    /// The span of the header that changed while held.
+    /// The span of the header that changed.
     header: Option<(usize, usize)>,
-    rows: Vec<RowRange>,
+    rows: RowQueue,
 }
 
 impl Writes {
-    /// Writes `header[from..to]`, now or at [`Writes::commit`]. The header
-    /// buffer only accumulates changes, so writing its final state once
-    /// stores what writing each span in turn would.
-    fn header(
-        &mut self,
-        file: &mut File,
-        header: &[u8],
-        from: usize,
-        to: usize,
-    ) -> Result<(), StoreError> {
-        if !self.hold {
-            return write_at(file, from as u64, &header[from..to]);
-        }
+    /// Marks `header[from..to]` for [`Writes::commit`]. The header buffer
+    /// only accumulates changes, so writing its final state once stores
+    /// what writing each span in turn would.
+    fn header(&mut self, from: usize, to: usize) {
         self.header = Some(match self.header {
             Some((start, end)) => (start.min(from), end.max(to)),
             None => (from, to),
         });
-        Ok(())
-    }
-
-    /// Stores row ranges, now or at [`Writes::commit`], in their order.
-    fn rows(
-        &mut self,
-        file: &mut File,
-        archives: &[RrdArchiveInfo],
-        row_len: usize,
-        rows: Vec<RowRange>,
-    ) -> Result<(), StoreError> {
-        if self.hold {
-            self.rows.extend(rows);
-            return Ok(());
-        }
-        for range in &rows {
-            write_range(file, &archives[range.archive], row_len, range)?;
-        }
-        Ok(())
     }
 
     /// Stores the held writes: the header first, then the rows in order.
+    /// Ranges that continue the previous range of their archive in ring
+    /// order are merged into one run, so an archive's rows normally take
+    /// one write, or two where the run wraps to row 0. A range that does
+    /// not continue its archive's run stores that run first, so a later
+    /// range still overwrites an earlier one.
     fn commit(
         self,
         file: &mut File,
@@ -531,8 +516,92 @@ impl Writes {
         if let Some((from, to)) = self.header {
             write_at(file, from as u64, &header[from..to])?;
         }
-        for range in &self.rows {
-            write_range(file, &archives[range.archive], row_len, range)?;
+        if row_len == 0 {
+            return Ok(());
+        }
+        let mut runs: Vec<Option<Run>> = (0..archives.len()).map(|_| None).collect();
+        for range in &self.rows.ranges {
+            let values = self.rows.values(range);
+            if range.count == 0 {
+                continue;
+            }
+            let archive = &archives[range.archive];
+            let slot = &mut runs[range.archive];
+            let continues = slot.as_ref().is_some_and(|run| {
+                run.next_row(archive.rows) == range.first_row
+                    && run.rows + range.count <= archive.rows
+            });
+            if !continues {
+                if let Some(run) = slot.take() {
+                    run.store(file, archive, row_len)?;
+                }
+                if range.count > archive.rows {
+                    // Wraps over itself: only the original path knows
+                    // which copy of each row is last.
+                    write_range(file, archive, row_len, range, values)?;
+                    continue;
+                }
+                *slot = Some(Run {
+                    first_row: range.first_row,
+                    rows: 0,
+                    bytes: Vec::new(),
+                });
+            }
+            if let Some(run) = slot {
+                run.push(values, range.count);
+            }
+        }
+        for (run, archive) in runs.into_iter().zip(archives) {
+            if let Some(run) = run {
+                run.store(file, archive, row_len)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Consecutive rows of one archive, in ring order from `first_row`,
+/// waiting to be stored together.
+struct Run {
+    first_row: u64,
+    rows: u64,
+    bytes: Vec<u8>,
+}
+
+impl Run {
+    /// The row after the run's last one.
+    fn next_row(&self, archive_rows: u64) -> u64 {
+        (self.first_row + self.rows) % archive_rows
+    }
+
+    /// Appends `count` rows of `values`.
+    fn push(&mut self, values: &[f64], count: u64) {
+        let start = self.bytes.len();
+        self.bytes.extend(
+            values
+                .iter()
+                .flat_map(|value| value.to_bits().to_le_bytes()),
+        );
+        let row_len = self.bytes.len() - start;
+        for _ in 1..count {
+            self.bytes.extend_from_within(start..start + row_len);
+        }
+        self.rows += count;
+    }
+
+    /// Writes the run: once, or twice when it wraps past the archive's
+    /// last row.
+    fn store(
+        self,
+        file: &mut File,
+        archive: &RrdArchiveInfo,
+        row_len: usize,
+    ) -> Result<(), StoreError> {
+        let before_wrap = self.rows.min(archive.rows - self.first_row) as usize * row_len;
+        let offset = archive.data_offset + self.first_row * row_len as u64;
+        write_at(file, offset, &self.bytes[..before_wrap])?;
+        if before_wrap < self.bytes.len() {
+            write_at(file, archive.data_offset, &self.bytes[before_wrap..])?;
         }
         Ok(())
     }
@@ -614,12 +683,12 @@ fn write_range(
     archive: &RrdArchiveInfo,
     row_len: usize,
     range: &RowRange,
+    values: &[f64],
 ) -> Result<(), StoreError> {
     if range.count == 0 || row_len == 0 {
         return Ok(());
     }
-    let row: Vec<u8> = range
-        .values
+    let row: Vec<u8> = values
         .iter()
         .flat_map(|value| value.to_bits().to_le_bytes())
         .collect();
@@ -655,9 +724,7 @@ fn apply(
     summaries: Option<&mut Vec<RrdUpdateSummary>>,
 ) -> Result<(), StoreError> {
     let mut file = RrdFileLock::exclusive(file)?;
-    file.seek(SeekFrom::Start(0))?;
-    let info = read_info(&mut file, path)?;
-    let file_len = file.metadata()?.len();
+    let (info, mut header, file_len) = read_info_and_header(&file, path)?;
 
     // Provenance: specification (docs/compatibility/update.md UP-4, UP-5;
     // compute.md CP-10).
@@ -701,9 +768,13 @@ fn apply(
     let group = holt_winters_group(&info, &archive_kinds)?;
 
     let layout = Layout::new(&info);
-    let mut header = vec![0; layout.end];
-    file.seek(SeekFrom::Start(0))?;
-    file.read_exact(&mut header)?;
+    // The header read_info_and_header validated is normally exactly the
+    // span the update rewrites.
+    if header.len() != layout.end {
+        let have = header.len().min(layout.end);
+        header.resize(layout.end, 0);
+        file.read_exact_at(&mut header[have..], have as u64)?;
+    }
 
     let source_count = info.data_sources.len();
     // Rows of each archive that lie inside the file; a damaged row count
@@ -732,10 +803,10 @@ fn apply(
     let mut command = Command {
         file: &mut file,
         writes: Writes {
-            hold: group.is_some(),
             header: None,
-            rows: Vec::new(),
+            rows: RowQueue::default(),
         },
+        scratch: Scratch::default(),
         info,
         header,
         layout,
@@ -750,6 +821,11 @@ fn apply(
         triggered: false,
     };
     let result = apply_arguments(&mut command, input, skip_past_updates, summaries);
+    // The archives' CDP entries and current rows are encoded once, after
+    // the last argument. An argument that fails before consolidating has
+    // not changed them, and only header spans marked by an argument are
+    // written, so this stores what encoding after each argument did.
+    encode_archives(&mut command.header, &command.layout, &command.info);
     // Compatibility: one smoothing pass follows the last argument of a
     // command whose season counters triggered; its rows are stored after
     // every other write of the command and are not printed. A command that
@@ -761,25 +837,16 @@ fn apply(
         && result.is_ok()
         && command.triggered
     {
-        let mut rows = Vec::new();
         smooth(
             group,
             &mut command.info.archives,
             &mut command.seasons,
             &command.info.version,
-            &mut rows,
+            &mut command.writes.rows,
         );
         encode_archives(&mut command.header, &command.layout, &command.info);
-        let Command {
-            file,
-            writes,
-            header,
-            info,
-            layout,
-            ..
-        } = &mut command;
-        writes.header(file, header, layout.cdp, layout.end)?;
-        writes.rows(file, &info.archives, row_len, rows)?;
+        let Command { writes, layout, .. } = &mut command;
+        writes.header(layout.cdp, layout.end);
     }
     let Command {
         file,
@@ -837,6 +904,7 @@ struct Command<'a> {
     /// Set when a season counter reaches a smoothing point (HW-17).
     triggered: bool,
     writes: Writes,
+    scratch: Scratch,
 }
 
 /// Applies every argument in turn, each completely before the next is
@@ -856,18 +924,28 @@ fn apply_arguments(
 
 /// The PDP state of every data source before and after one argument, and
 /// the PDPs that argument completes.
+#[derive(Default)]
 struct Advanced {
     before: Vec<PdpState>,
     states: Vec<PdpState>,
     completed: Vec<Completed>,
 }
 
-/// Advances every data source over `plan` by its amount.
-fn advance_sources(info: &RrdInfo, amounts: &[Option<f64>], plan: &StepPlan) -> Advanced {
-    let source_count = info.data_sources.len();
-    let mut before = Vec::with_capacity(source_count);
-    let mut states = Vec::with_capacity(source_count);
-    let mut completed = Vec::with_capacity(source_count);
+/// Advances every data source over `plan` by its amount, into `advanced`.
+fn advance_sources(
+    info: &RrdInfo,
+    amounts: &[Option<f64>],
+    plan: &StepPlan,
+    advanced: &mut Advanced,
+) {
+    let Advanced {
+        before,
+        states,
+        completed,
+    } = advanced;
+    before.clear();
+    states.clear();
+    completed.clear();
     for (source, &found) in info.data_sources.iter().zip(amounts) {
         let mut state = PdpState {
             unknown_seconds: source.unknown_seconds,
@@ -883,11 +961,14 @@ fn advance_sources(info: &RrdInfo, amounts: &[Option<f64>], plan: &StepPlan) -> 
         ));
         states.push(state);
     }
-    Advanced {
-        before,
-        states,
-        completed,
-    }
+}
+
+/// Buffers one argument fills, reused across the arguments of a command.
+#[derive(Default)]
+struct Scratch {
+    amounts: Vec<Option<f64>>,
+    advanced: Advanced,
+    runs: Vec<pdp::Run>,
 }
 
 /// Puts the stored text and PDP state of data source `ds` into `header`.
@@ -899,7 +980,7 @@ fn encode_source(
     state: &PdpState,
 ) {
     let offset = layout.pdp_entry(ds);
-    header[offset..offset + 30].copy_from_slice(&stored_text(&argument.readings[ds]));
+    header[offset..offset + 30].copy_from_slice(&stored_text(argument.readings[ds]));
     put_u64(header, offset + 32, state.unknown_seconds);
     put_f64(header, offset + 40, state.value);
 }
@@ -957,31 +1038,50 @@ impl Command<'_> {
         }
         let plan = plan(last, argument.time, step);
 
-        let amounts = self.read_amounts(&argument, &plan)?;
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let result = self.apply_parsed(&argument, &plan, &mut scratch, summaries);
+        self.scratch = scratch;
+        result
+    }
+
+    /// Applies `argument`, whose step plan is `plan`, using the reusable
+    /// buffers in `scratch`.
+    fn apply_parsed(
+        &mut self,
+        argument: &Argument,
+        plan: &StepPlan,
+        scratch: &mut Scratch,
+        summaries: Option<&mut Vec<RrdUpdateSummary>>,
+    ) -> Result<(), StoreError> {
+        let Scratch {
+            amounts,
+            advanced,
+            runs,
+        } = scratch;
+        self.read_amounts(argument, plan, amounts)?;
 
         // Provenance: specification (docs/compatibility/update.md UP-19 to
         // UP-25; compute.md CP-15).
-        let mut advanced = advance_sources(&self.info, &amounts, &plan);
+        advance_sources(&self.info, amounts, plan, advanced);
 
         // Provenance: specification (docs/compatibility/compute.md CP-12,
         // CP-13, CP-16).
         if let Err(error) = evaluate_computed(&self.programs, &mut advanced.completed) {
-            return self.store_computed_failure(&argument, &advanced.states, error);
+            return self.store_computed_failure(argument, &advanced.states, error);
         }
 
         // Provenance: specification (docs/compatibility/update.md UP-23,
         // UP-28 to UP-32).
-        let mut rows: Vec<RowRange> = Vec::new();
         let mut written = Vec::new();
         let past_end = self.consolidate_runs(
-            &plan,
-            &amounts,
-            &mut advanced,
-            &mut rows,
+            plan,
+            amounts,
+            advanced,
+            runs,
             summaries.is_some().then_some(&mut written),
         );
 
-        self.store_argument(&argument, &advanced, rows, past_end)?;
+        self.store_argument(argument, advanced, past_end);
         if let Some(summaries) = summaries {
             summaries.append(&mut written);
         }
@@ -998,16 +1098,17 @@ impl Command<'_> {
         Ok(())
     }
 
-    /// The amount of every reading of `argument`. A reading that fails
-    /// keeps the stored texts of the readings before it.
+    /// Puts the amount of every reading of `argument` in `amounts`. A
+    /// reading that fails keeps the stored texts of the readings before it.
     // Provenance: specification (docs/compatibility/update.md UP-10 to
     // UP-18, UP-13, UP-34).
     fn read_amounts(
         &mut self,
         argument: &Argument,
         plan: &StepPlan,
-    ) -> Result<Vec<Option<f64>>, StoreError> {
-        let mut amounts = Vec::with_capacity(self.info.data_sources.len());
+        amounts: &mut Vec<Option<f64>>,
+    ) -> Result<(), StoreError> {
+        amounts.clear();
         for (ds, reading) in argument.readings.iter().enumerate() {
             let source = &self.info.data_sources[ds];
             let found = amount(
@@ -1026,17 +1127,12 @@ impl Command<'_> {
                         let offset = self.layout.pdp_entry(earlier);
                         self.header[offset..offset + 30].copy_from_slice(&stored_text(text));
                     }
-                    self.writes.header(
-                        self.file,
-                        &self.header,
-                        self.layout.pdp,
-                        self.layout.cdp,
-                    )?;
+                    self.writes.header(self.layout.pdp, self.layout.cdp);
                     return Err(StoreError::RrdExpression(message));
                 }
             }
         }
-        Ok(amounts)
+        Ok(())
     }
 
     /// Stores the PDP state of every source that is not computed, then
@@ -1052,23 +1148,22 @@ impl Command<'_> {
                 encode_source(&mut self.header, &self.layout, argument, ds, state);
             }
         }
-        self.writes
-            .header(self.file, &self.header, self.layout.pdp, self.layout.cdp)?;
+        self.writes.header(self.layout.pdp, self.layout.cdp);
         Err(StoreError::RrdExpression(error))
     }
 
-    /// Consolidates each run of the argument into the archives, and says
-    /// whether a row fell past the end of the file.
+    /// Consolidates each run of the argument into the archives, queueing
+    /// their rows, and says whether a row fell past the end of the file.
     fn consolidate_runs(
         &mut self,
         plan: &StepPlan,
         amounts: &[Option<f64>],
         advanced: &mut Advanced,
-        rows: &mut Vec<RowRange>,
+        run_buffer: &mut Vec<pdp::Run>,
         mut written: Option<&mut Vec<RrdUpdateSummary>>,
     ) -> bool {
         let step = self.info.step;
-        let runs = runs(plan, step, &advanced.completed);
+        let runs = runs_into(plan, step, &advanced.completed, run_buffer);
         for (position, run) in runs.iter().enumerate() {
             let early_first_row = position == 0 && plan.early_first_print;
             let consolidated = consolidate_all(
@@ -1078,7 +1173,7 @@ impl Command<'_> {
                 step,
                 early_first_row,
                 &self.rows_in_file,
-                rows,
+                &mut self.writes.rows,
                 written.as_deref_mut(),
                 self.group
                     .as_ref()
@@ -1102,14 +1197,7 @@ impl Command<'_> {
     // UP-38). When a row falls past the end of the file, the PDP and
     // CDP state, current rows and earlier rows are written but the last
     // update time is not, and the update fails.
-    fn store_argument(
-        &mut self,
-        argument: &Argument,
-        advanced: &Advanced,
-        rows: Vec<RowRange>,
-        past_end: bool,
-    ) -> Result<(), StoreError> {
-        let row_len = self.info.data_sources.len() * VALUE_LEN;
+    fn store_argument(&mut self, argument: &Argument, advanced: &Advanced, past_end: bool) {
         if !past_end {
             put_u64(
                 &mut self.header,
@@ -1123,17 +1211,14 @@ impl Command<'_> {
         for (ds, state) in advanced.states.iter().enumerate() {
             encode_source(&mut self.header, &self.layout, argument, ds, state);
             let source = &mut self.info.data_sources[ds];
-            let text = stored_text(&argument.readings[ds]);
+            let text = stored_text(argument.readings[ds]);
             let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-            source.raw_last_value = text[..end].to_vec();
+            source.raw_last_value.clear();
+            source.raw_last_value.extend_from_slice(&text[..end]);
             source.unknown_seconds = state.unknown_seconds;
             source.pdp_value = state.value;
         }
-        encode_archives(&mut self.header, &self.layout, &self.info);
-        self.writes
-            .header(self.file, &self.header, self.layout.live, self.layout.end)?;
-        self.writes
-            .rows(self.file, &self.info.archives, row_len, rows)
+        self.writes.header(self.layout.live, self.layout.end);
     }
 }
 
@@ -1511,6 +1596,72 @@ mod tests {
             assert_eq!(stored[row], vec![5.0], "row {row}");
         }
         assert!(stored.iter().all(|row| row == &[5.0]));
+    }
+
+    /// Coalescing the rows of a whole command must leave the bytes that
+    /// storing every argument separately leaves: rings that wrap, gaps
+    /// longer than an archive (which overwrite rows more than once),
+    /// several consolidation levels, and a failure part way through.
+    #[test]
+    fn one_command_stores_what_one_command_per_argument_does() {
+        let temp = tempfile::tempdir().unwrap();
+        let template = temp.path().join("template.rrd");
+        crate::create_rrd_file(
+            &template,
+            1_000_000_000,
+            10,
+            &[
+                "DS:a:GAUGE:600:U:U".to_string(),
+                "DS:b:COUNTER:600:U:U".to_string(),
+            ],
+            &[
+                "RRA:AVERAGE:0.5:1:7".to_string(),
+                "RRA:MAX:0.5:3:5".to_string(),
+                "RRA:LAST:0.5:2:13".to_string(),
+            ],
+            false,
+        )
+        .unwrap();
+        // Irregular steps, a gap of 9 rows past the 7-row ring, unknowns.
+        let mut time = 1_000_000_000_i64;
+        let mut arguments = Vec::new();
+        for index in 0..60_i64 {
+            time += match index % 11 {
+                3 => 1,
+                7 => 160,
+                9 => 37,
+                _ => 10,
+            };
+            let a = if index % 5 == 0 {
+                "U".to_string()
+            } else {
+                (index * 3 % 17).to_string()
+            };
+            arguments.push(format!("{time}:{a}:{}", index * 41));
+        }
+        for failing in [None, Some(23)] {
+            let mut arguments = arguments.clone();
+            if let Some(at) = failing {
+                arguments[at] = format!("{}:1:x", time + 1);
+            }
+            let batched = temp.path().join("batched.rrd");
+            let single = temp.path().join("single.rrd");
+            std::fs::copy(&template, &batched).unwrap();
+            std::fs::copy(&template, &single).unwrap();
+            let texts: Vec<&str> = arguments.iter().map(String::as_str).collect();
+            let (_, result) = update_rrd_text(&batched, None, &texts, false);
+            assert_eq!(result.is_err(), failing.is_some(), "{result:?}");
+            for text in &texts {
+                if update_rrd_text(&single, None, &[text], false).1.is_err() {
+                    break;
+                }
+            }
+            assert_eq!(
+                std::fs::read(&batched).unwrap(),
+                std::fs::read(&single).unwrap(),
+                "failing argument {failing:?}"
+            );
+        }
     }
 
     #[test]
