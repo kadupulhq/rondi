@@ -274,7 +274,11 @@ fn assert_same_restore(sides: &common::Sides, name: &str, xml: &[u8]) {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(xml).unwrap();
+        // restore can reject the document and exit before reading all of
+        // it; the broken pipe that leaves is not part of the check.
+        if let Err(error) = child.stdin.take().unwrap().write_all(xml) {
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+        }
         let output = child.wait_with_output().unwrap();
         (
             output.status.code(),
@@ -474,12 +478,11 @@ fn restore_stops_where_rrdtool_spins_after_a_parse_error() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(xml.as_bytes())
-        .unwrap();
+    // restore can reject the document and exit before reading all of it;
+    // the broken pipe that leaves is not part of the check.
+    if let Err(error) = child.stdin.take().unwrap().write_all(xml.as_bytes()) {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+    }
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
