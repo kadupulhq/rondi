@@ -172,8 +172,8 @@ type TextAt = usize;
 /// The most bytes of a name kept for the error message of DU-13 or for a
 /// `COMPUTE` expression, and of all names kept for the expressions.
 // Rondi policy: a name with no NUL is followed for at most 1 MiB, and the
-// names a file's expressions show, and the expressions themselves, for at
-// most 16 MiB together; past that a name is its field (dump.md DU-15).
+// names a file's expressions copy for at most 16 MiB together; past that a
+// name is its field (dump.md DU-15).
 // Provenance: specification; dump.md DU-15.
 const HELD_TEXT_LIMIT: usize = 1 << 20;
 const HELD_TEXT_BUDGET: usize = 16 << 20;
@@ -301,31 +301,29 @@ impl RrdDump {
                 };
                 names.push(name);
             }
-            // The rendered expressions share the budget: once it is spent,
-            // an expression names its sources by their fields only.
-            let mut rendered = 0_usize;
+            // Every copy of a name into an expression is charged to the
+            // budget as it is made, so no expression is built past it; once
+            // it is spent, a name appears as the text of its field.
+            let left = std::cell::Cell::new(HELD_TEXT_BUDGET);
+            let copied = |name: &[u8]| -> usize {
+                if name.len() <= left.get() {
+                    left.set(left.get() - name.len());
+                    name.len()
+                } else {
+                    name.len().min(NAME_FIELD_LEN)
+                }
+            };
             dump.expressions = dump
                 .info
                 .data_sources
                 .iter()
                 .map(|source| {
-                    let program = source.program.as_ref();
                     source.is_computed().then(|| {
-                        let full = program
-                            .map(|program| program.render(|i| names.get(i).map(Vec::as_slice)))
-                            .unwrap_or_default();
-                        if rendered.saturating_add(full.len()) <= HELD_TEXT_BUDGET {
-                            rendered += full.len();
-                            return full;
-                        }
-                        let fields = &dump.info.data_sources;
-                        program
+                        source
+                            .program
+                            .as_ref()
                             .map(|program| {
-                                program.render(|i| {
-                                    fields.get(i).map(|s| {
-                                        &s.raw_name[..s.raw_name.len().min(NAME_FIELD_LEN)]
-                                    })
-                                })
+                                program.render(|i| names.get(i).map(|name| &name[..copied(name)]))
                             })
                             .unwrap_or_default()
                     })
