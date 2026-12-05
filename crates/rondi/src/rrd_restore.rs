@@ -350,82 +350,87 @@ fn token(text: &str) -> &str {
 #[derive(Debug, PartialEq)]
 struct BadDouble;
 
-/// RS-37 and RS-38: special spellings first, then RRDtool's decimal
-/// conversion, which is not correctly rounded. `errno` follows RS-39a.
-fn convert_double(token: &str, errno: &mut i32) -> Result<f64, BadDouble> {
+/// The digits of a decimal mantissa, read as RRDtool reads them.
+struct Mantissa {
+    value: f64,
+    digits: usize,
+    /// Digits after the decimal point.
+    fraction: i32,
+}
+
+/// The value of the special spellings RS-37 names, which win over any digits.
+fn special_double(token: &str) -> Option<f64> {
     let lower = token.to_ascii_lowercase();
     if lower.contains("nan") {
-        return Ok(rrd_nan());
+        Some(rrd_nan())
+    } else if lower.contains("-inf") {
+        Some(f64::NEG_INFINITY)
+    } else if lower.contains("inf") {
+        Some(f64::INFINITY)
+    } else {
+        None
     }
-    if lower.contains("-inf") {
-        return Ok(f64::NEG_INFINITY);
+}
+
+/// Steps over one `-` or `+` at `at` and says whether it was a `-`.
+fn take_sign(bytes: &[u8], at: &mut usize) -> bool {
+    let negative = bytes.get(*at) == Some(&b'-');
+    if matches!(bytes.get(*at), Some(b'-' | b'+')) {
+        *at += 1;
     }
-    if lower.contains("inf") {
-        return Ok(f64::INFINITY);
-    }
-    let bytes = token.as_bytes();
-    let mut at = 0;
-    while bytes
-        .get(at)
-        .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'))
-    {
-        at += 1;
-    }
-    let negative = bytes.get(at) == Some(&b'-');
-    if matches!(bytes.get(at), Some(b'-' | b'+')) {
-        at += 1;
-    }
-    let mut mantissa = 0.0_f64;
-    let mut digits = 0_usize;
-    let mut fraction = 0_i32;
+    negative
+}
+
+/// Reads decimal digits with at most one point from `at`.
+fn read_mantissa(bytes: &[u8], at: &mut usize) -> Mantissa {
+    let mut mantissa = Mantissa {
+        value: 0.0,
+        digits: 0,
+        fraction: 0,
+    };
     let mut after_point = false;
     loop {
-        match bytes.get(at) {
+        match bytes.get(*at) {
             Some(digit @ b'0'..=b'9') => {
-                mantissa = crate::rrd_binary::rrd_mul_add(mantissa, 10.0, f64::from(digit - b'0'));
-                digits += 1;
+                mantissa.value =
+                    crate::rrd_binary::rrd_mul_add(mantissa.value, 10.0, f64::from(digit - b'0'));
+                mantissa.digits += 1;
                 if after_point {
-                    fraction = fraction.wrapping_add(1);
+                    mantissa.fraction = mantissa.fraction.wrapping_add(1);
                 }
             }
             Some(b'.') if !after_point => after_point = true,
             _ => break,
         }
-        at += 1;
+        *at += 1;
     }
-    if digits == 0 {
-        *errno = libc::ERANGE;
-        return Err(BadDouble);
+    mantissa
+}
+
+/// Reads an optional `e` or `E` exponent from `at`; none reads as 0.
+fn read_exponent(bytes: &[u8], at: &mut usize) -> i32 {
+    if !matches!(bytes.get(*at), Some(b'e' | b'E')) {
+        return 0;
+    }
+    *at += 1;
+    let negative = take_sign(bytes, at);
+    let mut written = 0_i32;
+    while let Some(digit @ b'0'..=b'9') = bytes.get(*at) {
+        // The exponent wraps as a 32-bit signed integer.
+        written = written
+            .wrapping_mul(10)
+            .wrapping_add(i32::from(digit - b'0'));
+        *at += 1;
     }
     if negative {
-        mantissa = -mantissa;
+        written.wrapping_neg()
+    } else {
+        written
     }
-    let mut exponent = 0_i32;
-    if matches!(bytes.get(at), Some(b'e' | b'E')) {
-        at += 1;
-        let exponent_negative = bytes.get(at) == Some(&b'-');
-        if matches!(bytes.get(at), Some(b'-' | b'+')) {
-            at += 1;
-        }
-        let mut written = 0_i32;
-        while let Some(digit @ b'0'..=b'9') = bytes.get(at) {
-            // The exponent wraps as a 32-bit signed integer.
-            written = written
-                .wrapping_mul(10)
-                .wrapping_add(i32::from(digit - b'0'));
-            at += 1;
-        }
-        exponent = if exponent_negative {
-            written.wrapping_neg()
-        } else {
-            written
-        };
-    }
-    let exponent = exponent.wrapping_sub(fraction);
-    if !(-1021..=1024).contains(&exponent) {
-        *errno = libc::ERANGE;
-        return Err(BadDouble);
-    }
+}
+
+/// `mantissa` times ten to the `exponent`, by repeated squaring.
+fn scale_by_power_of_ten(mut mantissa: f64, exponent: i32) -> f64 {
     let mut power = 10.0_f64;
     let mut remaining = exponent.unsigned_abs();
     while remaining != 0 {
@@ -439,13 +444,49 @@ fn convert_double(token: &str, errno: &mut i32) -> Result<f64, BadDouble> {
         remaining >>= 1;
         power *= power;
     }
-    if mantissa.is_infinite() {
+    mantissa
+}
+
+/// RS-37 and RS-38: special spellings first, then RRDtool's decimal
+/// conversion, which is not correctly rounded. `errno` follows RS-39a.
+fn convert_double(token: &str, errno: &mut i32) -> Result<f64, BadDouble> {
+    if let Some(special) = special_double(token) {
+        return Ok(special);
+    }
+    let bytes = token.as_bytes();
+    let mut at = 0;
+    while bytes
+        .get(at)
+        .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'))
+    {
+        at += 1;
+    }
+    let negative = take_sign(bytes, &mut at);
+    let Mantissa {
+        mut value,
+        digits,
+        fraction,
+    } = read_mantissa(bytes, &mut at);
+    if digits == 0 {
+        *errno = libc::ERANGE;
+        return Err(BadDouble);
+    }
+    if negative {
+        value = -value;
+    }
+    let exponent = read_exponent(bytes, &mut at).wrapping_sub(fraction);
+    if !(-1021..=1024).contains(&exponent) {
+        *errno = libc::ERANGE;
+        return Err(BadDouble);
+    }
+    let value = scale_by_power_of_ten(value, exponent);
+    if value.is_infinite() {
         *errno = libc::ERANGE;
     }
     if at != bytes.len() {
         return Err(BadDouble);
     }
-    Ok(mantissa)
+    Ok(value)
 }
 
 const DS_TYPES: [&str; 7] = [

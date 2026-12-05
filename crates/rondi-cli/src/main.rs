@@ -10,6 +10,8 @@ mod frontend;
 /// docs/compatibility/graph.md. Options that only change pixels are
 /// checked and then left unused.
 mod graph_args;
+/// Pure-Rust message localization for the CLI front ends.
+mod i18n;
 /// Text of graph PRINT and GPRINT items, written from
 /// docs/compatibility/format-strings.md.
 mod print_format;
@@ -19,7 +21,7 @@ mod rrdcached;
 use frontend::{OptionScanner, OptionSpec, RawMessage, system_error_text};
 use print_format::{PrintOutcome, local_tm, printf_double as c_printf_double};
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use rondi::time::{
     UpdateTimestamp, parse_time_spec, parse_update_timestamp, resolve_start_end, resolve_window,
 };
@@ -36,6 +38,9 @@ use std::path::{Path, PathBuf};
 #[derive(Parser)]
 #[command(name = "rondi", version, about = "Round-robin time-series storage")]
 struct Args {
+    /// UI language locale (e.g. en, de, ja, zh-CN, ar).
+    #[arg(long, global = true, value_name = "LOCALE")]
+    lang: Option<String>,
     /// Use the server's Unix socket instead of local storage.
     #[arg(long, global = true)]
     socket: Option<PathBuf>,
@@ -61,6 +66,7 @@ enum Command {
         #[arg(long, default_value_t = 256)]
         queue_capacity: usize,
     },
+    /// Create a new native .rondi time-series database.
     Create {
         name: String,
         #[arg(long)]
@@ -72,15 +78,97 @@ enum Command {
         #[arg(long)]
         start: i64,
     },
+    /// Write a timestamped sample to a native .rondi database.
     Update {
         name: String,
         timestamp: i64,
         value: String,
     },
-    Fetch {
-        name: String,
-    },
+    /// Fetch stored points from a native .rondi database as JSON.
+    Fetch { name: String },
+    /// Print storage health status as JSON.
     Health,
+}
+
+fn extract_lang_flag(args: &[String]) -> Option<String> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--" {
+            break;
+        }
+        if arg == "--lang" {
+            return iter.next().cloned();
+        }
+        if let Some(value) = arg.strip_prefix("--lang=") {
+            return Some(value.to_owned());
+        }
+    }
+    None
+}
+
+fn localized_rondi_command(locale: rondi::Locale) -> clap::Command {
+    let cat = i18n::catalog(locale);
+    let mut cmd = Args::command()
+        .about(cat.native_about)
+        .mut_arg("lang", |arg| arg.help(cat.native_arg_lang))
+        .mut_arg("socket", |arg| arg.help(cat.native_arg_socket))
+        .mut_arg("root", |arg| arg.help(cat.native_arg_root))
+        .mut_arg("max_rows", |arg| arg.help(cat.native_arg_max_rows))
+        .mut_arg("idempotency_window", |arg| {
+            arg.help(cat.native_arg_idempotency_window)
+        });
+    cmd = cmd
+        .mut_subcommand("server", |sub| {
+            sub.about(cat.native_cmd_server)
+                .mut_arg("listen", |arg| arg.help(cat.native_cmd_server_listen))
+                .mut_arg("queue_capacity", |arg| {
+                    arg.help(cat.native_cmd_server_queue_capacity)
+                })
+        })
+        .mut_subcommand("create", |sub| {
+            sub.about(cat.native_cmd_create)
+                .mut_arg("name", |arg| arg.help(cat.native_cmd_create_name))
+                .mut_arg("step", |arg| arg.help(cat.native_cmd_create_step))
+                .mut_arg("heartbeat", |arg| arg.help(cat.native_cmd_create_heartbeat))
+                .mut_arg("rows", |arg| arg.help(cat.native_cmd_create_rows))
+                .mut_arg("start", |arg| arg.help(cat.native_cmd_create_start))
+        })
+        .mut_subcommand("update", |sub| {
+            sub.about(cat.native_cmd_update)
+                .mut_arg("name", |arg| arg.help(cat.native_cmd_update_name))
+                .mut_arg("timestamp", |arg| arg.help(cat.native_cmd_update_timestamp))
+                .mut_arg("value", |arg| arg.help(cat.native_cmd_update_value))
+        })
+        .mut_subcommand("fetch", |sub| {
+            sub.about(cat.native_cmd_fetch)
+                .mut_arg("name", |arg| arg.help(cat.native_cmd_fetch_name))
+        })
+        .mut_subcommand("health", |sub| sub.about(cat.native_cmd_health));
+    cmd
+}
+
+fn parse_native_args() -> (Args, rondi::Locale) {
+    let raw_args = lossy_args(1);
+    let env_locale = i18n::messages_locale();
+    let locale = match extract_lang_flag(&raw_args) {
+        Some(raw) => match rondi::Locale::parse(&raw) {
+            Some(locale) => locale,
+            None => {
+                let cat = i18n::catalog(env_locale);
+                let msg = i18n::fmt2(
+                    cat.native_err_invalid_lang,
+                    &raw,
+                    &i18n::supported_locale_codes(),
+                );
+                eprintln!("error: {msg}");
+                std::process::exit(2);
+            }
+        },
+        None => env_locale,
+    };
+    let matches = localized_rondi_command(locale).get_matches();
+    let args = Args::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    (args, locale)
 }
 
 fn invoked_name() -> String {
@@ -104,25 +192,20 @@ fn lossy_args(skip: usize) -> Vec<String> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("--rrdproxy-launcher"))
-        && invoked_name() == "rrdcached"
-    {
+    if invoked_name() == "rrdcached" {
         // rrdcached binds its sockets and drops privileges before any runtime
         // thread exists, so it starts its own runtime afterwards.
         return rrdcached::rrdcached_mode(&lossy_args(1));
     }
     let native = !matches!(
         invoked_name().as_str(),
-        "rrdtool"
-            | "rrdupdate"
-            | "rrdcreate"
-            | "rrdinfo"
-            | "rrdtool-proxy"
-            | "rrdtool-proxy.php"
-            | "rrdproxy"
-    ) && std::env::args_os().nth(1).as_deref()
-        != Some(std::ffi::OsStr::new("--rrdproxy-launcher"));
-    let args = native.then(Args::parse);
+        "rrdtool" | "rrdupdate" | "rrdcreate" | "rrdinfo" | "rrdtool-proxy" | "rrdproxy"
+    );
+    let parsed_native = native.then(parse_native_args);
+    let (args, native_locale) = match parsed_native {
+        Some((args, locale)) => (Some(args), locale),
+        None => (None, rondi::Locale::En),
+    };
     let prepared = match args.as_ref() {
         Some(args) if args.socket.is_none() => match &args.command {
             Command::Server {
@@ -141,18 +224,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         _ => None,
     };
-    async_main(args, prepared)
+    async_main(args, native_locale, prepared)
 }
 
 #[tokio::main]
 async fn async_main(
     parsed: Option<Args>,
+    native_locale: rondi::Locale,
     prepared: Option<rondi_server::PreparedServer>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let invoked_as = invoked_name();
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--rrdproxy-launcher")) {
-        return rrdproxy_mode(&lossy_args(2));
-    }
     if invoked_as == "rrdtool" {
         initialize_rrdtool_locale();
         // RRDtool passes argv bytes through; Rust strings cannot hold
@@ -172,27 +253,28 @@ async fn async_main(
         let _ = std::io::stdout().flush();
         std::process::exit(status);
     }
-    if invoked_as == "rrdtool-proxy"
-        || invoked_as == "rrdtool-proxy.php"
-        || invoked_as == "rrdproxy"
-    {
+    if invoked_as == "rrdtool-proxy" || invoked_as == "rrdproxy" {
         return rrdproxy_mode(&lossy_args(1));
     }
     if let Some(prepared) = prepared {
         return rondi_server::run(prepared).await;
     }
-    let args = parsed.unwrap_or_else(Args::parse);
+    let (args, locale) = match parsed {
+        Some(args) => (args, native_locale),
+        None => parse_native_args(),
+    };
     if let Some(socket) = args.socket {
-        return server_mode(socket, args.command).await;
+        return server_mode(socket, args.command, locale).await;
     }
     let options = StoreOptions {
         max_rows: args.max_rows,
         idempotency_window: std::time::Duration::from_secs(args.idempotency_window),
     };
     let store = Store::open_with(&args.root, options)?;
+    let cat = i18n::catalog(locale);
     match args.command {
         Command::Server { .. } => {
-            return Err("server must be prepared before starting runtime threads".into());
+            return Err(cat.native_err_server_not_prepared.into());
         }
         Command::Create {
             name,
@@ -235,9 +317,22 @@ async fn async_main(
 fn initialize_rrdtool_locale() {
     // The upstream rrdtool executable calls setlocale(LC_ALL, "") before
     // command dispatch so graph time and calendar operators use the active
-    // environment locale.
+    // environment locale. If one category names an uninstalled OS locale,
+    // fall back to loading each installed category individually so numeric
+    // and ctype behavior still follow installed host locales while pure-Rust
+    // LC_TIME handles uninstalled time locales.
     unsafe {
-        libc::setlocale(libc::LC_ALL, c"".as_ptr());
+        if libc::setlocale(libc::LC_ALL, c"".as_ptr()).is_null() {
+            for category in [
+                libc::LC_CTYPE,
+                libc::LC_NUMERIC,
+                libc::LC_TIME,
+                libc::LC_COLLATE,
+                libc::LC_MONETARY,
+            ] {
+                libc::setlocale(category, c"".as_ptr());
+            }
+        }
     }
 }
 
@@ -293,22 +388,95 @@ fn current_local_year() -> i32 {
     }
 }
 
+fn print_rrdtool_help(topic: &str) {
+    let locale = i18n::messages_locale();
+    if let Some(page) = i18n::rrdtool_help(topic, locale) {
+        print!("{page}");
+    }
+}
+
 fn rrdtool_create(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!("{}", rrdtool_create_help());
+        print_rrdtool_help("create");
         return Ok(());
     }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs() as i64;
-    let mut start = now - 10;
-    let mut step = 300_u64;
-    let mut start_was_set = false;
-    let mut step_was_set = false;
-    let mut no_overwrite = false;
-    let mut template_file = None::<String>;
-    let mut source_files = Vec::<String>::new();
-    let mut daemon_address = None::<String>;
+    let (mut request, mut positional) = parse_create_options(args, now)?;
+    if positional.is_empty() {
+        return Err("need name of an rrd file to create".into());
+    }
+    let filename = positional.remove(0);
+    request.daemon_address = request
+        .daemon_address
+        .take()
+        .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
+        .filter(|address| !address.is_empty());
+    if request.source_files.is_empty() && request.daemon_address.is_none() {
+        let options = rondi::CreateOptions {
+            step: request.step_was_set.then_some(request.step),
+            start: request.start_was_set.then_some(request.start),
+            no_overwrite: request.no_overwrite,
+            template: request.template_file.as_deref(),
+        };
+        rondi::create_rrd(&filename, &options, &positional)?;
+        return Ok(());
+    }
+    let (data_sources, archives) = create_definitions(&mut request, &positional)?;
+    if !request.source_files.is_empty() {
+        return create_from_source(&request, &filename, &data_sources, &archives);
+    }
+    let Some(address) = request.daemon_address.as_deref() else {
+        unreachable!("a local create without --source returned above");
+    };
+    let mut fields = vec![
+        "CREATE".to_owned(),
+        filename.clone(),
+        "-b".to_owned(),
+        request.start.to_string(),
+        "-s".to_owned(),
+        request.step.to_string(),
+    ];
+    if request.no_overwrite {
+        fields.push("-O".to_owned());
+    }
+    fields.extend(data_sources);
+    fields.extend(archives);
+    let command = fields
+        .iter()
+        .map(|field| field.replace('\\', "\\\\").replace(' ', "\\ "))
+        .collect::<Vec<_>>()
+        .join(" ");
+    send_rrdcached_command(address, &command)?;
+    Ok(())
+}
+
+struct CreateRequest {
+    start: i64,
+    step: u64,
+    start_was_set: bool,
+    step_was_set: bool,
+    no_overwrite: bool,
+    template_file: Option<String>,
+    source_files: Vec<String>,
+    daemon_address: Option<String>,
+}
+
+fn parse_create_options(
+    args: &[String],
+    now: i64,
+) -> Result<(CreateRequest, Vec<String>), Box<dyn std::error::Error>> {
+    let mut request = CreateRequest {
+        start: now - 10,
+        step: 300,
+        start_was_set: false,
+        step_was_set: false,
+        no_overwrite: false,
+        template_file: None,
+        source_files: Vec::new(),
+        daemon_address: None,
+    };
     const LONGOPTS: &[OptionSpec<char>] = &[
         OptionSpec::value("start", Some('b'), 'b'),
         OptionSpec::value("step", Some('s'), 's'),
@@ -322,68 +490,64 @@ fn rrdtool_create(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         let found = found?;
         let value = found.text().to_owned();
         match found.key {
-            'd' => daemon_address = Some(value),
+            'd' => request.daemon_address = Some(value),
             'b' => {
-                start = parse_time_spec(&value, now)
-                    .map_err(|error| format!("start time: {error}"))?
-                    .absolute()
-                    .ok_or(
-                        "specifying time relative to the 'start' or 'end' makes no sense here",
-                    )?;
-                if start < 315_360_000 {
-                    return Err("the first entry to the RRD should be after 1980".into());
-                }
-                start_was_set = true;
+                request.start = parse_create_start(&value, now)?;
+                request.start_was_set = true;
             }
             's' => {
-                step = parse_scaled_duration_option(&value, "step size")?;
-                step_was_set = true;
+                request.step = parse_scaled_duration_option(&value, "step size")?;
+                request.step_was_set = true;
             }
-            'O' => no_overwrite = true,
+            'O' => request.no_overwrite = true,
             'r' => {
-                match std::fs::metadata(&value) {
-                    Err(error) => {
-                        let errno = error.raw_os_error().unwrap_or(libc::EIO);
-                        return Err(format!(
-                            "error checking for source RRD {value}: {}",
-                            system_error_text(errno)
-                        )
-                        .into());
-                    }
-                    Ok(metadata) if !metadata.is_file() => {
-                        return Err(format!("Not a regular file: {value}").into());
-                    }
-                    Ok(_) => {}
-                }
-                source_files.push(value);
+                check_create_source_file(&value)?;
+                request.source_files.push(value);
             }
             't' => {
-                if template_file.is_some() {
+                if request.template_file.is_some() {
                     return Err("template already set".into());
                 }
-                template_file = Some(value);
+                request.template_file = Some(value);
             }
             _ => {}
         }
     }
-    let mut positional = options.into_operands();
-    if positional.is_empty() {
-        return Err("need name of an rrd file to create".into());
+    Ok((request, options.into_operands()))
+}
+
+fn parse_create_start(value: &str, now: i64) -> Result<i64, Box<dyn std::error::Error>> {
+    let start = parse_time_spec(value, now)
+        .map_err(|error| format!("start time: {error}"))?
+        .absolute()
+        .ok_or("specifying time relative to the 'start' or 'end' makes no sense here")?;
+    if start < 315_360_000 {
+        return Err("the first entry to the RRD should be after 1980".into());
     }
-    let filename = positional.remove(0);
-    let daemon_address = daemon_address
-        .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
-        .filter(|address| !address.is_empty());
-    if source_files.is_empty() && daemon_address.is_none() {
-        let options = rondi::CreateOptions {
-            step: step_was_set.then_some(step),
-            start: start_was_set.then_some(start),
-            no_overwrite,
-            template: template_file.as_deref(),
-        };
-        rondi::create_rrd(&filename, &options, &positional)?;
-        return Ok(());
+    Ok(start)
+}
+
+fn check_create_source_file(value: &str) -> Result<(), Box<dyn std::error::Error>> {
+    match std::fs::metadata(value) {
+        Err(error) => {
+            let errno = error.raw_os_error().unwrap_or(libc::EIO);
+            Err(format!(
+                "error checking for source RRD {value}: {}",
+                system_error_text(errno)
+            )
+            .into())
+        }
+        Ok(metadata) if !metadata.is_file() => Err(format!("Not a regular file: {value}").into()),
+        Ok(_) => Ok(()),
     }
+}
+
+/// Builds the DS and RRA definitions for a create that cannot go through
+/// `rondi::create_rrd`, filling step and start from `--template` when unset.
+fn create_definitions(
+    request: &mut CreateRequest,
+    positional: &[String],
+) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
     let extra_data_sources = positional
         .iter()
         .filter(|value| value.starts_with("DS:"))
@@ -401,58 +565,80 @@ fn rrdtool_create(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut data_sources = Vec::new();
     let mut archives = Vec::new();
-    if let Some(template_file) = &template_file {
+    if let Some(template_file) = &request.template_file {
         let template = inspect_rrd(template_file)
             .map_err(|_| format!("Cannot open template RRD {template_file}"))?;
-        if !step_was_set {
-            step = template.step;
+        if !request.step_was_set {
+            request.step = template.step;
         }
-        if !start_was_set {
-            start = template.last_update;
+        if !request.start_was_set {
+            request.start = template.last_update;
         }
-        for source in template.data_sources {
-            if !matches!(
-                source.kind.as_str(),
-                "GAUGE" | "COUNTER" | "DERIVE" | "ABSOLUTE" | "DCOUNTER" | "DDERIVE"
-            ) {
-                return Err(format!(
-                    "create --template does not support template data source type {}",
-                    source.kind
-                )
-                .into());
-            }
-            let minimum = source
-                .minimum
-                .map_or_else(|| "U".to_owned(), |value| value.to_string());
-            let maximum = source
-                .maximum
-                .map_or_else(|| "U".to_owned(), |value| value.to_string());
-            data_sources.push(format!(
-                "DS:{}:{}:{}:{}:{}",
-                source.name, source.kind, source.heartbeat, minimum, maximum
-            ));
-        }
-        for archive in template.archives {
-            if !matches!(
-                archive.consolidation.as_str(),
-                "AVERAGE" | "MIN" | "MAX" | "LAST"
-            ) {
-                return Err(format!(
-                    "create --template does not support template consolidation function {}",
-                    archive.consolidation
-                )
-                .into());
-            }
-            archives.push(format!(
-                "RRA:{}:{}:{}:{}",
-                archive.consolidation, archive.xff, archive.pdp_per_row, archive.rows
-            ));
-        }
+        push_template_definitions(template, &mut data_sources, &mut archives)?;
     }
     data_sources.extend(extra_data_sources);
     archives.extend(extra_archives);
+    check_duplicate_data_source_names(&data_sources)?;
+    if archives.is_empty() {
+        return Err("you must define at least one Round Robin Archive".into());
+    }
+    if data_sources.is_empty() {
+        return Err("you must define at least one Data Source".into());
+    }
+    Ok((data_sources, archives))
+}
+
+fn push_template_definitions(
+    template: rondi::RrdInfo,
+    data_sources: &mut Vec<String>,
+    archives: &mut Vec<String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for source in template.data_sources {
+        if !matches!(
+            source.kind.as_str(),
+            "GAUGE" | "COUNTER" | "DERIVE" | "ABSOLUTE" | "DCOUNTER" | "DDERIVE"
+        ) {
+            return Err(format!(
+                "create --template does not support template data source type {}",
+                source.kind
+            )
+            .into());
+        }
+        let minimum = source
+            .minimum
+            .map_or_else(|| "U".to_owned(), |value| value.to_string());
+        let maximum = source
+            .maximum
+            .map_or_else(|| "U".to_owned(), |value| value.to_string());
+        data_sources.push(format!(
+            "DS:{}:{}:{}:{}:{}",
+            source.name, source.kind, source.heartbeat, minimum, maximum
+        ));
+    }
+    for archive in template.archives {
+        if !matches!(
+            archive.consolidation.as_str(),
+            "AVERAGE" | "MIN" | "MAX" | "LAST"
+        ) {
+            return Err(format!(
+                "create --template does not support template consolidation function {}",
+                archive.consolidation
+            )
+            .into());
+        }
+        archives.push(format!(
+            "RRA:{}:{}:{}:{}",
+            archive.consolidation, archive.xff, archive.pdp_per_row, archive.rows
+        ));
+    }
+    Ok(())
+}
+
+fn check_duplicate_data_source_names(
+    data_sources: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut seen_data_source_names = std::collections::HashSet::new();
-    for definition in &data_sources {
+    for definition in data_sources {
         if let Some(name) = definition
             .strip_prefix("DS:")
             .and_then(|value| value.split([':', '=']).next())
@@ -461,110 +647,90 @@ fn rrdtool_create(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("Duplicate DS name: {name}").into());
         }
     }
-    if archives.is_empty() {
-        return Err("you must define at least one Round Robin Archive".into());
-    }
-    if data_sources.is_empty() {
-        return Err("you must define at least one Data Source".into());
-    }
-    if !source_files.is_empty() {
-        if source_files.len() != 1 || template_file.is_some() {
-            return Err(
-                "create --source currently supports one source file and cannot be combined with --template".into(),
-            );
-        }
-        if daemon_address.is_some() {
-            return Err("create --source with --daemon is unsupported".into());
-        }
-        if no_overwrite && std::fs::metadata(&filename).is_ok() {
-            return Err(format!("creating '{}': File exists", filename).into());
-        }
-        let source_info = inspect_rrd(&source_files[0])
-            .map_err(|_| format!("Cannot open source RRD {}", source_files[0]))?;
-        let rebase_empty_source = step != source_info.step;
-        if !start_was_set {
-            start = source_info.last_update;
-        }
-        if start != source_info.last_update {
-            return Err(
-                "create --source currently requires the start time to match the source last update"
-                    .into(),
-            );
-        }
-        if data_sources.len() != source_info.data_sources.len()
-            || !data_sources
-                .iter()
-                .zip(&source_info.data_sources)
-                .all(|(definition, source)| rrd_ds_definition_matches(definition, source))
-        {
-            return Err(
-                "create --source currently requires matching data source definitions".into(),
-            );
-        }
-        if archives.len() != source_info.archives.len()
-            || !archives
-                .iter()
-                .zip(&source_info.archives)
-                .all(|(definition, archive)| {
-                    rrd_archive_definition_matches(definition, archive, step)
-                })
-        {
-            return Err("create --source currently requires matching archive definitions".into());
-        }
-        let mut xml = dump_rrd_file_with_header(&source_files[0], RrdDumpHeader::None)?;
-        if rebase_empty_source {
-            if !source_info
-                .data_sources
-                .iter()
-                .all(|source| source.last_value == "U" && source.pdp_value.is_nan())
-                || !rrd_dump_archive_values_are_unknown(&xml)
-            {
-                return Err(
-                    "create --source with a different step currently requires an empty source RRD"
-                        .into(),
-                );
-            }
-            let source_step = format!("<step>{}</step>", source_info.step);
-            if !xml.contains(&source_step) {
-                return Err("cannot rebase source RRD step in its dump".into());
-            }
-            xml = xml.replacen(&source_step, &format!("<step>{step}</step>"), 1);
-        }
-        restore_rrd_file(&xml, &filename, !no_overwrite, false)?;
-        return Ok(());
-    }
-    let Some(address) = daemon_address else {
-        unreachable!("a local create without --source returned above");
-    };
-    let mut fields = vec![
-        "CREATE".to_owned(),
-        filename.clone(),
-        "-b".to_owned(),
-        start.to_string(),
-        "-s".to_owned(),
-        step.to_string(),
-    ];
-    if no_overwrite {
-        fields.push("-O".to_owned());
-    }
-    fields.extend(data_sources);
-    fields.extend(archives);
-    let command = fields
-        .iter()
-        .map(|field| field.replace('\\', "\\\\").replace(' ', "\\ "))
-        .collect::<Vec<_>>()
-        .join(" ");
-    send_rrdcached_command(&address, &command)?;
     Ok(())
 }
 
-fn rrdtool_create_help() -> &'static str {
-    "RRDtool 1.11.0  Copyright by Tobias Oetiker <tobi@oetiker.ch>\n               Compiled \n\nUsage: rrdtool [options] command command_options\n* create - create a new RRD\n\n\trrdtool create filename [--start|-b start time]\n\t\t[--step|-s step]\n\t\t[--template|-t template-file]\n\t\t[--source|-r source-file]\n\t\t[--no-overwrite|-O]\n\t\t[--daemon|-d address]\n\t\t[DS:ds-name:DST:dst arguments]\n\t\t[RRA:CF:cf arguments]\n\nRRDtool is distributed under the Terms of the GNU General\nPublic License Version 2. (www.gnu.org/copyleft/gpl.html)\n\nFor more information read the RRD manpages\n\n"
+fn create_from_source(
+    request: &CreateRequest,
+    filename: &str,
+    data_sources: &[String],
+    archives: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let source_files = &request.source_files;
+    let step = request.step;
+    if source_files.len() != 1 || request.template_file.is_some() {
+        return Err(
+            "create --source currently supports one source file and cannot be combined with --template".into(),
+        );
+    }
+    if request.daemon_address.is_some() {
+        return Err("create --source with --daemon is unsupported".into());
+    }
+    if request.no_overwrite && std::fs::metadata(filename).is_ok() {
+        return Err(format!("creating '{}': File exists", filename).into());
+    }
+    let source_info = inspect_rrd(&source_files[0])
+        .map_err(|_| format!("Cannot open source RRD {}", source_files[0]))?;
+    let rebase_empty_source = step != source_info.step;
+    let mut start = request.start;
+    if !request.start_was_set {
+        start = source_info.last_update;
+    }
+    if start != source_info.last_update {
+        return Err(
+            "create --source currently requires the start time to match the source last update"
+                .into(),
+        );
+    }
+    if data_sources.len() != source_info.data_sources.len()
+        || !data_sources
+            .iter()
+            .zip(&source_info.data_sources)
+            .all(|(definition, source)| rrd_ds_definition_matches(definition, source))
+    {
+        return Err("create --source currently requires matching data source definitions".into());
+    }
+    if archives.len() != source_info.archives.len()
+        || !archives
+            .iter()
+            .zip(&source_info.archives)
+            .all(|(definition, archive)| rrd_archive_definition_matches(definition, archive, step))
+    {
+        return Err("create --source currently requires matching archive definitions".into());
+    }
+    let mut xml = dump_rrd_file_with_header(&source_files[0], RrdDumpHeader::None)?;
+    if rebase_empty_source {
+        xml = rebase_source_dump_step(xml, &source_info, step)?;
+    }
+    restore_rrd_file(&xml, filename, !request.no_overwrite, false)?;
+    Ok(())
+}
+
+fn rebase_source_dump_step(
+    xml: String,
+    source_info: &rondi::RrdInfo,
+    step: u64,
+) -> Result<String, Box<dyn std::error::Error>> {
+    if !source_info
+        .data_sources
+        .iter()
+        .all(|source| source.last_value == "U" && source.pdp_value.is_nan())
+        || !rrd_dump_archive_values_are_unknown(&xml)
+    {
+        return Err(
+            "create --source with a different step currently requires an empty source RRD".into(),
+        );
+    }
+    let source_step = format!("<step>{}</step>", source_info.step);
+    if !xml.contains(&source_step) {
+        return Err("cannot rebase source RRD step in its dump".into());
+    }
+    Ok(xml.replacen(&source_step, &format!("<step>{step}</step>"), 1))
 }
 
 fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!("{}", include_str!("help/fetch.txt"));
+        print_rrdtool_help("fetch");
         return Ok(());
     }
     const LONGOPTS: &[OptionSpec<char>] = &[
@@ -821,11 +987,7 @@ fn daemon_fetch_uses_rrd_numeric_conversion() {
 
 fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        if verbose {
-            print!("{}", include_str!("help/graphv.txt"));
-        } else {
-            print!("{}", include_str!("help/graph.txt"));
-        }
+        print_rrdtool_help(if verbose { "graphv" } else { "graph" });
         return Ok(());
     }
     let now = std::time::SystemTime::now()
@@ -836,269 +998,51 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
     if let graph_args::ImageFormat::Vector(name) = options.format {
         return Err(format!("RRDtool graph format {name} is unsupported").into());
     }
-    let image_width = options.width;
-    let image_height = options.height;
-    let graph_title = options.title.clone();
-    let vertical_label = options.vertical_label.clone();
-    let vertical_label_angle = options.vertical_label_angle;
-    let imginfo = options.imginfo.clone();
-    let zoom = options.zoom;
-    let si_base = options.base;
-    let force_utc = options.utc;
-    let only_graph = options.only_graph;
-    let graph_colors = graph_colors(&options.colors);
-    let grid_dash = vec![options.grid_dash.0, options.grid_dash.1];
-    let border_width = u32::try_from(options.border).unwrap_or(0);
     let mut im = prepare_graph_image(GraphImageRequest {
         start: options.start,
         end: options.end,
         step: options.step,
-        xsize: image_width,
+        xsize: options.width,
         daemon: options.daemon.clone(),
         elements: &options.elements,
     })?;
     configure_graph_image(&mut im, &options);
-    let png_output = options.format == graph_args::ImageFormat::Png;
-    // The renderer enforces the same limit on the final canvas, but only after
-    // the data is prepared for every pixel column of --width. Print-only
-    // graphs draw nothing and keep the unbounded behavior of rrdtool.
-    let side = |size: i64| u32::try_from(size).unwrap_or(u32::MAX);
-    if png_output
-        && !png_within_limit(side(image_width), side(image_height))
-        && im.elements.iter().any(|element| {
-            use rondi::graph::Kind;
-            matches!(
-                element.kind,
-                Kind::Gprint | Kind::Line | Kind::Area | Kind::Tick | Kind::Hrule | Kind::Vrule
-            )
-        })
-    {
-        return Err(PNG_DIMENSION_LIMIT_MESSAGE.into());
-    }
+    check_png_dimension_limit(&options, &im)?;
     let time_format = options.x_label_format.as_deref();
     // graphv prints the drawn graph's keys, then the image keys and the
     // image itself.
-    let mut info = GraphInfo::default();
-    let to_memory = filename == "-";
-    let mut image = None::<Vec<u8>>;
-    let mut save_error = None::<String>;
-    let mut duration_error = false;
-    // Zero until a graph is laid out; image_info reports it as 0x0.
-    let mut image_size = (0_i64, 0_i64);
-    if let graph_args::ImageFormat::Data(data_format) = options.format {
-        use graph_args::DataFormat;
-        let xport_format = match data_format {
-            DataFormat::Xml => XportFormat::Xml { flags: 2 },
-            DataFormat::XmlEnum => XportFormat::Xml { flags: 6 },
-            DataFormat::Json => XportFormat::Xml { flags: 1 },
-            DataFormat::JsonTime => XportFormat::Xml { flags: 3 },
-            DataFormat::Csv => XportFormat::Separated(','),
-            DataFormat::Tsv => XportFormat::Separated('\t'),
-            DataFormat::Ssv => XportFormat::Separated(';'),
-        };
-        flush_and_prepare_data(&mut im)?;
-        let data = im.export(true)?;
-        info.push("graph_start", InfoValue::Count(data.start));
-        info.push("graph_end", InfoValue::Count(data.end));
-        info.push("graph_step", InfoValue::Count(data.step as i64));
-        let (output, error) = match xport_format {
-            XportFormat::Xml { flags } => {
-                format_xport_xmljson(flags, &mut im, &data, si_base, to_memory, time_format)
-            }
-            XportFormat::Separated(separator) => {
-                (format_xport_sv(separator, &data, time_format), None)
-            }
-        };
-        // RRDtool's graph export only streams to the file when it could be opened;
-        // otherwise the buffered data is returned like the "-" image.
-        let mut buffered = to_memory;
-        if !to_memory {
-            match write_output_file(filename, output.as_bytes()) {
-                Err(OutputError::Refused(message)) => return Err(message.into()),
-                Err(OutputError::Open(_)) => buffered = true,
-                Ok(()) | Err(OutputError::Write(_)) => {}
-            }
-        }
-        if let Some(error) = error {
-            return Err(error.into());
-        }
-        if buffered {
-            image = Some(output.into_bytes());
-        }
-        if let PrintOutcome::Abandoned =
-            print_format::format_print_items(&mut im, si_base, force_utc, &mut info)?
-        {
-            return pending_error(&im);
-        }
+    let mut output = GraphOutput {
+        filename,
+        to_memory: filename == "-",
+        info: GraphInfo::default(),
+        image: None,
+        save_error: None,
+        duration_error: false,
+        // Zero until a graph is laid out; image_info reports it as 0x0.
+        image_size: (0, 0),
+    };
+    let flow = if let graph_args::ImageFormat::Data(data_format) = options.format {
+        graph_data_output(&mut im, &options, data_format, &mut output)?
     } else {
-        flush_and_prepare_data(&mut im)?;
-        let graph_elements =
-            match print_format::format_print_items(&mut im, si_base, force_utc, &mut info)? {
-                PrintOutcome::Finished { draws } => draws,
-                PrintOutcome::Abandoned => return pending_error(&im),
-            };
-        // Nothing more is done when no element draws.
-        if graph_elements {
-            if options.xy_graph {
-                return Err("XY diagram not implemented".into());
-            }
-            let frame =
-                rondi::layout::frame(&layout_options(&options), &legend_entries(&im, &options))?;
-            image_size = (frame.image_width, frame.image_height);
-            for (key, value) in [
-                ("graph_left", frame.graph_left),
-                ("graph_top", frame.graph_top),
-                ("graph_width", frame.graph_width),
-                ("graph_height", frame.graph_height),
-                ("image_width", frame.image_width),
-                ("image_height", frame.image_height),
-                ("graph_start", im.start),
-                ("graph_end", im.end),
-            ] {
-                info.push(key, InfoValue::Count(value));
-            }
-            let kept = options.lazy
-                && !to_memory
-                && lazy_output_is_current(filename, im.end - im.start, image_width, now);
-            if !kept {
-                let range = rondi::layout::value_range(
-                    &scale_values(&im, frame.graph_width),
-                    &range_options(&options),
-                );
-                info.push("value_min", InfoValue::Val(range.min));
-                info.push("value_max", InfoValue::Val(range.max));
-                // An infinite limit leaves no scale to draw: RRDtool returns
-                // nothing, with no file, no output and a zero exit status.
-                if range_options(&options).abandons() {
-                    return Ok(());
-                }
-                duration_error = options.unusable_duration_format();
-                let mut legends = Vec::new();
-                for (count, item) in frame.legend.iter().enumerate() {
-                    info.push(
-                        format!("legend[{count}]"),
-                        InfoValue::Str(item.text.clone()),
-                    );
-                    info.push(
-                        format!("coords[{count}]"),
-                        InfoValue::Str(format!(
-                            "{},{},{},{}",
-                            c_printf_double("%.0f", item.left),
-                            c_printf_double("%.0f", item.bottom - item.height),
-                            c_printf_double("%.0f", item.left + item.width),
-                            c_printf_double("%.0f", item.bottom)
-                        )),
-                    );
-                    legends.push(GraphLegend {
-                        x: item.left,
-                        y: item.bottom,
-                        text: item.text.clone(),
-                        gdes_index: item.element,
-                    });
-                }
-                // graph_cairo_setup sizes the surface as int(ximg * zoom). cairo
-                // refuses a negative or oversized surface and a zero-sized one
-                // cannot be written; graph_cairo_finish then fails the save
-                // while RRDtool's graphv still reports image_info.
-                let save_failed = format!(
-                    "Could not save png to '{}'",
-                    if to_memory { "memory" } else { filename }
-                );
-                let surface = |size: i64| c_double_to_int(size as f64 * zoom);
-                let (surface_width, surface_height) =
-                    (surface(frame.image_width), surface(frame.image_height));
-                let surface_valid = |size: i32| (0..=CAIRO_MAX_IMAGE_SIZE).contains(&size);
-                if !surface_valid(surface_width) || !surface_valid(surface_height) {
-                    eprintln!(
-                        "OOPS: Cairo has issues it can't even die: invalid value (typically too big) for the size of the input (surface, pattern, etc.)"
-                    );
-                    save_error = Some(save_failed);
-                } else if surface_width == 0 || surface_height == 0 {
-                    // RRDtool's number parser accepts "nan", which cairo_scale rejects.
-                    if zoom.is_nan() {
-                        eprintln!(
-                            "OOPS: Cairo has issues it can't even die: invalid matrix (not invertible)"
-                        );
-                    }
-                    if !to_memory
-                        && let Err(OutputError::Refused(message)) = write_output_file(filename, &[])
-                    {
-                        return Err(message.into());
-                    }
-                    save_error = Some(save_failed);
-                } else {
-                    // A negative --units-length moves the graph origin left of
-                    // the image; cairo clips whatever falls outside the surface.
-                    let clamp = |value: i64| u32::try_from(value.max(0));
-                    let (rendered, series) = graph_render_input(&im)?;
-                    let png = render_graph_png(
-                        &rendered,
-                        &series,
-                        GraphPngOptions {
-                            canvas: GraphCanvas {
-                                width: clamp(frame.image_width)?,
-                                height: clamp(frame.image_height)?,
-                                surface_width: surface_width.unsigned_abs(),
-                                surface_height: surface_height.unsigned_abs(),
-                                left: clamp(frame.graph_left)?,
-                                top: clamp(frame.graph_top)?,
-                                plot_width: clamp(frame.graph_width)?,
-                                plot_height: clamp(frame.graph_height)?,
-                                minimum: range.min,
-                                maximum: range.max,
-                            },
-                            legends: &legends,
-                            title: graph_title.as_deref(),
-                            vertical_label: vertical_label.as_deref(),
-                            vertical_label_angle,
-                            only_graph,
-                            colors: graph_colors,
-                            grid_dash,
-                            border_width,
-                        },
-                    )?;
-                    if to_memory {
-                        image = Some(png);
-                    } else {
-                        // RRDtool's graphv keeps building the result after a failed
-                        // save and rrdtool reports the error once it has printed it.
-                        match write_output_file(filename, &png) {
-                            Ok(()) => {}
-                            Err(OutputError::Refused(message)) => return Err(message.into()),
-                            Err(_) => save_error = Some(save_failed),
-                        }
-                    }
-                }
-            }
-        }
+        graph_image_output(&mut im, &options, now, &mut output)?
+    };
+    if flow.is_break() {
+        return Ok(());
     }
-    // RRDtool's graphv adds image_info for every format once graph_paint
-    // succeeds; ximg and yimg stay 0 when nothing was drawn.
-    if let Some(format) = imginfo.as_deref().filter(|format| !format.is_empty()) {
-        let basename = if to_memory {
-            "memory"
-        } else {
-            Path::new(filename)
-                .file_name()
-                .and_then(std::ffi::OsStr::to_str)
-                .unwrap_or(filename)
-        };
-        let scaled = |size: i64| c_double_to_long(zoom * size as f64);
-        info.push(
-            "image_info",
-            InfoValue::Str(format_imginfo(
-                format,
-                basename,
-                scaled(image_size.0),
-                scaled(image_size.1),
-            )?),
-        );
-    }
+    push_graph_image_info(&options, &mut output)?;
+    let GraphOutput {
+        to_memory,
+        mut info,
+        image,
+        save_error,
+        duration_error,
+        ..
+    } = output;
     if let Some(image) = image {
         info.push("image", InfoValue::Blob(image));
     }
     let export_error = if options.add_jsontime {
-        export_jsontime(&mut im, &mut info, filename, si_base, time_format)?
+        export_jsontime(&mut im, &mut info, filename, options.base, time_format)?
     } else {
         None
     };
@@ -1123,6 +1067,314 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
         return Err("Wrong duration format".into());
     }
     pending_error(&im)
+}
+
+/// What `rrdtool graph` has produced so far, reported once the image is done.
+struct GraphOutput<'a> {
+    filename: &'a str,
+    to_memory: bool,
+    info: GraphInfo,
+    image: Option<Vec<u8>>,
+    save_error: Option<String>,
+    duration_error: bool,
+    image_size: (i64, i64),
+}
+
+fn check_png_dimension_limit(
+    options: &graph_args::GraphArgs,
+    im: &rondi::graph::Graph,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let png_output = options.format == graph_args::ImageFormat::Png;
+    // The renderer enforces the same limit on the final canvas, but only after
+    // the data is prepared for every pixel column of --width. Print-only
+    // graphs draw nothing and keep the unbounded behavior of rrdtool.
+    let side = |size: i64| u32::try_from(size).unwrap_or(u32::MAX);
+    if png_output
+        && !png_within_limit(side(options.width), side(options.height))
+        && im.elements.iter().any(|element| {
+            use rondi::graph::Kind;
+            matches!(
+                element.kind,
+                Kind::Gprint | Kind::Line | Kind::Area | Kind::Tick | Kind::Hrule | Kind::Vrule
+            )
+        })
+    {
+        return Err(PNG_DIMENSION_LIMIT_MESSAGE.into());
+    }
+    Ok(())
+}
+
+/// Writes a `--imgformat` data export. A break means `rrdtool graph`
+/// finishes successfully without printing anything.
+fn graph_data_output(
+    im: &mut rondi::graph::Graph,
+    options: &graph_args::GraphArgs,
+    data_format: graph_args::DataFormat,
+    output: &mut GraphOutput,
+) -> Result<std::ops::ControlFlow<()>, Box<dyn std::error::Error>> {
+    use graph_args::DataFormat;
+    let xport_format = match data_format {
+        DataFormat::Xml => XportFormat::Xml { flags: 2 },
+        DataFormat::XmlEnum => XportFormat::Xml { flags: 6 },
+        DataFormat::Json => XportFormat::Xml { flags: 1 },
+        DataFormat::JsonTime => XportFormat::Xml { flags: 3 },
+        DataFormat::Csv => XportFormat::Separated(','),
+        DataFormat::Tsv => XportFormat::Separated('\t'),
+        DataFormat::Ssv => XportFormat::Separated(';'),
+    };
+    let to_memory = output.to_memory;
+    let time_format = options.x_label_format.as_deref();
+    flush_and_prepare_data(im)?;
+    let data = im.export(true)?;
+    output
+        .info
+        .push("graph_start", InfoValue::Count(data.start));
+    output.info.push("graph_end", InfoValue::Count(data.end));
+    output
+        .info
+        .push("graph_step", InfoValue::Count(data.step as i64));
+    let (text, error) = match xport_format {
+        XportFormat::Xml { flags } => {
+            format_xport_xmljson(flags, im, &data, options.base, to_memory, time_format)
+        }
+        XportFormat::Separated(separator) => (format_xport_sv(separator, &data, time_format), None),
+    };
+    // RRDtool's graph export only streams to the file when it could be opened;
+    // otherwise the buffered data is returned like the "-" image.
+    let mut buffered = to_memory;
+    if !to_memory {
+        match write_output_file(output.filename, text.as_bytes()) {
+            Err(OutputError::Refused(message)) => return Err(message.into()),
+            Err(OutputError::Open(_)) => buffered = true,
+            Ok(()) | Err(OutputError::Write(_)) => {}
+        }
+    }
+    if let Some(error) = error {
+        return Err(error.into());
+    }
+    if buffered {
+        output.image = Some(text.into_bytes());
+    }
+    if let PrintOutcome::Abandoned =
+        print_format::format_print_items(im, options.base, options.utc, &mut output.info)?
+    {
+        pending_error(im)?;
+        return Ok(std::ops::ControlFlow::Break(()));
+    }
+    Ok(std::ops::ControlFlow::Continue(()))
+}
+
+/// Lays out and paints a PNG graph. A break means `rrdtool graph` finishes
+/// successfully without printing anything.
+fn graph_image_output(
+    im: &mut rondi::graph::Graph,
+    options: &graph_args::GraphArgs,
+    now: i64,
+    output: &mut GraphOutput,
+) -> Result<std::ops::ControlFlow<()>, Box<dyn std::error::Error>> {
+    use std::ops::ControlFlow;
+    flush_and_prepare_data(im)?;
+    let graph_elements =
+        match print_format::format_print_items(im, options.base, options.utc, &mut output.info)? {
+            PrintOutcome::Finished { draws } => draws,
+            PrintOutcome::Abandoned => {
+                pending_error(im)?;
+                return Ok(ControlFlow::Break(()));
+            }
+        };
+    // Nothing more is done when no element draws.
+    if !graph_elements {
+        return Ok(ControlFlow::Continue(()));
+    }
+    if options.xy_graph {
+        return Err("XY diagram not implemented".into());
+    }
+    let frame = rondi::layout::frame(&layout_options(options), &legend_entries(im, options))?;
+    output.image_size = (frame.image_width, frame.image_height);
+    for (key, value) in [
+        ("graph_left", frame.graph_left),
+        ("graph_top", frame.graph_top),
+        ("graph_width", frame.graph_width),
+        ("graph_height", frame.graph_height),
+        ("image_width", frame.image_width),
+        ("image_height", frame.image_height),
+        ("graph_start", im.start),
+        ("graph_end", im.end),
+    ] {
+        output.info.push(key, InfoValue::Count(value));
+    }
+    let kept = options.lazy
+        && !output.to_memory
+        && lazy_output_is_current(output.filename, im.end - im.start, options.width, now);
+    if kept {
+        return Ok(ControlFlow::Continue(()));
+    }
+    let range = rondi::layout::value_range(
+        &scale_values(im, frame.graph_width),
+        &range_options(options),
+    );
+    output.info.push("value_min", InfoValue::Val(range.min));
+    output.info.push("value_max", InfoValue::Val(range.max));
+    // An infinite limit leaves no scale to draw: RRDtool returns
+    // nothing, with no file, no output and a zero exit status.
+    if range_options(options).abandons() {
+        return Ok(ControlFlow::Break(()));
+    }
+    output.duration_error = options.unusable_duration_format();
+    let legends = graph_legends(&frame, &mut output.info);
+    paint_graph_png(im, options, &frame, &range, &legends, output)?;
+    Ok(ControlFlow::Continue(()))
+}
+
+fn graph_legends(frame: &rondi::layout::Frame, info: &mut GraphInfo) -> Vec<GraphLegend> {
+    let mut legends = Vec::new();
+    for (count, item) in frame.legend.iter().enumerate() {
+        info.push(
+            format!("legend[{count}]"),
+            InfoValue::Str(item.text.clone()),
+        );
+        info.push(
+            format!("coords[{count}]"),
+            InfoValue::Str(format!(
+                "{},{},{},{}",
+                c_printf_double("%.0f", item.left),
+                c_printf_double("%.0f", item.bottom - item.height),
+                c_printf_double("%.0f", item.left + item.width),
+                c_printf_double("%.0f", item.bottom)
+            )),
+        );
+        legends.push(GraphLegend {
+            x: item.left,
+            y: item.bottom,
+            text: item.text.clone(),
+            gdes_index: item.element,
+        });
+    }
+    legends
+}
+
+fn paint_graph_png(
+    im: &rondi::graph::Graph,
+    options: &graph_args::GraphArgs,
+    frame: &rondi::layout::Frame,
+    range: &rondi::layout::ValueRange,
+    legends: &[GraphLegend],
+    output: &mut GraphOutput,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let to_memory = output.to_memory;
+    let filename = output.filename;
+    let zoom = options.zoom;
+    // graph_cairo_setup sizes the surface as int(ximg * zoom). cairo
+    // refuses a negative or oversized surface and a zero-sized one
+    // cannot be written; graph_cairo_finish then fails the save
+    // while RRDtool's graphv still reports image_info.
+    let save_failed = format!(
+        "Could not save png to '{}'",
+        if to_memory { "memory" } else { filename }
+    );
+    let surface = |size: i64| c_double_to_int(size as f64 * zoom);
+    let (surface_width, surface_height) = (surface(frame.image_width), surface(frame.image_height));
+    let surface_valid = |size: i32| (0..=CAIRO_MAX_IMAGE_SIZE).contains(&size);
+    if !surface_valid(surface_width) || !surface_valid(surface_height) {
+        eprintln!(
+            "OOPS: Cairo has issues it can't even die: invalid value (typically too big) for the size of the input (surface, pattern, etc.)"
+        );
+        output.save_error = Some(save_failed);
+    } else if surface_width == 0 || surface_height == 0 {
+        // RRDtool's number parser accepts "nan", which cairo_scale rejects.
+        if zoom.is_nan() {
+            eprintln!("OOPS: Cairo has issues it can't even die: invalid matrix (not invertible)");
+        }
+        if !to_memory && let Err(OutputError::Refused(message)) = write_output_file(filename, &[]) {
+            return Err(message.into());
+        }
+        output.save_error = Some(save_failed);
+    } else {
+        // A negative --units-length moves the graph origin left of
+        // the image; cairo clips whatever falls outside the surface.
+        let clamp = |value: i64| u32::try_from(value.max(0));
+        let (rendered, series) = graph_render_input(im)?;
+        let canvas = GraphCanvas {
+            width: clamp(frame.image_width)?,
+            height: clamp(frame.image_height)?,
+            surface_width: surface_width.unsigned_abs(),
+            surface_height: surface_height.unsigned_abs(),
+            left: clamp(frame.graph_left)?,
+            top: clamp(frame.graph_top)?,
+            plot_width: clamp(frame.graph_width)?,
+            plot_height: clamp(frame.graph_height)?,
+            minimum: range.min,
+            maximum: range.max,
+        };
+        let png_options = GraphPngOptions {
+            canvas,
+            legends,
+            title: options.title.as_deref(),
+            vertical_label: options.vertical_label.as_deref(),
+            vertical_label_angle: options.vertical_label_angle,
+            only_graph: options.only_graph,
+            colors: graph_colors(&options.colors),
+            grid_dash: vec![options.grid_dash.0, options.grid_dash.1],
+            border_width: u32::try_from(options.border).unwrap_or(0),
+        };
+        let png = render_graph_png(&rendered, &series, png_options)?;
+        save_graph_png(png, save_failed, output)?;
+    }
+    Ok(())
+}
+
+fn save_graph_png(
+    png: Vec<u8>,
+    save_failed: String,
+    output: &mut GraphOutput,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if output.to_memory {
+        output.image = Some(png);
+    } else {
+        // RRDtool's graphv keeps building the result after a failed
+        // save and rrdtool reports the error once it has printed it.
+        match write_output_file(output.filename, &png) {
+            Ok(()) => {}
+            Err(OutputError::Refused(message)) => return Err(message.into()),
+            Err(_) => output.save_error = Some(save_failed),
+        }
+    }
+    Ok(())
+}
+
+/// RRDtool's graphv adds image_info for every format once graph_paint
+/// succeeds; ximg and yimg stay 0 when nothing was drawn.
+fn push_graph_image_info(
+    options: &graph_args::GraphArgs,
+    output: &mut GraphOutput,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(format) = options
+        .imginfo
+        .as_deref()
+        .filter(|format| !format.is_empty())
+    else {
+        return Ok(());
+    };
+    let filename = output.filename;
+    let basename = if output.to_memory {
+        "memory"
+    } else {
+        Path::new(filename)
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or(filename)
+    };
+    let scaled = |size: i64| c_double_to_long(options.zoom * size as f64);
+    output.info.push(
+        "image_info",
+        InfoValue::Str(format_imginfo(
+            format,
+            basename,
+            scaled(output.image_size.0),
+            scaled(output.image_size.1),
+        )?),
+    );
+    Ok(())
 }
 
 /// GR-87: the JSONTIME export `--add-jsontime` writes to the output after
@@ -1665,7 +1917,7 @@ fn write_output_file(path: &str, bytes: &[u8]) -> Result<(), OutputError> {
 
 fn rrdtool_xport(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!("{}", include_str!("help/xport.txt"));
+        print_rrdtool_help("xport");
         return Ok(());
     }
     let (output, error) = render_xport(args)?;
@@ -1941,135 +2193,27 @@ fn render_graph_png(
     for pixel in pixels.as_chunks_mut::<3>().0 {
         pixel.copy_from_slice(&composite_rgb(colors.back, [255, 255, 255]));
     }
-    let canvas_rgb = composite_rgb(colors.canvas, composite_rgb(colors.back, [255, 255, 255]));
-    for y in plot_top..=plot_top + height {
-        for x in plot_left..=plot_left + width {
-            set_pixel(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                x,
-                y,
-                [canvas_rgb[0], canvas_rgb[1], canvas_rgb[2], 255],
-            );
-        }
-    }
-    let left = plot_left;
-    let top = plot_top;
-    let right = plot_left + width;
-    let bottom = plot_top + height;
-    let y_for = |value: f64| -> u32 {
-        let ratio = ((value - minimum) / (maximum - minimum)).clamp(0.0, 1.0);
-        bottom - (ratio * f64::from(bottom - top)).round() as u32
+    let mut painter = GraphPainter {
+        pixels,
+        canvas_width,
+        canvas_height,
+        left: plot_left,
+        top: plot_top,
+        right: plot_left + width,
+        bottom: plot_top + height,
+        width,
+        height,
+        minimum,
+        maximum,
+        graph,
     };
-    let axis = colors.axis;
+    painter.fill_plot_area(composite_rgb(
+        colors.canvas,
+        composite_rgb(colors.back, [255, 255, 255]),
+    ));
     if !only_graph {
-        for tick in 0..=4 {
-            let y = top + (u64::from(bottom - top) * tick / 4) as u32;
-            draw_styled_line(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                (left, y),
-                (right, y),
-                DashStroke {
-                    color: colors.mgrid,
-                    pattern: &grid_dash,
-                    offset: 0.0,
-                    width: 1.0,
-                },
-            );
-            let value = maximum - (maximum - minimum) * tick as f64 / 4.0;
-            draw_text(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                left.saturating_sub(38),
-                y.saturating_sub(4),
-                &format_tick(value),
-                colors.font,
-            );
-        }
-        draw_line(
-            &mut pixels,
-            canvas_width,
-            canvas_height,
-            (left, top),
-            (left, bottom),
-            axis,
-        );
-        draw_line(
-            &mut pixels,
-            canvas_width,
-            canvas_height,
-            (left, bottom),
-            (right, bottom),
-            axis,
-        );
-        for tick in 0..=4 {
-            let x = left + (u64::from(right - left) * tick / 4) as u32;
-            draw_styled_line(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                (x, top),
-                (x, bottom),
-                DashStroke {
-                    color: colors.grid,
-                    pattern: &grid_dash,
-                    offset: 0.0,
-                    width: 1.0,
-                },
-            );
-            draw_line(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                (x, bottom),
-                (x, bottom + 2),
-                axis,
-            );
-            let timestamp = graph.start.saturating_add(
-                ((graph.end.saturating_sub(graph.start) as i128 * tick as i128) / 4) as i64,
-            );
-            draw_text(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                x.saturating_sub(12),
-                bottom + 4,
-                &timestamp.to_string(),
-                colors.font,
-            );
-        }
-        if let Some(title) = title {
-            let title = ascii_text(title);
-            let x = canvas_width.saturating_sub((title.len() as u32).saturating_mul(8)) / 2;
-            draw_text(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                x,
-                2,
-                &title,
-                colors.font,
-            );
-        }
-        if let Some(label) = vertical_label {
-            draw_vertical_text(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                8,
-                // A label longer than the graph starts above the image.
-                (top + height / 2).saturating_sub(
-                    u32::try_from(label.len().saturating_mul(4)).unwrap_or(u32::MAX),
-                ),
-                &ascii_text(label),
-                colors.font,
-                vertical_label_angle,
-            );
-        }
+        painter.draw_grid(&colors, &grid_dash);
+        painter.draw_labels(title, vertical_label, vertical_label_angle, colors.font);
     }
     let prepared_series = prepare_graph_series(graph, series);
     // graph_paint_timestring paints every HRULE and VRULE after the data, so
@@ -2079,300 +2223,16 @@ fn render_graph_png(
         .filter(|&index| !is_rule(&series[index]))
         .chain((0..series.len()).filter(|&index| is_rule(&series[index])));
     for series_index in paint_order {
-        let item = &series[series_index];
-        let prepared = &prepared_series[series_index];
-        let color = item.color.unwrap_or([0, 0, 0, 0]);
-        if item.style == "hrule" {
-            let value = item.rule_value.expect("HRULE carries a numeric value");
-            if value < minimum || value > maximum {
-                continue;
-            }
-            let y = y_for(value);
-            draw_styled_line(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                (left, y),
-                (right, y),
-                DashStroke {
-                    color,
-                    pattern: &item.dash_pattern,
-                    offset: item.dash_offset,
-                    width: item.line_width,
-                },
-            );
-            continue;
-        }
-        if item.style == "vrule" {
-            let time = item.rule_time.expect("VRULE carries a timestamp");
-            if time < graph.start || time > graph.end {
-                continue;
-            }
-            let duration = graph.end.saturating_sub(graph.start);
-            let x = if duration == 0 {
-                left
-            } else {
-                left + ((i128::from(time.saturating_sub(graph.start)) * i128::from(width))
-                    / i128::from(duration)) as u32
-            };
-            draw_styled_line(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                (x, top),
-                (x, bottom),
-                DashStroke {
-                    color,
-                    pattern: &item.dash_pattern,
-                    offset: item.dash_offset,
-                    width: item.line_width,
-                },
-            );
-            continue;
-        }
-        if item.style == "tick" {
-            // RRDtool's GF_TICK drawing loop only paints for positive or
-            // negative fractions; zero disables the tick stroke entirely.
-            if item.tick_fraction == 0.0 {
-                continue;
-            }
-            let tick_height = (f64::from(height) * item.tick_fraction.abs())
-                .round()
-                .max(1.0) as u32;
-            let (tick_start, tick_end) =
-                tick_mark_range(top, bottom, tick_height, item.tick_fraction);
-            for (row_index, value) in prepared.values.iter().enumerate() {
-                let Some(value) = *value else {
-                    continue;
-                };
-                if !value.is_finite() || value == 0.0 {
-                    continue;
-                }
-                let x = if graph.rows.len() <= 1 {
-                    left
-                } else {
-                    left + ((row_index as u64 * u64::from(width))
-                        / u64::try_from(graph.rows.len() - 1).unwrap_or(1))
-                        as u32
-                };
-                draw_line(
-                    &mut pixels,
-                    canvas_width,
-                    canvas_height,
-                    (x, tick_start),
-                    (x, tick_end),
-                    color,
-                );
-            }
-            continue;
-        }
-        let Some(color) = item.color else { continue };
-        let points = prepared
-            .values
-            .iter()
-            .enumerate()
-            .map(|(row_index, value)| {
-                let x = if graph.rows.len() <= 1 {
-                    left
-                } else {
-                    left + ((row_index as u64 * u64::from(width))
-                        / u64::try_from(graph.rows.len() - 1).unwrap_or(1))
-                        as u32
-                };
-                value
-                    .to_owned()
-                    .filter(|value| value.is_finite())
-                    .map(|value| (x, y_for(value)))
-            })
-            .collect::<Vec<_>>();
-        let base_points = prepared
-            .baseline
-            .iter()
-            .enumerate()
-            .map(|(row_index, value)| {
-                let x = if graph.rows.len() <= 1 {
-                    left
-                } else {
-                    left + ((row_index as u64 * u64::from(width))
-                        / u64::try_from(graph.rows.len() - 1).unwrap_or(1))
-                        as u32
-                };
-                value.map(|value| (x, y_for(value)))
-            })
-            .collect::<Vec<_>>();
-        if item.style == "area" {
-            for index in 0..points.len().saturating_sub(1) {
-                let pair = [&points[index], &points[index + 1]];
-                let base_pair = [&base_points[index], &base_points[index + 1]];
-                if let (
-                    [Some((x1, y1)), Some((x2, y2))],
-                    [Some((_, base_y1)), Some((_, base_y2))],
-                ) = (pair, base_pair)
-                {
-                    let span = x2.saturating_sub(*x1).max(1);
-                    for x in *x1..=*x2 {
-                        let ratio = f64::from(x - *x1) / f64::from(span);
-                        let y = (*y1 as f64 + (*y2 as f64 - *y1 as f64) * ratio).round() as u32;
-                        let baseline = (*base_y1 as f64
-                            + (*base_y2 as f64 - *base_y1 as f64) * ratio)
-                            .round() as u32;
-                        let low = y.min(baseline);
-                        let high = y.max(baseline);
-                        for fill_y in low..=high {
-                            let fill_color = if let Some(color2) = item.color2 {
-                                let distance = fill_y.abs_diff(y);
-                                let span = if item.grad_height == 0.0 {
-                                    high.saturating_sub(low).max(1)
-                                } else {
-                                    item.grad_height.abs().round().max(1.0) as u32
-                                };
-                                interpolate_graph_color(
-                                    color,
-                                    color2,
-                                    f64::from(distance) / f64::from(span),
-                                )
-                            } else {
-                                color
-                            };
-                            set_pixel(
-                                &mut pixels,
-                                canvas_width,
-                                canvas_height,
-                                x,
-                                fill_y,
-                                fill_color,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        let mut stroke_offset = item.dash_offset;
-        for pair in points.windows(2) {
-            if let [Some(start), Some(end)] = pair {
-                stroke_offset += draw_styled_line(
-                    &mut pixels,
-                    canvas_width,
-                    canvas_height,
-                    *start,
-                    *end,
-                    DashStroke {
-                        color,
-                        pattern: &item.dash_pattern,
-                        offset: stroke_offset,
-                        width: item.line_width,
-                    },
-                );
-            }
-        }
+        painter.draw_series(&series[series_index], &prepared_series[series_index]);
     }
-    for legend in legends {
-        let x = legend.x.max(0.0) as u32;
-        let y = legend.y.max(0.0) as u32;
-        let item = series
-            .iter()
-            .find(|item| item.variable == format!("#{}", legend.gdes_index));
-        let text_x = match item.and_then(|item| item.color.map(|color| (item, color))) {
-            Some((item, color)) => {
-                draw_styled_line(
-                    &mut pixels,
-                    canvas_width,
-                    canvas_height,
-                    (x, y.saturating_sub(4)),
-                    (x + 10, y.saturating_sub(4)),
-                    DashStroke {
-                        color,
-                        pattern: &item.dash_pattern,
-                        offset: item.dash_offset,
-                        width: item.line_width.max(1.0),
-                    },
-                );
-                x + 13
-            }
-            None => x,
-        };
-        draw_text(
-            &mut pixels,
-            canvas_width,
-            canvas_height,
-            text_x,
-            y.saturating_sub(9),
-            &ascii_text(legend.text.trim_start_matches(' ')),
-            colors.font,
-        );
-    }
+    painter.draw_legends(legends, series, colors.font);
     if border_width > 0 && !only_graph {
-        for border in 0..border_width.min(canvas_width.min(canvas_height) / 2) {
-            let right_edge = canvas_width.saturating_sub(1 + border);
-            let bottom_edge = canvas_height.saturating_sub(1 + border);
-            draw_line(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                (border, border),
-                (right_edge, border),
-                colors.shade_a,
-            );
-            draw_line(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                (border, border),
-                (border, bottom_edge),
-                colors.shade_a,
-            );
-            draw_line(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                (border, bottom_edge),
-                (right_edge, bottom_edge),
-                colors.shade_b,
-            );
-            draw_line(
-                &mut pixels,
-                canvas_width,
-                canvas_height,
-                (right_edge, border),
-                (right_edge, bottom_edge),
-                colors.shade_b,
-            );
-        }
+        painter.draw_border(border_width, &colors);
     }
     if !only_graph {
-        draw_line(
-            &mut pixels,
-            canvas_width,
-            canvas_height,
-            (left, top),
-            (left.saturating_sub(3), top + 5),
-            colors.arrow,
-        );
-        draw_line(
-            &mut pixels,
-            canvas_width,
-            canvas_height,
-            (left, top),
-            (left + 3, top + 5),
-            colors.arrow,
-        );
-        draw_line(
-            &mut pixels,
-            canvas_width,
-            canvas_height,
-            (right, bottom),
-            (right.saturating_sub(5), bottom.saturating_sub(3)),
-            colors.arrow,
-        );
-        draw_line(
-            &mut pixels,
-            canvas_width,
-            canvas_height,
-            (right, bottom),
-            (right.saturating_sub(5), bottom + 3),
-            colors.arrow,
-        );
+        painter.draw_arrows(colors.arrow);
     }
+    let mut pixels = painter.pixels;
     // graph_cairo_setup draws through cairo_scale(zoom); the renderer draws
     // at 1:1 and samples the canvas onto the zoomed surface instead.
     if (surface_width, surface_height) != (canvas_width, canvas_height) {
@@ -2391,6 +2251,420 @@ fn render_graph_png(
         writer.write_image_data(&pixels)?;
     }
     Ok(output)
+}
+
+/// The RGB canvas of a PNG graph and the plot area its series are drawn in.
+struct GraphPainter<'a> {
+    pixels: Vec<u8>,
+    canvas_width: u32,
+    canvas_height: u32,
+    left: u32,
+    top: u32,
+    right: u32,
+    bottom: u32,
+    width: u32,
+    height: u32,
+    minimum: f64,
+    maximum: f64,
+    graph: &'a RenderedGraphXport,
+}
+
+impl GraphPainter<'_> {
+    fn y_for(&self, value: f64) -> u32 {
+        let ratio = ((value - self.minimum) / (self.maximum - self.minimum)).clamp(0.0, 1.0);
+        self.bottom - (ratio * f64::from(self.bottom - self.top)).round() as u32
+    }
+
+    fn row_x(&self, row_index: usize) -> u32 {
+        let rows = self.graph.rows.len();
+        if rows <= 1 {
+            self.left
+        } else {
+            self.left
+                + ((row_index as u64 * u64::from(self.width))
+                    / u64::try_from(rows - 1).unwrap_or(1)) as u32
+        }
+    }
+
+    fn line(&mut self, from: (u32, u32), to: (u32, u32), color: [u8; 4]) {
+        draw_line(
+            &mut self.pixels,
+            self.canvas_width,
+            self.canvas_height,
+            from,
+            to,
+            color,
+        );
+    }
+
+    fn styled_line(&mut self, from: (u32, u32), to: (u32, u32), stroke: DashStroke<'_>) -> f64 {
+        draw_styled_line(
+            &mut self.pixels,
+            self.canvas_width,
+            self.canvas_height,
+            from,
+            to,
+            stroke,
+        )
+    }
+
+    fn text(&mut self, x: u32, y: u32, text: &str, color: [u8; 4]) {
+        draw_text(
+            &mut self.pixels,
+            self.canvas_width,
+            self.canvas_height,
+            x,
+            y,
+            text,
+            color,
+        );
+    }
+
+    fn fill_plot_area(&mut self, canvas_rgb: [u8; 3]) {
+        for y in self.top..=self.bottom {
+            for x in self.left..=self.right {
+                set_pixel(
+                    &mut self.pixels,
+                    self.canvas_width,
+                    self.canvas_height,
+                    x,
+                    y,
+                    [canvas_rgb[0], canvas_rgb[1], canvas_rgb[2], 255],
+                );
+            }
+        }
+    }
+
+    fn draw_grid(&mut self, colors: &GraphColors, grid_dash: &[f64]) {
+        let (left, top, right, bottom) = (self.left, self.top, self.right, self.bottom);
+        let (minimum, maximum) = (self.minimum, self.maximum);
+        let axis = colors.axis;
+        for tick in 0..=4 {
+            let y = top + (u64::from(bottom - top) * tick / 4) as u32;
+            self.styled_line(
+                (left, y),
+                (right, y),
+                DashStroke {
+                    color: colors.mgrid,
+                    pattern: grid_dash,
+                    offset: 0.0,
+                    width: 1.0,
+                },
+            );
+            let value = maximum - (maximum - minimum) * tick as f64 / 4.0;
+            self.text(
+                left.saturating_sub(38),
+                y.saturating_sub(4),
+                &format_tick(value),
+                colors.font,
+            );
+        }
+        self.line((left, top), (left, bottom), axis);
+        self.line((left, bottom), (right, bottom), axis);
+        let (start, end) = (self.graph.start, self.graph.end);
+        for tick in 0..=4 {
+            let x = left + (u64::from(right - left) * tick / 4) as u32;
+            self.styled_line(
+                (x, top),
+                (x, bottom),
+                DashStroke {
+                    color: colors.grid,
+                    pattern: grid_dash,
+                    offset: 0.0,
+                    width: 1.0,
+                },
+            );
+            self.line((x, bottom), (x, bottom + 2), axis);
+            let timestamp = start
+                .saturating_add(((end.saturating_sub(start) as i128 * tick as i128) / 4) as i64);
+            self.text(
+                x.saturating_sub(12),
+                bottom + 4,
+                &timestamp.to_string(),
+                colors.font,
+            );
+        }
+    }
+
+    fn draw_labels(
+        &mut self,
+        title: Option<&str>,
+        vertical_label: Option<&str>,
+        vertical_label_angle: f64,
+        font: [u8; 4],
+    ) {
+        if let Some(title) = title {
+            let title = ascii_text(title);
+            let x = self
+                .canvas_width
+                .saturating_sub((title.len() as u32).saturating_mul(8))
+                / 2;
+            self.text(x, 2, &title, font);
+        }
+        if let Some(label) = vertical_label {
+            draw_vertical_text(
+                &mut self.pixels,
+                self.canvas_width,
+                self.canvas_height,
+                8,
+                // A label longer than the graph starts above the image.
+                (self.top + self.height / 2).saturating_sub(
+                    u32::try_from(label.len().saturating_mul(4)).unwrap_or(u32::MAX),
+                ),
+                &ascii_text(label),
+                font,
+                vertical_label_angle,
+            );
+        }
+    }
+
+    fn draw_series(&mut self, item: &GraphSeries, prepared: &PreparedGraphSeries) {
+        match item.style {
+            "hrule" => self.draw_hrule(item),
+            "vrule" => self.draw_vrule(item),
+            "tick" => self.draw_ticks(item, prepared),
+            _ => self.draw_data_series(item, prepared),
+        }
+    }
+
+    fn draw_hrule(&mut self, item: &GraphSeries) {
+        let color = item.color.unwrap_or([0, 0, 0, 0]);
+        let value = item.rule_value.expect("HRULE carries a numeric value");
+        if value < self.minimum || value > self.maximum {
+            return;
+        }
+        let y = self.y_for(value);
+        self.styled_line(
+            (self.left, y),
+            (self.right, y),
+            DashStroke {
+                color,
+                pattern: &item.dash_pattern,
+                offset: item.dash_offset,
+                width: item.line_width,
+            },
+        );
+    }
+
+    fn draw_vrule(&mut self, item: &GraphSeries) {
+        let color = item.color.unwrap_or([0, 0, 0, 0]);
+        let (start, end) = (self.graph.start, self.graph.end);
+        let time = item.rule_time.expect("VRULE carries a timestamp");
+        if time < start || time > end {
+            return;
+        }
+        let duration = end.saturating_sub(start);
+        let x = if duration == 0 {
+            self.left
+        } else {
+            self.left
+                + ((i128::from(time.saturating_sub(start)) * i128::from(self.width))
+                    / i128::from(duration)) as u32
+        };
+        self.styled_line(
+            (x, self.top),
+            (x, self.bottom),
+            DashStroke {
+                color,
+                pattern: &item.dash_pattern,
+                offset: item.dash_offset,
+                width: item.line_width,
+            },
+        );
+    }
+
+    fn draw_ticks(&mut self, item: &GraphSeries, prepared: &PreparedGraphSeries) {
+        let color = item.color.unwrap_or([0, 0, 0, 0]);
+        // RRDtool's GF_TICK drawing loop only paints for positive or
+        // negative fractions; zero disables the tick stroke entirely.
+        if item.tick_fraction == 0.0 {
+            return;
+        }
+        let tick_height = (f64::from(self.height) * item.tick_fraction.abs())
+            .round()
+            .max(1.0) as u32;
+        let (tick_start, tick_end) =
+            tick_mark_range(self.top, self.bottom, tick_height, item.tick_fraction);
+        for (row_index, value) in prepared.values.iter().enumerate() {
+            let Some(value) = *value else {
+                continue;
+            };
+            if !value.is_finite() || value == 0.0 {
+                continue;
+            }
+            let x = self.row_x(row_index);
+            self.line((x, tick_start), (x, tick_end), color);
+        }
+    }
+
+    fn draw_data_series(&mut self, item: &GraphSeries, prepared: &PreparedGraphSeries) {
+        let Some(color) = item.color else { return };
+        let points = prepared
+            .values
+            .iter()
+            .enumerate()
+            .map(|(row_index, value)| {
+                let x = self.row_x(row_index);
+                value
+                    .to_owned()
+                    .filter(|value| value.is_finite())
+                    .map(|value| (x, self.y_for(value)))
+            })
+            .collect::<Vec<_>>();
+        let base_points = prepared
+            .baseline
+            .iter()
+            .enumerate()
+            .map(|(row_index, value)| {
+                let x = self.row_x(row_index);
+                value.map(|value| (x, self.y_for(value)))
+            })
+            .collect::<Vec<_>>();
+        if item.style == "area" {
+            self.fill_area(item, color, &points, &base_points);
+        }
+        let mut stroke_offset = item.dash_offset;
+        for pair in points.windows(2) {
+            if let [Some(start), Some(end)] = pair {
+                stroke_offset += self.styled_line(
+                    *start,
+                    *end,
+                    DashStroke {
+                        color,
+                        pattern: &item.dash_pattern,
+                        offset: stroke_offset,
+                        width: item.line_width,
+                    },
+                );
+            }
+        }
+    }
+
+    fn fill_area(
+        &mut self,
+        item: &GraphSeries,
+        color: [u8; 4],
+        points: &[Option<(u32, u32)>],
+        base_points: &[Option<(u32, u32)>],
+    ) {
+        for index in 0..points.len().saturating_sub(1) {
+            let pair = [&points[index], &points[index + 1]];
+            let base_pair = [&base_points[index], &base_points[index + 1]];
+            if let ([Some((x1, y1)), Some((x2, y2))], [Some((_, base_y1)), Some((_, base_y2))]) =
+                (pair, base_pair)
+            {
+                let span = x2.saturating_sub(*x1).max(1);
+                for x in *x1..=*x2 {
+                    let ratio = f64::from(x - *x1) / f64::from(span);
+                    let y = (*y1 as f64 + (*y2 as f64 - *y1 as f64) * ratio).round() as u32;
+                    let baseline = (*base_y1 as f64 + (*base_y2 as f64 - *base_y1 as f64) * ratio)
+                        .round() as u32;
+                    self.fill_area_column(item, color, x, y, baseline);
+                }
+            }
+        }
+    }
+
+    fn fill_area_column(
+        &mut self,
+        item: &GraphSeries,
+        color: [u8; 4],
+        x: u32,
+        y: u32,
+        baseline: u32,
+    ) {
+        let low = y.min(baseline);
+        let high = y.max(baseline);
+        for fill_y in low..=high {
+            let fill_color = if let Some(color2) = item.color2 {
+                let distance = fill_y.abs_diff(y);
+                let span = if item.grad_height == 0.0 {
+                    high.saturating_sub(low).max(1)
+                } else {
+                    item.grad_height.abs().round().max(1.0) as u32
+                };
+                interpolate_graph_color(color, color2, f64::from(distance) / f64::from(span))
+            } else {
+                color
+            };
+            set_pixel(
+                &mut self.pixels,
+                self.canvas_width,
+                self.canvas_height,
+                x,
+                fill_y,
+                fill_color,
+            );
+        }
+    }
+
+    fn draw_legends(&mut self, legends: &[GraphLegend], series: &[GraphSeries], font: [u8; 4]) {
+        for legend in legends {
+            let x = legend.x.max(0.0) as u32;
+            let y = legend.y.max(0.0) as u32;
+            let item = series
+                .iter()
+                .find(|item| item.variable == format!("#{}", legend.gdes_index));
+            let text_x = match item.and_then(|item| item.color.map(|color| (item, color))) {
+                Some((item, color)) => {
+                    self.styled_line(
+                        (x, y.saturating_sub(4)),
+                        (x + 10, y.saturating_sub(4)),
+                        DashStroke {
+                            color,
+                            pattern: &item.dash_pattern,
+                            offset: item.dash_offset,
+                            width: item.line_width.max(1.0),
+                        },
+                    );
+                    x + 13
+                }
+                None => x,
+            };
+            self.text(
+                text_x,
+                y.saturating_sub(9),
+                &ascii_text(legend.text.trim_start_matches(' ')),
+                font,
+            );
+        }
+    }
+
+    fn draw_border(&mut self, border_width: u32, colors: &GraphColors) {
+        let (canvas_width, canvas_height) = (self.canvas_width, self.canvas_height);
+        for border in 0..border_width.min(canvas_width.min(canvas_height) / 2) {
+            let right_edge = canvas_width.saturating_sub(1 + border);
+            let bottom_edge = canvas_height.saturating_sub(1 + border);
+            self.line((border, border), (right_edge, border), colors.shade_a);
+            self.line((border, border), (border, bottom_edge), colors.shade_a);
+            self.line(
+                (border, bottom_edge),
+                (right_edge, bottom_edge),
+                colors.shade_b,
+            );
+            self.line(
+                (right_edge, border),
+                (right_edge, bottom_edge),
+                colors.shade_b,
+            );
+        }
+    }
+
+    fn draw_arrows(&mut self, arrow: [u8; 4]) {
+        let (left, top, right, bottom) = (self.left, self.top, self.right, self.bottom);
+        self.line((left, top), (left.saturating_sub(3), top + 5), arrow);
+        self.line((left, top), (left + 3, top + 5), arrow);
+        self.line(
+            (right, bottom),
+            (right.saturating_sub(5), bottom.saturating_sub(3)),
+            arrow,
+        );
+        self.line(
+            (right, bottom),
+            (right.saturating_sub(5), bottom + 3),
+            arrow,
+        );
+    }
 }
 
 /// Converts a double to a 32-bit integer as the pinned build does. An
@@ -2716,11 +2990,7 @@ fn draw_line_with_width(
     // cairo_set_line_width. A stroke whose half width reaches past every
     // corner covers the whole surface, which is what Cairo paints.
     if stroke_width / 2.0 >= f64::from(width).hypot(f64::from(height)) {
-        for py in 0..height {
-            for px in 0..width {
-                set_pixel(pixels, width, height, px, py, color);
-            }
-        }
+        fill_surface(pixels, width, height, color);
         return;
     }
     let radius = (stroke_width / 2.0).ceil() as i32;
@@ -2733,19 +3003,7 @@ fn draw_line_with_width(
     let sy = if y < y1 { 1 } else { -1 };
     let mut error = dx + dy;
     loop {
-        for offset_y in -radius..=radius {
-            for offset_x in -radius..=radius {
-                if f64::from(offset_x * offset_x + offset_y * offset_y).sqrt()
-                    <= stroke_width / 2.0 + 0.5
-                {
-                    let px = x + offset_x;
-                    let py = y + offset_y;
-                    if px >= 0 && py >= 0 {
-                        set_pixel(pixels, width, height, px as u32, py as u32, color);
-                    }
-                }
-            }
-        }
+        stamp_pen(pixels, width, height, (x, y), radius, color, stroke_width);
         if x == x1 && y == y1 {
             break;
         }
@@ -2757,6 +3015,39 @@ fn draw_line_with_width(
         if doubled <= dx {
             error += dx;
             y += sy;
+        }
+    }
+}
+
+fn fill_surface(pixels: &mut [u8], width: u32, height: u32, color: [u8; 4]) {
+    for py in 0..height {
+        for px in 0..width {
+            set_pixel(pixels, width, height, px, py, color);
+        }
+    }
+}
+
+/// Paints the round pen of a wide stroke centered on one line point.
+fn stamp_pen(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    (x, y): (i32, i32),
+    radius: i32,
+    color: [u8; 4],
+    stroke_width: f64,
+) {
+    for offset_y in -radius..=radius {
+        for offset_x in -radius..=radius {
+            if f64::from(offset_x * offset_x + offset_y * offset_y).sqrt()
+                <= stroke_width / 2.0 + 0.5
+            {
+                let px = x + offset_x;
+                let py = y + offset_y;
+                if px >= 0 && py >= 0 {
+                    set_pixel(pixels, width, height, px as u32, py as u32, color);
+                }
+            }
         }
     }
 }
@@ -2873,79 +3164,35 @@ fn format_xport_addprints(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs() as i64);
-    let mut vdef_time = local_tm(now);
-    let (mut prints, mut gprints, mut rules) = (String::new(), String::new(), String::new());
-    let mut si_scale = rondi::format_value::UnitScale::new(si_base);
-    // Compatibility: a VDEF without a time repeats the text the previous
-    // time-formatted entry printed.
-    // Provenance: black-box compatibility test (graphv print keys).
-    let mut last_text = String::new();
-    let entry = |tag: &str, text: &str| {
-        if json {
-            format!(",\n        {{ \"{tag}\": \"{text}\" }}")
-        } else {
-            format!("        <{tag}>{text}</{tag}>\n")
-        }
+    let mut prints = XportPrints {
+        json,
+        vdef_time: local_tm(now),
+        si_scale: rondi::format_value::UnitScale::new(si_base),
+        last_text: String::new(),
+        prints: String::new(),
+        gprints: String::new(),
+        rules: String::new(),
     };
     for i in 0..im.elements.len() {
         let element = &im.elements[i];
         match element.kind {
-            Kind::Print | Kind::Gprint => {
-                let source = element.source.map(|index| &im.elements[index]);
-                if let Some(source) = source.filter(|source| source.kind == Kind::Vdef) {
-                    vdef_time = local_tm(source.vdef.time.unwrap_or(0));
-                }
-                let never = source.is_some_and(|source| source.vdef.time.is_none());
-                let value = im.print_value(i);
-                let element = &im.elements[i];
-                if element.strftime {
-                    if !never {
-                        last_text = print_format::strftime_text(&element.format, &vdef_time, 1024);
-                    }
-                } else {
-                    // The format is validated before `%S` is rewritten.
-                    let original = element.format.clone();
-                    let mut format = original.clone();
-                    match print_format::xport_print_text(value, &mut format, &mut si_scale) {
-                        Ok(text) => last_text = text,
-                        Err(_) => {
-                            return Err(format!("bad format for PRINT in \"{original}'"));
-                        }
-                    }
-                    im.elements[i].format = format;
-                }
-                let text = if json {
-                    escape_json(&last_text)
-                } else {
-                    last_text.clone()
-                };
-                let (tag, buffer) = if im.elements[i].kind == Kind::Print {
-                    ("print", &mut prints)
-                } else {
-                    ("gprint", &mut gprints)
-                };
-                buffer.push_str(&entry(tag, &text));
-            }
+            Kind::Print | Kind::Gprint => prints.push_print(im, i)?,
             Kind::Comment => {
-                let text = if json {
-                    escape_json(&element.legend)
-                } else {
-                    element.legend.clone()
-                };
-                gprints.push_str(&entry("comment", &text));
+                let text = xport_text(json, &element.legend);
+                prints
+                    .gprints
+                    .push_str(&xport_entry(json, "comment", &text));
             }
             Kind::Line => {
                 let legend = element
                     .legend
                     .trim_start_matches(|ch: char| ch.is_ascii_whitespace());
-                let text = if json {
-                    escape_json(legend)
-                } else {
-                    legend.to_owned()
-                };
-                gprints.push_str(&entry("line", &text));
+                let text = xport_text(json, legend);
+                prints.gprints.push_str(&xport_entry(json, "line", &text));
             }
-            Kind::Area => gprints.push_str(&entry("area", &element.legend)),
+            Kind::Area => prints
+                .gprints
+                .push_str(&xport_entry(json, "area", &element.legend)),
             Kind::TextAlign => {
                 let align = match element.align {
                     rondi::graph::TextAlign::Left => "left",
@@ -2953,43 +3200,125 @@ fn format_xport_addprints(
                     rondi::graph::TextAlign::Center => "center",
                     rondi::graph::TextAlign::Justified => "justified",
                 };
-                gprints.push_str(&entry("align", align));
+                prints.gprints.push_str(&xport_entry(json, "align", align));
             }
             // Compatibility: the rules section lists a horizontal rule as a
             // zero in the value format and a vertical rule as the integer 0,
             // whatever position the rule has.
             // Provenance: black-box compatibility test (graph-ruleexport-001 to -024).
-            Kind::Hrule => rules.push_str(&entry("hrule", &format_xport_value(0.0))),
-            Kind::Vrule => rules.push_str(&entry("vrule", "0")),
+            Kind::Hrule => {
+                prints
+                    .rules
+                    .push_str(&xport_entry(json, "hrule", &format_xport_value(0.0)))
+            }
+            Kind::Vrule => prints.rules.push_str(&xport_entry(json, "vrule", "0")),
             _ => {}
         }
     }
     let sections = [
-        ("prints", prints, true),
-        ("gprints", gprints, false),
-        ("rules", rules, false),
+        ("prints", prints.prints, true),
+        ("gprints", prints.gprints, false),
+        ("rules", prints.rules, false),
     ];
     for (name, data, first) in sections {
         if data.is_empty() {
             continue;
         }
-        if json {
-            if first {
-                writeln!(output, "    \"{name}\": [").unwrap();
-                output.push_str(&data[2..]);
-                output.push_str("\n        ],\n");
-            } else {
-                writeln!(output, "    ,\"{name}\": [").unwrap();
-                output.push_str(&data[2..]);
-                output.push_str("\n        ]\n");
-            }
-        } else {
-            writeln!(output, "    <{name}>").unwrap();
-            output.push_str(&data);
-            writeln!(output, "    </{name}>").unwrap();
-        }
+        write_xport_section(output, json, name, &data, first);
     }
     Ok(())
+}
+
+/// The print lists `format_xport_addprints` builds, and the state carried
+/// from one PRINT or GPRINT to the next.
+struct XportPrints {
+    json: bool,
+    vdef_time: libc::tm,
+    si_scale: rondi::format_value::UnitScale,
+    // Compatibility: a VDEF without a time repeats the text the previous
+    // time-formatted entry printed.
+    // Provenance: black-box compatibility test (graphv print keys).
+    last_text: String,
+    prints: String,
+    gprints: String,
+    rules: String,
+}
+
+impl XportPrints {
+    fn push_print(&mut self, im: &mut rondi::graph::Graph, i: usize) -> Result<(), String> {
+        use rondi::graph::Kind;
+        let element = &im.elements[i];
+        let source = element.source.map(|index| &im.elements[index]);
+        if let Some(source) = source.filter(|source| source.kind == Kind::Vdef) {
+            self.vdef_time = local_tm(source.vdef.time.unwrap_or(0));
+        }
+        let never = source.is_some_and(|source| source.vdef.time.is_none());
+        let value = im.print_value(i);
+        let element = &im.elements[i];
+        if element.strftime {
+            if !never {
+                self.last_text =
+                    print_format::strftime_text(&element.format, &self.vdef_time, 1024);
+            }
+        } else {
+            // The format is validated before `%S` is rewritten.
+            let original = element.format.clone();
+            let mut format = original.clone();
+            match print_format::xport_print_text(value, &mut format, &mut self.si_scale) {
+                Ok(text) => self.last_text = text,
+                Err(_) => {
+                    return Err(format!("bad format for PRINT in \"{original}'"));
+                }
+            }
+            im.elements[i].format = format;
+        }
+        let text = if self.json {
+            escape_json(&self.last_text)
+        } else {
+            self.last_text.clone()
+        };
+        let (tag, buffer) = if im.elements[i].kind == Kind::Print {
+            ("print", &mut self.prints)
+        } else {
+            ("gprint", &mut self.gprints)
+        };
+        buffer.push_str(&xport_entry(self.json, tag, &text));
+        Ok(())
+    }
+}
+
+fn xport_entry(json: bool, tag: &str, text: &str) -> String {
+    if json {
+        format!(",\n        {{ \"{tag}\": \"{text}\" }}")
+    } else {
+        format!("        <{tag}>{text}</{tag}>\n")
+    }
+}
+
+fn xport_text(json: bool, text: &str) -> String {
+    if json {
+        escape_json(text)
+    } else {
+        text.to_owned()
+    }
+}
+
+fn write_xport_section(output: &mut String, json: bool, name: &str, data: &str, first: bool) {
+    if json {
+        if first {
+            writeln!(output, "    \"{name}\": [").unwrap();
+            output.push_str(&data[2..]);
+            output.push_str("\n        ],\n");
+        } else {
+            writeln!(output, "    ,\"{name}\": [").unwrap();
+            output.push_str(&data[2..]);
+            output.push_str("\n        ]\n");
+        }
+    } else {
+        writeln!(output, "    <{name}>").unwrap();
+        output.push_str(data);
+        writeln!(output, "    </{name}>").unwrap();
+    }
 }
 
 /// Writes the xport XML or JSON document. Flags: 1 JSON, 2 show time, 4
@@ -3005,32 +3334,94 @@ fn format_xport_xmljson(
     in_memory: bool,
     time_format: Option<&str>,
 ) -> (String, Option<String>) {
-    let json = flags & 1 != 0;
-    let stamp = |time: i64| export_time(time, time_format);
-    // Formatted times are text, which JSON quotes.
-    let meta_stamp = |time: i64| match time_format {
-        Some(_) if json => format!("\"{}\"", stamp(time)),
-        _ => stamp(time),
+    let layout = XportLayout {
+        json: flags & 1 != 0,
+        show_time: flags & 2 != 0,
+        enum_ds: flags & 4 != 0,
+        step: data.step as i64,
+        time_format,
     };
-    let show_time = flags & 2 != 0;
-    let enum_ds = flags & 4 != 0;
-    let step = data.step as i64;
+    let json = layout.json;
     let mut output = String::new();
-    if json {
+    write_xport_meta_head(&mut output, &layout, data);
+    write_xport_legend(&mut output, json, data);
+    if let Err(error) = format_xport_addprints(json, &mut output, im, si_base) {
+        return (output, Some(error));
+    }
+    if in_memory && output.as_bytes().get(output.len().wrapping_sub(2)) == Some(&b',') {
+        let last = output.pop().unwrap_or('\n');
+        output.pop();
+        output.push(last);
+    }
+    output.push_str(if json {
+        "     },\n  \"data\": [\n"
+    } else {
+        "  </meta>\n  <data>\n"
+    });
+    for (row_index, row) in data.rows.iter().enumerate() {
+        write_xport_row(&mut output, &layout, data, row_index, row);
+    }
+    output.push_str(if json {
+        "  ]\n}\n"
+    } else {
+        "  </data>\n</xport>\n"
+    });
+    (output, None)
+}
+
+/// The `format_xport_xmljson` flags and the time settings every row uses.
+struct XportLayout<'a> {
+    json: bool,
+    show_time: bool,
+    enum_ds: bool,
+    step: i64,
+    time_format: Option<&'a str>,
+}
+
+impl XportLayout<'_> {
+    fn stamp(&self, time: i64) -> String {
+        export_time(time, self.time_format)
+    }
+
+    // Formatted times are text, which JSON quotes.
+    fn meta_stamp(&self, time: i64) -> String {
+        match self.time_format {
+            Some(_) if self.json => format!("\"{}\"", self.stamp(time)),
+            _ => self.stamp(time),
+        }
+    }
+}
+
+fn write_xport_meta_head(output: &mut String, layout: &XportLayout, data: &rondi::graph::Export) {
+    let step = layout.step;
+    if layout.json {
         output.push_str("{ \"about\": \"RRDtool graph JSON output\",\n  \"meta\": {\n");
-        writeln!(output, "    \"start\": {},", meta_stamp(data.start + step)).unwrap();
-        writeln!(output, "    \"end\": {},", meta_stamp(data.end)).unwrap();
+        writeln!(
+            output,
+            "    \"start\": {},",
+            layout.meta_stamp(data.start + step)
+        )
+        .unwrap();
+        writeln!(output, "    \"end\": {},", layout.meta_stamp(data.end)).unwrap();
         writeln!(output, "    \"step\": {step},").unwrap();
         output.push_str("    \"legend\": [\n");
     } else {
         output.push_str("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n\n<xport>\n  <meta>\n");
-        writeln!(output, "    <start>{}</start>", stamp(data.start + step)).unwrap();
-        writeln!(output, "    <end>{}</end>", stamp(data.end)).unwrap();
+        writeln!(
+            output,
+            "    <start>{}</start>",
+            layout.stamp(data.start + step)
+        )
+        .unwrap();
+        writeln!(output, "    <end>{}</end>", layout.stamp(data.end)).unwrap();
         writeln!(output, "    <step>{step}</step>").unwrap();
         writeln!(output, "    <rows>{}</rows>", data.rows.len()).unwrap();
         writeln!(output, "    <columns>{}</columns>", data.legends.len()).unwrap();
         output.push_str("    <legend>\n");
     }
+}
+
+fn write_xport_legend(output: &mut String, json: bool, data: &rondi::graph::Export) {
     for (index, legend) in data.legends.iter().enumerate() {
         let entry = legend.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
         if json {
@@ -3049,74 +3440,71 @@ fn format_xport_xmljson(
     } else {
         "    </legend>\n"
     });
-    if let Err(error) = format_xport_addprints(json, &mut output, im, si_base) {
-        return (output, Some(error));
-    }
-    if in_memory && output.as_bytes().get(output.len().wrapping_sub(2)) == Some(&b',') {
-        let last = output.pop().unwrap_or('\n');
-        output.pop();
-        output.push(last);
-    }
-    output.push_str(if json {
-        "     },\n  \"data\": [\n"
+}
+
+fn write_xport_row(
+    output: &mut String,
+    layout: &XportLayout,
+    data: &rondi::graph::Export,
+    row_index: usize,
+    row: &[f64],
+) {
+    let step = layout.step;
+    let time = data.start + (row_index as i64 + 1) * step;
+    if layout.json {
+        output.push_str("    [ ");
+        if layout.show_time {
+            write!(output, "\"{}\",", layout.stamp(time)).unwrap();
+        }
+    } else if layout.show_time {
+        write!(output, "    <row><t>{}</t>", layout.stamp(time)).unwrap();
     } else {
-        "  </meta>\n  <data>\n"
-    });
-    for (row_index, row) in data.rows.iter().enumerate() {
-        let time = data.start + (row_index as i64 + 1) * step;
-        if json {
-            output.push_str("    [ ");
-            if show_time {
-                write!(output, "\"{}\",", stamp(time)).unwrap();
-            }
-        } else if show_time {
-            write!(output, "    <row><t>{}</t>", stamp(time)).unwrap();
+        output.push_str("    <row>");
+    }
+    for (column, value) in row.iter().enumerate() {
+        if layout.json {
+            write_xport_json_value(output, *value, column + 1 < row.len());
         } else {
-            output.push_str("    <row>");
-        }
-        for (column, value) in row.iter().enumerate() {
-            if json {
-                if value.is_nan() || value.is_infinite() {
-                    output.push_str("null");
-                } else {
-                    rondi::format_value::push_data_value(&mut output, *value);
-                }
-                if column + 1 < row.len() {
-                    output.push_str(", ");
-                }
-            } else {
-                let push_tag = |output: &mut String, close: bool| {
-                    output.push_str(if close { "</v" } else { "<v" });
-                    if enum_ds {
-                        write!(output, "{column}").unwrap();
-                    }
-                    output.push('>');
-                };
-                push_tag(&mut output, false);
-                if value.is_nan() {
-                    output.push_str("NaN");
-                } else {
-                    rondi::format_value::push_data_value(&mut output, *value);
-                }
-                push_tag(&mut output, true);
-            }
-        }
-        if json {
-            output.push_str(if time <= data.end - step {
-                " ],\n"
-            } else {
-                " ]\n"
-            });
-        } else {
-            output.push_str("</row>\n");
+            write_xport_xml_value(output, *value, layout.enum_ds, column);
         }
     }
-    output.push_str(if json {
-        "  ]\n}\n"
+    if layout.json {
+        output.push_str(if time <= data.end - step {
+            " ],\n"
+        } else {
+            " ]\n"
+        });
     } else {
-        "  </data>\n</xport>\n"
-    });
-    (output, None)
+        output.push_str("</row>\n");
+    }
+}
+
+fn write_xport_json_value(output: &mut String, value: f64, more: bool) {
+    if value.is_nan() || value.is_infinite() {
+        output.push_str("null");
+    } else {
+        rondi::format_value::push_data_value(output, value);
+    }
+    if more {
+        output.push_str(", ");
+    }
+}
+
+fn write_xport_xml_value(output: &mut String, value: f64, enum_ds: bool, column: usize) {
+    let push_tag = |output: &mut String, close: bool| {
+        output.push_str(if close { "</v" } else { "<v" });
+        if enum_ds {
+            write!(output, "{column}").unwrap();
+        }
+        output.push('>');
+    };
+    push_tag(output, false);
+    if value.is_nan() {
+        output.push_str("NaN");
+    } else {
+        rondi::format_value::push_data_value(output, value);
+    }
+    push_tag(output, true);
 }
 
 /// A data export's time: the number, or with an `--x-grid` label format
@@ -3169,11 +3557,7 @@ fn rrdtool_updatev(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
 fn rrdtool_update_impl(args: &[String], verbose: bool) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        if verbose {
-            print!("{}", include_str!("help/updatev.txt"));
-        } else {
-            print!("{}", include_str!("help/update.txt"));
-        }
+        print_rrdtool_help(if verbose { "updatev" } else { "update" });
         return Ok(());
     }
     // RRDtool (updatev) and :679 (update).
@@ -3188,39 +3572,13 @@ fn rrdtool_update_impl(args: &[String], verbose: bool) -> Result<(), Box<dyn std
         OptionSpec::flag("skip-past-updates", Some('s'), 's'),
         OptionSpec::value("locking", Some('L'), 'L'),
     ];
-    let mut template = None;
-    let mut skip_past_updates = false;
-    let mut daemon_address = None;
-    let mut locking = String::new();
     let table = if verbose {
         UPDATEV_LONGOPTS
     } else {
         UPDATE_LONGOPTS
     };
     let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), table);
-    for found in options.by_ref() {
-        let found = found?;
-        match found.key {
-            't' => {
-                template = Some(
-                    found
-                        .text()
-                        .split(':')
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>(),
-                );
-            }
-            's' => skip_past_updates = true,
-            'd' => daemon_address = Some(found.text().to_owned()),
-            'L' => {
-                if !rondi::is_rrd_locking_mode(found.text()) {
-                    return Err(format!("unsupported locking mode '{}'\n", found.text()).into());
-                }
-                locking = found.text().to_owned();
-            }
-            _ => {}
-        }
-    }
+    let mut parsed = parse_update_options(&mut options)?;
     let [filename_text, samples @ ..] = options.operands() else {
         return Err("Not enough arguments".into());
     };
@@ -3228,218 +3586,342 @@ fn rrdtool_update_impl(args: &[String], verbose: bool) -> Result<(), Box<dyn std
         return Err("Not enough arguments".into());
     }
     let filename = PathBuf::from(filename_text);
-    let daemon_address = daemon_address.or_else(|| {
+    let daemon_address = parsed.daemon_address.take().or_else(|| {
         std::env::var("RRDCACHED_ADDRESS")
             .ok()
             .filter(|address| !address.is_empty())
     });
-    if verbose {
-        // RRDtool's update refuses only an empty RRDCACHED_ADDRESS and otherwise
-        // updates the file directly.
-        if std::env::var_os("RRDCACHED_ADDRESS").is_some_and(|address| address.is_empty()) {
-            return Err("The \"RRDCACHED_ADDRESS\" environment variable is defined, but \"updatev\" cannot work with rrdcached. Either unset the environment variable or use \"update\" instead.".into());
-        }
+    // RRDtool's update refuses only an empty RRDCACHED_ADDRESS and otherwise
+    // updates the file directly.
+    if verbose && std::env::var_os("RRDCACHED_ADDRESS").is_some_and(|address| address.is_empty()) {
+        return Err("The \"RRDCACHED_ADDRESS\" environment variable is defined, but \"updatev\" cannot work with rrdcached. Either unset the environment variable or use \"update\" instead.".into());
     }
     let daemon_address = if verbose { None } else { daemon_address };
+    let target = UpdateTarget {
+        filename: &filename,
+        filename_text,
+        samples,
+    };
     // Local RRD writes use RRDtool's per-file fcntl lock in the library, which
     // tries once unless $RRD_LOCKING says otherwise. A directory-wide Rondi
     // lock would serialize unrelated files and stop parallel poller updates.
-    if daemon_address.is_none() {
-        if let Err(error) = ensure_rrd_file_exists(&filename) {
-            // RRDtool prints the return value before it opens the
-            // file, so the open failure still prints it.
-            if verbose {
-                println!("return_value = -1");
-            }
-            return Err(error);
-        }
-        let template = template.as_ref().map(|names| names.join(":"));
-        let arguments = samples.iter().map(String::as_str).collect::<Vec<_>>();
-        if !verbose {
-            return rondi::with_rrd_locking(&locking, || {
-                rondi::update_rrd_text_quiet(
-                    &filename,
-                    template.as_deref(),
-                    &arguments,
-                    skip_past_updates,
-                )
-            })
-            .map_err(|error| rrd_update_error(&filename, error));
-        }
-        let (summaries, result) = rondi::with_rrd_locking(&locking, || {
-            update_rrd_text(
-                &filename,
-                template.as_deref(),
-                &arguments,
-                skip_past_updates,
-            )
-        });
-        // RRDtool's update reports the rows written before a failure too.
-        println!("return_value = {}", if result.is_ok() { 0 } else { -1 });
-        let names = inspect_rrd(filename_text)
-            .map(|info| info.data_sources)
-            .unwrap_or_default();
-        for summary in summaries {
-            for (source, value) in names.iter().zip(summary.values) {
-                println!(
-                    "[{}]RRA[{}][{}]DS[{}] = {}",
-                    summary.timestamp,
-                    summary.consolidation,
-                    summary.pdp_per_row,
-                    source.name,
-                    format_rrd_scientific(value)
+    match daemon_address {
+        None => update_local_rrd(&target, &parsed, verbose),
+        Some(address) => update_through_daemon(&target, parsed.template.as_deref(), &address),
+    }
+}
+
+struct UpdateOptions {
+    template: Option<Vec<String>>,
+    skip_past_updates: bool,
+    daemon_address: Option<String>,
+    locking: String,
+}
+
+/// The RRD file an update names and the samples to write to it.
+struct UpdateTarget<'a> {
+    filename: &'a Path,
+    filename_text: &'a str,
+    samples: &'a [String],
+}
+
+fn parse_update_options(
+    options: &mut OptionScanner<'_, char>,
+) -> Result<UpdateOptions, Box<dyn std::error::Error>> {
+    let mut parsed = UpdateOptions {
+        template: None,
+        skip_past_updates: false,
+        daemon_address: None,
+        locking: String::new(),
+    };
+    for found in options.by_ref() {
+        let found = found?;
+        match found.key {
+            't' => {
+                parsed.template = Some(
+                    found
+                        .text()
+                        .split(':')
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>(),
                 );
             }
+            's' => parsed.skip_past_updates = true,
+            'd' => parsed.daemon_address = Some(found.text().to_owned()),
+            'L' => {
+                if !rondi::is_rrd_locking_mode(found.text()) {
+                    return Err(format!("unsupported locking mode '{}'\n", found.text()).into());
+                }
+                parsed.locking = found.text().to_owned();
+            }
+            _ => {}
         }
-        return result.map_err(|error| rrd_update_error(&filename, error));
     }
-    let mut source_count = None;
-    let source_names = if let Some(template) = &template {
-        let info = inspect_rrd(filename_text)?;
-        let mut indices = Vec::with_capacity(template.len());
-        for name in template {
-            indices.push(
-                info.data_sources
-                    .iter()
-                    .position(|source| source.name == *name)
-                    .ok_or_else(|| format!("unknown DS name '{name}'"))?,
+    Ok(parsed)
+}
+
+fn update_local_rrd(
+    target: &UpdateTarget,
+    parsed: &UpdateOptions,
+    verbose: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let filename = target.filename;
+    if let Err(error) = ensure_rrd_file_exists(filename) {
+        // RRDtool prints the return value before it opens the
+        // file, so the open failure still prints it.
+        if verbose {
+            println!("return_value = -1");
+        }
+        return Err(error);
+    }
+    let template = parsed.template.as_ref().map(|names| names.join(":"));
+    let arguments = target
+        .samples
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if !verbose {
+        return rondi::with_rrd_locking(&parsed.locking, || {
+            rondi::update_rrd_text_quiet(
+                filename,
+                template.as_deref(),
+                &arguments,
+                parsed.skip_past_updates,
+            )
+        })
+        .map_err(|error| rrd_update_error(filename, error));
+    }
+    let (summaries, result) = rondi::with_rrd_locking(&parsed.locking, || {
+        update_rrd_text(
+            filename,
+            template.as_deref(),
+            &arguments,
+            parsed.skip_past_updates,
+        )
+    });
+    // RRDtool's update reports the rows written before a failure too.
+    println!("return_value = {}", if result.is_ok() { 0 } else { -1 });
+    let names = inspect_rrd(target.filename_text)
+        .map(|info| info.data_sources)
+        .unwrap_or_default();
+    for summary in summaries {
+        for (source, value) in names.iter().zip(summary.values) {
+            println!(
+                "[{}]RRA[{}][{}]DS[{}] = {}",
+                summary.timestamp,
+                summary.consolidation,
+                summary.pdp_per_row,
+                source.name,
+                format_rrd_scientific(value)
             );
         }
-        source_count = Some(info.data_sources.len());
-        Some(indices)
-    } else {
-        None
-    };
-    let mut daemon_samples = Vec::new();
-    for sample in samples {
-        let (timestamp, values, at_style) =
-            if let Some((timestamp, values)) = sample.split_once('@') {
-                (timestamp, values, true)
-            } else if let Some((timestamp, values)) = sample.split_once(':') {
-                (timestamp, values, false)
-            } else {
-                return Err(format!(
-                    "{}: expected timestamp not found in data source from {sample}",
-                    filename.display()
-                )
-                .into());
-            };
-        let raw_values = values
-            .split(':')
-            .map(|value| {
-                if value.eq_ignore_ascii_case("U") || value.eq_ignore_ascii_case("UNKNOWN") {
-                    None
-                } else {
-                    Some(value.to_owned())
-                }
-            })
-            .collect::<Vec<_>>();
-        let numeric_values = values
-            .split(':')
-            .enumerate()
-            .map(|(value_index, value)| {
-                parse_rrd_update_value(value).map_or_else(|| {
-                    let data_sources = inspect_rrd(filename_text)
-                        .map(|info| info.data_sources)
-                        .unwrap_or_default();
-                    let source_index = template
-                        .as_ref()
-                        .and_then(|names| names.get(value_index))
-                        .and_then(|name| {
-                            data_sources
-                                .iter()
-                                .find(|source| source.name == *name)
-                                .map(|source| source.kind.as_str())
-                        })
-                        .or_else(|| data_sources.get(value_index).map(|source| source.kind.as_str()))
-                        .unwrap_or("GAUGE");
-                    // For DCOUNTER and DDERIVE the library decides whether the
-                    // text converts, so no error is raised here (update.md UP-17).
-                    if matches!(source_index, "DCOUNTER" | "DDERIVE") {
-                        return Ok(None);
-                    }
-                    Err(format!(
-                        "{}: Function update_pdp_prep, case DST_{source_index} - Cannot convert '{value}' to float",
-                        filename.display()
-                    ))
-                }, Ok)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let raw_values = if let Some(indices) = &source_names {
-            if numeric_values.len() > indices.len() {
-                return Err(format!(
-                    "{}: found extra data on update argument: {}",
-                    filename.display(),
-                    indices.len() + 1
-                )
-                .into());
-            }
-            if numeric_values.len() < indices.len() {
-                return Err(format!(
-                    "{}: expected {} data source readings (got {}) from {timestamp}",
-                    filename.display(),
-                    indices.len(),
-                    numeric_values.len()
-                )
-                .into());
-            }
-            let source_count = match source_count {
-                Some(count) => count,
-                None => *source_count.insert(inspect_rrd(filename_text)?.data_sources.len()),
-            };
-            let mut expanded = vec![None; source_count];
-            for (source_index, raw_value) in indices.iter().zip(raw_values) {
-                expanded[*source_index] = raw_value;
-            }
-            expanded
-        } else {
-            raw_values
-        };
-        let update_now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs_f64();
-        let update_time = if at_style {
-            let seconds = parse_time_spec(timestamp, update_now.floor() as i64)
-                .map_err(|error| format!("{}: ds time: {timestamp}: {error}", filename.display()))?
-                .absolute()
-                .ok_or_else(|| {
-                    format!(
-                        "{}: specifying time relative to the 'start' or 'end' makes no sense here: {timestamp}",
-                        filename.display()
-                    )
-                })?;
-            UpdateTimestamp {
-                seconds,
-                microseconds: 0,
-            }
-        } else {
-            parse_update_timestamp(timestamp, update_now).map_err(|_| {
-                format!(
-                    "{}: error while parsing time in get_time_from_reading - Cannot convert '{timestamp}' to float",
-                    filename.display()
-                )
-            })?
-        };
-        let encoded_values = raw_values
-            .iter()
-            .map(|value| value.as_deref().unwrap_or("U"))
-            .collect::<Vec<_>>()
-            .join(":");
-        daemon_samples.push(format!("{}:{encoded_values}", update_time));
     }
-    if let Some(address) = daemon_address
-        && !daemon_samples.is_empty()
-    {
+    result.map_err(|error| rrd_update_error(filename, error))
+}
+
+fn update_through_daemon(
+    target: &UpdateTarget,
+    template: Option<&[String]>,
+    address: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let source_names = template_source_indices(template, target.filename_text)?;
+    let mut daemon_samples = Vec::new();
+    for sample in target.samples {
+        daemon_samples.push(daemon_update_sample(
+            target,
+            template,
+            source_names.as_ref(),
+            sample,
+        )?);
+    }
+    if !daemon_samples.is_empty() {
         #[cfg(unix)]
         {
-            let stream = connect_rrdcached(&address)?;
-            let path = rrdcached_client_path(&address, &filename.to_string_lossy())?;
+            let stream = connect_rrdcached(address)?;
+            let path = rrdcached_client_path(address, &target.filename.to_string_lossy())?;
             send_rrdcached_update_on_stream(stream, Path::new(&path), &daemon_samples)?;
         }
         #[cfg(not(unix))]
         return Err("rrdcached updates are unavailable on this platform".into());
     }
     Ok(())
+}
+
+/// The data source index of each `--template` name, with the file's data
+/// source count.
+struct TemplateSources {
+    indices: Vec<usize>,
+    source_count: usize,
+}
+
+fn template_source_indices(
+    template: Option<&[String]>,
+    filename_text: &str,
+) -> Result<Option<TemplateSources>, Box<dyn std::error::Error>> {
+    let Some(template) = template else {
+        return Ok(None);
+    };
+    let info = inspect_rrd(filename_text)?;
+    let mut indices = Vec::with_capacity(template.len());
+    for name in template {
+        indices.push(
+            info.data_sources
+                .iter()
+                .position(|source| source.name == *name)
+                .ok_or_else(|| format!("unknown DS name '{name}'"))?,
+        );
+    }
+    Ok(Some(TemplateSources {
+        indices,
+        source_count: info.data_sources.len(),
+    }))
+}
+
+/// Validates one update argument and encodes it as an rrdcached UPDATE value.
+fn daemon_update_sample(
+    target: &UpdateTarget,
+    template: Option<&[String]>,
+    source_names: Option<&TemplateSources>,
+    sample: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let filename = target.filename;
+    let (timestamp, values, at_style) = if let Some((timestamp, values)) = sample.split_once('@') {
+        (timestamp, values, true)
+    } else if let Some((timestamp, values)) = sample.split_once(':') {
+        (timestamp, values, false)
+    } else {
+        return Err(format!(
+            "{}: expected timestamp not found in data source from {sample}",
+            filename.display()
+        )
+        .into());
+    };
+    let raw_values = values.split(':').map(update_raw_value).collect::<Vec<_>>();
+    let numeric_values = values
+        .split(':')
+        .enumerate()
+        .map(|(value_index, value)| daemon_numeric_value(target, template, value_index, value))
+        .collect::<Result<Vec<_>, _>>()?;
+    let raw_values = if let Some(sources) = source_names {
+        expand_template_values(
+            filename,
+            timestamp,
+            sources,
+            numeric_values.len(),
+            raw_values,
+        )?
+    } else {
+        raw_values
+    };
+    let update_now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs_f64();
+    let update_time = if at_style {
+        let seconds = parse_time_spec(timestamp, update_now.floor() as i64)
+            .map_err(|error| format!("{}: ds time: {timestamp}: {error}", filename.display()))?
+            .absolute()
+            .ok_or_else(|| {
+                format!(
+                    "{}: specifying time relative to the 'start' or 'end' makes no sense here: {timestamp}",
+                    filename.display()
+                )
+            })?;
+        UpdateTimestamp {
+            seconds,
+            microseconds: 0,
+        }
+    } else {
+        parse_update_timestamp(timestamp, update_now).map_err(|_| {
+            format!(
+                "{}: error while parsing time in get_time_from_reading - Cannot convert '{timestamp}' to float",
+                filename.display()
+            )
+        })?
+    };
+    let encoded_values = raw_values
+        .iter()
+        .map(|value| value.as_deref().unwrap_or("U"))
+        .collect::<Vec<_>>()
+        .join(":");
+    Ok(format!("{}:{encoded_values}", update_time))
+}
+
+fn update_raw_value(value: &str) -> Option<String> {
+    if value.eq_ignore_ascii_case("U") || value.eq_ignore_ascii_case("UNKNOWN") {
+        None
+    } else {
+        Some(value.to_owned())
+    }
+}
+
+fn daemon_numeric_value(
+    target: &UpdateTarget,
+    template: Option<&[String]>,
+    value_index: usize,
+    value: &str,
+) -> Result<Option<f64>, String> {
+    if let Some(parsed) = parse_rrd_update_value(value) {
+        return Ok(parsed);
+    }
+    let data_sources = inspect_rrd(target.filename_text)
+        .map(|info| info.data_sources)
+        .unwrap_or_default();
+    let source_index = template
+        .and_then(|names| names.get(value_index))
+        .and_then(|name| {
+            data_sources
+                .iter()
+                .find(|source| source.name == *name)
+                .map(|source| source.kind.as_str())
+        })
+        .or_else(|| {
+            data_sources
+                .get(value_index)
+                .map(|source| source.kind.as_str())
+        })
+        .unwrap_or("GAUGE");
+    // For DCOUNTER and DDERIVE the library decides whether the
+    // text converts, so no error is raised here (update.md UP-17).
+    if matches!(source_index, "DCOUNTER" | "DDERIVE") {
+        return Ok(None);
+    }
+    Err(format!(
+        "{}: Function update_pdp_prep, case DST_{source_index} - Cannot convert '{value}' to float",
+        target.filename.display()
+    ))
+}
+
+/// Places the values of a `--template` update at their data sources' indices.
+fn expand_template_values(
+    filename: &Path,
+    timestamp: &str,
+    sources: &TemplateSources,
+    value_count: usize,
+    raw_values: Vec<Option<String>>,
+) -> Result<Vec<Option<String>>, Box<dyn std::error::Error>> {
+    let indices = &sources.indices;
+    if value_count > indices.len() {
+        return Err(format!(
+            "{}: found extra data on update argument: {}",
+            filename.display(),
+            indices.len() + 1
+        )
+        .into());
+    }
+    if value_count < indices.len() {
+        return Err(format!(
+            "{}: expected {} data source readings (got {}) from {timestamp}",
+            filename.display(),
+            indices.len(),
+            value_count
+        )
+        .into());
+    }
+    let mut expanded = vec![None; sources.source_count];
+    for (source_index, raw_value) in indices.iter().zip(raw_values) {
+        expanded[*source_index] = raw_value;
+    }
+    Ok(expanded)
 }
 
 /// RRDtool prefixes per-sample update failures with the file name.
@@ -3653,7 +4135,7 @@ fn rrdtool_last_help() -> &'static str {
 
 fn rrdtool_lastupdate(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!("{}", include_str!("help/lastupdate.txt"));
+        print_rrdtool_help("lastupdate");
         return Ok(());
     }
     const LONGOPTS: &[OptionSpec<char>] = &[OptionSpec::value("daemon", Some('d'), 'd')];
@@ -3694,7 +4176,7 @@ fn rrdtool_lastupdate(args: &[String]) -> Result<(), Box<dyn std::error::Error>>
 
 fn rrdtool_first(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!("{}", include_str!("help/first.txt"));
+        print_rrdtool_help("first");
         return Ok(());
     }
     const LONGOPTS: &[OptionSpec<char>] = &[
@@ -3743,7 +4225,7 @@ fn rrdtool_first(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
 fn rrdtool_info(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!("{}", include_str!("help/info.txt"));
+        print_rrdtool_help("info");
         return Ok(());
     }
     const LONGOPTS: &[OptionSpec<char>] = &[
@@ -3849,7 +4331,12 @@ fn rrdtool_info(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                         write!(out, "{}", format_info_float(v))?;
                     }
                     rondi::holt_winters::InfoValue::Uint(v) => write!(out, "{v}")?,
-                    rondi::holt_winters::InfoValue::Text(t) => out.extend_from_slice(&t),
+                    // `info` quotes strings; rrdcached's INFO does not.
+                    rondi::holt_winters::InfoValue::Text(t) => {
+                        out.push(b'"');
+                        out.extend_from_slice(&t);
+                        out.push(b'"');
+                    }
                 }
                 out.push(b'\n');
             }
@@ -3878,7 +4365,7 @@ fn rrdtool_info(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
 fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!("{}", include_str!("help/dump.txt"));
+        print_rrdtool_help("dump");
         return Ok(());
     }
     const LONGOPTS: &[OptionSpec<char>] = &[
@@ -3950,7 +4437,7 @@ fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
 fn rrdtool_restore(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!("{}", include_str!("help/restore.txt"));
+        print_rrdtool_help("restore");
         return Ok(());
     }
     // Upstream keeps both flags in file statics that
@@ -4030,7 +4517,7 @@ fn rrdtool_restore(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
 fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!("{}", include_str!("help/tune.txt"));
+        print_rrdtool_help("tune");
         return Ok(());
     }
     // RRDtool's tune reads only --daemon in a first pass that
@@ -4055,22 +4542,8 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         OptionSpec::value("step", Some('t'), 't'),
         OptionSpec::value("daemon", Some('D'), 'D'),
     ];
-    let mut daemon_address = None::<String>;
-    // The settings in long form, for the daemon's TUNE command.
-    let mut raw_settings = Vec::new();
     let mut first_pass = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
-    for found in first_pass.by_ref() {
-        // The second pass reports option errors.
-        let Ok(found) = found else {
-            continue;
-        };
-        if found.key == 'D' {
-            daemon_address = Some(found.text().to_owned());
-        } else if let Some(spec) = LONGOPTS.iter().find(|spec| spec.key == found.key) {
-            raw_settings.push(format!("--{}", spec.long));
-            raw_settings.push(found.text().to_owned());
-        }
-    }
+    let (daemon_address, raw_settings) = tune_first_pass(&mut first_pass, LONGOPTS);
     let mut operands = first_pass.operands().to_vec();
     // Compatibility: a long option left without its value at the end also
     // drops the last operand before it, so `tune a.rrd --heartbeat`
@@ -4088,217 +4561,39 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
         .filter(|address| !address.is_empty())
     {
-        let escaped_filename = filename.replace('\\', "\\\\").replace(' ', "\\ ");
-        send_rrdcached_command(&address, &format!("FLUSH {escaped_filename}"))?;
-        let mut fields = vec![
-            "TUNE".to_owned(),
-            filename.clone(),
-            (raw_settings.len() + 1).to_string(),
-            "tune".to_owned(),
-        ];
-        fields.extend(raw_settings);
-        let command = fields
-            .iter()
-            .map(|field| field.replace('\\', "\\\\").replace(' ', "\\ "))
-            .collect::<Vec<_>>()
-            .join(" ");
-        send_rrdcached_command(&address, &command)?;
-        let _ = send_rrdcached_command(&address, &format!("FORGET {escaped_filename}"));
-        return Ok(());
+        return tune_through_daemon(&address, &filename, raw_settings);
     }
     ensure_rrd_file_exists(std::path::Path::new(&filename))?;
     let info = rondi::inspect_rrd_file(&filename)?;
-    let mut changes = info
-        .data_sources
-        .iter()
-        .map(|source| RrdDataSourceTune {
-            name: source.name.clone(),
-            kind: None,
-            new_name: None,
-            heartbeat: None,
-            minimum: None,
-            maximum: None,
-        })
-        .collect::<Vec<_>>();
-    let mut current_names = info
-        .data_sources
-        .iter()
-        .map(|source| source.name.clone())
-        .collect::<Vec<_>>();
-    let ds_match = |names: &[String], name: &str| {
-        names
+    let mut state = TuneState {
+        changes: info
+            .data_sources
             .iter()
-            .position(|source| source == name)
-            .ok_or_else(|| format!("unknown data source name '{name}'"))
-    };
-    // Compatibility: after its value checks, a Holt-Winters option on a
-    // file without the archive it tunes reports that archive missing; on a
-    // file with it, Rondi refuses the option and leaves the file unchanged,
-    // as rrdcached's TUNE does (holt-winters.md HW-36).
-    // Provenance: black-box compatibility test (hw vectors, tune cases).
-    const HOLT_WINTERS_PREDICTION_AND_SEASONS: &[&str] = &[
-        "HWPREDICT",
-        "MHWPREDICT",
-        "SEASONAL",
-        "DEVSEASONAL",
-        "DEVPREDICT",
-    ];
-    let has_cf = |names: &[&str]| {
-        info.archives
+            .map(|source| RrdDataSourceTune {
+                name: source.name.clone(),
+                kind: None,
+                new_name: None,
+                heartbeat: None,
+                minimum: None,
+                maximum: None,
+            })
+            .collect::<Vec<_>>(),
+        current_names: info
+            .data_sources
             .iter()
-            .any(|archive| names.contains(&archive.consolidation.as_str()))
-    };
-    let unsupported = |letter: char| {
-        let long = LONGOPTS
-            .iter()
-            .find(|spec| spec.key == letter)
-            .map_or("", |spec| spec.long);
-        format!("--{long} is not supported by Rondi")
-    };
-    let failures_refusal = |letter: char| {
-        if has_cf(&["FAILURES"]) {
-            unsupported(letter)
-        } else {
-            "Failures RRA does not exist in this RRD".to_owned()
-        }
+            .map(|source| source.name.clone())
+            .collect::<Vec<_>>(),
+        // --step feeds handle_modify's stretch.
+        newstep: -1,
     };
     // The second pass sees the options before the operands, so a trailing
     // short option without a value takes the file name as its value there.
     let second_words = first_pass.rearranged();
     let mut options = OptionScanner::new(&second_words, LONGOPTS);
-    // --step feeds handle_modify's stretch.
-    let mut newstep: libc::c_int = -1;
     // RRDtool's tune edits the header through the file mapping, so settings
     // applied before a failing option stay written.
-    let applied = (|| -> Result<(), Box<dyn std::error::Error>> {
-        for found in options.by_ref() {
-            let found = found?;
-            let value = found.text();
-            match found.key {
-                'h' => {
-                    let Some((name, heartbeat)) = tune_scan_heartbeat(value) else {
-                        return Err("invalid arguments for heartbeat".into());
-                    };
-                    let ds = ds_match(&current_names, &name)?;
-                    changes[ds].heartbeat = Some(heartbeat as u64);
-                }
-                kind @ ('i' | 'a') => {
-                    let which = if kind == 'i' { "minimum" } else { "maximum" };
-                    let bound = tune_scan_pair(value, c"%19[a-zA-Z0-9_-]:%40[U0-9.e+-]").and_then(
-                        |(name, text)| {
-                            let bound = if text == "U" {
-                                RrdTuneBound::Unbounded
-                            } else {
-                                // Compatibility: the value converts as restore.md
-                                // RS-38 with the platform's multiply-add (RS-39).
-                                // Provenance: black-box; see docs/compatibility/numbers.md.
-                                let value = rondi::parse_rrd_number(&text)?;
-                                if value.is_nan() {
-                                    RrdTuneBound::Unbounded
-                                } else {
-                                    RrdTuneBound::Value(value)
-                                }
-                            };
-                            Some((name, bound))
-                        },
-                    );
-                    let Some((name, bound)) = bound else {
-                        return Err(format!("invalid arguments for {which} ds value").into());
-                    };
-                    let ds = ds_match(&current_names, &name)?;
-                    if kind == 'i' {
-                        changes[ds].minimum = Some(bound);
-                    } else {
-                        changes[ds].maximum = Some(bound);
-                    }
-                }
-                'd' => {
-                    let Some((name, kind)) = tune_scan_pair(value, c"%19[a-zA-Z0-9_-]:%19[A-Z]")
-                    else {
-                        return Err("invalid arguments for data source type".into());
-                    };
-                    let ds = ds_match(&current_names, &name)?;
-                    if !matches!(
-                        kind.as_str(),
-                        "COUNTER"
-                            | "ABSOLUTE"
-                            | "GAUGE"
-                            | "DERIVE"
-                            | "COMPUTE"
-                            | "DCOUNTER"
-                            | "DDERIVE"
-                    ) {
-                        return Err(format!("unknown data acquisition function '{kind}'").into());
-                    }
-                    changes[ds].kind = Some(kind);
-                }
-                'r' => {
-                    let Some((name, new_name)) =
-                        tune_scan_pair(value, c"%19[a-zA-Z0-9_-]:%19[a-zA-Z0-9_-]")
-                    else {
-                        return Err("invalid arguments for data source type".into());
-                    };
-                    let ds = ds_match(&current_names, &name)?;
-                    changes[ds].new_name = Some(new_name.clone());
-                    current_names[ds] = new_name;
-                }
-                kind @ ('p' | 'n') => {
-                    let (status, parsed) = cparse::rrd_strtodbl_status(value, None);
-                    let param = parsed.unwrap_or_else(|_| cparse::rrd_strtod_prefix(value));
-                    if matches!(status, 1 | 2) && param < 0.1 {
-                        return Err("Parameter specified is too small".into());
-                    }
-                    if status == 1 {
-                        return Err("Unable to parse parameter in set_deltaarg".into());
-                    }
-                    return Err(failures_refusal(kind).into());
-                }
-                kind @ ('f' | 'w') => {
-                    let param = cparse::atoi(value) as libc::c_ulong;
-                    if !(1..=28).contains(&param) {
-                        return Err("Parameter must be between 1 and 28".into());
-                    }
-                    return Err(failures_refusal(kind).into());
-                }
-                kind @ ('x' | 'y' | 'z' | 'v' | 's' | 'S') => {
-                    let (status, parsed) = cparse::rrd_strtodbl_status(value, None);
-                    let param = parsed.unwrap_or_else(|_| cparse::rrd_strtod_prefix(value));
-                    let out_of_range = if matches!(kind, 's' | 'S') {
-                        !(0.0..=1.0).contains(&param)
-                    } else {
-                        param <= 0.0 || param >= 1.0
-                    };
-                    if matches!(status, 1 | 2) && out_of_range {
-                        return Err("Holt-Winters parameter must be between 0 and 1".into());
-                    }
-                    if status == 0 {
-                        return Err("Unable to parse Holt-Winters parameter".into());
-                    }
-                    if has_cf(HOLT_WINTERS_PREDICTION_AND_SEASONS) {
-                        return Err(unsupported(kind).into());
-                    }
-                    return Err("Holt-Winters RRA does not exist in this RRD".into());
-                }
-                'b' => {
-                    let Some(name) = tune_scan_name(value) else {
-                        return Err("invalid argument for aberrant-reset".into());
-                    };
-                    ds_match(&current_names, &name)?;
-                    // Without Holt-Winters archives the reset changes
-                    // nothing. With them it would rewrite their state,
-                    // which Rondi does not implement (tune-modify.md
-                    // TM-60), so refuse rather than report success.
-                    if has_cf(HOLT_WINTERS_PREDICTION_AND_SEASONS) || has_cf(&["FAILURES"]) {
-                        return Err(unsupported('b').into());
-                    }
-                }
-                't' => newstep = cparse::atoi(value),
-                _ => {}
-            }
-        }
-        Ok(())
-    })();
-    let changed = changes.iter().any(|change| {
+    let applied = apply_tune_options(&mut options, &filename, &mut state);
+    let changed = state.changes.iter().any(|change| {
         change.kind.is_some()
             || change.new_name.is_some()
             || change.heartbeat.is_some()
@@ -4306,85 +4601,276 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             || change.maximum.is_some()
     });
     if changed {
-        tune_rrd_data_sources(&filename, &changes)?;
+        tune_rrd_data_sources(&filename, &state.changes)?;
     }
     applied?;
 
     // Only reached when an option consumed the file name.
     if options.operands().is_empty() {
-        for source in rondi::inspect_rrd_file(&filename)?.data_sources {
-            if source.kind == "COMPUTE" {
-                return Err(
-                    "rrdtool tune output for COMPUTE data sources is not implemented".into(),
-                );
-            }
-            // An unknown bound is DNAN, whose sign bit is set on x86_64,
-            // where glibc prints it as -nan.
-            let bound =
-                |value: Option<f64>| c_printf_double("%1.4f", value.unwrap_or_else(rrd_nan));
-            println!(
-                "DS[{}] typ: {}\thbt: {}\tmin: {}\tmax: {}",
-                source.name,
-                source.kind,
-                source.heartbeat,
-                bound(source.minimum),
-                bound(source.maximum)
-            );
-        }
+        print_tune_data_sources(&filename)?;
     }
 
     // The words after the file name are all classified and parsed before
     // anything changes (docs/compatibility/tune-modify.md, TM-8 to TM-13).
     let mut structure_ops = Vec::new();
     for argument in options.operands().get(1..).unwrap_or_default() {
-        if let Some(name) = argument
-            .strip_prefix("DEL:")
-            .filter(|name| !name.is_empty())
-        {
-            structure_ops.push(rondi::RrdStructureOp::DeleteSource(name.to_owned()));
-        } else if let Some(spec) = argument.strip_prefix("DS:").filter(|spec| !spec.is_empty()) {
-            structure_ops.push(rondi::RrdStructureOp::AddSource(spec.to_owned()));
-        } else if let Some(spec) = argument
-            .strip_prefix("RRA#")
-            .filter(|spec| !spec.is_empty())
-        {
-            let Some((index, sign, row_count)) = tune_scan_rra_op(spec) else {
-                return Err("Failed to parse RRA# command".into());
-            };
-            if !matches!(sign, b'=' | b'-' | b'+') {
-                let sign = String::from_utf8_lossy(&[sign]).into_owned();
-                return Err(
-                    format!("Failed to parse RRA# command: invalid operation: {sign}").into(),
-                );
-            }
-            let change = match sign {
-                b'=' => rondi::RrdRowChange::Set(row_count),
-                b'+' => rondi::RrdRowChange::Grow(row_count),
-                _ => rondi::RrdRowChange::Shrink(row_count),
-            };
-            structure_ops.push(rondi::RrdStructureOp::ResizeArchive { index, change });
-        } else if let Some(spec) = argument
-            .strip_prefix("RRA:")
-            .filter(|spec| !spec.is_empty())
-        {
-            structure_ops.push(rondi::RrdStructureOp::AddArchive(spec.to_owned()));
-        } else if let Some(index) = argument
-            .strip_prefix("DELRRA:")
-            .filter(|index| !index.is_empty())
-        {
-            let index = cparse::atoi(index);
-            if index < 0 {
-                return Err("DELRRA requires a non-negative, integer argument".into());
-            }
-            structure_ops.push(rondi::RrdStructureOp::DeleteArchive(index as u32));
-        } else {
-            return Err(format!("unparsable argument: {argument}").into());
-        }
+        structure_ops.push(tune_structure_op(argument)?);
     }
     if !structure_ops.is_empty() {
-        rondi::modify_rrd_file(&filename, &structure_ops, newstep)?;
+        rondi::modify_rrd_file(&filename, &structure_ops, state.newstep)?;
     }
     Ok(())
+}
+
+/// The data source changes `tune` collects while it reads its options.
+struct TuneState {
+    changes: Vec<RrdDataSourceTune>,
+    current_names: Vec<String>,
+    newstep: libc::c_int,
+}
+
+/// Reads `--daemon` and, in long form for the daemon's TUNE command, the
+/// other settings.
+fn tune_first_pass(
+    first_pass: &mut OptionScanner<'_, char>,
+    longopts: &[OptionSpec<char>],
+) -> (Option<String>, Vec<String>) {
+    let mut daemon_address = None::<String>;
+    let mut raw_settings = Vec::new();
+    for found in first_pass.by_ref() {
+        // The second pass reports option errors.
+        let Ok(found) = found else {
+            continue;
+        };
+        if found.key == 'D' {
+            daemon_address = Some(found.text().to_owned());
+        } else if let Some(spec) = longopts.iter().find(|spec| spec.key == found.key) {
+            raw_settings.push(format!("--{}", spec.long));
+            raw_settings.push(found.text().to_owned());
+        }
+    }
+    (daemon_address, raw_settings)
+}
+
+fn tune_through_daemon(
+    address: &str,
+    filename: &str,
+    raw_settings: Vec<String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let escaped_filename = filename.replace('\\', "\\\\").replace(' ', "\\ ");
+    send_rrdcached_command(address, &format!("FLUSH {escaped_filename}"))?;
+    let mut fields = vec![
+        "TUNE".to_owned(),
+        filename.to_owned(),
+        (raw_settings.len() + 1).to_string(),
+        "tune".to_owned(),
+    ];
+    fields.extend(raw_settings);
+    let command = fields
+        .iter()
+        .map(|field| field.replace('\\', "\\\\").replace(' ', "\\ "))
+        .collect::<Vec<_>>()
+        .join(" ");
+    send_rrdcached_command(address, &command)?;
+    let _ = send_rrdcached_command(address, &format!("FORGET {escaped_filename}"));
+    Ok(())
+}
+
+fn tune_ds_match(names: &[String], name: &str) -> Result<usize, String> {
+    names
+        .iter()
+        .position(|source| source == name)
+        .ok_or_else(|| format!("unknown data source name '{name}'"))
+}
+
+fn apply_tune_options(
+    options: &mut OptionScanner<'_, char>,
+    filename: &str,
+    state: &mut TuneState,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for found in options.by_ref() {
+        let found = found?;
+        let value = found.text();
+        match found.key {
+            'h' => {
+                let Some((name, heartbeat)) = tune_scan_heartbeat(value) else {
+                    return Err("invalid arguments for heartbeat".into());
+                };
+                let ds = tune_ds_match(&state.current_names, &name)?;
+                state.changes[ds].heartbeat = Some(heartbeat as u64);
+            }
+            kind @ ('i' | 'a') => apply_tune_bound(kind, value, state)?,
+            'd' => apply_tune_kind(value, state)?,
+            'r' => {
+                let Some((name, new_name)) =
+                    tune_scan_pair(value, c"%19[a-zA-Z0-9_-]:%19[a-zA-Z0-9_-]")
+                else {
+                    return Err("invalid arguments for data source type".into());
+                };
+                let ds = tune_ds_match(&state.current_names, &name)?;
+                state.changes[ds].new_name = Some(new_name.clone());
+                state.current_names[ds] = new_name;
+            }
+            // Compatibility: each Holt-Winters option is checked and
+            // written when it is read, so a later failure keeps it
+            // (holt-winters.md HW-30 to HW-35, TM-4).
+            // Provenance: black-box compatibility test (hw vectors).
+            kind @ ('p' | 'n' | 'f' | 'w' | 'x' | 'y' | 'z' | 'v' | 's' | 'S') => {
+                rondi::tune_holt_winters(
+                    std::path::Path::new(filename),
+                    &[tune_holt_winters_option(kind, value)],
+                )?;
+            }
+            'b' => {
+                let Some(name) = tune_scan_name(value) else {
+                    return Err("invalid argument for aberrant-reset".into());
+                };
+                let ds = tune_ds_match(&state.current_names, &name)?;
+                rondi::tune_holt_winters(
+                    std::path::Path::new(filename),
+                    &[rondi::HwTuneOption::AberrantReset(ds)],
+                )?;
+            }
+            't' => state.newstep = cparse::atoi(value),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn apply_tune_bound(
+    kind: char,
+    value: &str,
+    state: &mut TuneState,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let which = if kind == 'i' { "minimum" } else { "maximum" };
+    let bound = tune_scan_pair(value, c"%19[a-zA-Z0-9_-]:%40[U0-9.e+-]")
+        .and_then(|(name, text)| Some((name, tune_bound(&text)?)));
+    let Some((name, bound)) = bound else {
+        return Err(format!("invalid arguments for {which} ds value").into());
+    };
+    let ds = tune_ds_match(&state.current_names, &name)?;
+    if kind == 'i' {
+        state.changes[ds].minimum = Some(bound);
+    } else {
+        state.changes[ds].maximum = Some(bound);
+    }
+    Ok(())
+}
+
+fn tune_bound(text: &str) -> Option<RrdTuneBound> {
+    if text == "U" {
+        return Some(RrdTuneBound::Unbounded);
+    }
+    // Compatibility: the value converts as restore.md
+    // RS-38 with the platform's multiply-add (RS-39).
+    // Provenance: black-box; see docs/compatibility/numbers.md.
+    let value = rondi::parse_rrd_number(text)?;
+    if value.is_nan() {
+        Some(RrdTuneBound::Unbounded)
+    } else {
+        Some(RrdTuneBound::Value(value))
+    }
+}
+
+fn apply_tune_kind(value: &str, state: &mut TuneState) -> Result<(), Box<dyn std::error::Error>> {
+    let Some((name, kind)) = tune_scan_pair(value, c"%19[a-zA-Z0-9_-]:%19[A-Z]") else {
+        return Err("invalid arguments for data source type".into());
+    };
+    let ds = tune_ds_match(&state.current_names, &name)?;
+    if !matches!(
+        kind.as_str(),
+        "COUNTER" | "ABSOLUTE" | "GAUGE" | "DERIVE" | "COMPUTE" | "DCOUNTER" | "DDERIVE"
+    ) {
+        return Err(format!("unknown data acquisition function '{kind}'").into());
+    }
+    state.changes[ds].kind = Some(kind);
+    Ok(())
+}
+
+fn tune_holt_winters_option(kind: char, value: &str) -> rondi::HwTuneOption {
+    use rondi::HwTuneOption as O;
+    let text = value.to_owned();
+    match kind {
+        'x' => O::Alpha(text),
+        'y' => O::Beta(text),
+        'z' => O::Gamma(text),
+        'v' => O::GammaDeviation(text),
+        's' => O::SmoothingWindow(text),
+        'S' => O::SmoothingWindowDeviation(text),
+        'p' => O::DeltaPos(text),
+        'n' => O::DeltaNeg(text),
+        'w' => O::WindowLength(text),
+        _ => O::FailureThreshold(text),
+    }
+}
+
+fn print_tune_data_sources(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
+    for source in rondi::inspect_rrd_file(filename)?.data_sources {
+        if source.kind == "COMPUTE" {
+            return Err("rrdtool tune output for COMPUTE data sources is not implemented".into());
+        }
+        // An unknown bound is DNAN, whose sign bit is set on x86_64,
+        // where glibc prints it as -nan.
+        let bound = |value: Option<f64>| c_printf_double("%1.4f", value.unwrap_or_else(rrd_nan));
+        println!(
+            "DS[{}] typ: {}\thbt: {}\tmin: {}\tmax: {}",
+            source.name,
+            source.kind,
+            source.heartbeat,
+            bound(source.minimum),
+            bound(source.maximum)
+        );
+    }
+    Ok(())
+}
+
+fn tune_structure_op(argument: &str) -> Result<rondi::RrdStructureOp, Box<dyn std::error::Error>> {
+    if let Some(name) = argument
+        .strip_prefix("DEL:")
+        .filter(|name| !name.is_empty())
+    {
+        Ok(rondi::RrdStructureOp::DeleteSource(name.to_owned()))
+    } else if let Some(spec) = argument.strip_prefix("DS:").filter(|spec| !spec.is_empty()) {
+        Ok(rondi::RrdStructureOp::AddSource(spec.to_owned()))
+    } else if let Some(spec) = argument
+        .strip_prefix("RRA#")
+        .filter(|spec| !spec.is_empty())
+    {
+        tune_resize_op(spec)
+    } else if let Some(spec) = argument
+        .strip_prefix("RRA:")
+        .filter(|spec| !spec.is_empty())
+    {
+        Ok(rondi::RrdStructureOp::AddArchive(spec.to_owned()))
+    } else if let Some(index) = argument
+        .strip_prefix("DELRRA:")
+        .filter(|index| !index.is_empty())
+    {
+        let index = cparse::atoi(index);
+        if index < 0 {
+            return Err("DELRRA requires a non-negative, integer argument".into());
+        }
+        Ok(rondi::RrdStructureOp::DeleteArchive(index as u32))
+    } else {
+        Err(format!("unparsable argument: {argument}").into())
+    }
+}
+
+fn tune_resize_op(spec: &str) -> Result<rondi::RrdStructureOp, Box<dyn std::error::Error>> {
+    let Some((index, sign, row_count)) = tune_scan_rra_op(spec) else {
+        return Err("Failed to parse RRA# command".into());
+    };
+    if !matches!(sign, b'=' | b'-' | b'+') {
+        let sign = String::from_utf8_lossy(&[sign]).into_owned();
+        return Err(format!("Failed to parse RRA# command: invalid operation: {sign}").into());
+    }
+    let change = match sign {
+        b'=' => rondi::RrdRowChange::Set(row_count),
+        b'+' => rondi::RrdRowChange::Grow(row_count),
+        _ => rondi::RrdRowChange::Shrink(row_count),
+    };
+    Ok(rondi::RrdStructureOp::ResizeArchive { index, change })
 }
 
 /// `sscanf(spec, "%u:%c%u", &idx, &sign, &number) == 3`.
@@ -4457,7 +4943,7 @@ fn tune_scan_name(value: &str) -> Option<String> {
 
 fn rrdtool_resize(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!("{}", include_str!("help/resize.txt"));
+        print_rrdtool_help("resize");
         return Ok(());
     }
     // Checks run in this order: reserved name, argument count, then values.
@@ -4500,7 +4986,7 @@ fn rrdtool_resize(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
 fn rrdtool_list(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!("{}", include_str!("help/list.txt"));
+        print_rrdtool_help("list");
         return Ok(());
     }
     const LONGOPTS: &[OptionSpec<char>] = &[
@@ -5092,13 +5578,18 @@ fn rrd_archive_definition_matches(
     xff == archive.xff && pdp_per_row == archive.pdp_per_row && rows == archive.rows
 }
 
-async fn server_mode(socket: PathBuf, command: Command) -> Result<(), Box<dyn std::error::Error>> {
+async fn server_mode(
+    socket: PathBuf,
+    command: Command,
+    locale: rondi::Locale,
+) -> Result<(), Box<dyn std::error::Error>> {
     use bytes::Bytes;
     use http_body_util::{BodyExt, Full};
     use hyper::Request;
     use hyper::client::conn::http1;
     use hyper_util::rt::TokioIo;
     use tokio::net::UnixStream;
+    let cat = i18n::catalog(locale);
     let (method, path, body) = match command {
         Command::Create {
             name,
@@ -5126,7 +5617,7 @@ async fn server_mode(socket: PathBuf, command: Command) -> Result<(), Box<dyn st
             serde_json::Value::Null,
         ),
         Command::Health => ("GET", "/v1/health".to_string(), serde_json::Value::Null),
-        Command::Server { .. } => return Err("server cannot be invoked as a client request".into()),
+        Command::Server { .. } => return Err(cat.native_err_server_client_request.into()),
     };
     let stream = UnixStream::connect(socket).await?;
     let encoded = if body.is_null() {
@@ -5149,7 +5640,9 @@ async fn server_mode(socket: PathBuf, command: Command) -> Result<(), Box<dyn st
     let body = response.into_body().collect().await?.to_bytes();
     let body = std::str::from_utf8(&body)?;
     if !status.is_success() {
-        return Err(format!("server error (HTTP {status}): {}", body.trim()).into());
+        return Err(
+            i18n::fmt2(cat.native_err_server_http, &status.to_string(), body.trim()).into(),
+        );
     }
     if !body.trim().is_empty() {
         println!(

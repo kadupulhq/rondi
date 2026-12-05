@@ -7,8 +7,10 @@ mod format;
 pub mod format_value;
 pub mod graph;
 pub mod holt_winters;
+mod hw_tune;
 pub mod import_export;
 pub mod layout;
+pub mod locale;
 mod native_dump;
 mod native_info;
 mod native_log;
@@ -36,6 +38,8 @@ pub use format::{
     DataSourceKind, DatabaseConfig, DatabaseDefinition, FORMAT_VERSION, FetchResult, FetchRow,
     RangeFetch, RrdFetchResult, RrdFetchRow, Update,
 };
+pub use hw_tune::{HwTuneOption, tune_holt_winters, tune_holt_winters_file};
+pub use locale::{Locale, TimeLocale};
 pub use rrd_binary::{
     RrdArchiveInfo, RrdCdpPrepInfo, RrdDataSourceInfo, RrdDataSourceTune, RrdDumpHeader,
     RrdFetchRows, RrdInfo, RrdResizeAction, RrdTuneBound, cf_conv_error, create_rrd_file,

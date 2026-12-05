@@ -88,41 +88,17 @@ pub(crate) fn format_print_items(
                 if let Some(vdef) = vdef {
                     shown_time = broken_down_time(vdef.time.unwrap_or(0), force_utc);
                 }
-                let value = im.print_value(index);
-                let element = &im.elements[index];
-                let text = if element.strftime {
-                    if vdef.is_some_and(|vdef| vdef.time.is_none()) {
-                        missing_time_text(&element.format)
-                    } else {
-                        strftime_bytes(&element.format, &shown_time, STRFTIME_CAPACITY)
-                    }
-                } else {
-                    match element.formatter {
-                        ValueFormatter::Timestamp => {
-                            let limit = if kind == Kind::Print {
-                                MOST_PRINT_BYTES
-                            } else {
-                                MOST_GPRINT_DIGITS
-                            };
-                            timestamp_text(&element.format, value, &decimal_point, limit)
-                        }
-                        ValueFormatter::Duration => {
-                            match format_duration(&element.format, value, &decimal_point) {
-                                Ok(text) => text,
-                                Err(DurationError::TooLong) => return Ok(PrintOutcome::Abandoned),
-                                Err(error) => return Err(error.to_string().into()),
-                            }
-                        }
-                        ValueFormatter::Numeric => {
-                            let format = PrintFormat::parse(&element.format)?;
-                            let printer = Printer::Host {
-                                decimal_point: &decimal_point,
-                            };
-                            let field = format.render(value, &mut scale, printer).field;
-                            im.elements[index].format = format.field().to_owned();
-                            numeric_text(kind, &field, format.field())?
-                        }
-                    }
+                let missing_time = vdef.is_some_and(|vdef| vdef.time.is_none());
+                let Some(text) = print_item_text(
+                    im,
+                    index,
+                    missing_time,
+                    &shown_time,
+                    &decimal_point,
+                    &mut scale,
+                )?
+                else {
+                    return Ok(PrintOutcome::Abandoned);
                 };
                 let text = String::from_utf8_lossy(&text).into_owned();
                 if kind == Kind::Print {
@@ -150,6 +126,51 @@ pub(crate) fn format_print_items(
         );
     }
     Ok(PrintOutcome::Finished { draws })
+}
+
+/// The bytes element `index` of `im` shows, or `None` when a duration
+/// needs more text than the C library can produce.
+fn print_item_text(
+    im: &mut Graph,
+    index: usize,
+    missing_time: bool,
+    shown_time: &libc::tm,
+    decimal_point: &str,
+    scale: &mut UnitScale,
+) -> Result<Option<Vec<u8>>, Box<dyn std::error::Error>> {
+    let kind = im.elements[index].kind;
+    let value = im.print_value(index);
+    let element = &im.elements[index];
+    if element.strftime {
+        return Ok(Some(if missing_time {
+            missing_time_text(&element.format)
+        } else {
+            strftime_bytes(&element.format, shown_time, STRFTIME_CAPACITY)
+        }));
+    }
+    let text = match element.formatter {
+        ValueFormatter::Timestamp => {
+            let limit = if kind == Kind::Print {
+                MOST_PRINT_BYTES
+            } else {
+                MOST_GPRINT_DIGITS
+            };
+            timestamp_text(&element.format, value, decimal_point, limit)
+        }
+        ValueFormatter::Duration => match format_duration(&element.format, value, decimal_point) {
+            Ok(text) => text,
+            Err(DurationError::TooLong) => return Ok(None),
+            Err(error) => return Err(error.to_string().into()),
+        },
+        ValueFormatter::Numeric => {
+            let format = PrintFormat::parse(&element.format)?;
+            let printer = Printer::Host { decimal_point };
+            let field = format.render(value, scale, printer).field;
+            im.elements[index].format = format.field().to_owned();
+            numeric_text(kind, &field, format.field())?
+        }
+    };
+    Ok(Some(text))
 }
 
 /// The bytes a numeric PRINT or GPRINT item shows.
@@ -258,19 +279,26 @@ pub(crate) fn utc_tm(time: i64) -> libc::tm {
 }
 
 /// Formats `tm` with the C library's `strftime` into a buffer of
-/// `capacity` bytes.
+/// `capacity` bytes, falling back to Rondi's pure-Rust `LC_TIME` tables when
+/// the user requested a supported non-English locale that the host C library
+/// does not have installed.
 ///
 /// When the result does not fit, `strftime` reports failure but leaves
 /// what it wrote in the buffer. RRDtool prints that partial text, so this
 /// returns it too: the first `capacity` bytes on macOS, the complete
 /// conversions that fit in `capacity - 1` bytes on glibc (FS-34).
 pub(crate) fn strftime_bytes(format: &str, tm: &libc::tm, capacity: usize) -> Vec<u8> {
+    if capacity == 0 || format.as_bytes().contains(&0) {
+        return Vec::new();
+    }
+    let time_locale = super::i18n::time_locale();
+    if time_locale != rondi::TimeLocale::En && os_lc_time_is_posix() {
+        let dt = tm_to_datetime_parts(tm);
+        return rondi::locale::format_strftime_bytes(format, &dt, time_locale, capacity);
+    }
     let Ok(format) = CString::new(format) else {
         return Vec::new();
     };
-    if capacity == 0 {
-        return Vec::new();
-    }
     // One spare zero byte ends the text when strftime fills the buffer.
     let mut buffer = vec![0_u8; capacity + 1];
     // SAFETY: the buffer holds `capacity + 1` bytes and strftime writes at
@@ -287,6 +315,53 @@ pub(crate) fn strftime_bytes(format: &str, tm: &libc::tm, capacity: usize) -> Ve
     };
     buffer.truncate(end);
     buffer
+}
+
+#[cfg(unix)]
+fn os_lc_time_is_posix() -> bool {
+    // SAFETY: passing null queries the current LC_TIME locale without mutating state.
+    unsafe {
+        let ptr = libc::setlocale(libc::LC_TIME, std::ptr::null());
+        if ptr.is_null() {
+            return true;
+        }
+        matches!(CStr::from_ptr(ptr).to_str(), Ok("C" | "POSIX") | Err(_))
+    }
+}
+
+#[cfg(not(unix))]
+fn os_lc_time_is_posix() -> bool {
+    true
+}
+
+fn tm_to_datetime_parts(tm: &libc::tm) -> rondi::locale::DateTimeParts {
+    #[cfg(unix)]
+    let (utc_offset_secs, tz_name) = {
+        let tz = if tm.tm_zone.is_null() {
+            "UTC".to_owned()
+        } else {
+            // SAFETY: tm_zone from localtime_r/gmtime_r points to a static NUL-terminated string.
+            unsafe { CStr::from_ptr(tm.tm_zone) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        (tm.tm_gmtoff as i32, tz)
+    };
+    #[cfg(not(unix))]
+    let (utc_offset_secs, tz_name) = (0_i32, "UTC".to_owned());
+    rondi::locale::DateTimeParts {
+        year: tm.tm_year + 1900,
+        month: (tm.tm_mon + 1).clamp(1, 12) as u8,
+        day: tm.tm_mday.clamp(1, 31) as u8,
+        weekday: tm.tm_wday.rem_euclid(7) as u8,
+        yearday: (tm.tm_yday + 1).clamp(1, 366) as u16,
+        hour: tm.tm_hour.clamp(0, 23) as u8,
+        minute: tm.tm_min.clamp(0, 59) as u8,
+        second: tm.tm_sec.clamp(0, 60) as u8,
+        utc_offset_secs,
+        tz_name,
+        epoch_secs: None,
+    }
 }
 
 /// [`strftime_bytes`] as text, with invalid UTF-8 replaced.

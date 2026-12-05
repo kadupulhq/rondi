@@ -25,7 +25,7 @@ pub enum LogLevel {
 }
 
 impl LogLevel {
-    const NAMES: [(&'static str, LogLevel); 8] = [
+    const NAMES: [(&str, LogLevel); 8] = [
         ("LOG_EMERG", LogLevel::Emerg),
         ("LOG_ALERT", LogLevel::Alert),
         ("LOG_CRIT", LogLevel::Crit),

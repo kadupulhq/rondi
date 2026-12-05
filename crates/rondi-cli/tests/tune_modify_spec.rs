@@ -289,6 +289,52 @@ fn first_difference(a: &[u8], b: &[u8]) -> String {
     }
 }
 
+fn check_same(
+    case: &Case,
+    vector: &Vector,
+    seen: &Observed,
+    input: &[u8],
+    fail: &mut dyn FnMut(String),
+) {
+    if seen.outcome != vector.outcome {
+        fail(format!(
+            "outcome {:?} / {} / {}, expected {:?} / {} / {}",
+            seen.outcome.status,
+            show(&seen.outcome.stdout),
+            show(&seen.outcome.stderr),
+            vector.outcome.status,
+            show(&vector.outcome.stdout),
+            show(&vector.outcome.stderr)
+        ));
+    }
+    // Non-"same" cases recorded garbage or a crash upstream; for
+    // the live oracle only the outcome is reproducible there.
+    if case.expect != Expect::Same {
+        return;
+    }
+    let want = vector.file.as_deref().unwrap_or(input);
+    let (got, want) = (
+        comparable(&seen.file, &case.args),
+        comparable(want, &case.args),
+    );
+    if got != want {
+        fail(format!("file differs: {}", first_difference(&got, &want)));
+    }
+    for (name, recorded, observed) in [
+        ("info", &vector.info, &seen.info),
+        ("dump", &vector.dump, &seen.dump),
+    ] {
+        if let Some(recorded) = recorded
+            && (observed.status != Some(0) || &observed.stdout != recorded)
+        {
+            fail(format!(
+                "{name} differs: {}",
+                first_difference(&observed.stdout, recorded)
+            ));
+        }
+    }
+}
+
 /// Checks `seen` against the vector according to the case's expectation.
 /// `who` names the implementation in failure messages.
 fn check(case: &Case, vector: &Vector, seen: &Observed, who: &str, rondi: bool) -> Vec<String> {
@@ -301,45 +347,7 @@ fn check(case: &Case, vector: &Vector, seen: &Observed, who: &str, rondi: bool) 
     }
     let expect = if rondi { case.expect } else { Expect::Same };
     match expect {
-        Expect::Same => {
-            if seen.outcome != vector.outcome {
-                fail(format!(
-                    "outcome {:?} / {} / {}, expected {:?} / {} / {}",
-                    seen.outcome.status,
-                    show(&seen.outcome.stdout),
-                    show(&seen.outcome.stderr),
-                    vector.outcome.status,
-                    show(&vector.outcome.stdout),
-                    show(&vector.outcome.stderr)
-                ));
-            }
-            // Non-"same" cases recorded garbage or a crash upstream; for
-            // the live oracle only the outcome is reproducible there.
-            if case.expect != Expect::Same {
-                return failures;
-            }
-            let want = vector.file.as_deref().unwrap_or(&input);
-            let (got, want) = (
-                comparable(&seen.file, &case.args),
-                comparable(want, &case.args),
-            );
-            if got != want {
-                fail(format!("file differs: {}", first_difference(&got, &want)));
-            }
-            for (name, recorded, observed) in [
-                ("info", &vector.info, &seen.info),
-                ("dump", &vector.dump, &seen.dump),
-            ] {
-                if let Some(recorded) = recorded
-                    && (observed.status != Some(0) || &observed.stdout != recorded)
-                {
-                    fail(format!(
-                        "{name} differs: {}",
-                        first_difference(&observed.stdout, recorded)
-                    ));
-                }
-            }
-        }
+        Expect::Same => check_same(case, vector, seen, &input, &mut fail),
         Expect::Refuse => {
             if seen.outcome != vector.outcome {
                 fail(format!(

@@ -88,37 +88,14 @@ pub fn evaluate_vdef(
     start: i64,
     step: u64,
 ) -> Result<VdefResult, VdefError> {
-    let name = function.name();
-    let percentile = match (function.needs_percentile(), percentile) {
-        (true, None) => return Err(VdefError::MissingPercentile { function: name }),
-        (false, Some(_)) => return Err(VdefError::UnexpectedPercentile { function: name }),
-        (true, Some(value)) if !value.is_finite() || !(0.0..=100.0).contains(&value) => {
-            return Err(VdefError::PercentileOutOfRange);
-        }
-        (_, value) => value,
-    };
+    let percentile = checked_percentile(function, percentile)?;
     if step == 0 {
         return Err(VdefError::InvalidStep);
     }
 
-    let no_time = |value| VdefResult {
-        value,
-        timestamp: None,
-    };
     let result = match function {
         VdefFunction::Percent | VdefFunction::PercentNan => {
-            let mut sorted = values.to_vec();
-            if function == VdefFunction::PercentNan {
-                sorted.retain(|value| !value.is_nan());
-            }
-            if sorted.is_empty() {
-                no_time(rrd_nan())
-            } else {
-                rrd_qsort_compatible(&mut sorted);
-                let index =
-                    (percentile.unwrap() * (sorted.len() - 1) as f64 / 100.0).round() as usize;
-                no_time(sorted[index])
-            }
+            percentile_value(function, values, percentile)
         }
         VdefFunction::Maximum | VdefFunction::Minimum => extrema(function, values, start, step)?,
         VdefFunction::First => match values.iter().position(|value| !value.is_nan()) {
@@ -136,78 +113,120 @@ pub fn evaluate_vdef(
             None => no_time(rrd_nan()),
         },
         VdefFunction::Average | VdefFunction::Stdev | VdefFunction::Total => {
-            let finite: Vec<_> = values
-                .iter()
-                .copied()
-                .filter(|value| value.is_finite())
-                .collect();
-            if finite.is_empty() {
-                no_time(rrd_nan())
-            } else {
-                // GR-100: the sum starts at +0.0; Rust's f64 sum starts at -0.0.
-                let sum = finite.iter().fold(0.0, |sum, value| sum + value);
-                let average = sum / finite.len() as f64;
-                let value = match function {
-                    VdefFunction::Average => average,
-                    VdefFunction::Total => sum * step as f64,
-                    VdefFunction::Stdev => {
-                        let squares = finite.iter().fold(0.0, |sum, value| {
-                            let deviation = value - average;
-                            if GCC_CONTRACTION {
-                                rrd_mul_add(deviation, deviation, sum)
-                            } else {
-                                sum + deviation * deviation
-                            }
-                        });
-                        (squares / finite.len() as f64).sqrt()
-                    }
-                    _ => unreachable!(),
-                };
-                no_time(value)
-            }
+            mean_family(function, values, step)
         }
         VdefFunction::LslSlope | VdefFunction::LslIntercept | VdefFunction::LslCorrelation => {
-            let mut count = 0.0;
-            let (mut sum_x, mut sum_y, mut sum_xy, mut sum_xx, mut sum_yy) =
-                (0.0, 0.0, 0.0, 0.0, 0.0);
-            for (index, value) in values.iter().copied().enumerate() {
-                if value.is_finite() {
-                    let x = index as f64;
-                    count += 1.0;
-                    sum_x += x;
-                    sum_y += value;
-                    sum_xy = rrd_mul_add(x, value, sum_xy);
-                    // GR-100: i² is an unsigned 64-bit product, then converted.
-                    sum_xx += index.wrapping_mul(index) as f64;
-                    sum_yy = rrd_mul_add(value, value, sum_yy);
-                }
-            }
-            if count == 0.0 {
-                no_time(rrd_nan())
-            } else {
-                // GR-100: macOS rounds the count products and fuses the
-                // others; Linux aarch64 does the reverse. The correlation
-                // stays unfused on both.
-                let slope = if GCC_CONTRACTION {
-                    rrd_mul_add(-sum_xy, count, sum_x * sum_y)
-                        / rrd_mul_add(-sum_xx, count, sum_x * sum_x)
-                } else {
-                    rrd_mul_add(sum_x, sum_y, -(count * sum_xy))
-                        / rrd_mul_add(sum_x, sum_x, -(count * sum_xx))
-                };
-                let intercept = rrd_mul_add(-slope, sum_x, sum_y) / count;
-                let correlation = (sum_xy - sum_x * sum_y / count)
-                    / ((sum_xx - sum_x * sum_x / count) * (sum_yy - sum_y * sum_y / count)).sqrt();
-                no_time(match function {
-                    VdefFunction::LslSlope => slope,
-                    VdefFunction::LslIntercept => intercept,
-                    VdefFunction::LslCorrelation => correlation,
-                    _ => unreachable!(),
-                })
-            }
+            least_squares(function, values)
         }
     };
     Ok(result)
+}
+
+fn no_time(value: f64) -> VdefResult {
+    VdefResult {
+        value,
+        timestamp: None,
+    }
+}
+
+/// Validates the percentile argument against what `function` takes.
+fn checked_percentile(
+    function: VdefFunction,
+    percentile: Option<f64>,
+) -> Result<Option<f64>, VdefError> {
+    let name = function.name();
+    match (function.needs_percentile(), percentile) {
+        (true, None) => Err(VdefError::MissingPercentile { function: name }),
+        (false, Some(_)) => Err(VdefError::UnexpectedPercentile { function: name }),
+        (true, Some(value)) if !value.is_finite() || !(0.0..=100.0).contains(&value) => {
+            Err(VdefError::PercentileOutOfRange)
+        }
+        (_, value) => Ok(value),
+    }
+}
+
+fn percentile_value(function: VdefFunction, values: &[f64], percentile: Option<f64>) -> VdefResult {
+    let mut sorted = values.to_vec();
+    if function == VdefFunction::PercentNan {
+        sorted.retain(|value| !value.is_nan());
+    }
+    if sorted.is_empty() {
+        no_time(rrd_nan())
+    } else {
+        rrd_qsort_compatible(&mut sorted);
+        let index = (percentile.unwrap() * (sorted.len() - 1) as f64 / 100.0).round() as usize;
+        no_time(sorted[index])
+    }
+}
+
+/// AVERAGE, STDEV and TOTAL over the finite values.
+fn mean_family(function: VdefFunction, values: &[f64], step: u64) -> VdefResult {
+    let finite: Vec<_> = values
+        .iter()
+        .copied()
+        .filter(|value| value.is_finite())
+        .collect();
+    if finite.is_empty() {
+        return no_time(rrd_nan());
+    }
+    // GR-100: the sum starts at +0.0; Rust's f64 sum starts at -0.0.
+    let sum = finite.iter().fold(0.0, |sum, value| sum + value);
+    let average = sum / finite.len() as f64;
+    let value = match function {
+        VdefFunction::Average => average,
+        VdefFunction::Total => sum * step as f64,
+        VdefFunction::Stdev => {
+            let squares = finite.iter().fold(0.0, |sum, value| {
+                let deviation = value - average;
+                if GCC_CONTRACTION {
+                    rrd_mul_add(deviation, deviation, sum)
+                } else {
+                    sum + deviation * deviation
+                }
+            });
+            (squares / finite.len() as f64).sqrt()
+        }
+        _ => unreachable!(),
+    };
+    no_time(value)
+}
+
+/// LSLSLOPE, LSLINT and LSLCORREL over the finite values.
+fn least_squares(function: VdefFunction, values: &[f64]) -> VdefResult {
+    let mut count = 0.0;
+    let (mut sum_x, mut sum_y, mut sum_xy, mut sum_xx, mut sum_yy) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for (index, value) in values.iter().copied().enumerate() {
+        if value.is_finite() {
+            let x = index as f64;
+            count += 1.0;
+            sum_x += x;
+            sum_y += value;
+            sum_xy = rrd_mul_add(x, value, sum_xy);
+            // GR-100: i² is an unsigned 64-bit product, then converted.
+            sum_xx += index.wrapping_mul(index) as f64;
+            sum_yy = rrd_mul_add(value, value, sum_yy);
+        }
+    }
+    if count == 0.0 {
+        return no_time(rrd_nan());
+    }
+    // GR-100: macOS rounds the count products and fuses the
+    // others; Linux aarch64 does the reverse. The correlation
+    // stays unfused on both.
+    let slope = if GCC_CONTRACTION {
+        rrd_mul_add(-sum_xy, count, sum_x * sum_y) / rrd_mul_add(-sum_xx, count, sum_x * sum_x)
+    } else {
+        rrd_mul_add(sum_x, sum_y, -(count * sum_xy)) / rrd_mul_add(sum_x, sum_x, -(count * sum_xx))
+    };
+    let intercept = rrd_mul_add(-slope, sum_x, sum_y) / count;
+    let correlation = (sum_xy - sum_x * sum_y / count)
+        / ((sum_xx - sum_x * sum_x / count) * (sum_yy - sum_y * sum_y / count)).sqrt();
+    no_time(match function {
+        VdefFunction::LslSlope => slope,
+        VdefFunction::LslIntercept => intercept,
+        VdefFunction::LslCorrelation => correlation,
+        _ => unreachable!(),
+    })
 }
 
 fn extrema(

@@ -24,7 +24,10 @@ jobs:
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' ||
         github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.RONDI_DO_RUNNERS_ENABLED == 'true' && (contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","Linux","X64","kadupul-do"]') || 'ubuntu-latest' }}
+    # The oracle must match the RRDtool build Rondi reproduces: libxml2 2.9.14
+    # (restore.md) and baseline x86-64 floating point (update.md UP-35).
+    # ubuntu-26.04 ships libxml2 2.15, whose parser messages differ.
+    runs-on: ${{ vars.RONDI_DO_RUNNERS_ENABLED == 'true' && (contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","Linux","X64","kadupul-do"]') || 'ubuntu-24.04' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,7 +36,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
       - name: Detect Cargo workspace
         id: cargo
@@ -92,7 +95,11 @@ jobs:
           echo "24c345b5c077c1b2b2fcbc1a364f1da051650fb6743ad5213096adc04c862ed4  $archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/rrdtool-1.11.0"
-          ./configure --prefix=/usr/local --disable-perl --disable-python --disable-ruby --disable-lua
+          # ubuntu-26.04 runners install amd64v3 packages whose gcc defaults to
+          # x86-64-v3, which fuses multiply-adds. Build the baseline x86_64
+          # oracle the differential tests compare against (update.md UP-35).
+          CFLAGS='-g -O2 -march=x86-64 -ffp-contract=off' \
+            ./configure --prefix=/usr/local --disable-perl --disable-python --disable-ruby --disable-lua
           make -j"$(nproc)"
           sudo make install
           sudo ldconfig
@@ -103,6 +110,6 @@ jobs:
         run: mise exec -- cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
 
       - name: Scan
-        uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8.4.0
+        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

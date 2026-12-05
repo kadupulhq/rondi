@@ -6,6 +6,59 @@ follows [Semantic Versioning](VERSIONING.md).
 
 ## [Unreleased]
 
+### Added
+
+- A dependency policy (`docs/DEPENDENCIES.md`), enforced by `cargo deny`: everything Cargo builds, including tests, benchmarks and dev-dependencies, is pure Rust.
+- The plan for the pure Rust graph renderer (`docs/plans/graph-rendering.md`).
+
+### Changed
+
+- The `rrd_queries` benchmark uses a small standard-library harness instead of Criterion, which compiled C through `alloca`. Baselines and filters still work; HTML reports are gone.
+- System calls go through `rustix` instead of hand-written `libc` calls: descriptor-relative file operations, locks, `statvfs`, the `mmap` probe, directory reading, the rrdcached pid file, journal and Unix socket staging. On Linux these reach the kernel directly. Locale and time formatting, C number formatting and parsing, account lookups, privilege changes, signal masks and `getaddrinfo` stay on the C library (see `docs/DEPENDENCIES.md`). `fs2` is no longer a dependency.
+- Breaking: `rondi::safe_fs::open_at` and `open_file` take `rustix::fs::OFlags` and `Mode` instead of C integers, and `safe_fs::custom_flags` converts flags for `OpenOptionsExt::custom_flags`.
+
+### Security
+
+- Output paths (graph, export, dump, restore, resize) refuse a character device owned by another user, other than `/dev/null`, so a symbolic link planted at an output path can no longer send RRD data to another user's terminal.
+- The fuzz targets' lock file moves to `rustix` 1.1.6 (RUSTSEC-2026-0486) and `tokio` 1.54.1 (RUSTSEC-2026-0386), the versions the workspace already uses.
+
+## [0.2.0] - 2026-11-13
+
+Rondi is a pure Rust implementation of RRDtool 1.11.0: no C code, no C
+library dependencies, no librrd. This release completes Holt-Winters support
+and is the first with a container image, Linux packages and prebuilt
+binaries.
+
+### Added
+
+- `create` builds Holt-Winters archives (`HWPREDICT`, `MHWPREDICT`, `SEASONAL`, `DEVSEASONAL`, `DEVPREDICT`, `FAILURES`), as the implicit group and as explicit definitions, from the CLI, from templates and through rrdcached `CREATE` (#160).
+- `tune` implements the Holt-Winters options `-x -y -z -v -s -S -p -n -w -f -b` in the CLI and in rrdcached `TUNE` (#160).
+- Container image `ghcr.io/kadupulhq/rondi` for linux/amd64 and linux/arm64, built from a root `Dockerfile` on a distroless base and published with provenance, an SBOM and a cosign signature by the Release workflow (#161).
+- Release archives of the `rondi` executable for x86_64 and aarch64 Linux (glibc 2.34 or later) and macOS, with SHA-256 files and build provenance attestations (#161).
+- Debian and Ubuntu packages (`rondi_0.2.0-1_amd64.deb`, `_arm64.deb`, #162) and one RPM for RHEL-compatible systems, Fedora, SLES and openSUSE (`rondi-0.2.0-1.x86_64.rpm`, `.aarch64.rpm`, #163, #164). They install `/usr/bin/rondi`, the compatibility names in `/usr/lib/rondi/bin`, a disabled `rondi-rrdcached.service` and a `rondi` sysusers.d account, and coexist with the distribution `rrdtool` package.
+
+### Changed
+
+- `tune -s` and `-S` raise the file version to `0004` before checking their value, as RRDtool and upstream rrdcached do (#160).
+- rrdcached `INFO` prints the Holt-Winters failure history without quotes, as upstream does; `rrdtool info` keeps them (#160).
+- `create` rejects four malformed Holt-Winters definitions that RRDtool accepts and writes as unusable files: a zero period, links to missing archives, and extra fields (CR-35, #160).
+- The release workflow grants every permission the organisation release workflow declares, which the v0.1.0 tag run lacked (#159).
+
+### Removed
+
+- The `compat/rrdtool-proxy.php` launcher and the `rrdtool-proxy.php` program name, so Rondi ships no PHP. A service definition that ran `php rrdtool-proxy.php [options]` runs `rrdtool-proxy [options]` instead, with the same help, version and invalid-option output.
+
+### Fixed
+
+- `update` leaves no prediction after an unknown intercept and an unknown seasonal coefficient, matching RRDtool's NaN sign on x86_64 (#160).
+- `tune --aberrant-reset` checks every SEASONAL and DEVSEASONAL row range against the header and the file length before its first write (#160).
+
+### Known limitations
+
+- `tune` structure changes on files with Holt-Winters archives are still refused (TM-60).
+- The `tune` header options, the `xport` and `graphv` writers in `rondi-cli` and parts of `rrd_binary.rs` predate the clean-room process and are still scheduled for respecification and rewrite.
+- RPM packages are unsigned; verify them with `gh attestation verify`.
+
 ## [0.1.0] - 2026-11-10
 
 First release. Rondi is a behavior-compatible implementation of RRDtool

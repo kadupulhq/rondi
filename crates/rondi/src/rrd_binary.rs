@@ -7,6 +7,9 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+#[cfg(unix)]
+use rustix::fs::OFlags;
+
 pub(crate) const STAT_HEAD_LEN: usize = 128;
 pub(crate) const DS_DEF_LEN: usize = 120;
 pub(crate) const RRA_DEF_LEN: usize = 120;
@@ -678,82 +681,112 @@ pub fn tune_rrd_data_sources_file(
             .iter()
             .position(|source| source.name == change.name)
             .ok_or_else(|| StoreError::RrdUnsupported(format!("No DS called {}", change.name)))?;
-        for bound in [change.minimum, change.maximum].into_iter().flatten() {
-            if matches!(bound, RrdTuneBound::Value(value) if value.is_nan()) {
-                return Err(StoreError::RrdUnsupported(
-                    "NaN DS bounds must be expressed as U".into(),
-                ));
-            }
-        }
-        if let Some(kind) = &change.kind
-            && !matches!(
-                kind.as_str(),
-                "GAUGE" | "COUNTER" | "DERIVE" | "ABSOLUTE" | "DCOUNTER" | "DDERIVE"
-            )
-        {
-            return Err(StoreError::RrdUnsupported(format!(
-                "unsupported data source type: {kind}"
-            )));
-        }
-        if let Some(name) = &change.new_name
-            && (name.is_empty()
-                || name.len() > 19
-                || !name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'))
-        {
-            return Err(StoreError::RrdUnsupported(format!(
-                "invalid data source name: {name}"
-            )));
-        }
+        validate_tune_change(change)?;
         resolved.push((index, change));
     }
 
     for (index, change) in resolved {
-        let offset = STAT_HEAD_LEN + index * DS_DEF_LEN;
-        if let Some(heartbeat) = change.heartbeat {
-            file.seek(SeekFrom::Start((offset + 40) as u64))?;
-            file.write_all(&heartbeat.to_le_bytes())?;
-        }
-        if let Some(kind) = &change.kind
-            && kind != &info.data_sources[index].kind
-        {
-            if kind.len() >= 20 {
-                return Err(StoreError::RrdUnsupported(
-                    "data source type name is too long".into(),
-                ));
-            }
-            let mut type_bytes = [0_u8; 20];
-            type_bytes[..kind.len()].copy_from_slice(kind.as_bytes());
-            file.seek(SeekFrom::Start((offset + 20) as u64))?;
-            file.write_all(&type_bytes)?;
-            let pdp_start = STAT_HEAD_LEN
-                + info.data_sources.len() * DS_DEF_LEN
-                + info.archives.len() * RRA_DEF_LEN
-                + info.live_head_len;
-            let pdp_offset = pdp_start + index * PDP_PREP_LEN;
-            file.seek(SeekFrom::Start(pdp_offset as u64))?;
-            file.write_all(b"UNKN\0")?;
-        }
-        if let Some(name) = &change.new_name
-            && name != &info.data_sources[index].name
-        {
-            let mut name_bytes = [0_u8; 20];
-            name_bytes[..name.len()].copy_from_slice(name.as_bytes());
-            file.seek(SeekFrom::Start(offset as u64))?;
-            file.write_all(&name_bytes)?;
-        }
-        for (bound, relative_offset) in [(change.minimum, 48_u64), (change.maximum, 56_u64)] {
-            if let Some(bound) = bound {
-                let value = match bound {
-                    RrdTuneBound::Unbounded => rrd_nan(),
-                    RrdTuneBound::Value(value) => value,
-                };
-                file.seek(SeekFrom::Start((offset as u64) + relative_offset))?;
-                file.write_all(&value.to_le_bytes())?;
-            }
+        apply_tune_change(&mut file, &info, index, change)?;
+    }
+    Ok(())
+}
+
+/// The first reason `change` cannot be applied to a data source.
+fn validate_tune_change(change: &RrdDataSourceTune) -> Result<(), StoreError> {
+    for bound in [change.minimum, change.maximum].into_iter().flatten() {
+        if matches!(bound, RrdTuneBound::Value(value) if value.is_nan()) {
+            return Err(StoreError::RrdUnsupported(
+                "NaN DS bounds must be expressed as U".into(),
+            ));
         }
     }
+    if let Some(kind) = &change.kind
+        && !matches!(
+            kind.as_str(),
+            "GAUGE" | "COUNTER" | "DERIVE" | "ABSOLUTE" | "DCOUNTER" | "DDERIVE"
+        )
+    {
+        return Err(StoreError::RrdUnsupported(format!(
+            "unsupported data source type: {kind}"
+        )));
+    }
+    if let Some(name) = &change.new_name
+        && (name.is_empty()
+            || name.len() > 19
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'))
+    {
+        return Err(StoreError::RrdUnsupported(format!(
+            "invalid data source name: {name}"
+        )));
+    }
+    Ok(())
+}
+
+/// Writes the fields `change` sets for data source `index`, in file order.
+fn apply_tune_change(
+    file: &mut RrdFileLock,
+    info: &RrdInfo,
+    index: usize,
+    change: &RrdDataSourceTune,
+) -> Result<(), StoreError> {
+    let offset = STAT_HEAD_LEN + index * DS_DEF_LEN;
+    if let Some(heartbeat) = change.heartbeat {
+        file.seek(SeekFrom::Start((offset + 40) as u64))?;
+        file.write_all(&heartbeat.to_le_bytes())?;
+    }
+    if let Some(kind) = &change.kind
+        && kind != &info.data_sources[index].kind
+    {
+        write_tuned_kind(file, info, index, kind)?;
+    }
+    if let Some(name) = &change.new_name
+        && name != &info.data_sources[index].name
+    {
+        let mut name_bytes = [0_u8; 20];
+        name_bytes[..name.len()].copy_from_slice(name.as_bytes());
+        file.seek(SeekFrom::Start(offset as u64))?;
+        file.write_all(&name_bytes)?;
+    }
+    for (bound, relative_offset) in [(change.minimum, 48_u64), (change.maximum, 56_u64)] {
+        if let Some(bound) = bound {
+            let value = match bound {
+                RrdTuneBound::Unbounded => rrd_nan(),
+                RrdTuneBound::Value(value) => value,
+            };
+            file.seek(SeekFrom::Start((offset as u64) + relative_offset))?;
+            file.write_all(&value.to_le_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+/// Stores a new type name for data source `index` and resets its PDP
+/// preparation text to unknown.
+fn write_tuned_kind(
+    file: &mut RrdFileLock,
+    info: &RrdInfo,
+    index: usize,
+    kind: &str,
+) -> Result<(), StoreError> {
+    if kind.len() >= 20 {
+        return Err(StoreError::RrdUnsupported(
+            "data source type name is too long".into(),
+        ));
+    }
+    let offset = STAT_HEAD_LEN + index * DS_DEF_LEN;
+    let mut type_bytes = [0_u8; 20];
+    type_bytes[..kind.len()].copy_from_slice(kind.as_bytes());
+    file.seek(SeekFrom::Start((offset + 20) as u64))?;
+    file.write_all(&type_bytes)?;
+    let pdp_start = STAT_HEAD_LEN
+        + info.data_sources.len() * DS_DEF_LEN
+        + info.archives.len() * RRA_DEF_LEN
+        + info.live_head_len;
+    let pdp_offset = pdp_start + index * PDP_PREP_LEN;
+    file.seek(SeekFrom::Start(pdp_offset as u64))?;
+    file.write_all(b"UNKN\0")?;
     Ok(())
 }
 
@@ -1265,26 +1298,22 @@ pub(crate) fn read_info_and_header(
 /// there with the kernel's errno.
 #[cfg(unix)]
 fn probe_mmap(file: &File, length: u64) -> std::io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let length =
-        usize::try_from(length).map_err(|_| std::io::Error::from_raw_os_error(libc::ENOMEM))?;
-    // SAFETY: a fresh read-only private mapping of an open descriptor; it is
-    // unmapped before returning and never dereferenced.
+    use rustix::mm::{MapFlags, ProtFlags};
+    let length = usize::try_from(length).map_err(|_| rustix::io::Errno::NOMEM)?;
+    // SAFETY: a fresh read-only private mapping chosen by the kernel, so it
+    // cannot overlap existing memory; it is never dereferenced.
     let mapped = unsafe {
-        libc::mmap(
+        rustix::mm::mmap(
             std::ptr::null_mut(),
             length,
-            libc::PROT_READ,
-            libc::MAP_PRIVATE,
-            file.as_raw_fd(),
+            ProtFlags::READ,
+            MapFlags::PRIVATE,
+            file,
             0,
         )
-    };
-    if mapped == libc::MAP_FAILED {
-        return Err(std::io::Error::last_os_error());
-    }
+    }?;
     // SAFETY: `mapped` is the mapping created above with this length.
-    unsafe { libc::munmap(mapped, length) };
+    unsafe { rustix::mm::munmap(mapped, length) }?;
     Ok(())
 }
 
@@ -1684,7 +1713,6 @@ impl RrdFileLock {
 
     #[cfg(unix)]
     fn lock(file: File, exclusive: bool) -> Result<Self, StoreError> {
-        use std::os::fd::AsRawFd;
         use std::os::unix::fs::MetadataExt;
         let metadata = file.metadata()?;
         let key = (metadata.dev(), metadata.ino());
@@ -1706,29 +1734,21 @@ impl RrdFileLock {
             file: Some(file),
             key,
         };
-        let operation = match rrd_lock_mode() {
-            RrdLockMode::None => return Ok(guard),
-            RrdLockMode::Try => libc::F_SETLK,
-            RrdLockMode::Block => libc::F_SETLKW,
+        use rustix::fs::FlockOperation;
+        // A whole-file POSIX record lock, the kind RRDtool takes, so the two
+        // exclude each other.
+        let operation = match (rrd_lock_mode(), exclusive) {
+            (RrdLockMode::None, _) => return Ok(guard),
+            (RrdLockMode::Try, true) => FlockOperation::NonBlockingLockExclusive,
+            (RrdLockMode::Try, false) => FlockOperation::NonBlockingLockShared,
+            (RrdLockMode::Block, true) => FlockOperation::LockExclusive,
+            (RrdLockMode::Block, false) => FlockOperation::LockShared,
         };
-        let mut lock = libc::flock {
-            l_type: if exclusive {
-                libc::F_WRLCK
-            } else {
-                libc::F_RDLCK
-            } as _,
-            l_whence: libc::SEEK_SET as _,
-            l_start: 0,
-            l_len: 0,
-            l_pid: 0,
-        };
-        let fd = guard.file.as_ref().map_or(-1, AsRawFd::as_raw_fd);
-        // SAFETY: `lock` is a valid flock structure and the descriptor stays
-        // open until the guard is dropped.
-        let result = unsafe { libc::fcntl(fd, operation, &mut lock) };
-        if result == -1 {
-            return Err(StoreError::RrdLocked);
-        }
+        let file = guard
+            .file
+            .as_ref()
+            .expect("locked RRD file is open until drop");
+        rustix::fs::fcntl_lock(file, operation).map_err(|_| StoreError::RrdLocked)?;
         Ok(guard)
     }
 
@@ -1816,11 +1836,11 @@ pub(crate) fn open_rrd_write(path: &Path) -> Result<File, StoreError> {
 /// Open an output file for writing, creating it with mode 0600 (less the
 /// umask) or, with `exclusive`, only if it does not exist. RRDtool follows a
 /// symbolic link at the final component and writes through any inode; Rondi
-/// refuses a symbolic link, anything but a regular file and a file with more
-/// than one hard link, so an output path cannot redirect the write. A
-/// character device, reached directly or through a symbolic link, is the one
-/// exception. The file is not truncated; callers that truncate do so after
-/// this check.
+/// requires an owned regular file with one hard link, so an output path
+/// cannot redirect the write. A character device owned by the caller, or the
+/// system null device, may also be opened, directly or through a symbolic
+/// link. The file is not truncated; callers that truncate do so after this
+/// check.
 pub fn open_output_file(path: &Path, exclusive: bool) -> std::io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true).write(true);
@@ -1835,23 +1855,22 @@ pub fn open_output_file(path: &Path, exclusive: bool) -> std::io::Result<File> {
         // Private output and nonblocking opens keep FIFO destinations from waiting.
         options
             .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOCTTY);
+            .custom_flags(output_open_flags(OFlags::NOFOLLOW));
         let file = match options.open(path) {
             Ok(file) => file,
-            Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            Err(error)
+                if rustix::io::Errno::from_io_error(&error) == Some(rustix::io::Errno::LOOP) =>
+            {
                 return open_linked_character_device(path);
             }
             Err(error) => return Err(error),
         };
         let metadata = file.metadata()?;
-        // The kernel already applied its own permission check to a device,
-        // so ownership says nothing about whether it may be written.
         if is_character_device(&metadata) {
-            clear_nonblocking(&file)?;
+            prepare_character_output(&file)?;
             return Ok(file);
         }
-        // SAFETY: geteuid has no preconditions.
-        if metadata.uid() != unsafe { libc::geteuid() } {
+        if metadata.uid() != rustix::process::geteuid().as_raw() {
             return Err(std::io::Error::other(
                 "refusing to write a file owned by another user",
             ));
@@ -1872,25 +1891,46 @@ pub fn open_output_file(path: &Path, exclusive: bool) -> std::io::Result<File> {
     }
 }
 
+/// Flags for opening an output: never become the controlling terminal and
+/// never wait on a FIFO, plus `extra`.
+#[cfg(unix)]
+fn output_open_flags(extra: OFlags) -> i32 {
+    crate::safe_fs::custom_flags(OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY | extra)
+}
+
 #[cfg(unix)]
 fn is_character_device(metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::FileTypeExt;
     metadata.file_type().is_char_device()
 }
 
+/// Refuses a character device owned by another user, other than the system
+/// null device, and restores blocking writes.
+// Rondi policy: a writable terminal forwards what is written to whoever
+// owns it, so device permissions alone do not keep RRD data private. A
+// link planted at an output path must not send it to another user's
+// terminal.
+#[cfg(unix)]
+fn prepare_character_output(file: &File) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    if metadata.uid() != rustix::process::geteuid().as_raw() {
+        let null_sink = std::fs::symlink_metadata("/dev/null").is_ok_and(|null| {
+            is_character_device(&null) && null.uid() == 0 && null.rdev() == metadata.rdev()
+        });
+        if !null_sink {
+            return Err(std::io::Error::other(
+                "refusing to write a device owned by another user",
+            ));
+        }
+    }
+    clear_nonblocking(file)
+}
+
 #[cfg(unix)]
 fn clear_nonblocking(file: &File) -> std::io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let fd = file.as_raw_fd();
-    // SAFETY: fd is open for the lifetime of `file`.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: as above; only the status flags change.
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
+    let flags = rustix::fs::fcntl_getfl(file)?;
+    rustix::fs::fcntl_setfl(file, flags - OFlags::NONBLOCK)?;
     Ok(())
 }
 
@@ -1908,13 +1948,13 @@ fn open_linked_character_device(path: &Path) -> std::io::Result<File> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
-        .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .custom_flags(output_open_flags(OFlags::empty()))
         .open(path)
         .map_err(|_| refused())?;
     if !is_character_device(&file.metadata()?) {
         return Err(refused());
     }
-    clear_nonblocking(&file)?;
+    prepare_character_output(&file)?;
     Ok(file)
 }
 

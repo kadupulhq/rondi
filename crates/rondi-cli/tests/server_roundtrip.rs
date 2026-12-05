@@ -2048,6 +2048,668 @@ fn server_handles_interrupt_and_terminate_and_removes_its_socket() {
     }
 }
 
+/// What the upstream rrdcached answered where Rondi's answers are checked
+/// against recorded values; empty when upstream is not installed.
+#[derive(Default)]
+struct UpstreamReplies {
+    forget: Option<String>,
+    last: Option<String>,
+    duplicate: Option<String>,
+    suspend: Vec<String>,
+    dump: Option<[String; 3]>,
+    fetchbin: Option<Vec<u8>>,
+}
+
+fn spawn_upstream_rrdcached(
+    dir: &std::path::Path,
+    root: &std::path::Path,
+) -> (Child, std::path::PathBuf) {
+    let upstream_socket = dir.join("run/upstream-rrdcached.sock");
+    let canonical_root = std::fs::canonicalize(root).unwrap();
+    let mut upstream = Command::new("rrdcached")
+        .args([
+            "-g",
+            "-B",
+            "-F",
+            "-b",
+            canonical_root.to_str().unwrap(),
+            "-l",
+        ])
+        .arg(format!("unix:{}", upstream_socket.display()))
+        .args(["-w", "3600", "-f", "7200", "-t", "2", "-a", "4", "-p"])
+        .arg(dir.join("run/upstream-rrdcached.pid"))
+        .args(["-j"])
+        .arg(dir.join("run"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for_socket(&mut upstream, &upstream_socket);
+    (upstream, upstream_socket)
+}
+
+fn compare_create_and_tune(
+    reader: &mut BufReader<&mut UnixStream>,
+    upstream_stream: &mut UnixStream,
+    root: &std::path::Path,
+) {
+    let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+    let upstream_first_without_index =
+        rrdcached_request(&mut upstream_reader, "FIRST poller.rrd\n");
+    let rondi_first_without_index = rrdcached_request(reader, "FIRST poller.rrd\n");
+    assert_eq!(rondi_first_without_index, upstream_first_without_index);
+    let upstream_create_response = rrdcached_request(
+        &mut upstream_reader,
+        "CREATE upstream-created.rrd -b 1000000000 -s 10 DS:load:GAUGE:20:U:U RRA:AVERAGE:0.5:1:8\n",
+    );
+    drop(upstream_reader);
+    let rondi_create_response = rrdcached_request(
+        reader,
+        "CREATE rondi-created.rrd -b 1000000000 -s 10 DS:load:GAUGE:20:U:U RRA:AVERAGE:0.5:1:8\n",
+    );
+    assert_eq!(rondi_create_response, upstream_create_response);
+    assert_eq!(
+        rrdcached_request(
+            reader,
+            "CREATE rondi-tune.rrd -b 1000000000 -s 10 DS:load:GAUGE:20:U:U RRA:AVERAGE:0.5:1:8\n",
+        ),
+        "0 RRD created OK\n"
+    );
+    let rondi_tune_file = root.join("rondi-tune.rrd");
+    let upstream_tune_file = root.join("upstream-tune.rrd");
+    std::fs::copy(&rondi_tune_file, &upstream_tune_file).unwrap();
+    let upstream_tune_response = {
+        let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+        rrdcached_request(
+            &mut upstream_reader,
+            "TUNE upstream-tune.rrd 9 tune -r load:metric -h metric:30 -i metric:0 -a metric:100\n",
+        )
+    };
+    let rondi_tune_response = rrdcached_request(
+        reader,
+        "TUNE rondi-tune.rrd 9 tune -r load:metric -h metric:30 -i metric:0 -a metric:100\n",
+    );
+    assert_eq!(rondi_tune_response, upstream_tune_response);
+    assert_eq!(
+        std::fs::read(&rondi_tune_file).unwrap(),
+        std::fs::read(&upstream_tune_file).unwrap()
+    );
+    let tuned_info = rondi::inspect_rrd_file(&rondi_tune_file).unwrap();
+    let tuned_ds = &tuned_info.data_sources[0];
+    assert_eq!(tuned_ds.name, "metric");
+    assert_eq!(tuned_ds.heartbeat, 30);
+    assert_eq!(tuned_ds.minimum, Some(0.0));
+    assert_eq!(tuned_ds.maximum, Some(100.0));
+}
+
+fn compare_multi_ds_fetchbin(
+    reader: &mut BufReader<&mut UnixStream>,
+    upstream_stream: &mut UnixStream,
+    socket: &std::path::Path,
+    upstream_socket: &std::path::Path,
+) {
+    let multi_ds_create = "CREATE multi-fetchbin.rrd -b 1000000000 -s 10 DS:load:GAUGE:20:U:U DS:temp:GAUGE:20:U:U RRA:AVERAGE:0.5:1:8\n";
+    let upstream_multi_ds_create = {
+        let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+        rrdcached_request(&mut upstream_reader, multi_ds_create)
+    };
+    let rondi_multi_ds_create = rrdcached_request(reader, multi_ds_create);
+    assert_eq!(rondi_multi_ds_create, upstream_multi_ds_create);
+    for update in [
+        "UPDATE multi-fetchbin.rrd 1000000010:5:U\n",
+        "UPDATE multi-fetchbin.rrd 1000000020:10:4\n",
+    ] {
+        let upstream_update = {
+            let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+            rrdcached_request(&mut upstream_reader, update)
+        };
+        assert_eq!(rrdcached_request(reader, update), upstream_update);
+    }
+    let upstream_multi_fetchbin = rrdcached_fetchbin(
+        upstream_socket,
+        "FETCHBIN multi-fetchbin.rrd AVERAGE 1000000000 1000000020\n",
+    );
+    let rondi_multi_fetchbin = rrdcached_fetchbin(
+        socket,
+        "FETCHBIN multi-fetchbin.rrd AVERAGE 1000000000 1000000020\n",
+    );
+    assert!(rondi_multi_fetchbin.starts_with(b"7 Success\n"));
+    assert!(
+        rondi_multi_fetchbin
+            .windows(b"DSName-load: BinaryData".len())
+            .any(|window| window == b"DSName-load: BinaryData")
+    );
+    assert!(
+        rondi_multi_fetchbin
+            .windows(b"DSName-temp: BinaryData".len())
+            .any(|window| window == b"DSName-temp: BinaryData")
+    );
+    assert_eq!(rondi_multi_fetchbin, upstream_multi_fetchbin);
+    // Only the known `load` column is compared because the printed sign
+    // of an unknown value depends on the C library.
+    let fetch_text = "FETCH multi-fetchbin.rrd AVERAGE 1000000000 1000000019 load\n";
+    let upstream_fetch_text = {
+        let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+        rrdcached_full_request(&mut upstream_reader, fetch_text)
+    };
+    assert!(
+        upstream_fetch_text.contains(" 5.00000000000000000e+00\n"),
+        "{upstream_fetch_text}"
+    );
+    assert_eq!(
+        rrdcached_full_request(reader, fetch_text),
+        upstream_fetch_text
+    );
+}
+
+fn compare_echo_and_error_replies(
+    reader: &mut BufReader<&mut UnixStream>,
+    upstream_stream: &mut UnixStream,
+    socket: &std::path::Path,
+    upstream_socket: &std::path::Path,
+) {
+    // Replies echo the base directory joined with the requested name,
+    // not the resolved path.
+    for (command, full) in [
+        ("INFO ./poller.rrd\n", true),
+        ("FLUSH ./missing.rrd\n", false),
+    ] {
+        let upstream_echo = {
+            let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+            if full {
+                rrdcached_full_request(&mut upstream_reader, command)
+            } else {
+                rrdcached_request(&mut upstream_reader, command)
+            }
+        };
+        assert!(upstream_echo.contains("/./"), "{upstream_echo}");
+        let rondi_echo = if full {
+            rrdcached_full_request(reader, command)
+        } else {
+            rrdcached_request(reader, command)
+        };
+        assert_eq!(rondi_echo, upstream_echo);
+    }
+    // Upstream closes the connection after some errors, so each
+    // command uses its own connection.
+    let one_shot = |path: &std::path::Path, command: &str| {
+        let mut stream = UnixStream::connect(path).unwrap();
+        stream.set_read_timeout(Some(common::io_timeout())).unwrap();
+        rrdcached_request(&mut BufReader::new(&mut stream), command)
+    };
+    for command in [
+        "BOGUS\n",
+        "bogus x\n",
+        "WROTE x\n",
+        "UPDATE\n",
+        "FLUSH\n",
+        "FLUSH ./missing.rrd extra\n",
+        "PENDING\n",
+        "PENDING poller.rrd extra\n",
+        "FORGET\n",
+        "INFO\n",
+        "LAST\n",
+        "SUSPEND\n",
+        "RESUME\n",
+        "FETCH\n",
+        "FETCH poller.rrd\n",
+        "TUNE\n",
+        "TUNE poller.rrd\n",
+        "CREATE\n",
+        "PING x\n",
+        "QUEUE x\n",
+    ] {
+        assert_eq!(
+            one_shot(socket, command),
+            one_shot(upstream_socket, command),
+            "{command:?}"
+        );
+    }
+}
+
+/// Compares the HELP replies and returns upstream's INFO reply.
+fn compare_help_replies(
+    reader: &mut BufReader<&mut UnixStream>,
+    upstream_stream: &mut UnixStream,
+) -> String {
+    let upstream_forget_multi = {
+        let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+        rrdcached_request(&mut upstream_reader, "FORGET multi-fetchbin.rrd\n")
+    };
+    assert_eq!(
+        rrdcached_request(reader, "FORGET multi-fetchbin.rrd\n"),
+        upstream_forget_multi
+    );
+    let upstream_response = {
+        let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+        rrdcached_full_request(&mut upstream_reader, "INFO poller.rrd\n")
+    };
+    let upstream_help_response = {
+        let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+        rrdcached_full_request(&mut upstream_reader, "HELP\n")
+    };
+    let rondi_help_response = rrdcached_full_request(reader, "HELP\n");
+    assert_eq!(rondi_help_response, upstream_help_response);
+    let upstream_fetchbin_help = {
+        let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+        rrdcached_full_request(&mut upstream_reader, "HELP FETCHBIN\n")
+    };
+    assert_eq!(
+        rrdcached_full_request(reader, "HELP FETCHBIN\n"),
+        upstream_fetchbin_help
+    );
+    for command in [
+        "UPDATE",
+        "TUNE",
+        "DUMP",
+        "FLUSH",
+        "FLUSHALL",
+        "PENDING",
+        "FORGET",
+        "QUEUE",
+        "STATS",
+        "HELP",
+        "PING",
+        "BATCH",
+        "FETCH",
+        "INFO",
+        "FIRST",
+        "LAST",
+        "CREATE",
+        "LIST",
+        "SUSPEND",
+        "RESUME",
+        "SUSPENDALL",
+        "RESUMEALL",
+        "QUIT",
+        "WROTE",
+        "UNKNOWN",
+    ] {
+        let query = format!("HELP {command}\n");
+        let upstream_help = {
+            let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+            rrdcached_full_request(&mut upstream_reader, &query)
+        };
+        assert_eq!(
+            rrdcached_full_request(reader, &query),
+            upstream_help,
+            "help response differed for {command}"
+        );
+    }
+    upstream_response
+}
+
+/// Records upstream's DUMP and FETCHBIN replies and returns its LIST and
+/// LIST RECURSIVE replies.
+fn capture_upstream_listings(
+    upstream_stream: &mut UnixStream,
+    upstream_socket: &std::path::Path,
+    replies: &mut UpstreamReplies,
+) -> (String, String) {
+    let upstream_list_response = {
+        let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+        rrdcached_full_request(&mut upstream_reader, "LIST /\n")
+    };
+    let upstream_recursive_list_response = {
+        let mut upstream_reader = BufReader::new(&mut *upstream_stream);
+        rrdcached_full_request(&mut upstream_reader, "LIST RECURSIVE /\n")
+    };
+    replies.dump = Some(
+        [
+            "DUMP poller.rrd\n",
+            "DUMP poller.rrd -h none\n",
+            "DUMP poller.rrd -h xsd\n",
+        ]
+        .map(|command| rrdcached_dump(upstream_socket, command)),
+    );
+    replies.fetchbin = Some(rrdcached_fetchbin(
+        upstream_socket,
+        "FETCHBIN poller.rrd AVERAGE 1000000000 1000000020 load\n",
+    ));
+    (upstream_list_response, upstream_recursive_list_response)
+}
+
+fn compare_stats_after_suspend(
+    reader: &mut BufReader<&mut UnixStream>,
+    upstream_reader: &mut BufReader<&mut UnixStream>,
+) {
+    assert_eq!(
+        rrdcached_request(upstream_reader, "UPDATE forget.rrd 1000000010:3\n"),
+        "0 errors, enqueued 1 value(s).\n"
+    );
+    rrdcached_request(reader, "FLUSH forget.rrd\n");
+    rrdcached_request(upstream_reader, "FLUSH forget.rrd\n");
+    let stats_create =
+        "CREATE stats.rrd -b 1000000000 -s 10 DS:load:GAUGE:20:U:U RRA:AVERAGE:0.5:1:8\n";
+    assert_eq!(
+        rrdcached_request(reader, stats_create),
+        rrdcached_request(upstream_reader, stats_create)
+    );
+    assert_eq!(
+        rrdcached_request(reader, "UPDATE stats.rrd 1000000010:2\n"),
+        rrdcached_request(upstream_reader, "UPDATE stats.rrd 1000000010:2\n")
+    );
+    assert_eq!(
+        rrdcached_request(reader, "SUSPEND stats.rrd\n"),
+        rrdcached_request(upstream_reader, "SUSPEND stats.rrd\n")
+    );
+    for update in [
+        "UPDATE stats.rrd 1000000020:3\n",
+        "UPDATE stats.rrd 1000000030:4\n",
+    ] {
+        let upstream_update = rrdcached_request(upstream_reader, update);
+        assert_eq!(rrdcached_request(reader, update), upstream_update);
+    }
+    let upstream_stats = rrdcached_full_request(upstream_reader, "STATS\n");
+    let rondi_stats = rrdcached_full_request(reader, "STATS\n");
+    assert_eq!(
+        rrdcached_stat_value(&rondi_stats, "QueueLength"),
+        rrdcached_stat_value(&upstream_stats, "QueueLength"),
+        "QueueLength must count queued files rather than UPDATE batches"
+    );
+    assert_eq!(rrdcached_stat_value(&upstream_stats, "QueueLength"), 0);
+    assert_eq!(
+        rrdcached_stat_value(&rondi_stats, "TreeNodesNumber"),
+        rrdcached_stat_value(&upstream_stats, "TreeNodesNumber"),
+        "TreeNodesNumber must match the live cache tree"
+    );
+    assert_eq!(
+        rrdcached_stat_value(&rondi_stats, "TreeDepth"),
+        rrdcached_stat_value(&upstream_stats, "TreeDepth"),
+        "TreeDepth must report the cache AVL tree height"
+    );
+}
+
+fn compare_tree_stats(
+    reader: &mut BufReader<&mut UnixStream>,
+    upstream_reader: &mut BufReader<&mut UnixStream>,
+    root: &std::path::Path,
+) {
+    let mut tree_test_files = Vec::new();
+    for index in 0..8 {
+        let rondi_file = format!("rondi-depth-{index:02}.rrd");
+        let upstream_file = format!("upstream-depth-{index:02}.rrd");
+        let create = |file: &str| {
+            format!("CREATE {file} -b 1000000000 -s 10 DS:load:GAUGE:20:U:U RRA:AVERAGE:0.5:1:8\n")
+        };
+        assert_eq!(
+            rrdcached_request(reader, &create(&rondi_file)),
+            "0 RRD created OK\n"
+        );
+        assert_eq!(
+            rrdcached_request(upstream_reader, &create(&upstream_file)),
+            "0 RRD created OK\n"
+        );
+        let rondi_update = format!("UPDATE {rondi_file} 1000000010:1\n");
+        assert!(rrdcached_request(reader, &rondi_update).starts_with("0 errors, enqueued"));
+        assert!(rrdcached_request(reader, &format!("SUSPEND {rondi_file}\n")).starts_with("0 "));
+        let upstream_update = format!("UPDATE {upstream_file} 1000000010:1\n");
+        assert!(
+            rrdcached_request(upstream_reader, &upstream_update).starts_with("0 errors, enqueued")
+        );
+        assert!(
+            rrdcached_request(upstream_reader, &format!("SUSPEND {upstream_file}\n"))
+                .starts_with("0 ")
+        );
+        tree_test_files.push((rondi_file, upstream_file));
+    }
+    let upstream_tree_stats = rrdcached_full_request(upstream_reader, "STATS\n");
+    let rondi_tree_stats = rrdcached_full_request(reader, "STATS\n");
+    assert_eq!(
+        rrdcached_stat_value(&rondi_tree_stats, "TreeNodesNumber"),
+        rrdcached_stat_value(&upstream_tree_stats, "TreeNodesNumber")
+    );
+    assert_eq!(
+        rrdcached_stat_value(&rondi_tree_stats, "TreeDepth"),
+        rrdcached_stat_value(&upstream_tree_stats, "TreeDepth"),
+        "AVL cache tree height differed after ordered insertions"
+    );
+    for (rondi_file, upstream_file) in tree_test_files {
+        assert_eq!(
+            rrdcached_request(reader, &format!("FORGET {rondi_file}\n")),
+            "0 Gone!\n"
+        );
+        assert_eq!(
+            rrdcached_request(upstream_reader, &format!("FORGET {upstream_file}\n")),
+            "0 Gone!\n"
+        );
+        std::fs::remove_file(root.join(rondi_file)).unwrap();
+        std::fs::remove_file(root.join(upstream_file)).unwrap();
+    }
+    let upstream_tree_after_remove = rrdcached_full_request(upstream_reader, "STATS\n");
+    let rondi_tree_after_remove = rrdcached_full_request(reader, "STATS\n");
+    assert_eq!(
+        rrdcached_stat_value(&rondi_tree_after_remove, "TreeNodesNumber"),
+        rrdcached_stat_value(&upstream_tree_after_remove, "TreeNodesNumber")
+    );
+    assert_eq!(
+        rrdcached_stat_value(&rondi_tree_after_remove, "TreeDepth"),
+        rrdcached_stat_value(&upstream_tree_after_remove, "TreeDepth"),
+        "AVL cache tree height differed after removals"
+    );
+    assert_eq!(
+        rrdcached_request(reader, "FORGET stats.rrd\n"),
+        rrdcached_request(upstream_reader, "FORGET stats.rrd\n")
+    );
+    std::fs::remove_file(root.join("stats.rrd")).unwrap();
+}
+
+fn record_upstream_forget_sequence(
+    reader: &mut BufReader<&mut UnixStream>,
+    upstream_reader: &mut BufReader<&mut UnixStream>,
+    replies: &mut UpstreamReplies,
+) {
+    assert_eq!(
+        rrdcached_request(reader, "UPDATE forget.rrd 1000000020:3\n"),
+        rrdcached_request(upstream_reader, "UPDATE forget.rrd 1000000020:3\n")
+    );
+    replies.last = Some(rrdcached_request(upstream_reader, "LAST forget.rrd\n"));
+    replies.duplicate = Some(rrdcached_request(
+        upstream_reader,
+        "UPDATE forget.rrd 1000000020:4\n",
+    ));
+    for command in [
+        "SUSPEND forget.rrd\n",
+        "SUSPEND forget.rrd\n",
+        "FLUSH forget.rrd\n",
+        "PENDING forget.rrd\n",
+        "RESUME forget.rrd\n",
+        "RESUME forget.rrd\n",
+        "FLUSH forget.rrd\n",
+        "PENDING forget.rrd\n",
+        "SUSPENDALL\n",
+        "RESUMEALL\n",
+    ] {
+        replies
+            .suspend
+            .push(rrdcached_request(upstream_reader, command));
+        if command.contains("PENDING") {
+            let count = replies
+                .suspend
+                .last()
+                .unwrap()
+                .split_ascii_whitespace()
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            for _ in 0..count {
+                let mut sample = String::new();
+                upstream_reader.read_line(&mut sample).unwrap();
+                replies.suspend.push(sample);
+            }
+        }
+    }
+    replies.forget = Some(rrdcached_request(upstream_reader, "FORGET forget.rrd\n"));
+}
+
+/// Runs the same commands against Rondi and a live upstream rrdcached over
+/// the same base directory.
+fn compare_with_upstream_rrdcached(
+    dir: &std::path::Path,
+    root: &std::path::Path,
+    socket: &std::path::Path,
+    reader: &mut BufReader<&mut UnixStream>,
+) -> UpstreamReplies {
+    let mut replies = UpstreamReplies::default();
+    let (mut upstream, upstream_socket) = spawn_upstream_rrdcached(dir, root);
+    let mut upstream_stream = UnixStream::connect(&upstream_socket).unwrap();
+    upstream_stream
+        .set_read_timeout(Some(common::io_timeout()))
+        .unwrap();
+    compare_create_and_tune(reader, &mut upstream_stream, root);
+    compare_multi_ds_fetchbin(reader, &mut upstream_stream, socket, &upstream_socket);
+    compare_echo_and_error_replies(reader, &mut upstream_stream, socket, &upstream_socket);
+    let upstream_response = compare_help_replies(reader, &mut upstream_stream);
+    let (upstream_list_response, upstream_recursive_list_response) =
+        capture_upstream_listings(&mut upstream_stream, &upstream_socket, &mut replies);
+    let mut upstream_reader = BufReader::new(&mut upstream_stream);
+    compare_stats_after_suspend(reader, &mut upstream_reader);
+    compare_tree_stats(reader, &mut upstream_reader, root);
+    record_upstream_forget_sequence(reader, &mut upstream_reader, &mut replies);
+    drop(upstream_reader);
+    // SAFETY: the upstream daemon is the live child spawned above.
+    assert_eq!(
+        unsafe { libc::kill(upstream.id() as libc::pid_t, libc::SIGTERM) },
+        0
+    );
+    upstream.wait().unwrap();
+    assert_eq!(
+        rrdcached_full_request(reader, "INFO poller.rrd\n"),
+        upstream_response
+    );
+    assert_eq!(
+        rrdcached_full_request(reader, "LIST /\n"),
+        upstream_list_response
+    );
+    assert_eq!(
+        rrdcached_full_request(reader, "LIST RECURSIVE /\n"),
+        upstream_recursive_list_response
+    );
+    replies
+}
+
+fn check_rondi_dump_and_fetchbin(socket: &std::path::Path, replies: &UpstreamReplies) {
+    let rondi_dump_responses = [
+        "DUMP poller.rrd\n",
+        "DUMP poller.rrd -h none\n",
+        "DUMP poller.rrd -h xsd\n",
+    ]
+    .map(|command| rrdcached_dump(socket, command));
+    for response in &rondi_dump_responses {
+        assert!(response.starts_with("<?xml version=\"1.0\""));
+        assert!(response.ends_with("</rrd>\n"));
+    }
+    assert!(
+        rondi_dump_responses
+            .windows(2)
+            .all(|pair| pair[0] == pair[1])
+    );
+    if let Some(upstream_dump_responses) = &replies.dump {
+        assert_eq!(rondi_dump_responses, *upstream_dump_responses);
+    }
+    let rondi_fetchbin_response = rrdcached_fetchbin(
+        socket,
+        "FETCHBIN poller.rrd AVERAGE 1000000000 1000000020 load\n",
+    );
+    assert!(rondi_fetchbin_response.starts_with(b"6 Success\n"));
+    assert!(
+        rondi_fetchbin_response
+            .windows(b"DSName-load: BinaryData".len())
+            .any(|window| window == b"DSName-load: BinaryData")
+    );
+    if let Some(upstream_fetchbin_response) = &replies.fetchbin {
+        assert_eq!(rondi_fetchbin_response, *upstream_fetchbin_response);
+    }
+}
+
+fn check_forget_sequence(
+    reader: &mut BufReader<&mut UnixStream>,
+    canonical_forget_rrd: &std::path::Path,
+    replies: &UpstreamReplies,
+) {
+    let last_response = rrdcached_request(reader, "LAST forget.rrd\n");
+    let expected_last = if replies.last.is_some() {
+        "0 1000000020\n"
+    } else {
+        "0 1000000010\n"
+    };
+    assert_eq!(last_response, expected_last);
+    if let Some(upstream_response) = &replies.last {
+        assert_eq!(last_response, *upstream_response);
+    }
+    let duplicate_timestamp = if replies.duplicate.is_some() {
+        "1000000020"
+    } else {
+        "1000000010"
+    };
+    let duplicate_response = rrdcached_request(
+        reader,
+        &format!("UPDATE forget.rrd {duplicate_timestamp}:4\n"),
+    );
+    if let Some(upstream_response) = &replies.duplicate {
+        assert_eq!(duplicate_response, *upstream_response);
+    } else {
+        assert!(duplicate_response.starts_with("-1 illegal attempt to update"));
+    }
+    let mut suspend_responses = Vec::new();
+    for command in [
+        "SUSPEND forget.rrd\n",
+        "SUSPEND forget.rrd\n",
+        "FLUSH forget.rrd\n",
+        "PENDING forget.rrd\n",
+        "RESUME forget.rrd\n",
+        "RESUME forget.rrd\n",
+        "FLUSH forget.rrd\n",
+        "PENDING forget.rrd\n",
+        "SUSPENDALL\n",
+        "RESUMEALL\n",
+    ] {
+        suspend_responses.push(rrdcached_request(reader, command));
+        if command.contains("PENDING") && suspend_responses.last().unwrap().starts_with('1') {
+            let mut sample = String::new();
+            reader.read_line(&mut sample).unwrap();
+            suspend_responses.push(sample);
+        }
+    }
+    let expected_forget_pending = if replies.suspend.is_empty() {
+        "1000000010:3\n"
+    } else {
+        "1000000020:3\n"
+    };
+    assert_eq!(
+        suspend_responses,
+        [
+            format!("0 {} suspended\n", canonical_forget_rrd.display()),
+            format!("0 {} already suspended\n", canonical_forget_rrd.display()),
+            format!(
+                "0 Successfully flushed {}.\n",
+                canonical_forget_rrd.display()
+            ),
+            "1 updates pending\n".to_owned(),
+            expected_forget_pending.to_owned(),
+            format!("0 {} resumed\n", canonical_forget_rrd.display()),
+            format!("0 {} not suspended\n", canonical_forget_rrd.display()),
+            format!(
+                "0 Successfully flushed {}.\n",
+                canonical_forget_rrd.display()
+            ),
+            "0 updates pending\n".to_owned(),
+            "0 1 rrds suspend\n".to_owned(),
+            "0 1 rrds resumed\n".to_owned(),
+        ]
+    );
+    if !replies.suspend.is_empty() {
+        assert_eq!(suspend_responses, replies.suspend);
+    }
+    let forget_response = rrdcached_request(reader, "FORGET forget.rrd\n");
+    assert_eq!(forget_response, "0 Gone!\n");
+    if let Some(upstream_response) = &replies.forget {
+        assert_eq!(forget_response, *upstream_response);
+    }
+}
+
 #[test]
 fn rrdcached_alias_journals_updates_and_flushes_on_fetch() {
     let dir = tempfile::tempdir().unwrap();
@@ -2135,493 +2797,12 @@ fn rrdcached_alias_journals_updates_and_flushes_on_fetch() {
         ),
         "0 RRD created OK\n"
     );
-    let mut upstream_forget_response = None;
-    let mut upstream_last_response = None;
-    let mut upstream_duplicate_response = None;
-    let mut upstream_suspend_responses = Vec::new();
-    let mut upstream_dump_responses = None;
-    let mut upstream_fetchbin_response = None;
-    if Command::new("rrdcached").arg("--version").output().is_ok() {
-        let upstream_socket = dir.path().join("run/upstream-rrdcached.sock");
-        let canonical_root = std::fs::canonicalize(&root).unwrap();
-        let mut upstream = Command::new("rrdcached")
-            .args([
-                "-g",
-                "-B",
-                "-F",
-                "-b",
-                canonical_root.to_str().unwrap(),
-                "-l",
-            ])
-            .arg(format!("unix:{}", upstream_socket.display()))
-            .args(["-w", "3600", "-f", "7200", "-t", "2", "-a", "4", "-p"])
-            .arg(dir.path().join("run/upstream-rrdcached.pid"))
-            .args(["-j"])
-            .arg(dir.path().join("run"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        wait_for_socket(&mut upstream, &upstream_socket);
-        let mut upstream_stream = UnixStream::connect(&upstream_socket).unwrap();
-        upstream_stream
-            .set_read_timeout(Some(common::io_timeout()))
-            .unwrap();
-        let mut upstream_reader = BufReader::new(&mut upstream_stream);
-        let upstream_first_without_index =
-            rrdcached_request(&mut upstream_reader, "FIRST poller.rrd\n");
-        let rondi_first_without_index = rrdcached_request(&mut reader, "FIRST poller.rrd\n");
-        assert_eq!(rondi_first_without_index, upstream_first_without_index);
-        let upstream_create_response = rrdcached_request(
-            &mut upstream_reader,
-            "CREATE upstream-created.rrd -b 1000000000 -s 10 DS:load:GAUGE:20:U:U RRA:AVERAGE:0.5:1:8\n",
-        );
-        drop(upstream_reader);
-        let rondi_create_response = rrdcached_request(
-            &mut reader,
-            "CREATE rondi-created.rrd -b 1000000000 -s 10 DS:load:GAUGE:20:U:U RRA:AVERAGE:0.5:1:8\n",
-        );
-        assert_eq!(rondi_create_response, upstream_create_response);
-        assert_eq!(
-            rrdcached_request(
-                &mut reader,
-                "CREATE rondi-tune.rrd -b 1000000000 -s 10 DS:load:GAUGE:20:U:U RRA:AVERAGE:0.5:1:8\n",
-            ),
-            "0 RRD created OK\n"
-        );
-        let rondi_tune_file = root.join("rondi-tune.rrd");
-        let upstream_tune_file = root.join("upstream-tune.rrd");
-        std::fs::copy(&rondi_tune_file, &upstream_tune_file).unwrap();
-        let upstream_tune_response = {
-            let mut upstream_reader = BufReader::new(&mut upstream_stream);
-            rrdcached_request(
-                &mut upstream_reader,
-                "TUNE upstream-tune.rrd 9 tune -r load:metric -h metric:30 -i metric:0 -a metric:100\n",
-            )
-        };
-        let rondi_tune_response = rrdcached_request(
-            &mut reader,
-            "TUNE rondi-tune.rrd 9 tune -r load:metric -h metric:30 -i metric:0 -a metric:100\n",
-        );
-        assert_eq!(rondi_tune_response, upstream_tune_response);
-        assert_eq!(
-            std::fs::read(&rondi_tune_file).unwrap(),
-            std::fs::read(&upstream_tune_file).unwrap()
-        );
-        let tuned_info = rondi::inspect_rrd_file(&rondi_tune_file).unwrap();
-        let tuned_ds = &tuned_info.data_sources[0];
-        assert_eq!(tuned_ds.name, "metric");
-        assert_eq!(tuned_ds.heartbeat, 30);
-        assert_eq!(tuned_ds.minimum, Some(0.0));
-        assert_eq!(tuned_ds.maximum, Some(100.0));
-        let multi_ds_create = "CREATE multi-fetchbin.rrd -b 1000000000 -s 10 DS:load:GAUGE:20:U:U DS:temp:GAUGE:20:U:U RRA:AVERAGE:0.5:1:8\n";
-        let upstream_multi_ds_create = {
-            let mut upstream_reader = BufReader::new(&mut upstream_stream);
-            rrdcached_request(&mut upstream_reader, multi_ds_create)
-        };
-        let rondi_multi_ds_create = rrdcached_request(&mut reader, multi_ds_create);
-        assert_eq!(rondi_multi_ds_create, upstream_multi_ds_create);
-        for update in [
-            "UPDATE multi-fetchbin.rrd 1000000010:5:U\n",
-            "UPDATE multi-fetchbin.rrd 1000000020:10:4\n",
-        ] {
-            let upstream_update = {
-                let mut upstream_reader = BufReader::new(&mut upstream_stream);
-                rrdcached_request(&mut upstream_reader, update)
-            };
-            assert_eq!(rrdcached_request(&mut reader, update), upstream_update);
-        }
-        let upstream_multi_fetchbin = rrdcached_fetchbin(
-            &upstream_socket,
-            "FETCHBIN multi-fetchbin.rrd AVERAGE 1000000000 1000000020\n",
-        );
-        let rondi_multi_fetchbin = rrdcached_fetchbin(
-            &socket,
-            "FETCHBIN multi-fetchbin.rrd AVERAGE 1000000000 1000000020\n",
-        );
-        assert!(rondi_multi_fetchbin.starts_with(b"7 Success\n"));
-        assert!(
-            rondi_multi_fetchbin
-                .windows(b"DSName-load: BinaryData".len())
-                .any(|window| window == b"DSName-load: BinaryData")
-        );
-        assert!(
-            rondi_multi_fetchbin
-                .windows(b"DSName-temp: BinaryData".len())
-                .any(|window| window == b"DSName-temp: BinaryData")
-        );
-        assert_eq!(rondi_multi_fetchbin, upstream_multi_fetchbin);
-        // Only the known `load` column is compared because the printed sign
-        // of an unknown value depends on the C library.
-        let fetch_text = "FETCH multi-fetchbin.rrd AVERAGE 1000000000 1000000019 load\n";
-        let upstream_fetch_text = {
-            let mut upstream_reader = BufReader::new(&mut upstream_stream);
-            rrdcached_full_request(&mut upstream_reader, fetch_text)
-        };
-        assert!(
-            upstream_fetch_text.contains(" 5.00000000000000000e+00\n"),
-            "{upstream_fetch_text}"
-        );
-        assert_eq!(
-            rrdcached_full_request(&mut reader, fetch_text),
-            upstream_fetch_text
-        );
-        // Replies echo the base directory joined with the requested name,
-        // not the resolved path.
-        for (command, full) in [
-            ("INFO ./poller.rrd\n", true),
-            ("FLUSH ./missing.rrd\n", false),
-        ] {
-            let upstream_echo = {
-                let mut upstream_reader = BufReader::new(&mut upstream_stream);
-                if full {
-                    rrdcached_full_request(&mut upstream_reader, command)
-                } else {
-                    rrdcached_request(&mut upstream_reader, command)
-                }
-            };
-            assert!(upstream_echo.contains("/./"), "{upstream_echo}");
-            let rondi_echo = if full {
-                rrdcached_full_request(&mut reader, command)
-            } else {
-                rrdcached_request(&mut reader, command)
-            };
-            assert_eq!(rondi_echo, upstream_echo);
-        }
-        // Upstream closes the connection after some errors, so each
-        // command uses its own connection.
-        let one_shot = |path: &std::path::Path, command: &str| {
-            let mut stream = UnixStream::connect(path).unwrap();
-            stream.set_read_timeout(Some(common::io_timeout())).unwrap();
-            rrdcached_request(&mut BufReader::new(&mut stream), command)
-        };
-        for command in [
-            "BOGUS\n",
-            "bogus x\n",
-            "WROTE x\n",
-            "UPDATE\n",
-            "FLUSH\n",
-            "FLUSH ./missing.rrd extra\n",
-            "PENDING\n",
-            "PENDING poller.rrd extra\n",
-            "FORGET\n",
-            "INFO\n",
-            "LAST\n",
-            "SUSPEND\n",
-            "RESUME\n",
-            "FETCH\n",
-            "FETCH poller.rrd\n",
-            "TUNE\n",
-            "TUNE poller.rrd\n",
-            "CREATE\n",
-            "PING x\n",
-            "QUEUE x\n",
-        ] {
-            assert_eq!(
-                one_shot(&socket, command),
-                one_shot(&upstream_socket, command),
-                "{command:?}"
-            );
-        }
-        let upstream_forget_multi = {
-            let mut upstream_reader = BufReader::new(&mut upstream_stream);
-            rrdcached_request(&mut upstream_reader, "FORGET multi-fetchbin.rrd\n")
-        };
-        assert_eq!(
-            rrdcached_request(&mut reader, "FORGET multi-fetchbin.rrd\n"),
-            upstream_forget_multi
-        );
-        let upstream_response = {
-            let mut upstream_reader = BufReader::new(&mut upstream_stream);
-            rrdcached_full_request(&mut upstream_reader, "INFO poller.rrd\n")
-        };
-        let upstream_help_response = {
-            let mut upstream_reader = BufReader::new(&mut upstream_stream);
-            rrdcached_full_request(&mut upstream_reader, "HELP\n")
-        };
-        let rondi_help_response = rrdcached_full_request(&mut reader, "HELP\n");
-        assert_eq!(rondi_help_response, upstream_help_response);
-        let upstream_fetchbin_help = {
-            let mut upstream_reader = BufReader::new(&mut upstream_stream);
-            rrdcached_full_request(&mut upstream_reader, "HELP FETCHBIN\n")
-        };
-        assert_eq!(
-            rrdcached_full_request(&mut reader, "HELP FETCHBIN\n"),
-            upstream_fetchbin_help
-        );
-        for command in [
-            "UPDATE",
-            "TUNE",
-            "DUMP",
-            "FLUSH",
-            "FLUSHALL",
-            "PENDING",
-            "FORGET",
-            "QUEUE",
-            "STATS",
-            "HELP",
-            "PING",
-            "BATCH",
-            "FETCH",
-            "INFO",
-            "FIRST",
-            "LAST",
-            "CREATE",
-            "LIST",
-            "SUSPEND",
-            "RESUME",
-            "SUSPENDALL",
-            "RESUMEALL",
-            "QUIT",
-            "WROTE",
-            "UNKNOWN",
-        ] {
-            let query = format!("HELP {command}\n");
-            let upstream_help = {
-                let mut upstream_reader = BufReader::new(&mut upstream_stream);
-                rrdcached_full_request(&mut upstream_reader, &query)
-            };
-            assert_eq!(
-                rrdcached_full_request(&mut reader, &query),
-                upstream_help,
-                "help response differed for {command}"
-            );
-        }
-        let upstream_list_response = {
-            let mut upstream_reader = BufReader::new(&mut upstream_stream);
-            rrdcached_full_request(&mut upstream_reader, "LIST /\n")
-        };
-        let upstream_recursive_list_response = {
-            let mut upstream_reader = BufReader::new(&mut upstream_stream);
-            rrdcached_full_request(&mut upstream_reader, "LIST RECURSIVE /\n")
-        };
-        upstream_dump_responses = Some(
-            [
-                "DUMP poller.rrd\n",
-                "DUMP poller.rrd -h none\n",
-                "DUMP poller.rrd -h xsd\n",
-            ]
-            .map(|command| rrdcached_dump(&upstream_socket, command)),
-        );
-        upstream_fetchbin_response = Some(rrdcached_fetchbin(
-            &upstream_socket,
-            "FETCHBIN poller.rrd AVERAGE 1000000000 1000000020 load\n",
-        ));
-        let mut upstream_reader = BufReader::new(&mut upstream_stream);
-        assert_eq!(
-            rrdcached_request(&mut upstream_reader, "UPDATE forget.rrd 1000000010:3\n"),
-            "0 errors, enqueued 1 value(s).\n"
-        );
-        rrdcached_request(&mut reader, "FLUSH forget.rrd\n");
-        rrdcached_request(&mut upstream_reader, "FLUSH forget.rrd\n");
-        let stats_create =
-            "CREATE stats.rrd -b 1000000000 -s 10 DS:load:GAUGE:20:U:U RRA:AVERAGE:0.5:1:8\n";
-        assert_eq!(
-            rrdcached_request(&mut reader, stats_create),
-            rrdcached_request(&mut upstream_reader, stats_create)
-        );
-        assert_eq!(
-            rrdcached_request(&mut reader, "UPDATE stats.rrd 1000000010:2\n"),
-            rrdcached_request(&mut upstream_reader, "UPDATE stats.rrd 1000000010:2\n")
-        );
-        assert_eq!(
-            rrdcached_request(&mut reader, "SUSPEND stats.rrd\n"),
-            rrdcached_request(&mut upstream_reader, "SUSPEND stats.rrd\n")
-        );
-        for update in [
-            "UPDATE stats.rrd 1000000020:3\n",
-            "UPDATE stats.rrd 1000000030:4\n",
-        ] {
-            let upstream_update = rrdcached_request(&mut upstream_reader, update);
-            assert_eq!(rrdcached_request(&mut reader, update), upstream_update);
-        }
-        let upstream_stats = rrdcached_full_request(&mut upstream_reader, "STATS\n");
-        let rondi_stats = rrdcached_full_request(&mut reader, "STATS\n");
-        assert_eq!(
-            rrdcached_stat_value(&rondi_stats, "QueueLength"),
-            rrdcached_stat_value(&upstream_stats, "QueueLength"),
-            "QueueLength must count queued files rather than UPDATE batches"
-        );
-        assert_eq!(rrdcached_stat_value(&upstream_stats, "QueueLength"), 0);
-        assert_eq!(
-            rrdcached_stat_value(&rondi_stats, "TreeNodesNumber"),
-            rrdcached_stat_value(&upstream_stats, "TreeNodesNumber"),
-            "TreeNodesNumber must match the live cache tree"
-        );
-        assert_eq!(
-            rrdcached_stat_value(&rondi_stats, "TreeDepth"),
-            rrdcached_stat_value(&upstream_stats, "TreeDepth"),
-            "TreeDepth must report the cache AVL tree height"
-        );
-        let mut tree_test_files = Vec::new();
-        for index in 0..8 {
-            let rondi_file = format!("rondi-depth-{index:02}.rrd");
-            let upstream_file = format!("upstream-depth-{index:02}.rrd");
-            let create = |file: &str| {
-                format!(
-                    "CREATE {file} -b 1000000000 -s 10 DS:load:GAUGE:20:U:U RRA:AVERAGE:0.5:1:8\n"
-                )
-            };
-            assert_eq!(
-                rrdcached_request(&mut reader, &create(&rondi_file)),
-                "0 RRD created OK\n"
-            );
-            assert_eq!(
-                rrdcached_request(&mut upstream_reader, &create(&upstream_file)),
-                "0 RRD created OK\n"
-            );
-            let rondi_update = format!("UPDATE {rondi_file} 1000000010:1\n");
-            assert!(
-                rrdcached_request(&mut reader, &rondi_update).starts_with("0 errors, enqueued")
-            );
-            assert!(
-                rrdcached_request(&mut reader, &format!("SUSPEND {rondi_file}\n"))
-                    .starts_with("0 ")
-            );
-            let upstream_update = format!("UPDATE {upstream_file} 1000000010:1\n");
-            assert!(
-                rrdcached_request(&mut upstream_reader, &upstream_update)
-                    .starts_with("0 errors, enqueued")
-            );
-            assert!(
-                rrdcached_request(&mut upstream_reader, &format!("SUSPEND {upstream_file}\n"))
-                    .starts_with("0 ")
-            );
-            tree_test_files.push((rondi_file, upstream_file));
-        }
-        let upstream_tree_stats = rrdcached_full_request(&mut upstream_reader, "STATS\n");
-        let rondi_tree_stats = rrdcached_full_request(&mut reader, "STATS\n");
-        assert_eq!(
-            rrdcached_stat_value(&rondi_tree_stats, "TreeNodesNumber"),
-            rrdcached_stat_value(&upstream_tree_stats, "TreeNodesNumber")
-        );
-        assert_eq!(
-            rrdcached_stat_value(&rondi_tree_stats, "TreeDepth"),
-            rrdcached_stat_value(&upstream_tree_stats, "TreeDepth"),
-            "AVL cache tree height differed after ordered insertions"
-        );
-        for (rondi_file, upstream_file) in tree_test_files {
-            assert_eq!(
-                rrdcached_request(&mut reader, &format!("FORGET {rondi_file}\n")),
-                "0 Gone!\n"
-            );
-            assert_eq!(
-                rrdcached_request(&mut upstream_reader, &format!("FORGET {upstream_file}\n")),
-                "0 Gone!\n"
-            );
-            std::fs::remove_file(root.join(rondi_file)).unwrap();
-            std::fs::remove_file(root.join(upstream_file)).unwrap();
-        }
-        let upstream_tree_after_remove = rrdcached_full_request(&mut upstream_reader, "STATS\n");
-        let rondi_tree_after_remove = rrdcached_full_request(&mut reader, "STATS\n");
-        assert_eq!(
-            rrdcached_stat_value(&rondi_tree_after_remove, "TreeNodesNumber"),
-            rrdcached_stat_value(&upstream_tree_after_remove, "TreeNodesNumber")
-        );
-        assert_eq!(
-            rrdcached_stat_value(&rondi_tree_after_remove, "TreeDepth"),
-            rrdcached_stat_value(&upstream_tree_after_remove, "TreeDepth"),
-            "AVL cache tree height differed after removals"
-        );
-        assert_eq!(
-            rrdcached_request(&mut reader, "FORGET stats.rrd\n"),
-            rrdcached_request(&mut upstream_reader, "FORGET stats.rrd\n")
-        );
-        std::fs::remove_file(root.join("stats.rrd")).unwrap();
-        assert_eq!(
-            rrdcached_request(&mut reader, "UPDATE forget.rrd 1000000020:3\n"),
-            rrdcached_request(&mut upstream_reader, "UPDATE forget.rrd 1000000020:3\n")
-        );
-        upstream_last_response = Some(rrdcached_request(&mut upstream_reader, "LAST forget.rrd\n"));
-        upstream_duplicate_response = Some(rrdcached_request(
-            &mut upstream_reader,
-            "UPDATE forget.rrd 1000000020:4\n",
-        ));
-        for command in [
-            "SUSPEND forget.rrd\n",
-            "SUSPEND forget.rrd\n",
-            "FLUSH forget.rrd\n",
-            "PENDING forget.rrd\n",
-            "RESUME forget.rrd\n",
-            "RESUME forget.rrd\n",
-            "FLUSH forget.rrd\n",
-            "PENDING forget.rrd\n",
-            "SUSPENDALL\n",
-            "RESUMEALL\n",
-        ] {
-            upstream_suspend_responses.push(rrdcached_request(&mut upstream_reader, command));
-            if command.contains("PENDING") {
-                let count = upstream_suspend_responses
-                    .last()
-                    .unwrap()
-                    .split_ascii_whitespace()
-                    .next()
-                    .unwrap()
-                    .parse::<usize>()
-                    .unwrap();
-                for _ in 0..count {
-                    let mut sample = String::new();
-                    upstream_reader.read_line(&mut sample).unwrap();
-                    upstream_suspend_responses.push(sample);
-                }
-            }
-        }
-        upstream_forget_response = Some(rrdcached_request(
-            &mut upstream_reader,
-            "FORGET forget.rrd\n",
-        ));
-        drop(upstream_reader);
-        // SAFETY: the upstream daemon is the live child spawned above.
-        assert_eq!(
-            unsafe { libc::kill(upstream.id() as libc::pid_t, libc::SIGTERM) },
-            0
-        );
-        upstream.wait().unwrap();
-        assert_eq!(
-            rrdcached_full_request(&mut reader, "INFO poller.rrd\n"),
-            upstream_response
-        );
-        assert_eq!(
-            rrdcached_full_request(&mut reader, "LIST /\n"),
-            upstream_list_response
-        );
-        assert_eq!(
-            rrdcached_full_request(&mut reader, "LIST RECURSIVE /\n"),
-            upstream_recursive_list_response
-        );
-    }
-    let rondi_dump_responses = [
-        "DUMP poller.rrd\n",
-        "DUMP poller.rrd -h none\n",
-        "DUMP poller.rrd -h xsd\n",
-    ]
-    .map(|command| rrdcached_dump(&socket, command));
-    for response in &rondi_dump_responses {
-        assert!(response.starts_with("<?xml version=\"1.0\""));
-        assert!(response.ends_with("</rrd>\n"));
-    }
-    assert!(
-        rondi_dump_responses
-            .windows(2)
-            .all(|pair| pair[0] == pair[1])
-    );
-    if let Some(upstream_dump_responses) = upstream_dump_responses {
-        assert_eq!(rondi_dump_responses, upstream_dump_responses);
-    }
-    let rondi_fetchbin_response = rrdcached_fetchbin(
-        &socket,
-        "FETCHBIN poller.rrd AVERAGE 1000000000 1000000020 load\n",
-    );
-    assert!(rondi_fetchbin_response.starts_with(b"6 Success\n"));
-    assert!(
-        rondi_fetchbin_response
-            .windows(b"DSName-load: BinaryData".len())
-            .any(|window| window == b"DSName-load: BinaryData")
-    );
-    if let Some(upstream_fetchbin_response) = upstream_fetchbin_response {
-        assert_eq!(rondi_fetchbin_response, upstream_fetchbin_response);
-    }
+    let replies = if Command::new("rrdcached").arg("--version").output().is_ok() {
+        compare_with_upstream_rrdcached(dir.path(), &root, &socket, &mut reader)
+    } else {
+        UpstreamReplies::default()
+    };
+    check_rondi_dump_and_fetchbin(&socket, &replies);
     assert_eq!(
         rrdcached_request(&mut reader, "BATCH\n"),
         "0 Go ahead.  End with dot '.' on its own line.\n"
@@ -2647,85 +2828,7 @@ fn rrdcached_alias_journals_updates_and_flushes_on_fetch() {
     dump_batch_response.clear();
     reader.read_line(&mut dump_batch_response).unwrap();
     assert_eq!(dump_batch_response, "1 Can't use 'FETCHBIN' here.\n");
-    let last_response = rrdcached_request(&mut reader, "LAST forget.rrd\n");
-    let expected_last = if upstream_last_response.is_some() {
-        "0 1000000020\n"
-    } else {
-        "0 1000000010\n"
-    };
-    assert_eq!(last_response, expected_last);
-    if let Some(upstream_response) = upstream_last_response {
-        assert_eq!(last_response, upstream_response);
-    }
-    let duplicate_timestamp = if upstream_duplicate_response.is_some() {
-        "1000000020"
-    } else {
-        "1000000010"
-    };
-    let duplicate_response = rrdcached_request(
-        &mut reader,
-        &format!("UPDATE forget.rrd {duplicate_timestamp}:4\n"),
-    );
-    if let Some(upstream_response) = upstream_duplicate_response {
-        assert_eq!(duplicate_response, upstream_response);
-    } else {
-        assert!(duplicate_response.starts_with("-1 illegal attempt to update"));
-    }
-    let mut suspend_responses = Vec::new();
-    for command in [
-        "SUSPEND forget.rrd\n",
-        "SUSPEND forget.rrd\n",
-        "FLUSH forget.rrd\n",
-        "PENDING forget.rrd\n",
-        "RESUME forget.rrd\n",
-        "RESUME forget.rrd\n",
-        "FLUSH forget.rrd\n",
-        "PENDING forget.rrd\n",
-        "SUSPENDALL\n",
-        "RESUMEALL\n",
-    ] {
-        suspend_responses.push(rrdcached_request(&mut reader, command));
-        if command.contains("PENDING") && suspend_responses.last().unwrap().starts_with('1') {
-            let mut sample = String::new();
-            reader.read_line(&mut sample).unwrap();
-            suspend_responses.push(sample);
-        }
-    }
-    let expected_forget_pending = if upstream_suspend_responses.is_empty() {
-        "1000000010:3\n"
-    } else {
-        "1000000020:3\n"
-    };
-    assert_eq!(
-        suspend_responses,
-        [
-            format!("0 {} suspended\n", canonical_forget_rrd.display()),
-            format!("0 {} already suspended\n", canonical_forget_rrd.display()),
-            format!(
-                "0 Successfully flushed {}.\n",
-                canonical_forget_rrd.display()
-            ),
-            "1 updates pending\n".to_owned(),
-            expected_forget_pending.to_owned(),
-            format!("0 {} resumed\n", canonical_forget_rrd.display()),
-            format!("0 {} not suspended\n", canonical_forget_rrd.display()),
-            format!(
-                "0 Successfully flushed {}.\n",
-                canonical_forget_rrd.display()
-            ),
-            "0 updates pending\n".to_owned(),
-            "0 1 rrds suspend\n".to_owned(),
-            "0 1 rrds resumed\n".to_owned(),
-        ]
-    );
-    if !upstream_suspend_responses.is_empty() {
-        assert_eq!(suspend_responses, upstream_suspend_responses);
-    }
-    let forget_response = rrdcached_request(&mut reader, "FORGET forget.rrd\n");
-    assert_eq!(forget_response, "0 Gone!\n");
-    if let Some(upstream_response) = upstream_forget_response {
-        assert_eq!(forget_response, upstream_response);
-    }
+    check_forget_sequence(&mut reader, &canonical_forget_rrd, &replies);
     assert_eq!(
         rrdcached_request(&mut reader, "PENDING forget.rrd\n"),
         "0 updates pending\n"

@@ -442,6 +442,118 @@ fn strings(value: &Value) -> Vec<String> {
         .collect()
 }
 
+fn write_step(ctx: &Context, step: &Map<String, Value>, path: &Value) {
+    let text = ctx.expand(step["text"].as_str().unwrap());
+    let target = ctx.root.join(path.as_str().unwrap());
+    std::fs::write(&target, bytes(&text)).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+fn read_pid(root: &Path) -> Option<String> {
+    std::fs::read_to_string(root.join("pid"))
+        .ok()
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+}
+
+fn daemon_step(
+    program: &Path,
+    step: &Map<String, Value>,
+    argv: &Value,
+    ctx: &mut Context,
+    daemons: &mut Vec<Daemon>,
+) -> Value {
+    let argv = strings(argv);
+    let mut daemon = spawn(program, &argv, ctx);
+    let outcome = if step["start"] == "exit" {
+        finish(&mut daemon, ctx)
+    } else {
+        let via = if argv.iter().any(|w| w.contains("{PORT}")) {
+            "tcp"
+        } else {
+            "unix"
+        };
+        match wait_listening(&mut daemon, ctx, via) {
+            None => {
+                ctx.pid = read_pid(&ctx.root);
+                Value::Null
+            }
+            Some("exited") => finish(&mut daemon, ctx),
+            Some(_) => json!({"status": "not listening"}),
+        }
+    };
+    daemons.push(daemon);
+    outcome
+}
+
+fn daemon2_step(program: &Path, argv: &Value, ctx: &Context) -> Value {
+    let mut daemon = spawn(program, &strings(argv), ctx);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while daemon.child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    send_signal(&mut daemon, "TERM");
+    finish(&mut daemon, ctx)
+}
+
+fn signal_step(
+    step: &Map<String, Value>,
+    name: &Value,
+    ctx: &Context,
+    daemons: &mut [Daemon],
+) -> Value {
+    let daemon = daemons.last_mut().unwrap();
+    send_signal(daemon, name.as_str().unwrap());
+    let outcome = finish(daemon, ctx);
+    if step.get("quiet") == Some(&Value::Bool(true)) {
+        json!({"status": outcome["status"]})
+    } else {
+        outcome
+    }
+}
+
+fn signal_only_step(name: &Value, daemons: &mut [Daemon]) -> Value {
+    let daemon = daemons.last_mut().unwrap();
+    send_signal(daemon, name.as_str().unwrap());
+    std::thread::sleep(Duration::from_millis(300));
+    json!({"running": daemon.child.try_wait().unwrap().is_none()})
+}
+
+fn files_step(ctx: &mut Context, patterns: &Value) -> Value {
+    // The pid file may appear after the socket accepts connections.
+    if ctx.pid.is_none() {
+        ctx.pid = read_pid(&ctx.root);
+    }
+    list_files(ctx, patterns.as_array().unwrap())
+}
+
+/// Runs one non-write step and returns its result.
+fn run_step(
+    program: &Path,
+    step: &Map<String, Value>,
+    ctx: &mut Context,
+    daemons: &mut Vec<Daemon>,
+) -> Value {
+    if let Some(argv) = step.get("daemon") {
+        daemon_step(program, step, argv, ctx, daemons)
+    } else if let Some(argv) = step.get("daemon2") {
+        daemon2_step(program, argv, ctx)
+    } else if step.contains_key("conn") {
+        talk(ctx, step)
+    } else if let Some(name) = step.get("signal") {
+        signal_step(step, name, ctx, daemons)
+    } else if let Some(name) = step.get("signal_only") {
+        signal_only_step(name, daemons)
+    } else if let Some(patterns) = step.get("files") {
+        files_step(ctx, patterns)
+    } else if let Some(ms) = step.get("sleep") {
+        std::thread::sleep(Duration::from_millis(ms.as_u64().unwrap()));
+        Value::Null
+    } else {
+        panic!("unknown step {step:?}");
+    }
+}
+
 /// Runs one case with `program` and returns one result per step.
 fn run_case(program: &Path, case: &Value) -> Vec<Value> {
     let temp = tempfile::tempdir().unwrap();
@@ -480,80 +592,14 @@ fn run_case(program: &Path, case: &Value) -> Vec<Value> {
     for step in steps {
         let step = step.as_object().unwrap();
         if let Some(path) = step.get("write") {
-            let text = ctx.expand(step["text"].as_str().unwrap());
-            let target = root.join(path.as_str().unwrap());
-            std::fs::write(&target, bytes(&text)).unwrap();
-            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+            write_step(&ctx, step, path);
             results.push(Value::Null);
             continue;
         }
         if running_as_root() && daemons.is_empty() {
             give_to_nobody(&root);
         }
-        let result = if let Some(argv) = step.get("daemon") {
-            let argv = strings(argv);
-            let mut daemon = spawn(program, &argv, &ctx);
-            let outcome = if step["start"] == "exit" {
-                finish(&mut daemon, &ctx)
-            } else {
-                let via = if argv.iter().any(|w| w.contains("{PORT}")) {
-                    "tcp"
-                } else {
-                    "unix"
-                };
-                match wait_listening(&mut daemon, &ctx, via) {
-                    None => {
-                        ctx.pid = std::fs::read_to_string(root.join("pid"))
-                            .ok()
-                            .map(|text| text.trim().to_owned())
-                            .filter(|text| !text.is_empty());
-                        Value::Null
-                    }
-                    Some("exited") => finish(&mut daemon, &ctx),
-                    Some(_) => json!({"status": "not listening"}),
-                }
-            };
-            daemons.push(daemon);
-            outcome
-        } else if let Some(argv) = step.get("daemon2") {
-            let mut daemon = spawn(program, &strings(argv), &ctx);
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while daemon.child.try_wait().unwrap().is_none() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            send_signal(&mut daemon, "TERM");
-            finish(&mut daemon, &ctx)
-        } else if step.contains_key("conn") {
-            talk(&ctx, step)
-        } else if let Some(name) = step.get("signal") {
-            let daemon = daemons.last_mut().unwrap();
-            send_signal(daemon, name.as_str().unwrap());
-            let outcome = finish(daemon, &ctx);
-            if step.get("quiet") == Some(&Value::Bool(true)) {
-                json!({"status": outcome["status"]})
-            } else {
-                outcome
-            }
-        } else if let Some(name) = step.get("signal_only") {
-            let daemon = daemons.last_mut().unwrap();
-            send_signal(daemon, name.as_str().unwrap());
-            std::thread::sleep(Duration::from_millis(300));
-            json!({"running": daemon.child.try_wait().unwrap().is_none()})
-        } else if let Some(patterns) = step.get("files") {
-            // The pid file may appear after the socket accepts connections.
-            if ctx.pid.is_none() {
-                ctx.pid = std::fs::read_to_string(root.join("pid"))
-                    .ok()
-                    .map(|text| text.trim().to_owned())
-                    .filter(|text| !text.is_empty());
-            }
-            list_files(&ctx, patterns.as_array().unwrap())
-        } else if let Some(ms) = step.get("sleep") {
-            std::thread::sleep(Duration::from_millis(ms.as_u64().unwrap()));
-            Value::Null
-        } else {
-            panic!("unknown step {step:?}");
-        };
+        let result = run_step(program, step, &mut ctx, &mut daemons);
         results.push(result);
     }
     for daemon in &mut daemons {

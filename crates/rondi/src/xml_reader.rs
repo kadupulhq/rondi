@@ -477,6 +477,9 @@ fn bad_char_message(ch: char) -> String {
     }
 }
 
+type StartTagFault = Option<(String, usize, bool)>;
+type StartTagScan = Result<(usize, bool), StartTagFault>;
+
 impl<'a> Tokenizer<'a> {
     fn new(decoded: Decoded<'a>) -> Self {
         Self {
@@ -937,7 +940,6 @@ impl<'a> Tokenizer<'a> {
 
     fn start_tag(&mut self) {
         let start = self.pos;
-        let len = self.bytes().len();
         let first = self.char_at(start + 1);
         if !first.is_some_and(is_name_start) {
             self.fatal(
@@ -951,155 +953,189 @@ impl<'a> Tokenizer<'a> {
         let name_end = self.scan_name(start + 1);
         let name = self.text[start + 1..name_end].to_owned();
         let next_gt = find(self.bytes(), b">", name_end).map(|at| at + 1);
+        match self.scan_start_tag(&name, name_end) {
+            Ok((end, empty)) => self.open_element(start, end, empty, name),
+            Err(Some((message, caret, bad_attribute))) => {
+                self.broken_start_tag(start, next_gt, message, caret, bad_attribute, &name);
+            }
+            Err(None) => self.unterminated_start_tag(start, &name),
+        }
+    }
+
+    fn skip_blanks(&self, from: usize) -> usize {
+        let len = self.bytes().len();
+        let mut at = from;
+        while at < len && is_blank(self.bytes()[at]) {
+            at += 1;
+        }
+        at
+    }
+
+    /// Scans the attributes of a start tag whose name ends at `name_end`.
+    /// Gives the end of the tag and whether it is empty, or the error: `None`
+    /// when the input ends inside the tag, else the message, the caret
+    /// position and whether the fault is in an attribute.
+    fn scan_start_tag(&self, name: &str, name_end: usize) -> StartTagScan {
+        let len = self.bytes().len();
         let mut at = name_end;
         let mut attributes = std::collections::HashSet::new();
-        let outcome = loop {
-            while at < len && is_blank(self.bytes()[at]) {
-                at += 1;
-            }
+        loop {
+            at = self.skip_blanks(at);
             if at >= len {
-                break Err(None);
+                return Err(None);
             }
             let rest = &self.bytes()[at..];
             if rest.starts_with(b"/>") {
-                break Ok((at + 2, true));
+                return Ok((at + 2, true));
             }
             if rest[0] == b'>' {
-                break Ok((at + 1, false));
+                return Ok((at + 1, false));
             }
             if rest[0] == b'/' && rest.len() == 1 {
-                break Err(None);
+                return Err(None);
             }
             if at == name_end || !self.char_at(at).is_some_and(is_name_start) {
-                break Err(Some((
+                return Err(Some((
                     format!("Couldn't find end of Start Tag {name}"),
                     at,
                     false,
                 )));
             }
-            let attr_end = self.scan_name(at);
-            let attr = self.text[at..attr_end].to_owned();
-            at = attr_end;
-            while at < len && is_blank(self.bytes()[at]) {
-                at += 1;
-            }
-            if at >= len {
-                break Err(None);
-            }
-            if self.bytes()[at] != b'=' {
-                break Err(Some((
-                    format!("Specification mandates value for attribute {attr}"),
-                    at,
-                    true,
-                )));
-            }
-            at += 1;
-            while at < len && is_blank(self.bytes()[at]) {
-                at += 1;
-            }
-            if at >= len {
-                break Err(None);
-            }
-            let quote = self.bytes()[at];
-            if quote != b'"' && quote != b'\'' {
-                break Err(Some(("AttValue: \" or ' expected".to_owned(), at, true)));
-            }
-            let Some(close) = self.bytes()[at + 1..]
-                .iter()
-                .position(|byte| *byte == quote)
-            else {
-                break Err(None);
-            };
-            at += close + 2;
+            let (attr, after) = self.scan_attribute(at)?;
+            at = after;
             if !attributes.insert(attr.clone()) {
-                break Err(Some((format!("Attribute {attr} redefined"), at, false)));
-            }
-        };
-        match outcome {
-            Ok((end, empty)) => {
-                self.pos = end;
-                if self.phase == Phase::Epilog {
-                    self.fatal(start, Some(start + 2), EXTRA_CONTENT, start);
-                    return;
-                }
-                if !empty && self.open.len() >= MAX_DEPTH {
-                    self.fatal(
-                        start,
-                        Some(end),
-                        format!("Excessive depth in document: {MAX_DEPTH}"),
-                        start,
-                    );
-                    return;
-                }
-                let line = self.line_at(start);
-                self.node(
-                    start,
-                    Some(end),
-                    Event::Start {
-                        name: name.clone(),
-                        empty,
-                    },
-                );
-                if empty {
-                    if self.open.is_empty() {
-                        self.phase = Phase::Epilog;
-                    }
-                } else {
-                    self.open.push((name, line));
-                    self.phase = Phase::Content;
-                }
-            }
-            Err(Some((message, caret, bad_attribute))) => {
-                let ready = next_gt;
-                self.pos = ready.unwrap_or(len);
-                if self.phase == Phase::Epilog {
-                    self.fatal(start, Some(start + 2), EXTRA_CONTENT, start);
-                } else if ready.is_none() && self.stop_error.is_some() {
-                    self.at_end(start);
-                } else if bad_attribute {
-                    // A malformed attribute is reported three times over,
-                    // ending with the start tag itself.
-                    self.note(start, ready, message, caret);
-                    self.note(start, ready, "attributes construct error", caret);
-                    self.fatal(
-                        start,
-                        ready,
-                        format!("Couldn't find end of Start Tag {name}"),
-                        caret,
-                    );
-                } else {
-                    self.fatal(start, ready, message, caret);
-                }
-            }
-            Err(None) => {
-                // The start tag runs into the end of the input. The
-                // reference still creates the element under the name read
-                // so far (`parse_tag_rrd: Unknown tag: na`).
-                self.pos = len;
-                if self.stop_error.is_some() {
-                    self.at_end(start);
-                    return;
-                }
-                if self.phase == Phase::Epilog {
-                    self.fatal(start, None, EXTRA_CONTENT, start);
-                    return;
-                }
-                self.node(
-                    start,
-                    None,
-                    Event::Start {
-                        name: name.clone(),
-                        empty: false,
-                    },
-                );
-                self.fatal(
-                    start,
-                    None,
-                    format!("Couldn't find end of Start Tag {name}"),
-                    len,
-                );
+                return Err(Some((format!("Attribute {attr} redefined"), at, false)));
             }
         }
+    }
+
+    /// Scans `name="value"` at `at`, giving the name and the position after
+    /// the closing quote.
+    fn scan_attribute(&self, at: usize) -> Result<(String, usize), StartTagFault> {
+        let len = self.bytes().len();
+        let attr_end = self.scan_name(at);
+        let attr = self.text[at..attr_end].to_owned();
+        let mut at = self.skip_blanks(attr_end);
+        if at >= len {
+            return Err(None);
+        }
+        if self.bytes()[at] != b'=' {
+            return Err(Some((
+                format!("Specification mandates value for attribute {attr}"),
+                at,
+                true,
+            )));
+        }
+        at = self.skip_blanks(at + 1);
+        if at >= len {
+            return Err(None);
+        }
+        let quote = self.bytes()[at];
+        if quote != b'"' && quote != b'\'' {
+            return Err(Some(("AttValue: \" or ' expected".to_owned(), at, true)));
+        }
+        let Some(close) = self.bytes()[at + 1..]
+            .iter()
+            .position(|byte| *byte == quote)
+        else {
+            return Err(None);
+        };
+        Ok((attr, at + close + 2))
+    }
+
+    /// Emits a start tag that ends at `end` and opens its element.
+    fn open_element(&mut self, start: usize, end: usize, empty: bool, name: String) {
+        self.pos = end;
+        if self.phase == Phase::Epilog {
+            self.fatal(start, Some(start + 2), EXTRA_CONTENT, start);
+            return;
+        }
+        if !empty && self.open.len() >= MAX_DEPTH {
+            self.fatal(
+                start,
+                Some(end),
+                format!("Excessive depth in document: {MAX_DEPTH}"),
+                start,
+            );
+            return;
+        }
+        let line = self.line_at(start);
+        self.node(
+            start,
+            Some(end),
+            Event::Start {
+                name: name.clone(),
+                empty,
+            },
+        );
+        if empty {
+            if self.open.is_empty() {
+                self.phase = Phase::Epilog;
+            }
+        } else {
+            self.open.push((name, line));
+            self.phase = Phase::Content;
+        }
+    }
+
+    fn broken_start_tag(
+        &mut self,
+        start: usize,
+        ready: Option<usize>,
+        message: String,
+        caret: usize,
+        bad_attribute: bool,
+        name: &str,
+    ) {
+        self.pos = ready.unwrap_or(self.bytes().len());
+        if self.phase == Phase::Epilog {
+            self.fatal(start, Some(start + 2), EXTRA_CONTENT, start);
+        } else if ready.is_none() && self.stop_error.is_some() {
+            self.at_end(start);
+        } else if bad_attribute {
+            // A malformed attribute is reported three times over,
+            // ending with the start tag itself.
+            self.note(start, ready, message, caret);
+            self.note(start, ready, "attributes construct error", caret);
+            self.fatal(
+                start,
+                ready,
+                format!("Couldn't find end of Start Tag {name}"),
+                caret,
+            );
+        } else {
+            self.fatal(start, ready, message, caret);
+        }
+    }
+
+    fn unterminated_start_tag(&mut self, start: usize, name: &str) {
+        let len = self.bytes().len();
+        // The start tag runs into the end of the input. The
+        // reference still creates the element under the name read
+        // so far (`parse_tag_rrd: Unknown tag: na`).
+        self.pos = len;
+        if self.stop_error.is_some() {
+            self.at_end(start);
+            return;
+        }
+        if self.phase == Phase::Epilog {
+            self.fatal(start, None, EXTRA_CONTENT, start);
+            return;
+        }
+        self.node(
+            start,
+            None,
+            Event::Start {
+                name: name.to_owned(),
+                empty: false,
+            },
+        );
+        self.fatal(
+            start,
+            None,
+            format!("Couldn't find end of Start Tag {name}"),
+            len,
+        );
     }
 
     /// Reports a DOCTYPE cut off by the end of the input, with the

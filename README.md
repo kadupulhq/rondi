@@ -6,7 +6,7 @@
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=kadupulhq_rondi&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=kadupulhq_rondi)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
-Rondi is a Rust reimplementation of RRDtool 1.11.0, `rrdcached` and the `.rrd` file format, differentially tested against the real C programs, built for Kadupul.
+Rondi is a **pure Rust implementation of RRDtool**: the `.rrd` round-robin database format, the `rrdtool` command line and `rrdcached`, matching RRDtool 1.11.0 byte for byte where it can and differentially tested against the real C programs. It contains no C code and links no C libraries; like any Rust program, it uses only the operating system's C library for system calls. It is built for Kadupul and usable anywhere RRDtool is: Cacti, Munin, Smokeping, collectd and scripts that call `rrdtool`.
 
 Kadupul, like Cacti, drives RRDtool as a child process: its `lib/rrd.php` pipes commands to `rrdtool -`. Rondi exists to replace that dependency with a Rust implementation without changing what Kadupul sees: on every surface it shares with RRDtool (the `.rrd` format, the `rrdtool` and `rrdcached` command lines and protocol) the target is the exact behavior of RRDtool 1.11.0, including file bytes, output, error text and exit status. It reimplements that behavior in Rust rather than wrapping librrd. One Cargo workspace and coordinated release contain the storage library, CLI, and daemon.
 
@@ -21,13 +21,37 @@ On `main` at `204f58a`, `RONDI_REQUIRE_ORACLE=1 cargo test --workspace` passes 5
 | Surface | Implemented scope | Remaining limits |
 | --- | --- | --- |
 | Native `.rondi` storage | GAUGE, fixed steps, heartbeat, AVERAGE, bounded retention, journal recovery, local JSON API | Separate format from `.rrd`; no general RRDtool interchange |
-| `.rrd` storage and CLI | Tested v3-v5 layouts with GAUGE, COUNTER, DERIVE, ABSOLUTE, DCOUNTER and DDERIVE sources and AVERAGE/MIN/MAX/LAST archives, plus `info`, `dump` and `update` of Holt-Winters archives; create, update/updatev, fetch, info, first/last/lastupdate, dump/restore, list, tune (including `rrd_modify` DS and RRA changes), v3/v4 resize, flushcached, stdin command mode | `create` and `tune` refuse Holt-Winters archives, `tune` refuses COMPUTE sources, and `update` refuses Holt-Winters groups it does not model; no local fallback after a failed `--daemon` connection; `tune --daemon` drops DS/RRA changes; complete option and error parity remain incomplete |
+| `.rrd` storage and CLI | Tested v3-v5 layouts with GAUGE, COUNTER, DERIVE, ABSOLUTE, DCOUNTER and DDERIVE sources and AVERAGE/MIN/MAX/LAST archives, plus `create`, `info`, `dump`, `update` and `tune` options of Holt-Winters archives; create, update/updatev, fetch, info, first/last/lastupdate, dump/restore, list, tune (including `rrd_modify` DS and RRA changes), v3/v4 resize, flushcached, stdin command mode | `tune` structure changes refuse Holt-Winters archives, `tune` refuses COMPUTE sources, and `update` refuses Holt-Winters groups it does not model; no local fallback after a failed `--daemon` connection; `tune --daemon` drops DS/RRA changes; complete option and error parity remain incomplete |
 | Graph calculations and exports | DEF/CDEF/VDEF/SHIFT, fetch and mixed-step data preparation, RPN with RRDtool 1.11.0 operator semantics, XML/JSON xport, CSV/TSV/SSV/XML/JSON graph export, numeric PRINT/GPRINT and SI scaling | Graph and xport stop at 10 million rows per fetch, series or shared grid, so a long window over coprime steps is refused; `--daemon` sends FLUSH where RRDtool sends FETCH; the last row of a PREDICT-family CDEF with shift 0 differs |
 | Graph rendering | Native PNG with LINE/AREA/STACK/TICK and rules; image size, layout keys, legends, colors, `--zoom` and options match for the default font | PNG bytes and fonts differ from RRDtool; SVG, PDF and EPS are refused; complete Cacti graph coverage is unverified |
 | `rrdcached` | Unix and TCP listeners, `-U`/`-G` privilege drop, upstream-format journals, upstream signal handling, tested request handlers including CREATE, UPDATE, FETCH/FETCHBIN, FLUSH, LIST, STATS, TUNE and SUSPEND/RESUME | Rondi never forks; `-o` log format differs; TCP has no authentication; full configuration and lifecycle parity remain incomplete |
-| RRDProxy | Direct and PHP launcher aliases with tested help/version/error behavior | Proxy daemon and wire protocol are unimplemented; no librrd C ABI is provided |
+| RRDProxy | `rrdtool-proxy` and `rrdproxy` names with tested help/version/error behavior | Proxy daemon and wire protocol are unimplemented; no librrd C ABI is provided |
 
 The [compatibility matrix](docs/compatibility.md) and [defect register](docs/COMPATIBILITY_DEFECTS.md) record the detailed boundaries. The [roadmap](docs/ROADMAP.md) tracks the work needed for a drop-in replacement.
+
+## Install
+
+Each release after 0.1.0 publishes the same `rondi` executable in three forms:
+
+- **Container image** `ghcr.io/kadupulhq/rondi` for `linux/amd64` and `linux/arm64`, signed with cosign and carrying build provenance and an SBOM. The entrypoint is `rrdtool`; the image runs as the distroless `nonroot` user in `/data`.
+
+  ```sh
+  docker run --rm -v rrd:/data ghcr.io/kadupulhq/rondi create t.rrd --step 10 DS:x:GAUGE:20:U:U RRA:AVERAGE:0.5:1:10
+  docker run --rm -v rrd:/data ghcr.io/kadupulhq/rondi lastupdate t.rrd
+  docker run -d -v rrd:/data -p 42217:42217 --entrypoint rrdcached ghcr.io/kadupulhq/rondi -g -B -b /data -l 0.0.0.0:42217
+  ```
+
+  The image also contains `rrdcached`, `rrdupdate`, `rrdcreate`, `rrdinfo`, `rrdtool-proxy` and `rrdproxy` in `/usr/local/bin`. TCP `rrdcached` has no authentication, so publish its port only on a trusted network. Verify a pulled image with `gh attestation verify oci://ghcr.io/kadupulhq/rondi:<version> --owner kadupulhq`.
+- **Archives** on the GitHub release for `x86_64` and `aarch64` Linux (glibc 2.34 or later) and macOS, each with a `.sha256` file and a build provenance attestation. Unpack one and run `scripts/install-compat-links.sh "$PWD/bin/rondi" "$HOME/.local/bin"` to create the compatibility names.
+- **Linux packages** on the GitHub release: `rondi_X.Y.Z-1_amd64.deb` and `_arm64.deb`, tested on Debian 12 and 13 and Ubuntu 22.04 and 24.04, and `rondi-X.Y.Z-1.x86_64.rpm` and `.aarch64.rpm`, tested on AlmaLinux 9 and 10 (RHEL-compatible), Fedora 43, openSUSE Leap 15.6 and 16.0 (SLES-compatible) and Tumbleweed. One RPM serves all of them. The RPMs are unsigned; check them with `gh attestation verify <file> --owner kadupulhq`. Each package installs `/usr/bin/rondi` and keeps the compatibility names in `/usr/lib/rondi/bin`, so it coexists with the distribution's `rrdtool` package; point an application's RRDtool path at `/usr/lib/rondi/bin/rrdtool`. It also installs `rondi-rrdcached.service` (not enabled, starting `/usr/lib/rondi/bin/rrdcached`) and a `rondi` system account.
+
+  ```sh
+  sudo apt install ./rondi_X.Y.Z-1_amd64.deb        # Debian, Ubuntu
+  sudo dnf install ./rondi-X.Y.Z-1.x86_64.rpm       # RHEL 9+, Fedora
+  sudo zypper install --allow-unsigned-rpm ./rondi-X.Y.Z-1.x86_64.rpm   # SLES 15 SP6+, openSUSE
+  sudo systemctl enable --now rondi-rrdcached
+  ```
+- **Crates** on crates.io: `cargo install rondi-cli --locked` installs `rondi`.
 
 ## Quick start
 
@@ -61,13 +85,13 @@ scripts/install-compat-links.sh "$PWD/target/release/rondi" "$HOME/.local/bin"
 
 The names are installed for packaging and mode selection; legacy-compatible behavior remains incomplete as listed in the defect register.
 
-The installer also installs `rrdtool-proxy.php` for service definitions that invoke the proxy through PHP. It delegates to the neighboring `rrdtool-proxy` alias; set `RONDI_BIN` when the executable is installed elsewhere. This adapter currently covers only the pinned launcher help/version/invalid-option responses, not the proxy daemon or wire protocol.
+Rondi ships no PHP. A service definition that starts Cacti's proxy as `php rrdtool-proxy.php [options]` runs Rondi as `rrdtool-proxy [options]` instead (under the packages, `/usr/lib/rondi/bin/rrdtool-proxy`). Only the help, version and invalid-option responses are implemented; the proxy daemon and its wire protocol are not.
 
-For systemd deployments, `packaging/systemd/rondi-rrdcached.service` is the packaged security profile. Provision a dedicated unprivileged `rondi` user and group first, install the compatibility symlink as `/usr/bin/rrdcached`, and enable the unit. It explicitly sets `-m 0660 -s rondi` and keeping the journal outside the base directory with `-j /var/lib/rondi-journal`; the service data and socket directories are group-owned and unavailable to other users. Do not use this profile with a shared `/tmp` base directory.
+For systemd deployments, `packaging/systemd/rondi-rrdcached.service` is the packaged security profile; the Linux packages install it with `ExecStart` pointing at `/usr/lib/rondi/bin/rrdcached` and create the account. For a manual install, provision a dedicated unprivileged `rondi` user and group first, install the compatibility symlink as `/usr/bin/rrdcached`, and enable the unit. It explicitly sets `-m 0660 -s rondi` and keeping the journal outside the base directory with `-j /var/lib/rondi-journal`; the service data and socket directories are group-owned and unavailable to other users. Do not use this profile with a shared `/tmp` base directory.
 
 The unauthenticated `rrdcached` adapter refuses to serve as root unless `-B` with `-b` confines its paths. A Unix socket defaults to `0600`; use `-m` or `-s` to explicitly configure broader access.
 
-Graph, export, dump, restore, and resize outputs reject final symlinks, multiple hard links, special files other than character devices such as `/dev/null`, and regular files owned by another user. New outputs are mode `0600` less the umask. A failed forced restore preserves a pre-existing destination, although an I/O failure can leave partially written contents. XML restore is limited to 4096 data sources, 4096 archives, and one million rows and values; oversized dumps fail before destination creation. These are deliberate safety differences from RRDtool.
+Graph, export, dump, restore, and resize outputs reject final symlinks, multiple hard links, special files, and regular files owned by another user. Character devices are allowed, directly or through a symlink, when the caller owns them, plus the system null device `/dev/null`; another user's terminal is refused even when it is writable. New outputs are mode `0600` less the umask. A failed forced restore preserves a pre-existing destination, although an I/O failure can leave partially written contents. XML restore is limited to 4096 data sources, 4096 archives, and one million rows and values; oversized dumps fail before destination creation. These are deliberate safety differences from RRDtool.
 
 The current `rrdtool` alias supports tested fetch and update paths against version 0003-0005 `.rrd` layouts on 64-bit little-endian targets. Time parsing includes tested RRDtool absolute, relative, and calendar forms. It also accepts RRDtool's stdin command mode (`rrdtool -`), used by Kadupul's poller, with tested `update --template` handling. For example:
 
@@ -110,6 +134,16 @@ Fetch and `xport` use shared RRDtool-compatible locking. Updates use exclusive l
 
 Graph data preparation supports per-DEF windows and steps, consolidation, dependent CDEFs, VDEF substitutions, and ordered SHIFT operations. Differential tests exercise RPN numeric parsing, stack operations, unknown handling, trend/prediction calculations, numeric PRINT/GPRINT formatting, and SI scaling. Native PNG rendering supports the primitives and limits listed above, but exact RRDtool images remain a compatibility gap. See the [compatibility matrix](docs/compatibility.md) for the tested subsets.
 
+## Localization
+
+Rondi includes pure-Rust localization with no external i18n dependencies or OS locale requirements:
+
+- **65 CLI message locales (`rondi::Locale`):** the 20 Tier 1 locales (`en`, `de`, `es`, `fr`, `it`, `pt-BR`, `nl`, `ru`, `uk`, `ja`, `ko`, `zh-CN`, `zh-TW`, `ar`, `hi`, `pl`, `tr`, `sv`, `vi`, `id`) plus 45 further message locales (`af`, `am`, `ha`, `ig`, `mg`, `rw`, `so`, `sw`, `xh`, `yo`, `zu`, `fa`, `he`, `bn`, `mr`, `ta`, `te`, `th`, `ur`, `bg`, `el`, `lv`, `pt-PT`, `cs`, `da`, `fi`, `hu`, `ro`, `sk`, `nb`, `ca`, `hr`, `sr`, `sl`, `lt`, `et`, `ka`, `ms`, `fil`, `ne`, `pa`, `gu`, `kn`, `ml`, `bs`). All 65 catalogs are translated. Regional variants such as `en-GB`, `es-MX`, `fr-CA`/`fr-MA`/`fr-SN`, `sw-TZ`, and `ar-EG`/`ar-MA`/`ar-SA` fall back to their language's catalog; `pt-PT` has its own.
+- **73 pure-Rust `LC_TIME` locales (`rondi::TimeLocale`):** all 20 Tier 1 locales plus 53 additional regional and Kadupul locales (`af-ZA`, `am-ET`, `ar-EG`, `ar-MA`, `ar-SA`, `bg-BG`, `bn-BD`, `el-GR`, `en-GB`, `es-MX`, `fa-IR`, `fr-CA`, `fr-MA`, `fr-SN`, `ha-NG`, `he-IL`, `ig-NG`, `lv-LV`, `mg-MG`, `mr-IN`, `pt-PT`, `rw-RW`, `so-SO`, `sw-KE`, `ta-IN`, `te-IN`, `th-TH`, `ur-PK`, `xh-ZA`, `yo-NG`, `zu-ZA`, `cs-CZ`, `da-DK`, `fi-FI`, `hu-HU`, `ro-RO`, `sk-SK`, `nb-NO`, `ca-ES`, `hr-HR`, `sr-RS`, `sl-SI`, `lt-LT`, `et-EE`, `ka-GE`, `ms-MY`, `fil-PH`, `ne-NP`, `pa-IN`, `gu-IN`, `kn-IN`, `ml-IN`, `bs-BA`). Serbian uses the Cyrillic `sr-RS` table, including for `sr_RS@latin`.
+- **Native `rondi` CLI:** Pass `--lang <locale>` (for example `rondi --lang ja --help`) or set POSIX `LC_ALL`, `LC_MESSAGES`, or `LANG`.
+- **Compatibility front ends (`rrdtool`, `rrdupdate`, `rrdcreate`, `rrdinfo`, `rrdcached`):** Honor POSIX `LC_ALL`, `LC_MESSAGES`, and `LANG` without adding non-RRDtool flags. Under `C`, `POSIX`, `en`, or an unset locale, output remains byte-for-byte identical to RRDtool 1.11.0.
+- **Time formatting (`LC_TIME`):** `PRINT`/`GPRINT` `:strftime` and `:valstrftime` honor `LC_ALL`, `LC_TIME`, and `LANG`. When the requested locale is not installed in the host C library (such as in minimal containers), Rondi falls back to its built-in pure-Rust `rondi::locale` tables for `%a`, `%A`, `%b`, `%B`, `%h`, `%p`, `%P`, `%c`, `%x`, `%X`, and `%r`. Library callers pass `rondi::Locale` or `rondi::TimeLocale` explicitly without reading environment variables.
+
 ## Performance measurements
 
 Run the checked-in workloads with the pinned toolchain:
@@ -124,6 +158,8 @@ mise exec -- cargo bench -p rondi --bench rrd_workload
 ## Continuous integration and Docker validation
 
 GitHub Actions runs the Rust checks on Linux x86_64 and ARM64. It builds the pinned RRDtool 1.11.0 oracle from its upstream release tarball, verifies the tarball SHA-256, and runs formatting, Clippy, the full workspace test suite, documentation generation, and release builds in the same container. This ensures the RRDtool differential tests execute instead of being skipped because the oracle is missing. A separate fuzz job builds every target and replays committed seeds; its RPN differential target needs a local RRDtool oracle and is not replayed in that job. The security workflow runs Semgrep and RustSec `cargo-audit` against `Cargo.lock` and `cargo-deny` against dependency advisories, licenses, duplicate versions, and registry sources. CodeQL is configured for Rust and GitHub Actions; GitHub only runs its code scanning upload where repository visibility and plan settings enable it. The SonarQube Cloud workflow builds the same pinned oracle, collects coverage with `cargo llvm-cov` and a Clippy report, and uploads both for the quality gate shown above.
+
+The Container image workflow builds the release `Dockerfile` for `linux/amd64` and `linux/arm64` on pull requests that touch it or the crates, and smoke-tests the amd64 image. The Binaries workflow builds and smoke-tests the release archives on pull requests that touch their build, and installs, exercises and removes each Linux package in each tested release (`packaging/smoke-test.sh`).
 
 Run the same checks locally in a disposable Linux container with:
 
@@ -147,7 +183,7 @@ Version tags (`vMAJOR.MINOR.PATCH`, with optional SemVer prerelease or build met
 
 ## Contributing
 
-Changes are reviewed through pull requests using the repository's [pull request template](.github/PULL_REQUEST_TEMPLATE.md). Report compatibility differences with the exact RRDtool version, command, output, exit status, and a disposable `.rrd` fixture where possible.
+Changes are reviewed through pull requests using the repository's [pull request template](.github/PULL_REQUEST_TEMPLATE.md). New dependencies follow the [dependency policy](docs/DEPENDENCIES.md): pure Rust, minimal, and reviewed before they are added. Report compatibility differences with the exact RRDtool version, command, output, exit status, and a disposable `.rrd` fixture where possible.
 
 ## License
 
