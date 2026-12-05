@@ -179,6 +179,13 @@ def inputs(base):
         "dump-cf-nonul": edit((RRA_DEFS, b"C" * 20 + b"DDDD")),
         "dump-line-cap": edit((PDP_PREP + 112, b"A" * 300 + b"\0")),
         "dump-eof-nonul": edit((PDP_PREP + 112, b"A" * (rows_end - PDP_PREP - 112))),
+        # OP-12, FE-12, CLI-66: text fields with no NUL, read by every command.
+        "text-name-nonul": edit((DS_DEFS, b"abcdefghijklmnopqrst")),
+        "text-name19": edit((DS_DEFS, b"abcdefghijklmnopqrs\0")),
+        "text-name-utf8": edit((DS_DEFS, "\u00e9".encode() * 9 + b"\0")),
+        "text-type-nonul": edit((DS_DEFS + 20, b"GAUGE" * 4)),
+        "text-lastds-nonul": edit((PDP_PREP, b"1" * 30 + b"yy")),
+        "text-cf-nonul": edit((RRA_DEFS + 120, b"MAX" + b"X" * 17 + b"DDDD")),
     }
 
 

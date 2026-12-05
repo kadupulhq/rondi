@@ -346,10 +346,13 @@ fn fetch(
         start: stamps.first - stamps.step,
         end: stamps.last(),
         step: span.step.unsigned_abs(),
+        // Compatibility: a fetch names each source by the first 19 bytes of
+        // its name (fetch.md FE-12), as the header and DEF lookups show.
+        // Provenance: black-box; fetch.md FE-12.
         data_sources: info
             .data_sources
             .iter()
-            .map(|source| source.name.clone())
+            .map(|source| fetched_name(&source.raw_name))
             .collect(),
         // Compatibility: every archive's function name is checked and the
         // last unknown one is reported after the rows (cli.md, fetch).
@@ -502,9 +505,30 @@ fn unrepresentable() -> StoreError {
     StoreError::RrdUnsupported("RRD fetch time is outside the representable range".into())
 }
 
+/// The most bytes of a source name a fetch reports (FE-12).
+pub(crate) const FETCHED_NAME_LEN: usize = 19;
+
+/// A source's name as a fetch reports it: its first 19 bytes.
+pub(crate) fn fetched_name(raw: &[u8]) -> String {
+    String::from_utf8_lossy(&raw[..raw.len().min(FETCHED_NAME_LEN)]).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fetched_names_keep_their_first_19_bytes() {
+        assert_eq!(
+            fetched_name(b"abcdefghijklmnopqrstGAUGE"),
+            "abcdefghijklmnopqrs"
+        );
+        assert_eq!(fetched_name(b"short"), "short");
+        assert_eq!(
+            fetched_name("\u{e9}".repeat(10).as_bytes()),
+            format!("{}\u{fffd}", "\u{e9}".repeat(9))
+        );
+    }
 
     fn archive(cf: &str, pdp_per_row: u64, rows: u64) -> RrdArchiveInfo {
         RrdArchiveInfo {

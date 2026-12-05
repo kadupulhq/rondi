@@ -129,6 +129,13 @@ RD-017 and graph.md GR-92). The streaming calls (`fetch_rrd_rows` and
 `fetch_rrd_open_rows`) are not limited: the command of FE-10 prints every
 row, and rrdcached `FETCH` applies its own limit.
 
+**FE-12** (black-box; must). A fetch names each data source by the
+first 19 bytes of its name (`open.md` OP-12), cut even inside a UTF-8
+character. The `fetch` header (`cli.md` CLI-66), DEF lookups
+(`graph.md` GR-113) and the rrdcached `FETCH` reply's `DSName:` line use
+these names; a 19-byte name and its 25-byte overrun both appear as their
+first 19 bytes.
+
 ## Tests
 
 `crates/rondi-cli/tests/rrd_read_differential.rs` compares random

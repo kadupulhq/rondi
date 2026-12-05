@@ -209,6 +209,11 @@ fn def(graph: &Graph, fields: &mut Fields<'_>, times: TimeResolver<'_>, debug: i
     let ds = fields
         .value_or_next("ds")
         .ok_or_else(|| format!("No argument for definition of DS in {element_text}"))?;
+    // Compatibility: the DS name is cut to its first 19 bytes and compared
+    // with the fetched names, which a fetch also cuts there (graph.md
+    // GR-113, fetch.md FE-12).
+    // Provenance: black-box; graph.md GR-113.
+    let ds = crate::rrd_fetch::fetched_name(ds.as_bytes());
     let cf_text = fields
         .value_or_next("cf")
         .ok_or_else(|| format!("No argument for definition of CF in {element_text}"))?;
@@ -950,6 +955,18 @@ mod tests {
             "rpn expressions without DEF or CDEF variables are not supported"
         );
         assert!(parse_all(&[DEF, "CDEF:c=c,2,*"]).is_ok());
+    }
+
+    #[test]
+    fn a_def_source_name_keeps_its_first_19_bytes() {
+        let graph = parse_all(&[
+            "DEF:a=f.rrd:abcdefghijklmnopqrsXYZ:AVERAGE",
+            "DEF:b=f.rrd:ds=abcdefghijklmnopqrsXYZ:cf=AVERAGE",
+        ])
+        .unwrap();
+        for element in &graph.elements {
+            assert_eq!(element.def.as_ref().unwrap().ds, "abcdefghijklmnopqrs");
+        }
     }
 
     #[test]

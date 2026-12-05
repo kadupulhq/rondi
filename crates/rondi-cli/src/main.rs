@@ -836,8 +836,11 @@ fn write_fetch_rows(
     // stdout is line buffered; one write per row dominates large fetches.
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     write!(out, "           ")?;
+    // Compatibility: names are right-aligned in 20 bytes, not characters
+    // (cli.md CLI-66). Provenance: black-box compatibility test.
     for data_source in data_sources {
-        write!(out, "{data_source:>20}")?;
+        let pad = 20usize.saturating_sub(data_source.len());
+        write!(out, "{:pad$}{data_source}", "")?;
     }
     writeln!(out, "\n")?;
     // RRDtool prints fetch rows with printf, so LC_NUMERIC picks the

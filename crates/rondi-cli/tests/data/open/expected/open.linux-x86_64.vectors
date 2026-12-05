@@ -372,3 +372,136 @@
 
 @@ 355-curptr-max-fetch same:curptr-max.rrd 0
 
+@@ 441-text-name-nonul-fetch status 1
+0
+@@ 441-text-name-nonul-fetch stdout 437
+            abcdefghijklmnopqrs                   b
+
+1000000000: -nan -nan
+1000000010: -nan -nan
+1000000020: -nan -nan
+1000000030: -nan -nan
+1000000040: -nan -nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: -nan -nan
+1000000110: -nan -nan
+
+@@ 441-text-name-nonul-fetch stderr 0
+
+@@ 441-text-name-nonul-fetch same:text-name-nonul.rrd 0
+
+@@ 448-text-name19-fetch status 1
+0
+@@ 448-text-name19-fetch stdout 437
+            abcdefghijklmnopqrs                   b
+
+1000000000: -nan -nan
+1000000010: -nan -nan
+1000000020: -nan -nan
+1000000030: -nan -nan
+1000000040: -nan -nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: -nan -nan
+1000000110: -nan -nan
+
+@@ 448-text-name19-fetch stderr 0
+
+@@ 448-text-name19-fetch same:text-name19.rrd 0
+
+@@ 455-text-name-utf8-fetch status 1
+0
+@@ 455-text-name-utf8-fetch stdout 437
+             ééééééééé                   b
+
+1000000000: -nan -nan
+1000000010: -nan -nan
+1000000020: -nan -nan
+1000000030: -nan -nan
+1000000040: -nan -nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: -nan -nan
+1000000110: -nan -nan
+
+@@ 455-text-name-utf8-fetch stderr 0
+
+@@ 455-text-name-utf8-fetch same:text-name-utf8.rrd 0
+
+@@ 462-text-type-nonul-fetch status 1
+0
+@@ 462-text-type-nonul-fetch stdout 437
+                              a                   b
+
+1000000000: -nan -nan
+1000000010: -nan -nan
+1000000020: -nan -nan
+1000000030: -nan -nan
+1000000040: -nan -nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: -nan -nan
+1000000110: -nan -nan
+
+@@ 462-text-type-nonul-fetch stderr 0
+
+@@ 462-text-type-nonul-fetch same:text-type-nonul.rrd 0
+
+@@ 469-text-lastds-nonul-fetch status 1
+0
+@@ 469-text-lastds-nonul-fetch stdout 437
+                              a                   b
+
+1000000000: -nan -nan
+1000000010: -nan -nan
+1000000020: -nan -nan
+1000000030: -nan -nan
+1000000040: -nan -nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: -nan -nan
+1000000110: -nan -nan
+
+@@ 469-text-lastds-nonul-fetch stderr 0
+
+@@ 469-text-lastds-nonul-fetch same:text-lastds-nonul.rrd 0
+
+@@ 476-text-cf-nonul-fetch status 1
+1
+@@ 476-text-cf-nonul-fetch stdout 437
+                              a                   b
+
+1000000000: -nan -nan
+1000000010: -nan -nan
+1000000020: -nan -nan
+1000000030: -nan -nan
+1000000040: -nan -nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: -nan -nan
+1000000110: -nan -nan
+
+@@ 476-text-cf-nonul-fetch stderr 66
+ERROR: unknown consolidation function 'MAXXXXXXXXXXXXXXXXXXDDDD'
+
+@@ 476-text-cf-nonul-fetch same:text-cf-nonul.rrd 0
+
