@@ -1850,23 +1850,6 @@ fn truncate_output(file: std::fs::File) -> Result<std::fs::File, OutputError> {
     Ok(file)
 }
 
-/// Whether `file` is the file at `path`.
-fn same_file(file: &std::fs::File, path: &str) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        match (file.metadata(), std::fs::metadata(path)) {
-            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
-            _ => false,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (file, path);
-        false
-    }
-}
-
 /// A writer that keeps the errno of its first failed write, so a failure of
 /// the output can be told apart from a failure to read the input.
 struct TrackedWriter<W> {
@@ -3968,7 +3951,7 @@ fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             // Rondi policy: the dump is streamed from the input, so an
             // output that is the input file itself is refused before it is
             // emptied (COMPATIBILITY_DEFECTS.md RD-026).
-            if same_file(&file, &positional[0]) {
+            if dump.is_input(&file) {
                 return Err(OutputError::Refused(format!(
                     "refusing to write the dump over its input '{}'",
                     positional[0]

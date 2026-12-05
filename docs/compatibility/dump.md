@@ -161,6 +161,9 @@ reports `'TTTTTTTTTTTTTTTTTTTT\x14'`). With
 whole document and then exits 1; Rondi reports the connection error and
 writes nothing (Rondi policy: a dump the caller asked to flush first is
 not written unflushed).
+Rondi streams the document, so an input that fails after the output file
+was opened (a read error, or a file truncated while it is dumped) leaves
+the part already written in the output file, and the command exits 1.
 
 **DU-14** (black-box; must). `<version>` prints `0003` when the version
 value of `open.md` OP-6 is 3 or less, and otherwise the version text as

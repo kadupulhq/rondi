@@ -173,7 +173,8 @@ type TextAt = usize;
 /// `COMPUTE` expression, and of all names kept for the expressions.
 // Rondi policy: a name with no NUL is followed for at most 1 MiB, and the
 // names a file's expressions show, and the expressions themselves, for at
-// most 16 MiB together; past that a name is its field (dump.md DU-15). Provenance: specification; dump.md DU-15.
+// most 16 MiB together; past that a name is its field (dump.md DU-15).
+// Provenance: specification; dump.md DU-15.
 const HELD_TEXT_LIMIT: usize = 1 << 20;
 const HELD_TEXT_BUDGET: usize = 16 << 20;
 
@@ -204,6 +205,25 @@ pub struct RrdDump {
 }
 
 impl RrdDump {
+    /// Whether `other` is the file being dumped, compared by device and
+    /// inode of the open handles so a path swapped since the open cannot
+    /// hide it.
+    pub fn is_input(&self, other: &File) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            match (self.file.metadata(), other.metadata()) {
+                (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+                _ => false,
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = other;
+            false
+        }
+    }
+
     /// Opens the `.rrd` file at `path` for dumping.
     pub fn open_path(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let path = path.as_ref();
@@ -331,7 +351,10 @@ impl RrdDump {
             )),
             (None, Some(index)) => Some(quoted(
                 "unknown data acquisition function",
-                &dump.text(STAT_HEAD_LEN + index * DS_DEF_LEN + 20, HELD_TEXT_LIMIT)?,
+                &dump.text(
+                    STAT_HEAD_LEN + index * DS_DEF_LEN + NAME_FIELD_LEN,
+                    HELD_TEXT_LIMIT,
+                )?,
             )),
             (None, None) => None,
         };
