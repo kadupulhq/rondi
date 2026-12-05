@@ -206,9 +206,9 @@ How items print:
   zero-filled rest of its mapping, so the two agree unless the file
   length is a multiple of the page size; vector `dump-eof-nonul`), and a
   text kept for the error message of DU-13 or as a name in a `COMPUTE`
-  expression is cut after 1 MiB; once the names and the expressions
-  built from them reach 16 MiB in all, further expressions show each
-  name only as the text of its field.
+  expression is cut after 1 MiB; once the names copied into the file's
+  expressions reach 16 MiB in all, every further copy shows the name only
+  as the text of its field.
 - **Long lines**: the `<name>`, `<type>` and `<last_ds>` lines are cut after their first 255 bytes, counting the
   leading tabs, the tags and the newline; a longer line loses its end and
   runs straight into the next line (black-box, macOS arm64, Linux aarch64
