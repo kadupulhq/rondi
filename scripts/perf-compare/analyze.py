@@ -29,10 +29,9 @@ def main():
     ref = sys.argv[2] if len(sys.argv) > 2 else "C"
     runs = collections.defaultdict(dict)   # (case, mode, rep) -> impl -> result
     files = collections.defaultdict(dict)
-    for line in open(path):
-        if not line.startswith("{"):
-            continue
-        row = json.loads(line)
+    with open(path) as handle:
+        rows = [json.loads(line) for line in handle if line.startswith("{")]
+    for row in rows:
         key = (row["case"], row["mode"], row["rep"])
         if "result" in row:
             runs[key][row["impl"]] = row["result"]

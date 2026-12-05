@@ -18,7 +18,8 @@ STAT_HEAD, DS_DEF, RRA_DEF, LIVE_HEAD, PDP_PREP, CDP_PREP, RRA_PTR = 128, 120, 1
 
 
 def normalize(path):
-    data = bytearray(open(path, "rb").read())
+    with open(path, "rb") as handle:
+        data = bytearray(handle.read())
     if data[0:4] != b"RRD\0" or data[4:9] != b"0003\0":
         sys.exit(f"{path}: not a version 0003 RRD file")
     ds_count, rra_count = struct.unpack_from("<QQ", data, 24)
@@ -38,7 +39,8 @@ def normalize(path):
         offset += size
     if offset != len(data):
         sys.exit(f"{path}: expected {offset} bytes, found {len(data)}")
-    open(path, "wb").write(data)
+    with open(path, "wb") as handle:
+        handle.write(data)
 
 
 for name in sys.argv[1:]:
