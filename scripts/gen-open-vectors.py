@@ -35,7 +35,8 @@ ENV.pop("RRDCACHED_ADDRESS", None)
 DS_DEFS = 128
 RRA_DEFS = DS_DEFS + 2 * 120
 LIVE_HEAD = RRA_DEFS + 2 * 120
-RRA_PTRS = LIVE_HEAD + 16 + 2 * 112 + 4 * 80
+PDP_PREP = LIVE_HEAD + 16
+RRA_PTRS = PDP_PREP + 2 * 112 + 4 * 80
 
 COMMANDS = {
     "info": ["info"],
@@ -157,6 +158,27 @@ def inputs(base):
         "pdp0": edit((RRA_DEFS + 32, q(0))),
         "rows-huge": edit((RRA_DEFS + 24, q(2**60))),
         "rows-max": edit((RRA_DEFS + 24, q(-1))),
+        # dump.md DU-14 to DU-17, read with `dump` only (DUMP_ONLY).
+        "dump-neg-heartbeat": edit((DS_DEFS + 40, q(-5))),
+        "dump-xff-nan": edit((RRA_DEFS + 40, struct.pack("<d", float("nan"))),
+                             (RRA_DEFS + 120 + 40, q(0xfff8000000000001))),
+        "dump-lastds-nonul": edit((PDP_PREP, b"x" * 30 + b"yy" + q(0x4142434445464748))),
+        "dump-name-nonul": edit((DS_DEFS, b"n" * 20)),
+        "dump-raw-name": edit((DS_DEFS, b"<&\xe9\"'>\x01\0")),
+        "dump-ver-past": edit((4, b"0005xABCDEFG")),
+        "dump-lu-neg15": edit((LIVE_HEAD, q(-15))),
+        # 1844674407370955162 PDPs of 10 seconds wrap to rows of 4 seconds.
+        "dump-pdp-wrap": edit((RRA_DEFS + 120 + 32, q((2**64 + 4) // 10))),
+        # 11 January of year -2147481748 and 1 June of year 2147483647.
+        "dump-lu-min": edit((LIVE_HEAD, q(-67768040608876800))),
+        "dump-lu-max": edit((LIVE_HEAD, q(67767976215043200))),
+        "dump-bad-types": edit((DS_DEFS + 20, b"BOGUS1\0"), (DS_DEFS + 140, b"BOGUS2\0")),
+        "dump-bad-names": edit((DS_DEFS + 20, b"BOGUS1\0"), (DS_DEFS + 140, b"BOGUS2\0"),
+                               (RRA_DEFS, b"BADCF\0\0\0")),
+        "dump-type-nonul": edit((DS_DEFS + 20, b"T" * 20)),
+        "dump-cf-nonul": edit((RRA_DEFS, b"C" * 20 + b"DDDD")),
+        "dump-line-cap": edit((PDP_PREP + 112, b"A" * 300 + b"\0")),
+        "dump-eof-nonul": edit((PDP_PREP + 112, b"A" * (rows_end - PDP_PREP - 112))),
     }
 
 
@@ -168,6 +190,8 @@ UNDEFINED = {"ds0", "ds-wrap", "ds-max", "rra-wrap", "step0", "rows0",
 # so large that `dump`'s row offset overflows (OP-10).
 UNDEFINED_CASES = {(name, "dump") for name in
                    ("relabel0001", "relabel-empty", "relabel-neg", "relabel-abcd")}
+# Inputs for dump's own rules, read only with `dump`.
+DUMP_ONLY_PREFIX = "dump-"
 # Documented divergences Rondi still has: (input, command) -> note.
 DIVERGENT: dict[tuple[str, str], str] = {}
 
@@ -176,6 +200,8 @@ def cases(names):
     out = []
     for name in names:
         for key, template in COMMANDS.items():
+            if name.startswith(DUMP_ONLY_PREFIX) and key != "dump":
+                continue
             args = [name + ".rrd" if a is None else a for a in template]
             if template[1:2] != [None]:
                 args = args + [name + ".rrd"]

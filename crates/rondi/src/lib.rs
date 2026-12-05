@@ -21,6 +21,7 @@ mod rpn;
 mod rrd_binary;
 mod rrd_create;
 mod rrd_definitions;
+mod rrd_dump;
 mod rrd_fetch;
 mod rrd_number;
 mod rrd_open;
@@ -44,8 +45,8 @@ pub use format::{
 pub use hw_tune::{HwTuneOption, tune_holt_winters, tune_holt_winters_file};
 pub use locale::{Locale, TimeLocale};
 pub use rrd_binary::{
-    RrdArchiveInfo, RrdCdpPrepInfo, RrdDataSourceInfo, RrdDumpHeader, RrdFetchRows, RrdInfo,
-    RrdResizeAction, cf_conv_error, create_rrd_file, dst_conv_error, dump_rrd_file,
+    RrdArchiveInfo, RrdCdpPrepInfo, RrdDataSourceInfo, RrdDump, RrdDumpHeader, RrdFetchRows,
+    RrdInfo, RrdResizeAction, cf_conv_error, create_rrd_file, dst_conv_error, dump_rrd_file,
     dump_rrd_file_with_header, dump_rrd_file_with_header_bytes, dump_rrd_open_file,
     dump_rrd_open_file_bytes, fetch_rrd_file, fetch_rrd_open_file, fetch_rrd_open_rows,
     fetch_rrd_rows, first_rrd_time, first_rrd_time_from_info, inspect_rrd_file,

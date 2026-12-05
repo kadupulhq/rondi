@@ -17,29 +17,11 @@ use crate::format::DatabaseFile;
 use crate::format_value::data_value;
 use crate::rrd_binary::RrdDumpHeader;
 
-const DTD_HEADER: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
-<!DOCTYPE rrd SYSTEM \"https://oss.oetiker.ch/rrdtool/rrdtool.dtd\">\n\
-<!-- Round Robin Database Dump -->\n\
-<rrd>\n";
-
-const XSD_HEADER: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
-<!-- Round Robin Database Dump -->\n\
-<rrd xmlns=\"https://oss.oetiker.ch/rrdtool/rrdtool-dump.xml\" \
-xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n\
-\txsi:schemaLocation=\"https://oss.oetiker.ch/rrdtool/rrdtool-dump.xml \
-https://oss.oetiker.ch/rrdtool/rrdtool-dump.xsd\">\n";
-
-const BARE_HEADER: &str = "<!-- Round Robin Database Dump -->\n<rrd>\n";
-
 /// The dump of `db` with the given header (DU-1).
 pub(crate) fn dump(db: &DatabaseFile, header: RrdDumpHeader) -> String {
     let definition = &db.definition;
     let mut out = String::with_capacity(4096);
-    out.push_str(match header {
-        RrdDumpHeader::Dtd => DTD_HEADER,
-        RrdDumpHeader::Xsd => XSD_HEADER,
-        RrdDumpHeader::None => BARE_HEADER,
-    });
+    out.push_str(header.text());
     // Writing to a String cannot fail, so the results are ignored.
     let _ = write!(
         out,
@@ -346,14 +328,14 @@ mod tests {
     fn headers_follow_the_option() {
         let db = fresh();
         let bare = dump(&db, RrdDumpHeader::None);
-        let body = bare.strip_prefix(BARE_HEADER).unwrap();
+        let body = bare.strip_prefix(RrdDumpHeader::None.text()).unwrap();
         let dtd = dump(&db, RrdDumpHeader::Dtd);
         assert!(dtd.starts_with(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
              <!DOCTYPE rrd SYSTEM \"https://oss.oetiker.ch/rrdtool/rrdtool.dtd\">\n\
              <!-- Round Robin Database Dump -->\n<rrd>\n\t<version>"
         ));
-        assert_eq!(dtd.strip_prefix(DTD_HEADER), Some(body));
+        assert_eq!(dtd.strip_prefix(RrdDumpHeader::Dtd.text()), Some(body));
         let xsd = dump(&db, RrdDumpHeader::Xsd);
         let first_lines: Vec<&str> = xsd.lines().take(4).collect();
         assert_eq!(
@@ -367,7 +349,7 @@ mod tests {
                  https://oss.oetiker.ch/rrdtool/rrdtool-dump.xsd\">",
             ]
         );
-        assert_eq!(xsd.strip_prefix(XSD_HEADER), Some(body));
+        assert_eq!(xsd.strip_prefix(RrdDumpHeader::Xsd.text()), Some(body));
     }
 
     // RRDtool keeps the reading text whatever the bounds (an ABSOLUTE

@@ -8,7 +8,7 @@ definition and updates, and how `Store::restore`
 a document. It was written from the `rrddump(1)` manual of
 RRDtool 1.11.0 and black-box runs of `rrdtool dump`, `rrdtool restore` and
 `rrdtool update`; no RRDtool source was read. The `.rrd` dump in
-`rrd_binary.rs` is not derived from it. The document's grammar as a reader
+`crates/rondi/src/rrd_dump.rs` is written from the section below. The document's grammar as a reader
 sees it is in [restore.md](restore.md).
 
 ## Terms
@@ -149,7 +149,14 @@ file; Rondi leaves an existing output file in place (RD-026). A file that
 opens but holds an unknown DS type or CF still produces the whole
 document, on standard output or in the output file, and then fails with
 `unknown data acquisition function '<type>'` or
-`unknown consolidation function '<cf>'`; Rondi does the same. With
+`unknown consolidation function '<cf>'`; Rondi does the same. When
+several names are unknown, the error names the last unknown function, or
+the last unknown DS type when every function is known; the name is the
+text of DU-15, so a type with no NUL carries the bytes after its field
+(probes on macOS arm64: unknown types in both DS and an unknown function
+in archive 0 report the function; unknown types only report the second
+DS; a 20-byte type `TTTTTTTTTTTTTTTTTTTT` followed by a heartbeat of 20
+reports `'TTTTTTTTTTTTTTTTTTTT\x14'`). With
 `--daemon` naming a daemon that cannot be reached, RRDtool writes the
 whole document and then exits 1; Rondi reports the connection error and
 writes nothing (Rondi policy: a dump the caller asked to flush first is
@@ -191,7 +198,25 @@ How items print:
   A field with no NUL is read on past its end until a NUL: a 20-byte name
   with no NUL continues into the type field, and a 30-byte `last_ds` with
   no NUL continues into the two padding bytes after it, the unknown-seconds
-  word and on into the PDP value.
+  word and on into the PDP value. Rondi policy: a text with no NUL
+  before the end of the file ends there (the reference reads on into the
+  zero-filled rest of its mapping, so the two agree unless the file
+  length is a multiple of the page size; vector `dump-eof-nonul`), and a
+  text kept for the error message of DU-13 or as a name in a `COMPUTE`
+  expression is cut after 1 MiB; once the names and the expressions
+  built from them reach 16 MiB in all, further expressions show each
+  name only as the text of its field.
+- **Long lines**: the `<name>`, `<type>` and `<last_ds>` lines are cut after their first 255 bytes, counting the
+  leading tabs, the tags and the newline; a longer line loses its end and
+  runs straight into the next line (black-box, macOS arm64, Linux aarch64
+  and x86_64: a `last_ds` of 240 bytes prints as
+  `\t\t<last_ds>`, the 240 bytes and `</la`; one of 300 bytes as 244 of
+  them; a name or type run through the next definition also stops at 255
+  bytes; vector `dump-line-cap`). The `<version>` and `<cf>` texts
+  cannot grow that long in a file that opens; Rondi cuts their lines the
+  same way. The `<cdef>` line of
+  CP-9 is not cut (a 392-byte line was printed whole), and neither are
+  row lines.
 
 Holt-Winters archives print the items of `holt-winters.md` HW-4 and
 `COMPUTE` sources those of `compute.md` CP-8 and CP-9.
@@ -208,16 +233,34 @@ seconds taken as an unsigned word; row *k* from the newest is stamped
 *L* − *k*·*D* mod 2^64, printed signed. A last update of −15 with
 *D* = 10 gives a newest stamp of −16, and a step of
 6148914691236517206 with *p* = 3 gives *D* = 2. When *D* is 0 the result
-is **undefined**.
+is **undefined**; Rondi fails before writing anything, as it does for an
+archive of no rows or rows past the end of the file (open.md OP-9). A
+file with no data sources (left by `tune`) prints an empty `<row></row>`
+per row; Rondi refuses one whose row count exceeds the file length,
+since such rows take no space (Rondi policy).
 
 **DU-17** (black-box; must). The local-time comments (DU-3) are printed
 when the local year (in the process's zone) lies between −2147481748 and 2147485547, the years a
 32-bit year count from 1900 can hold: a last update of
 −67768040609740800 prints a year of −2147481748 in UTC, while in a zone
 west of UTC the same time falls before that year. Outside that range the
-comment is **undefined** (RRDtool prints unrelated digits).
+comment is **undefined** (RRDtool prints unrelated digits). On Linux
+(aarch64 and x86_64) the year above 2147483647 wraps: 21 December
+2147485547 prints as year `-2147481749`, so only years up to 2147483647
+print the same on every covered platform (vector `dump-lu-max`, 1 June
+2147483647). The comment is the C library's local time and `%Y-%m-%d
+%H:%M:%S %z` text; on macOS `%z` shows the zone's standard offset plus
+an hour in daylight time rather than its local mean time offset
+(`1800-05-31 16:07:02 -0800` in `America/Los_Angeles`). Rondi formats
+the comments with the same C library calls, and a time the C library
+cannot convert prints in UTC (Rondi policy).
 
 ## Tests
+
+The `.rrd` dump is implemented in `crates/rondi/src/rrd_dump.rs`, whose
+unit tests cover DU-15 and DU-16; the `dump-*` inputs of the open vectors
+(`crates/rondi-cli/tests/data/open`, `scripts/gen-open-vectors.py`)
+replay DU-13 to DU-17 against the reference.
 
 `crates/rondi/tests/native_differential.rs` dumps each random `.rondi`
 database and compares the text line for line with `rrdtool dump` of the
