@@ -146,7 +146,7 @@ Before reading the input, RRDtool deletes an existing output file of that
 name and creates it only after the input opens, so an input that fails to
 open (missing, a directory, a bad cookie, a short file) leaves no output
 file; Rondi leaves an existing output file in place (RD-026). A file that
-opens but holds an unknown DS type or CF (OP-9) still produces the whole
+opens but holds an unknown DS type or CF still produces the whole
 document, on standard output or in the output file, and then fails with
 `unknown data acquisition function '<type>'` or
 `unknown consolidation function '<cf>'`; Rondi does the same. With
@@ -190,7 +190,8 @@ How items print:
   its field to the first NUL byte, and bytes after that NUL are ignored.
   A field with no NUL is read on past its end until a NUL: a 20-byte name
   with no NUL continues into the type field, and a 30-byte `last_ds` with
-  no NUL continues into the two bytes after it and on into the PDP value.
+  no NUL continues into the two padding bytes after it, the unknown-seconds
+  word and on into the PDP value.
 
 Holt-Winters archives print the items of `holt-winters.md` HW-4 and
 `COMPUTE` sources those of `compute.md` CP-8 and CP-9.
@@ -210,9 +211,10 @@ seconds taken as an unsigned word; row *k* from the newest is stamped
 is **undefined**.
 
 **DU-17** (black-box; must). The local-time comments (DU-3) are printed
-when the local year lies between −2147481748 and 2147485547, the years a
+when the local year (in the process's zone) lies between −2147481748 and 2147485547, the years a
 32-bit year count from 1900 can hold: a last update of
-−67768040609740800 prints a year of −2147481748. Outside that range the
+−67768040609740800 prints a year of −2147481748 in UTC, while in a zone
+west of UTC the same time falls before that year. Outside that range the
 comment is **undefined** (RRDtool prints unrelated digits).
 
 ## Tests
