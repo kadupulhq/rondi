@@ -31,7 +31,7 @@ use it as a source for new work.
 | NaN and infinity text, locale decimal point | [format-strings.md](compatibility/format-strings.md) FS-14; [cli.md](compatibility/cli.md) CLI-49; [restore.md](compatibility/restore.md) RS-52 |
 | `restore` | [restore.md](compatibility/restore.md) |
 | `resize` | [resize.md](compatibility/resize.md) |
-| `tune` | [tune-modify.md](compatibility/tune-modify.md); Holt-Winters parameters in [holt-winters.md](compatibility/holt-winters.md) |
+| `tune` | [tune-modify.md](compatibility/tune-modify.md); header options in [tune-header.md](compatibility/tune-header.md); Holt-Winters parameters in [holt-winters.md](compatibility/holt-winters.md) |
 | At-style times, `update` timestamps, `dump` date comments | [time-spec.md](compatibility/time-spec.md); TS-47 and TS-57 for daylight-saving flags, TS-67 to TS-71 |
 | Pipe mode (`rrdtool -`) | [pipe-mode.md](compatibility/pipe-mode.md) |
 | `rrdcached` requests: `HELP`, `STATS`, `SUSPEND`/`RESUME`, `DUMP`, `TUNE`, `FETCH`, `FETCHBIN` | [rrdcached.md](compatibility/rrdcached.md) RC-20, RC-21, RC-55, RC-110 to RC-112, RC-95, RC-90, RC-70, RC-74 |
