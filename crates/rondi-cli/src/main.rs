@@ -4261,25 +4261,64 @@ fn tune_resize_op(spec: &str) -> Result<rondi::RrdStructureOp, Box<dyn std::erro
     Ok(rondi::RrdStructureOp::ResizeArchive { index, change })
 }
 
-/// `sscanf(spec, "%u:%c%u", &idx, &sign, &number) == 3`.
-fn tune_scan_rra_op(spec: &str) -> Option<(libc::c_uint, u8, libc::c_uint)> {
-    let input = cparse::c_string(spec);
-    let mut index: libc::c_uint = 0;
-    let mut sign: libc::c_char = 0;
-    let mut number: libc::c_uint = 0;
-    // SAFETY: each conversion writes the object its argument points to.
-    let matched = unsafe {
-        libc::sscanf(
-            input.as_ptr(),
-            c"%u:%c%u".as_ptr(),
-            &mut index as *mut libc::c_uint,
-            &mut sign as *mut libc::c_char,
-            &mut number as *mut libc::c_uint,
-        )
-    };
-    (matched == 3).then_some((index, sign as u8, number))
+/// Reads the text after `RRA#`: an index, a colon, one operator byte and a
+/// row count, as `(index, operator, rows)`. `None` means the parse failed.
+///
+/// Compatibility: each number takes leading white space, an optional sign and
+/// at least one digit; other trailing text is ignored.
+/// Provenance: black-box compatibility test; tune-modify.md TM-12 and TM-13.
+fn tune_scan_rra_op(spec: &str) -> Option<(u32, u8, u32)> {
+    let (index, rest) = scan_wrapped_u32(spec.as_bytes())?;
+    let rest = rest.strip_prefix(b":")?;
+    let (&operator, rest) = rest.split_first()?;
+    let (rows, _) = scan_wrapped_u32(rest)?;
+    Some((index, operator, rows))
 }
 
+/// Reads one TM-12 number from the start of `input` and returns it with the
+/// unread remainder. The magnitude saturates at 2^64 - 1, a minus sign negates
+/// it modulo 2^64, and the result is reduced modulo 2^32.
+fn scan_wrapped_u32(input: &[u8]) -> Option<(u32, &[u8])> {
+    let start = input
+        .iter()
+        .position(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'))
+        .unwrap_or(input.len());
+    let mut rest = &input[start..];
+    let negative = match rest.first() {
+        Some(b'-') => {
+            rest = &rest[1..];
+            true
+        }
+        Some(b'+') => {
+            rest = &rest[1..];
+            false
+        }
+        _ => false,
+    };
+    let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    if digits == 0 {
+        return None;
+    }
+    let mut magnitude: u64 = 0;
+    let mut saturated = false;
+    for &digit in &rest[..digits] {
+        match magnitude
+            .checked_mul(10)
+            .and_then(|value| value.checked_add(u64::from(digit - b'0')))
+        {
+            Some(value) => magnitude = value,
+            None => saturated = true,
+        }
+    }
+    let wide = if saturated {
+        u64::MAX
+    } else if negative {
+        magnitude.wrapping_neg()
+    } else {
+        magnitude
+    };
+    Some((wide as u32, &rest[digits..]))
+}
 fn rrdtool_resize(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help("resize");
@@ -5669,5 +5708,75 @@ mod fetch_format_tests {
         let mut formatter = FetchValueFormatter::new(",".to_owned());
         assert_eq!(rust(&mut formatter, 1.5), "1,5000000000e+00");
         assert_eq!(rust(&mut formatter, -2.5e-300), "-2,5000000000e-300");
+    }
+}
+
+#[cfg(test)]
+mod tune_rra_scan_tests {
+    use super::tune_scan_rra_op;
+
+    fn scan(spec: &str) -> Option<(u32, u8, u32)> {
+        tune_scan_rra_op(spec)
+    }
+
+    #[test]
+    fn reads_index_operator_and_rows() {
+        assert_eq!(scan("00:+1"), Some((0, b'+', 1)));
+        assert_eq!(scan("1:+2junk"), Some((1, b'+', 2)));
+        assert_eq!(scan("1:-+1"), Some((1, b'-', 1)));
+        assert_eq!(scan("0:=4294967303"), Some((0, b'=', 7)));
+    }
+
+    #[test]
+    fn skips_every_kind_of_leading_white_space() {
+        for blank in [" ", "\t", "\n", "\x0b", "\x0c", "\r", " \t\n"] {
+            assert_eq!(scan(&format!("{blank}1:+{blank}2")), Some((1, b'+', 2)));
+        }
+    }
+
+    #[test]
+    fn accepts_signs() {
+        assert_eq!(scan("+0:+1"), Some((0, b'+', 1)));
+        assert_eq!(scan("-0:+1"), Some((0, b'+', 1)));
+        assert_eq!(scan("0:=-1"), Some((0, b'=', u32::MAX)));
+    }
+
+    #[test]
+    fn stops_at_the_first_non_digit() {
+        assert_eq!(scan("0x10:+1"), None);
+        assert_eq!(scan("0:=0x10"), Some((0, b'=', 0)));
+    }
+
+    #[test]
+    fn reduces_modulo_2_pow_32() {
+        assert_eq!(scan("4294967296:+1"), Some((0, b'+', 1)));
+        assert_eq!(scan("4294967297:+1"), Some((1, b'+', 1)));
+    }
+
+    #[test]
+    fn saturates_at_2_pow_64_whatever_the_sign() {
+        let max = u32::MAX;
+        assert_eq!(scan("18446744073709551616:+1"), Some((max, b'+', 1)));
+        assert_eq!(scan("0:=18446744073709551621"), Some((0, b'=', max)));
+        assert_eq!(scan("0:=-18446744073709551621"), Some((0, b'=', max)));
+        assert_eq!(scan("0:=18446744073709551615"), Some((0, b'=', max)));
+        assert_eq!(scan("0:=-18446744073709551615"), Some((0, b'=', 1)));
+        assert_eq!(scan("0:=99999999999999999999999999"), Some((0, b'=', max)));
+    }
+
+    #[test]
+    fn takes_any_single_byte_as_the_operator() {
+        assert_eq!(scan("0: +1"), Some((0, b' ', 1)));
+        assert_eq!(scan("0::1"), Some((0, b':', 1)));
+        assert_eq!(scan("0:x1"), Some((0, b'x', 1)));
+    }
+
+    #[test]
+    fn fails_when_a_part_cannot_be_read() {
+        for spec in [
+            "", "x", "0", "0:", ":+1", "0:+", "0:=", "0:x", "0:+-", "0:+ ", "0 :+1", "0:é1",
+        ] {
+            assert_eq!(scan(spec), None, "{spec:?}");
+        }
     }
 }
