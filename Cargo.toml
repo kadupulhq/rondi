@@ -24,7 +24,8 @@ all = { level = "warn", priority = -1 }
 rondi = { path = "crates/rondi", version = "0.2.0" }
 rondi-server = { path = "crates/rondi-server", version = "0.2.0" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Snapshots must read back every f64 exactly.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 bytes = "1"
 http-body-util = "0.1"

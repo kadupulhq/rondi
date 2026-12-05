@@ -82,16 +82,26 @@ pub(crate) fn split(line: &[u8]) -> Option<Vec<Vec<u8>>> {
     let mut words = Vec::new();
     let mut current: Option<Vec<u8>> = None;
     let mut quote = None;
-    for &byte in line {
+    // A new word is sized to the next space, which bounds an unquoted
+    // word, so it does not grow a byte at a time.
+    let sized = |at: usize| {
+        let rest = &line[at..];
+        Vec::with_capacity(
+            rest.iter()
+                .position(|&byte| byte == b' ')
+                .unwrap_or(rest.len()),
+        )
+    };
+    for (at, &byte) in line.iter().enumerate() {
         match quote {
             Some(open) if byte == open => quote = None,
-            Some(_) => current.get_or_insert_with(Vec::new).push(byte),
+            Some(_) => current.get_or_insert_with(|| sized(at)).push(byte),
             None if byte == b' ' => words.extend(current.take()),
             None if byte == b'\'' || byte == b'"' => {
                 quote = Some(byte);
-                current.get_or_insert_with(Vec::new);
+                current.get_or_insert_with(|| sized(at));
             }
-            None => current.get_or_insert_with(Vec::new).push(byte),
+            None => current.get_or_insert_with(|| sized(at)).push(byte),
         }
     }
     if quote.is_some() {
@@ -310,8 +320,12 @@ fn respond(
         },
         Action::Run(words) => {
             let args = words
-                .iter()
-                .map(|word| String::from_utf8_lossy(word).into_owned())
+                .into_iter()
+                .map(|word| {
+                    String::from_utf8(word).unwrap_or_else(|error| {
+                        String::from_utf8_lossy(error.as_bytes()).into_owned()
+                    })
+                })
                 .collect::<Vec<_>>();
             match run(&args) {
                 Ok(()) => Reply::ok(Vec::new(), started),

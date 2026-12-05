@@ -200,9 +200,61 @@ pub fn data_value(value: f64) -> String {
         .unwrap_or_default()
 }
 
+/// Appends [`data_value`] of `value` to `out`. Dump and xport print one
+/// per stored value, so this writes the digits directly instead of going
+/// through the general printer and its intermediate strings; the result
+/// is the same text.
+pub fn push_data_value(out: &mut String, value: f64) {
+    if !value.is_finite() {
+        out.push_str(&data_value(value));
+        return;
+    }
+    const DECIMALS: u64 = 10;
+    let magnitude = value.abs();
+    let mut exponent = if magnitude == 0.0 {
+        0
+    } else {
+        decimal_exponent(magnitude)
+    };
+    let mut parts = split(magnitude / power(exponent), DECIMALS);
+    if parts.is_some_and(|(integer, _)| integer >= 10) {
+        exponent += 1;
+        parts = split(magnitude / power(exponent), DECIMALS);
+    }
+    // A failed conversion prints nothing, as in data_value.
+    let Some((integer, fraction)) = parts else {
+        return;
+    };
+    // -0 is not signed: it is not below zero.
+    if value < 0.0 {
+        out.push('-');
+    }
+    push_decimal(out, integer, 1);
+    out.push('.');
+    push_decimal(out, fraction, DECIMALS as usize);
+    out.push('e');
+    out.push(if exponent < 0 { '-' } else { '+' });
+    push_decimal(out, u64::from(exponent.unsigned_abs()), 2);
+}
+
+/// Appends `value` in decimal, zero padded to at least `width` digits.
+fn push_decimal(out: &mut String, mut value: u64, width: usize) {
+    let mut digits = [b'0'; 20];
+    let mut start = digits.len();
+    while value > 0 {
+        start -= 1;
+        digits[start] = b'0' + (value % 10) as u8;
+        value /= 10;
+    }
+    start = start.min(digits.len() - width);
+    for &digit in &digits[start..] {
+        out.push(char::from(digit));
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{data_value, decimal_exponent, power, scaled_number};
+    use super::{data_value, decimal_exponent, power, push_data_value, scaled_number};
     use crate::format_value::spec::NumberSpec;
 
     fn show(format: &str, value: f64) -> Option<String> {
@@ -283,5 +335,54 @@ mod tests {
         assert_eq!(data_value(-0.0), "0.0000000000e+00");
         assert_eq!(data_value(f64::NAN), "nan");
         assert_eq!(data_value(-5.0), "-5.0000000000e+00");
+    }
+
+    /// The direct writer prints exactly what the general printer does,
+    /// across rounding carries, powers of ten, subnormals, signed zero,
+    /// specials and arbitrary bit patterns.
+    #[test]
+    fn push_data_value_matches_data_value() {
+        let mut values = vec![
+            0.0,
+            -0.0,
+            f64::NAN,
+            -f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MAX,
+            f64::MIN,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            9.999_999_999_95,
+            9.999_999_999_949_999,
+            0.999_999_999_995,
+        ];
+        for exponent in -330..=310 {
+            let base = 10_f64.powi(exponent);
+            for value in [
+                base,
+                power(exponent),
+                base * 9.999_999_999_95,
+                base * 0.999_999_999_99,
+            ] {
+                values.push(value);
+                values.push(-value);
+                values.push(f64::from_bits(value.to_bits().wrapping_add(1)));
+                values.push(f64::from_bits(value.to_bits().wrapping_sub(1)));
+            }
+        }
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        while values.len() < 300_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            values.push(f64::from_bits(state));
+        }
+        let mut out = String::new();
+        for value in values {
+            out.clear();
+            push_data_value(&mut out, value);
+            assert_eq!(out, data_value(value), "bits {:#x}", value.to_bits());
+        }
     }
 }

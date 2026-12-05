@@ -1,7 +1,8 @@
 //! Rondi's storage and time-series semantics.
+mod archive;
 pub mod compatibility;
-mod consolidation;
 mod data_source;
+mod definition;
 mod format;
 pub mod format_value;
 pub mod graph;
@@ -10,6 +11,10 @@ mod hw_tune;
 pub mod import_export;
 pub mod layout;
 pub mod locale;
+mod native_dump;
+mod native_info;
+mod native_log;
+mod native_restore;
 mod numeric_cast;
 mod queries;
 mod rpn;
@@ -29,7 +34,9 @@ pub mod vdef;
 mod xml_reader;
 
 pub use format::{
-    ArchivePoint, DatabaseConfig, FORMAT_VERSION, FetchResult, RrdFetchResult, RrdFetchRow, Update,
+    ArchiveDefinition, ArchiveFetch, ArchivePoint, Consolidation, DataSourceDefinition,
+    DataSourceKind, DatabaseConfig, DatabaseDefinition, FORMAT_VERSION, FetchResult, FetchRow,
+    RangeFetch, RrdFetchResult, RrdFetchRow, Update,
 };
 pub use hw_tune::{HwTuneOption, tune_holt_winters, tune_holt_winters_file};
 pub use locale::{Locale, TimeLocale};

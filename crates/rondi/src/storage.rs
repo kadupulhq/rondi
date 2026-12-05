@@ -1,10 +1,16 @@
-use crate::data_source::apply_gauge_update;
+use crate::data_source::apply_update;
+use crate::definition::{new_database, validate_definition};
 use crate::format::{
-    DatabaseConfig, DatabaseFile, FORMAT_VERSION, FetchResult, RrdFetchResult, Update,
+    ArchiveFetch, Consolidation, DatabaseConfig, DatabaseDefinition, DatabaseFile, FetchResult,
+    RangeFetch, RrdFetchResult, Update,
 };
 use crate::import_export::{decode_snapshot, encode_snapshot};
-use crate::queries::fetch_retained;
-use crate::rrd_binary::{RrdInfo, fetch_rrd_file, inspect_path};
+use crate::native_dump;
+use crate::native_info;
+use crate::native_log::{self, CHECKPOINT_EVERY, Layout, Loaded};
+use crate::native_restore;
+use crate::queries::{self, fetch_archive, fetch_retained};
+use crate::rrd_binary::{RrdDumpHeader, RrdInfo, fetch_rrd_file, inspect_path};
 use crate::update::update_rrd_file;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -92,7 +98,7 @@ impl Default for StoreOptions {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct JournalRecord {
     id: String,
     database: String,
@@ -181,47 +187,131 @@ impl Store {
         })
     }
 
+    /// Create a database with one `GAUGE` data source named `value` and
+    /// one `AVERAGE` archive (NS-6).
     pub fn create(&self, name: &str, config: DatabaseConfig) -> Result<(), StoreError> {
-        let _mutation = self.mutation_guard()?;
-        validate_name(name)?;
         if config.step == 0 || config.heartbeat == 0 || config.rows == 0 {
             return Err(StoreError::InvalidConfig(
                 "step, heartbeat, and rows must be positive".into(),
             ));
         }
-        self.check_rows(config.rows)?;
-        let step = i64::try_from(config.step).map_err(|_| {
-            StoreError::InvalidConfig("step exceeds supported timestamp range".into())
-        })?;
-        let path = self.path(name);
-        let bucket_start = config
-            .start
-            .div_euclid(step)
-            .checked_mul(step)
-            .ok_or_else(|| {
-                StoreError::InvalidConfig("start exceeds supported bucket range".into())
-            })?;
-        let db = DatabaseFile {
-            version: FORMAT_VERSION,
-            last_update: config.start,
-            bucket_start,
-            config,
-            points: Vec::new(),
-            known_seconds: 0,
-            weighted_sum: 0.0,
-        };
-        self.write_new_db(name, &path, &db)
+        self.create_database(name, config.into())
     }
 
+    /// Create a database from a full definition
+    /// (`docs/compatibility/native-store.md` section 1).
+    pub fn create_database(
+        &self,
+        name: &str,
+        definition: DatabaseDefinition,
+    ) -> Result<(), StoreError> {
+        let _mutation = self.mutation_guard()?;
+        validate_name(name)?;
+        validate_definition(&definition)?;
+        self.check_rows(total_rows(&definition))?;
+        let path = self.path(name);
+        self.write_new_db(name, &path, &new_database(definition))
+    }
+
+    /// Update a database with one data source.
     pub fn update(&self, name: &str, update: Update) -> Result<(), StoreError> {
         let _mutation = self.mutation_guard()?;
-        self.update_unlocked(name, update)
+        self.update_unlocked(name, update.timestamp, &[update.value])
     }
 
-    fn update_unlocked(&self, name: &str, update: Update) -> Result<(), StoreError> {
-        let mut db = self.read_db(name)?;
-        apply_gauge_update(&mut db, &update)?;
-        self.write_db(&self.path(name), &db)
+    /// Update a database with one reading per data source, in definition
+    /// order; `None` is an unknown reading.
+    pub fn update_values(
+        &self,
+        name: &str,
+        timestamp: i64,
+        readings: &[Option<f64>],
+    ) -> Result<(), StoreError> {
+        let _mutation = self.mutation_guard()?;
+        self.update_unlocked(name, timestamp, readings)
+    }
+
+    fn update_unlocked(
+        &self,
+        name: &str,
+        timestamp: i64,
+        readings: &[Option<f64>],
+    ) -> Result<(), StoreError> {
+        // One handle serves the read and the append that follows it.
+        let (file, Loaded { mut db, layout }) = self.open_db(name, true)?;
+        apply_update(&mut db, timestamp, readings)?;
+        self.persist(name, layout, &db, timestamp, readings, Some(&file))
+    }
+
+    /// Record an update already applied to `db`: append it to the log, or
+    /// rewrite the file as a checkpoint when the log is due for one, is a
+    /// version 1 snapshot, or cannot safely be written in place. `opened`
+    /// is the writable handle `db` was read from, if the caller has one.
+    fn persist(
+        &self,
+        name: &str,
+        layout: Layout,
+        db: &DatabaseFile,
+        timestamp: i64,
+        readings: &[Option<f64>],
+        opened: Option<&File>,
+    ) -> Result<(), StoreError> {
+        let path = self.path(name);
+        if let Layout::Log { updates, end } = layout
+            && updates < CHECKPOINT_EVERY
+            && self.append_update(&path, opened, end, timestamp, readings)?
+        {
+            return Ok(());
+        }
+        self.write_db(&path, db)
+    }
+
+    /// Write one update frame at `end`, through `opened` or a new handle,
+    /// and sync the file's data. Inside the
+    /// zeros reserved after a checkpoint the file keeps its length, so the
+    /// sync has only data to write. Returns `false`, having written nothing,
+    /// when the file is not a private regular file, such as a hard link
+    /// planted to an outside file; the caller's rewrite then replaces the
+    /// link instead of writing through it.
+    #[cfg(unix)]
+    fn append_update(
+        &self,
+        path: &Path,
+        opened: Option<&File>,
+        end: u64,
+        timestamp: i64,
+        readings: &[Option<f64>],
+    ) -> Result<bool, StoreError> {
+        use std::os::unix::fs::FileExt;
+        let frame = native_log::encode_update(timestamp, readings)?;
+        let reopened;
+        let file = match opened {
+            Some(file) => file,
+            None => {
+                reopened = open_nofollow(path, true)?;
+                &reopened
+            }
+        };
+        if check_private_file(file, "database").is_err() {
+            return Ok(false);
+        }
+        // A torn frame at `end` is never longer than this one, so it is
+        // overwritten whole, and only zeros can follow.
+        file.write_all_at(&frame, end)?;
+        file.sync_data()?;
+        Ok(true)
+    }
+
+    #[cfg(not(unix))]
+    fn append_update(
+        &self,
+        _: &Path,
+        _: Option<&File>,
+        _: u64,
+        _: i64,
+        _: &[Option<f64>],
+    ) -> Result<bool, StoreError> {
+        Ok(false)
     }
 
     /// Journal first, sync it, then update and sync the round-robin file. A
@@ -242,16 +332,16 @@ impl Store {
             if prior.database != name || prior.update != update {
                 return Err(StoreError::RequestIdConflict);
             }
-            let mut db = self.read_db(name)?;
+            let Loaded { mut db, layout } = self.load_db(name)?;
             if db.last_update < update.timestamp {
-                apply_gauge_update(&mut db, &update)?;
-                self.write_db(&self.path(name), &db)?;
+                apply_update(&mut db, update.timestamp, &[update.value])?;
+                self.persist(name, layout, &db, update.timestamp, &[update.value], None)?;
             }
             return Ok(());
         }
-        let mut db = self.read_db(name)?;
+        let Loaded { mut db, layout } = self.load_db(name)?;
         // Validate before acknowledging the journal record.
-        apply_gauge_update(&mut db, &update)?;
+        apply_update(&mut db, update.timestamp, &[update.value])?;
         let mut journal_options = OpenOptions::new();
         journal_options.create(true).append(true);
         #[cfg(unix)]
@@ -292,9 +382,16 @@ impl Store {
             *journal_ids = None;
             return Err(error.into());
         }
-        index.ids.insert(record.id.clone(), record);
+        index.ids.insert(record.id.clone(), record.clone());
         index.records += 1;
-        self.write_db(&self.path(name), &db)?;
+        self.persist(
+            name,
+            layout,
+            &db,
+            record.update.timestamp,
+            &[record.update.value],
+            None,
+        )?;
         if index.records >= index.compact_at {
             // Every journaled record is now applied, so compaction only has
             // to honor the idempotency window.
@@ -329,7 +426,11 @@ impl Store {
             if record.update.timestamp <= db.last_update {
                 continue;
             }
-            self.update_unlocked(&record.database, record.update.clone())?;
+            self.update_unlocked(
+                &record.database,
+                record.update.timestamp,
+                &[record.update.value],
+            )?;
             replayed += 1;
         }
         *journal_ids = Some(JournalIndex::new(records));
@@ -408,6 +509,8 @@ impl Store {
         Ok(())
     }
 
+    /// `rows` is the total over a database's archives, so the limit bounds
+    /// the work of each read and update however the rows are divided.
     fn check_rows(&self, rows: usize) -> Result<(), StoreError> {
         if rows > self.options.max_rows {
             return Err(StoreError::InvalidConfig(format!(
@@ -477,7 +580,63 @@ impl Store {
 
     pub fn fetch(&self, name: &str) -> Result<FetchResult, StoreError> {
         let db = self.read_db(name)?;
-        Ok(fetch_retained(name, db))
+        fetch_retained(name, db)
+    }
+
+    /// The retained rows of archive `index`, in definition order, for
+    /// every data source, with their names.
+    pub fn fetch_archive(&self, name: &str, index: usize) -> Result<ArchiveFetch, StoreError> {
+        fetch_archive(name, self.read_db(name)?, index)
+    }
+
+    /// The rows from `start` to `end` of the archive `rrdtool fetch` would
+    /// read for `consolidation` at `resolution` seconds per row
+    /// (`docs/compatibility/fetch.md`).
+    pub fn fetch_range(
+        &self,
+        name: &str,
+        consolidation: Consolidation,
+        start: i64,
+        end: i64,
+        resolution: u64,
+    ) -> Result<RangeFetch, StoreError> {
+        queries::fetch_range(
+            name,
+            self.read_db(name)?,
+            consolidation,
+            start,
+            end,
+            resolution,
+        )
+    }
+
+    /// The database as `rrdtool dump` would write it
+    /// (`docs/compatibility/dump.md`).
+    pub fn dump(&self, name: &str, header: RrdDumpHeader) -> Result<String, StoreError> {
+        Ok(native_dump::dump(&self.read_db(name)?, header))
+    }
+
+    /// The database as `rrdtool info` would print it, with `filename` as
+    /// its first item (`docs/compatibility/info.md`).
+    pub fn info(&self, name: &str, filename: &str) -> Result<String, StoreError> {
+        Ok(native_info::info(&self.read_db(name)?, filename))
+    }
+
+    /// Create a database from the XML `rrdtool dump` writes, read as
+    /// `rrdtool restore` reads it, with `range_check` as its `-r`
+    /// (`docs/compatibility/dump.md`).
+    pub fn restore(&self, name: &str, xml: &[u8], range_check: bool) -> Result<(), StoreError> {
+        let _mutation = self.mutation_guard()?;
+        validate_name(name)?;
+        let db = native_restore::database_from_xml(xml, range_check)?;
+        self.check_rows(total_rows(&db.definition))?;
+        let path = self.path(name);
+        self.write_new_db(name, &path, &db)
+    }
+
+    /// The definition a database was created with.
+    pub fn definition(&self, name: &str) -> Result<DatabaseDefinition, StoreError> {
+        Ok(self.read_db(name)?.definition)
     }
 
     /// Inspect structural metadata in a native `.rrd` file without modifying it.
@@ -532,7 +691,7 @@ impl Store {
         validate_name(name)?;
         let path = self.path(name);
         let db = decode_snapshot(snapshot)?;
-        self.check_rows(db.config.rows)?;
+        self.check_rows(total_rows(&db.definition))?;
         self.write_new_db(name, &path, &db)
     }
 
@@ -547,14 +706,28 @@ impl Store {
     }
 
     fn read_db(&self, name: &str) -> Result<DatabaseFile, StoreError> {
+        self.load_db(name).map(|loaded| loaded.db)
+    }
+
+    fn load_db(&self, name: &str) -> Result<Loaded, StoreError> {
+        self.open_db(name, false).map(|(_, loaded)| loaded)
+    }
+
+    /// Open a database, also for writing when `writable`, and read it.
+    fn open_db(&self, name: &str, writable: bool) -> Result<(File, Loaded), StoreError> {
         validate_name(name)?;
         let path = self.path(name);
-        if !path.exists() {
-            return Err(StoreError::NotFound(name.into()));
-        }
+        // Only a failed open pays for the existence check, which keeps a
+        // dangling link reported as a missing database.
+        let mut file = match open_nofollow(&path, writable) {
+            Ok(file) => file,
+            Err(_) if !path.exists() => return Err(StoreError::NotFound(name.into())),
+            Err(error) => return Err(error.into()),
+        };
         let mut bytes = Vec::new();
-        open_read_nofollow(&path)?.read_to_end(&mut bytes)?;
-        decode_snapshot(&bytes)
+        file.read_to_end(&mut bytes)?;
+        let loaded = native_log::decode(&bytes)?;
+        Ok((file, loaded))
     }
 
     fn write_db(&self, path: &Path, db: &DatabaseFile) -> Result<(), StoreError> {
@@ -603,7 +776,8 @@ impl Store {
                 .mode(0o600);
         }
         let mut file = options.open(&tmp)?;
-        file.write_all(&encode_snapshot(db)?)?;
+        file.write_all(&native_log::encode_checkpoint(db)?)?;
+        file.write_all(&vec![0; native_log::reserved_tail(db)])?;
         file.sync_all()?;
         Ok(tmp)
     }
@@ -626,11 +800,15 @@ fn index_journal(records: Vec<JournalRecord>) -> HashMap<String, JournalRecord> 
 }
 
 fn check_native_journal_handle(file: &File) -> Result<(), StoreError> {
+    check_private_file(file, "journal")
+}
+
+fn check_private_file(file: &File, what: &str) -> Result<(), StoreError> {
     let metadata = file.metadata()?;
     if !metadata.is_file() {
-        return Err(StoreError::InvalidConfig(
-            "journal is not a regular file".into(),
-        ));
+        return Err(StoreError::InvalidConfig(format!(
+            "{what} is not a regular file"
+        )));
     }
     #[cfg(unix)]
     {
@@ -639,13 +817,19 @@ fn check_native_journal_handle(file: &File) -> Result<(), StoreError> {
             || metadata.uid() != rustix::process::geteuid().as_raw()
             || metadata.mode() & 0o022 != 0
         {
-            return Err(StoreError::InvalidConfig(
-                "journal must be owned by the daemon, unshared, and not group/world writable"
-                    .into(),
-            ));
+            return Err(StoreError::InvalidConfig(format!(
+                "{what} must be owned by the daemon, unshared, and not group/world writable"
+            )));
         }
     }
     Ok(())
+}
+
+/// The rows of all of a database's archives.
+fn total_rows(definition: &DatabaseDefinition) -> usize {
+    definition.archives.iter().fold(0, |total: usize, archive| {
+        total.saturating_add(archive.rows)
+    })
 }
 
 fn validate_name(name: &str) -> Result<(), StoreError> {
@@ -660,13 +844,22 @@ fn validate_name(name: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
-pub(crate) fn open_read_nofollow(path: &Path) -> Result<File, std::io::Error> {
+/// Open `path` without following a final symbolic link. A writable open
+/// is also nonblocking, so a planted FIFO cannot stall it.
+fn open_nofollow(path: &Path, writable: bool) -> Result<File, std::io::Error> {
     let mut options = OpenOptions::new();
-    options.read(true);
+    options.read(true).write(writable);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(crate::safe_fs::custom_flags(rustix::fs::OFlags::NOFOLLOW));
+        let nonblock = if writable {
+            rustix::fs::OFlags::NONBLOCK
+        } else {
+            rustix::fs::OFlags::empty()
+        };
+        options.custom_flags(crate::safe_fs::custom_flags(
+            rustix::fs::OFlags::NOFOLLOW | nonblock,
+        ));
     }
     options.open(path)
 }
@@ -674,6 +867,21 @@ pub(crate) fn open_read_nofollow(path: &Path) -> Result<File, std::io::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Open a store, waiting out a lock still shared with a child process
+    /// that another test thread forked while an earlier store was open: the
+    /// child holds the `flock` until it executes its program.
+    fn open_store(root: impl AsRef<Path>) -> Store {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            match Store::open(root.as_ref()) {
+                Err(StoreError::Owned) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                result => return result.unwrap(),
+            }
+        }
+    }
 
     #[cfg(unix)]
     #[test]
@@ -740,7 +948,7 @@ mod tests {
     #[test]
     fn bucket_boundaries_and_retention_rollover() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store.create("cpu", config()).unwrap();
         for (timestamp, value) in [
             (1_700_000_010, 2.0),
@@ -769,7 +977,7 @@ mod tests {
     #[test]
     fn concurrent_retries_with_one_request_id_append_one_record() {
         let dir = tempfile::tempdir().unwrap();
-        let store = std::sync::Arc::new(Store::open(dir.path()).unwrap());
+        let store = std::sync::Arc::new(open_store(dir.path()));
         store.create("cpu", config()).unwrap();
         let update = Update {
             timestamp: 1_700_000_010,
@@ -800,7 +1008,7 @@ mod tests {
     #[test]
     fn large_gap_processes_only_bounded_retention_rows() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store
             .create(
                 "cpu",
@@ -830,7 +1038,7 @@ mod tests {
     #[test]
     fn irregular_samples_are_time_weighted() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store.create("cpu", config()).unwrap();
         store
             .update(
@@ -856,7 +1064,7 @@ mod tests {
     #[test]
     fn unaligned_start_uses_the_next_epoch_step_boundary() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         let mut cfg = config();
         cfg.start += 3;
         store.create("cpu", cfg.clone()).unwrap();
@@ -877,7 +1085,7 @@ mod tests {
     #[test]
     fn heartbeat_expiry_and_unknown_values_make_unknown_buckets() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         let mut cfg = config();
         cfg.rows = 6;
         store.create("cpu", cfg).unwrap();
@@ -931,7 +1139,7 @@ mod tests {
     fn closing_interval_beyond_heartbeat_makes_the_whole_pdp_unknown() {
         // RRDtool 1.11.0 fetches 1000000010 as nan for these updates.
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store
             .create(
                 "cpu",
@@ -967,7 +1175,7 @@ mod tests {
     fn reopen_and_out_of_order_validation() {
         let dir = tempfile::tempdir().unwrap();
         {
-            let store = Store::open(dir.path()).unwrap();
+            let store = open_store(dir.path());
             store.create("cpu", config()).unwrap();
             store
                 .update(
@@ -979,7 +1187,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         assert_eq!(store.fetch("cpu").unwrap().points[0].value, Some(3.0));
         assert!(matches!(
             store.update(
@@ -1006,7 +1214,7 @@ mod tests {
     #[test]
     fn exactly_half_known_seconds_produce_a_known_pdp() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store.create("cpu", config()).unwrap();
         store
             .update(
@@ -1034,7 +1242,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let snapshot;
         {
-            let store = Store::open(dir.path()).unwrap();
+            let store = open_store(dir.path());
             store.create("cpu", config()).unwrap();
             snapshot = std::fs::read(dir.path().join("cpu.rondi")).unwrap();
             store
@@ -1057,7 +1265,7 @@ mod tests {
         }
         // Simulate a crash after the journal sync and before database rename.
         std::fs::write(dir.path().join("cpu.rondi"), snapshot).unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         assert_eq!(store.recover().unwrap(), 1);
         assert_eq!(store.fetch("cpu").unwrap().points[0].value, Some(7.0));
         assert_eq!(store.recover().unwrap(), 0);
@@ -1067,7 +1275,7 @@ mod tests {
     fn recovery_skips_records_for_a_removed_database() {
         let dir = tempfile::tempdir().unwrap();
         {
-            let store = Store::open(dir.path()).unwrap();
+            let store = open_store(dir.path());
             for name in ["cpu", "gone"] {
                 store.create(name, config()).unwrap();
                 store
@@ -1083,7 +1291,7 @@ mod tests {
             }
         }
         std::fs::remove_file(dir.path().join("gone.rondi")).unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         assert_eq!(store.recover_counting_skipped().unwrap(), (0, 1));
         assert_eq!(store.fetch("cpu").unwrap().points[0].value, Some(7.0));
     }
@@ -1093,7 +1301,7 @@ mod tests {
         use std::io::Write as _;
         let dir = tempfile::tempdir().unwrap();
         {
-            let store = Store::open(dir.path()).unwrap();
+            let store = open_store(dir.path());
             store.create("cpu", config()).unwrap();
             store
                 .update_durable(
@@ -1112,7 +1320,7 @@ mod tests {
                 .write_all(b"{\"id\":\"torn")
                 .unwrap();
         }
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store.recover().unwrap();
         for (timestamp, id) in [(1_700_000_020, "req-2"), (1_700_000_030, "req-3")] {
             store
@@ -1136,12 +1344,12 @@ mod tests {
     fn durable_update_after_a_torn_tail_starts_a_new_journal_line() {
         let dir = tempfile::tempdir().unwrap();
         {
-            let store = Store::open(dir.path()).unwrap();
+            let store = open_store(dir.path());
             store.create("cpu", config()).unwrap();
             std::fs::write(dir.path().join("rondi.journal"), b"{\"id\":\"torn").unwrap();
         }
         {
-            let store = Store::open(dir.path()).unwrap();
+            let store = open_store(dir.path());
             store
                 .update_durable(
                     "cpu",
@@ -1153,7 +1361,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         assert_eq!(store.recover().unwrap(), 0);
         assert_eq!(
             fs::read_to_string(dir.path().join("rondi.journal"))
@@ -1167,7 +1375,7 @@ mod tests {
     #[test]
     fn create_rejects_row_counts_above_the_store_limit() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         let mut cfg = config();
         cfg.rows = usize::MAX;
         assert!(matches!(
@@ -1234,7 +1442,7 @@ mod tests {
         cfg.rows = 10;
         store.create("cpu", cfg).unwrap();
         let other = tempfile::tempdir().unwrap();
-        let source = Store::open(other.path()).unwrap();
+        let source = open_store(other.path());
         let mut cfg = config();
         cfg.rows = 11;
         source.create("big", cfg).unwrap();
@@ -1248,7 +1456,7 @@ mod tests {
     #[test]
     fn retry_inside_the_window_stays_idempotent_after_compaction() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store.create("cpu", config()).unwrap();
         let update = Update {
             timestamp: 1_700_000_010,
@@ -1276,7 +1484,7 @@ mod tests {
     #[test]
     fn retry_after_the_window_is_a_new_request() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store.create("cpu", config()).unwrap();
         let update = Update {
             timestamp: 1_700_000_010,
@@ -1310,7 +1518,7 @@ mod tests {
     fn compaction_keeps_records_recovery_still_needs() {
         let dir = tempfile::tempdir().unwrap();
         {
-            let store = Store::open(dir.path()).unwrap();
+            let store = open_store(dir.path());
             store.create("cpu", config()).unwrap();
         }
         // A record older than the window whose database write never landed.
@@ -1319,7 +1527,7 @@ mod tests {
             b"{\"id\":\"req-1\",\"database\":\"cpu\",\"update\":{\"timestamp\":1700000010,\"value\":7.0},\"accepted\":1}\n",
         )
         .unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         compact_at(&store, unix_now());
         assert_eq!(journal_lines(dir.path()), 1);
         assert_eq!(store.recover().unwrap(), 1);
@@ -1333,7 +1541,7 @@ mod tests {
     fn records_without_an_acceptance_time_compact_once_applied() {
         let dir = tempfile::tempdir().unwrap();
         {
-            let store = Store::open(dir.path()).unwrap();
+            let store = open_store(dir.path());
             store.create("cpu", config()).unwrap();
             store
                 .update_durable(
@@ -1350,7 +1558,7 @@ mod tests {
             .unwrap()
             .replace(",\"accepted\":", ",\"ignored\":");
         fs::write(dir.path().join(JOURNAL), legacy).unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         assert_eq!(store.recover().unwrap(), 0);
         assert_eq!(journal_lines(dir.path()), 0);
     }
@@ -1363,7 +1571,7 @@ mod tests {
     fn durable_update_syncs_the_directory_after_creating_the_journal() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store.create("cpu", config()).unwrap();
         let unreadable = fs::Permissions::from_mode(0o300);
         fs::set_permissions(dir.path(), unreadable).unwrap();
@@ -1392,7 +1600,7 @@ mod tests {
     #[test]
     fn durable_updates_compact_once_the_threshold_is_reached() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store.create("cpu", config()).unwrap();
         // An applied record from outside the window.
         fs::write(
@@ -1424,7 +1632,7 @@ mod tests {
     fn interrupted_compaction_leaves_a_usable_journal() {
         let dir = tempfile::tempdir().unwrap();
         {
-            let store = Store::open(dir.path()).unwrap();
+            let store = open_store(dir.path());
             store.create("cpu", config()).unwrap();
             store
                 .update_durable(
@@ -1439,7 +1647,7 @@ mod tests {
         }
         // A crash before the rename leaves a stray, possibly partial, file.
         fs::write(dir.path().join(JOURNAL_COMPACT_TMP), b"{\"id\":\"par").unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         assert_eq!(store.recover().unwrap(), 0);
         assert_eq!(journal_lines(dir.path()), 1);
         store
@@ -1461,7 +1669,7 @@ mod tests {
     #[test]
     fn durable_retry_requires_matching_request_id_contents() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store.create("cpu", config()).unwrap();
         let update = Update {
             timestamp: 1_700_000_010,
@@ -1487,17 +1695,245 @@ mod tests {
     #[test]
     fn storage_file_has_persistent_format_version() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store.create("cpu", config()).unwrap();
-        let contents = std::fs::read_to_string(dir.path().join("cpu.rondi")).unwrap();
-        let json: serde_json::Value = serde_json::from_str(&contents).unwrap();
-        assert_eq!(json["version"], FORMAT_VERSION);
+        let contents = std::fs::read(dir.path().join("cpu.rondi")).unwrap();
+        assert_eq!(&contents[..8], native_log::MAGIC);
+        assert_eq!(&contents[8..12], &native_log::LOG_VERSION.to_le_bytes());
+        // The checkpoint frame starts with the snapshot format version.
+        assert_eq!(
+            &contents[21..25],
+            &crate::format::FORMAT_VERSION.to_le_bytes()
+        );
+    }
+
+    fn sample(offset: i64) -> Update {
+        Update {
+            timestamp: 1_700_000_000 + offset,
+            value: Some((offset % 7) as f64),
+        }
+    }
+
+    fn layout(dir: &Path) -> Layout {
+        native_log::decode(&fs::read(dir.join("cpu.rondi")).unwrap())
+            .unwrap()
+            .layout
+    }
+
+    /// The state the updates produce applied in memory, without the log.
+    fn expected_points(updates: &[Update]) -> Vec<crate::format::ArchivePoint> {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_store(dir.path());
+        store.create("cpu", config()).unwrap();
+        let mut db = store.read_db("cpu").unwrap();
+        for update in updates {
+            apply_update(&mut db, update.timestamp, &[update.value]).unwrap();
+        }
+        fetch_retained("cpu", db).unwrap().points
+    }
+
+    #[test]
+    fn updates_append_to_the_log_and_checkpoint_periodically() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_store(dir.path());
+        store.create("cpu", config()).unwrap();
+        let length = || fs::metadata(dir.path().join("cpu.rondi")).unwrap().len();
+        let Layout::Log { end: created, .. } = layout(dir.path()) else {
+            panic!("a written file must be a log");
+        };
+        let mut checkpoint_length = length();
+        let updates: Vec<Update> = (1..=CHECKPOINT_EVERY as i64 + 3)
+            .map(|step| sample(step * 3))
+            .collect();
+        for (done, update) in updates.iter().enumerate() {
+            store.update("cpu", update.clone()).unwrap();
+            let appended = (done + 1) % (CHECKPOINT_EVERY + 1);
+            match layout(dir.path()) {
+                Layout::Log { updates, end } => {
+                    assert_eq!(updates, appended, "after update {}", done + 1);
+                    if appended == 0 {
+                        checkpoint_length = length();
+                    } else {
+                        // Appends fill the zeros reserved after the
+                        // checkpoint without changing the file's length.
+                        assert!(end > created);
+                        assert_eq!(length(), checkpoint_length, "after update {}", done + 1);
+                    }
+                    assert!(end <= length());
+                }
+                Layout::Snapshot => panic!("a written file must be a log"),
+            }
+        }
+        assert_eq!(
+            store.fetch("cpu").unwrap().points,
+            expected_points(&updates)
+        );
+        drop(store);
+        let reopened = open_store(dir.path());
+        assert_eq!(
+            reopened.fetch("cpu").unwrap().points,
+            expected_points(&updates)
+        );
+    }
+
+    #[test]
+    fn version_one_files_are_read_and_migrated_on_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = [sample(4), sample(13)];
+        {
+            let store = open_store(dir.path());
+            store.create("cpu", config()).unwrap();
+            for update in &first {
+                store.update("cpu", update.clone()).unwrap();
+            }
+            // Leave the database as an older release wrote it.
+            let snapshot = store.export_snapshot("cpu").unwrap();
+            fs::write(dir.path().join("cpu.rondi"), snapshot).unwrap();
+        }
+        assert_eq!(layout(dir.path()), Layout::Snapshot);
+        let store = open_store(dir.path());
+        assert_eq!(store.fetch("cpu").unwrap().points, expected_points(&first));
+        let mut all = first.to_vec();
+        all.push(sample(29));
+        store.update("cpu", sample(29)).unwrap();
+        assert!(matches!(layout(dir.path()), Layout::Log { updates: 0, .. }));
+        store.update("cpu", sample(41)).unwrap();
+        all.push(sample(41));
+        assert!(matches!(layout(dir.path()), Layout::Log { updates: 1, .. }));
+        assert_eq!(store.fetch("cpu").unwrap().points, expected_points(&all));
+    }
+
+    #[test]
+    fn a_torn_append_is_ignored_and_then_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cpu.rondi");
+        let acknowledged = [sample(4), sample(13)];
+        let lost = sample(22);
+        let store = open_store(dir.path());
+        store.create("cpu", config()).unwrap();
+        for update in &acknowledged {
+            store.update("cpu", update.clone()).unwrap();
+        }
+        let frames_end = |bytes: &[u8]| match native_log::decode(bytes).unwrap().layout {
+            Layout::Log { end, .. } => end as usize,
+            Layout::Snapshot => panic!("a written file must be a log"),
+        };
+        let before = fs::read(&path).unwrap();
+        let acknowledged_end = frames_end(&before);
+        store.update("cpu", lost).unwrap();
+        let after = fs::read(&path).unwrap();
+        let lost_end = frames_end(&after);
+        assert_eq!(after.len(), before.len(), "the append fills reserved zeros");
+        // Every crash point inside the unacknowledged append reads as the
+        // acknowledged state: over the reserved zeros, as this build writes
+        // it, and at the end of a file without them, as earlier builds and
+        // a zero-filled tail of any length do.
+        let mut tails = Vec::new();
+        for cut in acknowledged_end..lost_end {
+            let mut over_zeros = after.clone();
+            over_zeros[cut..lost_end].fill(0);
+            tails.push(over_zeros);
+            tails.push(after[..cut].to_vec());
+        }
+        let mut zeroed = before[..acknowledged_end].to_vec();
+        zeroed.extend(std::iter::repeat_n(0, 8192));
+        tails.push(zeroed);
+        for torn in tails {
+            fs::write(&path, &torn).unwrap();
+            assert_eq!(
+                store.fetch("cpu").unwrap().points,
+                expected_points(&acknowledged)
+            );
+            let next = sample(35);
+            store.update("cpu", next.clone()).unwrap();
+            let mut all = acknowledged.to_vec();
+            all.push(next);
+            let written = fs::read(&path).unwrap();
+            assert_eq!(&written[..acknowledged_end], &before[..acknowledged_end]);
+            assert_eq!(
+                layout(dir.path()),
+                Layout::Log {
+                    updates: acknowledged.len() + 1,
+                    end: lost_end as u64
+                }
+            );
+            assert!(written[lost_end..].iter().all(|&byte| byte == 0));
+            assert_eq!(store.fetch("cpu").unwrap().points, expected_points(&all));
+        }
+    }
+
+    #[test]
+    fn damage_inside_acknowledged_frames_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cpu.rondi");
+        let store = open_store(dir.path());
+        store.create("cpu", config()).unwrap();
+        let Layout::Log {
+            end: checkpoint, ..
+        } = layout(dir.path())
+        else {
+            panic!("a written file must be a log");
+        };
+        let checkpoint = checkpoint as usize;
+        store.update("cpu", sample(4)).unwrap();
+        store.update("cpu", sample(13)).unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[checkpoint + 12] ^= 0x01;
+        fs::write(&path, &bytes).unwrap();
+        assert!(store.fetch("cpu").is_err());
+        assert!(store.update("cpu", sample(22)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn appends_never_write_through_a_planted_hard_link() {
+        use std::os::unix::fs::MetadataExt;
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::open(temp.path().join("store")).unwrap();
+        store.create("cpu", config()).unwrap();
+        store.update("cpu", sample(4)).unwrap();
+        let path = store.root.join("cpu.rondi");
+        let external = temp.path().join("external");
+        fs::hard_link(&path, &external).unwrap();
+        let outside = fs::read(&external).unwrap();
+        store.update("cpu", sample(13)).unwrap();
+        store.update_durable("cpu", sample(22), "linked").unwrap();
+        assert_eq!(fs::read(&external).unwrap(), outside);
+        assert_eq!(fs::metadata(&path).unwrap().nlink(), 1);
+        assert_eq!(
+            store.fetch("cpu").unwrap().points,
+            expected_points(&[sample(4), sample(13), sample(22)])
+        );
+    }
+
+    #[test]
+    fn a_durable_update_lost_with_its_append_is_replayed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cpu.rondi");
+        {
+            let store = open_store(dir.path());
+            store.create("cpu", config()).unwrap();
+            store.update_durable("cpu", sample(4), "one").unwrap();
+            let before = fs::read(&path).unwrap();
+            store.update_durable("cpu", sample(13), "two").unwrap();
+            // A crash after the journal sync and before the database append
+            // reached the disk.
+            fs::write(&path, before).unwrap();
+        }
+        let store = open_store(dir.path());
+        assert_eq!(store.recover().unwrap(), 1);
+        assert_eq!(
+            store.fetch("cpu").unwrap().points,
+            expected_points(&[sample(4), sample(13)])
+        );
+        assert_eq!(store.recover().unwrap(), 0);
     }
 
     #[test]
     fn snapshot_export_import_round_trips_into_a_new_database() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         store.create("cpu", config()).unwrap();
         store
             .update(
@@ -1524,16 +1960,16 @@ mod tests {
     #[test]
     fn store_ownership_is_exclusive_and_released_on_drop() {
         let dir = tempfile::tempdir().unwrap();
-        let first = Store::open(dir.path()).unwrap();
+        let first = open_store(dir.path());
         assert!(matches!(Store::open(dir.path()), Err(StoreError::Owned)));
         drop(first);
-        assert!(Store::open(dir.path()).is_ok());
+        open_store(dir.path());
     }
 
     #[test]
     fn concurrent_create_never_replaces_the_winning_database() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         let outcomes = std::thread::scope(|scope| {
             (0..8)
                 .map(|_| scope.spawn(|| store.create("cpu", config()).is_ok()))
@@ -1554,7 +1990,7 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         let external_file = outside.path().join("external.rondi");
         std::fs::write(&external_file, b"keep this file unchanged").unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = open_store(dir.path());
         symlink(&external_file, dir.path().join("cpu.rondi")).unwrap();
         assert!(matches!(store.fetch("cpu"), Err(StoreError::Io(_))));
         assert_eq!(

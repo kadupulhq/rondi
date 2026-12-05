@@ -1,0 +1,19 @@
+kernel: Linux 7.2.12-orbstack-00394-gbecdd6130068 aarch64
+cpus: 14
+MemTotal:       16424164 kB
+os: Debian GNU/Linux 13 (trixie)
+fs: btrfs (volume), overlayfs (/tmp)
+rustc 1.98.0 (88d9e12ae 2026-08-18)
+cargo 1.98.0 (797e8a9bc 2026-08-05)
+gcc (Debian 14.2.0-19) 14.2.0
+RRDtool 1.11.0  Copyright by Tobias Oetiker <tobi@oetiker.ch>
+rrdtool sha256 of tarball pinned in Dockerfile
+hyperfine 1.19.0
+perf version 6.12.116
+strace -- version 6.13
+Python 3.13.5
+host: macOS 27.2, Apple M3 Max
+docker: 29.8.2 (OrbStack)
+image base: FROM rust@sha256:17d1ba895198f9934c6314ec5346a0d5115372f3243390c3d731e242f35c2f27
+base commit: 1fadbd7
+optimized commit: 0ce2959

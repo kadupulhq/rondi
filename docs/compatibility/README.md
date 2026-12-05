@@ -22,6 +22,10 @@ The specifications are being written.
 | `graph`, `graphv` and `xport` options, elements, value range, image size, legend layout, output and limits | [graph.md](graph.md) | `crates/rondi-cli/tests/graph_spec_vectors.rs` |
 | `rrdcached` request protocol and commands | [rrdcached.md](rrdcached.md) | `crates/rondi-cli/tests/rrdcached_spec_vectors.rs` |
 | `rrdcached` options, listeners, pid file, signals, journal and timers | [rrdcached-daemon.md](rrdcached-daemon.md) | `crates/rondi-cli/tests/rrdcached_spec_vectors.rs` |
+| Native `.rondi` store: definitions, updates, rows, snapshots | [native-store.md](native-store.md) | `crates/rondi/tests/native_differential.rs`, `crates/rondi/src/data_source.rs` |
+| `rrdtool fetch` archive choice and returned rows, as the `.rondi` store follows them | [fetch.md](fetch.md) | `crates/rondi/tests/native_differential.rs`, `crates/rondi/src/queries.rs` |
+| `rrdtool info` text of a `.rondi` database | [info.md](info.md) | `crates/rondi/tests/native_differential.rs`, `crates/rondi/src/native_info.rs` |
+| `rrdtool dump` XML of a `.rondi` database, and restoring such XML into `.rondi` | [dump.md](dump.md) | `crates/rondi/tests/native_differential.rs`, `crates/rondi/src/native_dump.rs`, `crates/rondi/src/native_restore.rs` |
 
 Each specification states the observable behavior, how it was established
 (documentation, black-box test, or reference-source inspection), and the

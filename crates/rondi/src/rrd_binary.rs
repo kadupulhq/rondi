@@ -332,6 +332,9 @@ pub struct RrdFetchRows {
     pub end: i64,
     pub step: u64,
     pub data_sources: Vec<String>,
+    /// The error for the last archive whose consolidation function name
+    /// is unknown, which `rrdtool fetch` reports after printing the rows.
+    pub consolidation_name_error: Option<Vec<u8>>,
     count: usize,
     first_timestamp: i64,
     step_i64: i64,
@@ -582,6 +585,11 @@ fn prepare_fetch(
         end,
         step,
         ds_count: info.data_sources.len(),
+        consolidation_name_error: info
+            .archives
+            .iter()
+            .rev()
+            .find_map(|archive| cf_conv_error(&archive.raw_consolidation)),
         data_sources: info.data_sources.into_iter().map(|ds| ds.name).collect(),
         count,
         first_timestamp,
@@ -1178,6 +1186,21 @@ fn rrd_local_timestamp(timestamp: i64) -> Result<String, StoreError> {
 /// piece, failing with these texts in this order before anything else looks
 /// at the contents.
 pub(crate) fn read_info(file: &mut File, path: &Path) -> Result<RrdInfo, StoreError> {
+    let (info, header, _) = read_info_and_header(file, path)?;
+    // Callers read on from the end of the header.
+    file.seek(SeekFrom::Start(header.len() as u64))?;
+    Ok(info)
+}
+
+/// [`read_info`], also returning the header bytes it read and the file
+/// length, for a caller that needs both and would otherwise read them
+/// again. It reads with positioned reads and leaves the file position
+/// alone.
+pub(crate) fn read_info_and_header(
+    file: &File,
+    path: &Path,
+) -> Result<(RrdInfo, Vec<u8>, u64), StoreError> {
+    use std::os::unix::fs::FileExt;
     let name = path.display();
     let metadata = file.metadata().map_err(|error| {
         StoreError::RrdFile(format!("fstat '{name}': {}", rrd_strerror(&error)))
@@ -1203,7 +1226,7 @@ pub(crate) fn read_info(file: &mut File, path: &Path) -> Result<RrdInfo, StoreEr
     };
     load(&mut offset, "rrd->stat_head", STAT_HEAD_LEN, 1)?;
     let mut stat_head = [0_u8; STAT_HEAD_LEN];
-    file.read_exact(&mut stat_head)?;
+    file.read_exact_at(&mut stat_head, 0)?;
     if stat_head[0..4] != *b"RRD\0" {
         return Err(StoreError::RrdFile(format!("'{name}' is not an RRD file")));
     }
@@ -1245,8 +1268,8 @@ pub(crate) fn read_info(file: &mut File, path: &Path) -> Result<RrdInfo, StoreEr
     let header_len =
         usize::try_from(offset).map_err(|_| rrd_error("RRD metadata header exceeds host size"))?;
     let mut header = vec![0; header_len];
-    file.seek(SeekFrom::Start(0))?;
-    file.read_exact(&mut header)?;
+    header[..STAT_HEAD_LEN].copy_from_slice(&stat_head);
+    file.read_exact_at(&mut header[STAT_HEAD_LEN..], STAT_HEAD_LEN as u64)?;
     let row_count = (0..rra_count as usize).fold(0_u64, |total, index| {
         let row_cnt = rra_def_start as usize + index * RRA_DEF_LEN + 24;
         total.wrapping_add(u64::from_le_bytes(
@@ -1264,10 +1287,11 @@ pub(crate) fn read_info(file: &mut File, path: &Path) -> Result<RrdInfo, StoreEr
             correct_len as i64
         )));
     }
-    inspect_parts(
+    let info = inspect_parts(
         &header,
         usize::try_from(file_len).map_err(|_| rrd_error("RRD file length exceeds host size"))?,
-    )
+    )?;
+    Ok((info, header, file_len))
 }
 
 /// RRDtool maps every file it opens; an empty file or a directory fails
@@ -1411,10 +1435,14 @@ fn inspect_parts(bytes: &[u8], file_len: usize) -> Result<RrdInfo, StoreError> {
         });
     }
     // CP-8: variables are shown by name, so every name must be known first.
-    let names: Vec<Vec<u8>> = data_sources
-        .iter()
-        .map(|source| source.raw_name.clone())
-        .collect();
+    let names: Vec<Vec<u8>> = if data_sources.iter().any(RrdDataSourceInfo::is_computed) {
+        data_sources
+            .iter()
+            .map(|source| source.raw_name.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
     for source in &mut data_sources {
         if source.is_computed() {
             source.cdef = Some(source.program.as_ref().map_or_else(Vec::new, |program| {
@@ -1435,10 +1463,7 @@ fn inspect_parts(bytes: &[u8], file_len: usize) -> Result<RrdInfo, StoreError> {
         let rows = u64_at(bytes, checked_add(start, 24)?)?;
         let pdp_per_row = u64_at(bytes, checked_add(start, 32)?)?;
         let xff = f64_at(bytes, checked_add(start, 40)?)?;
-        let mut param_words = [0u64; 10];
-        for (slot, word) in param_words.iter_mut().enumerate() {
-            *word = u64_at(bytes, checked_add(start, 40 + slot * 8)?)?;
-        }
+        let param_words = words_at(bytes, checked_add(start, 40)?)?;
         let current_row = u64_at(
             bytes,
             checked_add(pointer_start, checked_mul(index, RRA_PTR_LEN)?)?,
@@ -1457,16 +1482,15 @@ fn inspect_parts(bytes: &[u8], file_len: usize) -> Result<RrdInfo, StoreError> {
                     CDP_PREP_LEN,
                 )?,
             )?;
-            let mut words = [0u64; 10];
-            for (slot, word) in words.iter_mut().enumerate() {
-                *word = u64_at(bytes, checked_add(prep_offset, slot * 8)?)?;
-            }
+            // value, unknown_datapoints, primary_value and secondary_value
+            // are words 0, 1, 8 and 9 of the entry.
+            let words = words_at(bytes, prep_offset)?;
             cdp_prep.push(RrdCdpPrepInfo {
                 words,
-                value: f64_at(bytes, prep_offset)?,
-                unknown_datapoints: u64_at(bytes, checked_add(prep_offset, 8)?)?,
-                primary_value: f64_at(bytes, checked_add(prep_offset, 64)?)?,
-                secondary_value: f64_at(bytes, checked_add(prep_offset, 72)?)?,
+                value: f64::from_bits(words[0]),
+                unknown_datapoints: words[1],
+                primary_value: f64::from_bits(words[8]),
+                secondary_value: f64::from_bits(words[9]),
             });
         }
         archives.push(RrdArchiveInfo {
@@ -1576,9 +1600,19 @@ pub(crate) struct RrdFileLock {
     key: (u64, u64),
 }
 
+/// The inodes this process holds locked, and how many threads wait for one
+/// of them to be released.
 #[cfg(unix)]
-static LOCKED_RRD_FILES: std::sync::Mutex<std::collections::BTreeSet<(u64, u64)>> =
-    std::sync::Mutex::new(std::collections::BTreeSet::new());
+struct LockTable {
+    held: std::collections::BTreeSet<(u64, u64)>,
+    waiting: usize,
+}
+
+#[cfg(unix)]
+static LOCKED_RRD_FILES: std::sync::Mutex<LockTable> = std::sync::Mutex::new(LockTable {
+    held: std::collections::BTreeSet::new(),
+    waiting: 0,
+});
 #[cfg(unix)]
 static LOCKED_RRD_FILE_RELEASED: std::sync::Condvar = std::sync::Condvar::new();
 
@@ -1683,15 +1717,17 @@ impl RrdFileLock {
         let metadata = file.metadata()?;
         let key = (metadata.dev(), metadata.ino());
         {
-            let mut held = LOCKED_RRD_FILES
+            let mut table = LOCKED_RRD_FILES
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            while held.contains(&key) {
-                held = LOCKED_RRD_FILE_RELEASED
-                    .wait(held)
+            while table.held.contains(&key) {
+                table.waiting += 1;
+                table = LOCKED_RRD_FILE_RELEASED
+                    .wait(table)
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
+                table.waiting -= 1;
             }
-            held.insert(key);
+            table.held.insert(key);
         }
         // From here on, Drop closes the descriptor and releases the inode.
         let guard = Self {
@@ -1757,11 +1793,14 @@ impl Drop for RrdFileLock {
         drop(self.file.take());
         #[cfg(unix)]
         {
-            let mut held = LOCKED_RRD_FILES
+            let mut table = LOCKED_RRD_FILES
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            held.remove(&self.key);
-            LOCKED_RRD_FILE_RELEASED.notify_all();
+            table.held.remove(&self.key);
+            // Waking costs a system call; skip it when nobody waits.
+            if table.waiting > 0 {
+                LOCKED_RRD_FILE_RELEASED.notify_all();
+            }
         }
     }
 }
@@ -1929,6 +1968,19 @@ fn open_error(path: &Path, error: &std::io::Error) -> StoreError {
 
 fn usize_at(bytes: &[u8], offset: usize) -> Result<usize, StoreError> {
     usize::try_from(u64_at(bytes, offset)?).map_err(|_| rrd_error("RRD count exceeds host size"))
+}
+
+/// Ten little-endian words from `offset`, with one bounds check.
+fn words_at(bytes: &[u8], offset: usize) -> Result<[u64; 10], StoreError> {
+    require(bytes, offset, 80)?;
+    let mut words = [0; 10];
+    for (word, chunk) in words
+        .iter_mut()
+        .zip(bytes[offset..offset + 80].as_chunks::<8>().0)
+    {
+        *word = u64::from_le_bytes(*chunk);
+    }
+    Ok(words)
 }
 
 fn u64_at(bytes: &[u8], offset: usize) -> Result<u64, StoreError> {
