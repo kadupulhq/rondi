@@ -10,7 +10,7 @@
 // data, ruleexport, jsontime and xgridtime groups of
 // crates/rondi-cli/tests/data/graph_spec_vectors.json.
 
-use std::fmt::Write as _;
+use std::io::Write as _;
 
 use rondi::format_value::{PrintFormat, UnitScale, push_data_value};
 use rondi::graph::{Export, Graph, Kind, TextAlign};
@@ -34,7 +34,8 @@ enum LabelLimit {
     Pieces(usize),
 }
 
-/// The limit of the platform Rondi runs on.
+/// The limit of the platform Rondi runs on. Only macOS and Linux were
+/// observed; every other system gets the macOS cut.
 const HOST_LABEL_LIMIT: LabelLimit = if cfg!(target_os = "linux") {
     LabelLimit::Pieces(253)
 } else {
@@ -53,7 +54,7 @@ pub(crate) enum ExportFormat {
     },
     Json,
     /// CSV, TSV or SSV, with this field separator.
-    Delimited(char),
+    Delimited(u8),
 }
 
 /// How a document is written.
@@ -101,9 +102,9 @@ impl<'a> ExportStyle<'a> {
             ),
             DataFormat::Json => (ExportFormat::Json, false),
             DataFormat::JsonTime => (ExportFormat::Json, true),
-            DataFormat::Csv => (ExportFormat::Delimited(','), true),
-            DataFormat::Tsv => (ExportFormat::Delimited('\t'), true),
-            DataFormat::Ssv => (ExportFormat::Delimited(';'), true),
+            DataFormat::Csv => (ExportFormat::Delimited(b','), true),
+            DataFormat::Tsv => (ExportFormat::Delimited(b'\t'), true),
+            DataFormat::Ssv => (ExportFormat::Delimited(b';'), true),
         };
         Self {
             format,
@@ -240,9 +241,10 @@ impl<'a> ExportDocument<'a> {
         Ok(())
     }
 
-    /// The whole document.
-    pub(crate) fn render(&self, style: &ExportStyle) -> String {
-        let mut out = String::with_capacity(self.size_hint());
+    /// The whole document. It is bytes, not text: a cut time label may end
+    /// inside a UTF-8 sequence (GR-109).
+    pub(crate) fn render(&self, style: &ExportStyle) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.size_hint());
         match style.format {
             ExportFormat::Xml { numbered_values } => {
                 self.write_xml_head(&mut out, style);
@@ -263,8 +265,8 @@ impl<'a> ExportDocument<'a> {
 
     /// The part of an XML or JSON document before its meta sections: what
     /// is written when a PRINT or GPRINT cannot be formatted.
-    pub(crate) fn render_head(&self, style: &ExportStyle) -> String {
-        let mut out = String::new();
+    pub(crate) fn render_head(&self, style: &ExportStyle) -> Vec<u8> {
+        let mut out = Vec::new();
         match style.format {
             ExportFormat::Xml { .. } => self.write_xml_head(&mut out, style),
             ExportFormat::Json => self.write_json_head(&mut out, style),
@@ -292,184 +294,220 @@ impl<'a> ExportDocument<'a> {
         self.row_time(0)
     }
 
-    fn write_xml_head(&self, out: &mut String, style: &ExportStyle) {
-        out.push_str("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n\n<xport>\n  <meta>\n");
-        out.push_str("    <start>");
-        push_time(out, self.first_time(), style.time_format);
-        out.push_str("</start>\n    <end>");
-        push_time(out, self.data.end, style.time_format);
+    fn write_xml_head(&self, out: &mut Vec<u8>, style: &ExportStyle) {
+        out.extend_from_slice(
+            b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n\n<xport>\n  <meta>\n",
+        );
+        push_limited(out, |line| {
+            line.extend_from_slice(b"    <start>");
+            push_time(line, self.first_time(), style.time_format);
+            line.extend_from_slice(b"</start>\n");
+        });
+        push_limited(out, |line| {
+            line.extend_from_slice(b"    <end>");
+            push_time(line, self.data.end, style.time_format);
+            line.extend_from_slice(b"</end>\n");
+        });
         let _ = write!(
             out,
-            "</end>\n    <step>{}</step>\n    <rows>{}</rows>\n    <columns>{}</columns>\n",
+            "    <step>{}</step>\n    <rows>{}</rows>\n    <columns>{}</columns>\n",
             self.data.step,
             self.data.rows.len(),
             self.columns.len()
         );
-        out.push_str("    <legend>\n");
+        out.extend_from_slice(b"    <legend>\n");
         for name in &self.columns {
-            out.push_str("      <entry>");
-            out.push_str(name);
-            out.push_str("</entry>\n");
+            out.extend_from_slice(b"      <entry>");
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(b"</entry>\n");
         }
-        out.push_str("    </legend>\n");
+        out.extend_from_slice(b"    </legend>\n");
     }
 
-    fn write_xml_sections(&self, out: &mut String) {
-        let element = |out: &mut String, tag: &str, text: &str| {
+    fn write_xml_sections(&self, out: &mut Vec<u8>) {
+        let element = |out: &mut Vec<u8>, tag: &str, text: &str| {
             let _ = writeln!(out, "        <{tag}>{text}</{tag}>");
         };
         if !self.prints.is_empty() {
-            out.push_str("    <prints>\n");
+            out.extend_from_slice(b"    <prints>\n");
             for text in &self.prints {
                 element(out, "print", text);
             }
-            out.push_str("    </prints>\n");
+            out.extend_from_slice(b"    </prints>\n");
         }
         if !self.entries.is_empty() {
-            out.push_str("    <gprints>\n");
+            out.extend_from_slice(b"    <gprints>\n");
             for entry in &self.entries {
                 element(out, entry.kind.tag(), &entry.text);
             }
-            out.push_str("    </gprints>\n");
+            out.extend_from_slice(b"    </gprints>\n");
         }
         if !self.rules.is_empty() {
-            out.push_str("    <rules>\n");
+            out.extend_from_slice(b"    <rules>\n");
             for rule in &self.rules {
                 element(out, rule.tag(), rule.text());
             }
-            out.push_str("    </rules>\n");
+            out.extend_from_slice(b"    </rules>\n");
         }
-        out.push_str("  </meta>\n");
+        out.extend_from_slice(b"  </meta>\n");
     }
 
-    fn write_xml_rows(&self, out: &mut String, style: &ExportStyle, numbered_values: bool) {
-        out.push_str("  <data>\n");
+    fn write_xml_rows(&self, out: &mut Vec<u8>, style: &ExportStyle, numbered_values: bool) {
+        let mut digits = String::new();
+        out.extend_from_slice(b"  <data>\n");
         for (row, values) in self.data.rows.iter().enumerate() {
-            out.push_str("    <row>");
             if style.row_times {
-                out.push_str("<t>");
-                push_time(out, self.row_time(row), style.time_format);
-                out.push_str("</t>");
+                // Compatibility: the row's opening text up to its `</t>`
+                // shares the 255-byte limit of the meta lines.
+                // Provenance: black-box compatibility test (exportdoc-108;
+                // a 250-byte label in `graph -a XML` and `-a JSONTIME`,
+                // where JSON rows are not cut).
+                push_limited(out, |line| {
+                    line.extend_from_slice(b"    <row><t>");
+                    push_time(line, self.row_time(row), style.time_format);
+                    line.extend_from_slice(b"</t>");
+                });
+            } else {
+                out.extend_from_slice(b"    <row>");
             }
             for (column, &value) in values.iter().enumerate() {
                 if numbered_values {
                     let _ = write!(out, "<v{column}>");
                 } else {
-                    out.push_str("<v>");
+                    out.extend_from_slice(b"<v>");
                 }
-                push_value(out, value, Notation::Text);
+                push_value(out, &mut digits, value, Notation::Text);
                 if numbered_values {
                     let _ = write!(out, "</v{column}>");
                 } else {
-                    out.push_str("</v>");
+                    out.extend_from_slice(b"</v>");
                 }
             }
-            out.push_str("</row>\n");
+            out.extend_from_slice(b"</row>\n");
         }
-        out.push_str("  </data>\n</xport>\n");
+        out.extend_from_slice(b"  </data>\n</xport>\n");
     }
 
-    fn write_json_head(&self, out: &mut String, style: &ExportStyle) {
-        out.push_str("{ \"about\": \"RRDtool graph JSON output\",\n  \"meta\": {\n");
-        out.push_str("    \"start\": ");
-        push_json_time(out, self.first_time(), style.time_format);
-        out.push_str(",\n    \"end\": ");
-        push_json_time(out, self.data.end, style.time_format);
+    fn write_json_head(&self, out: &mut Vec<u8>, style: &ExportStyle) {
+        out.extend_from_slice(b"{ \"about\": \"RRDtool graph JSON output\",\n  \"meta\": {\n");
+        push_limited(out, |line| {
+            line.extend_from_slice(b"    \"start\": ");
+            push_json_time(line, self.first_time(), style.time_format);
+            line.extend_from_slice(b",\n");
+        });
+        push_limited(out, |line| {
+            line.extend_from_slice(b"    \"end\": ");
+            push_json_time(line, self.data.end, style.time_format);
+            line.extend_from_slice(b",\n");
+        });
         let _ = write!(
             out,
-            ",\n    \"step\": {},\n    \"legend\": [\n",
+            "    \"step\": {},\n    \"legend\": [\n",
             self.data.step
         );
         for (index, name) in self.columns.iter().enumerate() {
             if index > 0 {
-                out.push_str(",\n");
+                out.extend_from_slice(b",\n");
             }
-            out.push_str("      \"");
+            out.extend_from_slice(b"      \"");
             push_json_string(out, name);
-            out.push('"');
+            out.push(b'"');
         }
-        out.push_str("\n          ]\n");
+        out.extend_from_slice(b"\n          ]\n");
     }
 
     /// The meta sections follow the legend list without a comma, `prints`
     /// ends in `],`, and `gprints` and `rules` each begin with a comma
     /// (GR-103).
-    fn write_json_sections(&self, out: &mut String) {
+    fn write_json_sections(&self, out: &mut Vec<u8>) {
         if !self.prints.is_empty() {
-            out.push_str("    \"prints\": [\n");
+            out.extend_from_slice(b"    \"prints\": [\n");
             let items = self.prints.iter().map(|text| ("print", text.as_str()));
             push_json_objects(out, items);
-            out.push_str("\n        ],\n");
+            out.extend_from_slice(b"\n        ],\n");
         }
         if !self.entries.is_empty() {
-            out.push_str("    ,\"gprints\": [\n");
+            out.extend_from_slice(b"    ,\"gprints\": [\n");
             let items = self
                 .entries
                 .iter()
                 .map(|entry| (entry.kind.tag(), entry.text.as_str()));
             push_json_objects(out, items);
-            out.push_str("\n        ]\n");
+            out.extend_from_slice(b"\n        ]\n");
         }
         if !self.rules.is_empty() {
-            out.push_str("    ,\"rules\": [\n");
+            out.extend_from_slice(b"    ,\"rules\": [\n");
             let items = self.rules.iter().map(|rule| (rule.tag(), rule.text()));
             push_json_objects(out, items);
-            out.push_str("\n        ]\n");
+            out.extend_from_slice(b"\n        ]\n");
         }
-        out.push_str("     },\n");
+        out.extend_from_slice(b"     },\n");
     }
 
-    fn write_json_rows(&self, out: &mut String, style: &ExportStyle) {
-        out.push_str("  \"data\": [\n");
+    fn write_json_rows(&self, out: &mut Vec<u8>, style: &ExportStyle) {
+        let mut digits = String::new();
+        out.extend_from_slice(b"  \"data\": [\n");
         for (row, values) in self.data.rows.iter().enumerate() {
             if row > 0 {
-                out.push_str(",\n");
+                out.extend_from_slice(b",\n");
             }
-            out.push_str("    [ ");
+            out.extend_from_slice(b"    [ ");
             if style.row_times {
-                out.push('"');
+                out.push(b'"');
                 push_time(out, self.row_time(row), style.time_format);
-                out.push_str("\",");
+                out.extend_from_slice(b"\",");
             }
             for (column, &value) in values.iter().enumerate() {
                 if column > 0 {
-                    out.push_str(", ");
+                    out.extend_from_slice(b", ");
                 }
-                push_value(out, value, Notation::Json);
+                push_value(out, &mut digits, value, Notation::Json);
             }
-            out.push_str(" ]");
+            out.extend_from_slice(b" ]");
         }
         if !self.data.rows.is_empty() {
-            out.push('\n');
+            out.push(b'\n');
         }
-        out.push_str("  ]\n}\n");
+        out.extend_from_slice(b"  ]\n}\n");
     }
 
-    fn write_delimited(&self, out: &mut String, style: &ExportStyle, separator: char) {
-        out.push_str("\"time\"");
+    fn write_delimited(&self, out: &mut Vec<u8>, style: &ExportStyle, separator: u8) {
+        let mut digits = String::new();
+        out.extend_from_slice(b"\"time\"");
         for name in &self.columns {
             out.push(separator);
-            out.push('"');
-            out.push_str(name);
-            out.push('"');
+            out.push(b'"');
+            out.extend_from_slice(name.as_bytes());
+            out.push(b'"');
         }
-        out.push_str("\r\n");
+        out.extend_from_slice(b"\r\n");
         for (row, values) in self.data.rows.iter().enumerate() {
             push_time(out, self.row_time(row), style.time_format);
             for &value in values {
                 out.push(separator);
-                out.push('"');
-                push_value(out, value, Notation::Text);
-                out.push('"');
+                out.push(b'"');
+                push_value(out, &mut digits, value, Notation::Text);
+                out.push(b'"');
             }
-            out.push_str("\r\n");
+            out.extend_from_slice(b"\r\n");
         }
     }
 }
 
+/// A written export document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RenderedExport {
+    pub(crate) bytes: Vec<u8>,
+    /// The PRINT texts of the `prints` section, empty for the delimited
+    /// formats.
+    pub(crate) prints: Vec<String>,
+    /// Why a PRINT or GPRINT could not be formatted.
+    pub(crate) error: Option<String>,
+}
+
 /// Builds and writes the export of `graph` over `data`, which
 /// `graph.export(..)` returned. When a PRINT or GPRINT cannot be
-/// formatted the text is the document up to its meta sections and the
+/// formatted the bytes are the document up to its meta sections and the
 /// error comes with it.
 // Compatibility: `xport` prints the head and a `graph` export writes it
 // to its file before the formatting error is reported; `graph` to standard
@@ -483,14 +521,26 @@ pub(crate) fn render_export(
     data: &Export,
     style: &ExportStyle,
     si_base: u32,
-) -> (String, Option<String>) {
+) -> RenderedExport {
     let mut document = ExportDocument::new(data);
     if matches!(style.format, ExportFormat::Delimited(_)) {
-        return (document.render(style), None);
+        return RenderedExport {
+            bytes: document.render(style),
+            prints: Vec::new(),
+            error: None,
+        };
     }
     match document.annotate(graph, si_base) {
-        Ok(()) => (document.render(style), None),
-        Err(error) => (document.render_head(style), Some(error)),
+        Ok(()) => RenderedExport {
+            bytes: document.render(style),
+            prints: document.prints,
+            error: None,
+        },
+        Err(error) => RenderedExport {
+            bytes: document.render_head(style),
+            prints: Vec::new(),
+            error: Some(error),
+        },
     }
 }
 
@@ -604,27 +654,41 @@ enum Notation {
     Json,
 }
 
-/// A value as `%.10e` (GR-106).
-fn push_value(out: &mut String, value: f64, notation: Notation) {
+/// A value as `%.10e` (GR-106); `digits` is room reused between values.
+fn push_value(out: &mut Vec<u8>, digits: &mut String, value: f64, notation: Notation) {
     if value.is_finite() {
-        push_data_value(out, value);
+        digits.clear();
+        push_data_value(digits, value);
+        out.extend_from_slice(digits.as_bytes());
         return;
     }
-    out.push_str(match notation {
-        Notation::Json => "null",
-        Notation::Text if value.is_nan() => "NaN",
-        Notation::Text if value > 0.0 => "inf",
-        Notation::Text => "-inf",
+    out.extend_from_slice(match notation {
+        Notation::Json => b"null",
+        Notation::Text if value.is_nan() => b"NaN",
+        Notation::Text if value > 0.0 => b"inf",
+        Notation::Text => b"-inf",
     });
+}
+
+/// Writes text cut after its first 255 bytes: a `start` or `end` meta line,
+/// line feed included (GR-112), or the start of an XML row with a time.
+// Compatibility: a cut line loses its closing text and line feed, and the
+// next text continues it.
+// Provenance: specification; docs/compatibility/graph.md GR-112
+// (exportdoc-100 to -109, -089).
+fn push_limited(out: &mut Vec<u8>, write: impl FnOnce(&mut Vec<u8>)) {
+    const MOST_META_LINE_BYTES: usize = 255;
+    let start = out.len();
+    write(out);
+    out.truncate(start + MOST_META_LINE_BYTES.min(out.len() - start));
 }
 
 /// A time as seconds, or as its label when `--x-grid` gave a format; the
 /// label is not escaped (GR-86, GR-107).
-fn push_time(out: &mut String, time: i64, format: Option<&str>) {
+fn push_time(out: &mut Vec<u8>, time: i64, format: Option<&str>) {
     match format {
         Some(format) => {
-            let label = time_label(format, &local_tm(time), HOST_LABEL_LIMIT);
-            out.push_str(&String::from_utf8_lossy(&label));
+            out.extend_from_slice(&time_label(format, &local_tm(time), HOST_LABEL_LIMIT));
         }
         None => {
             let _ = write!(out, "{time}");
@@ -633,21 +697,25 @@ fn push_time(out: &mut String, time: i64, format: Option<&str>) {
 }
 
 /// `format` applied to `tm` by the C library's `strftime`, piece by
-/// piece, within `limit` (GR-109).
+/// piece, within `limit` (GR-109). Both limits count bytes, so the label
+/// may end inside a UTF-8 sequence.
 fn time_label(format: &str, tm: &libc::tm, limit: LabelLimit) -> Vec<u8> {
     let mut label = Vec::new();
+    let mut converted;
     for piece in label_pieces(format) {
-        let text = if piece.starts_with('%') {
-            strftime_bytes(piece, tm, CONVERSION_CAPACITY)
-        } else {
-            piece.as_bytes().to_vec()
+        let text: &[u8] = match piece {
+            LabelPiece::Literal(byte) => std::slice::from_ref(byte),
+            LabelPiece::Conversion(conversion) => {
+                converted = strftime_bytes(conversion, tm, CONVERSION_CAPACITY);
+                &converted
+            }
         };
         if let LabelLimit::Pieces(most) = limit
             && label.len() + text.len() > most
         {
             break;
         }
-        label.extend_from_slice(&text);
+        label.extend_from_slice(text);
     }
     if let LabelLimit::Bytes(most) = limit {
         label.truncate(most);
@@ -655,81 +723,87 @@ fn time_label(format: &str, tm: &libc::tm, limit: LabelLimit) -> Vec<u8> {
     label
 }
 
-/// Splits a strftime format into its pieces: each literal character and
-/// each whole conversion (`%`, optional flags, width and `E`/`O`
-/// modifier, then the conversion character). A `%` that ends the format
-/// is a piece of its own.
-fn label_pieces(format: &str) -> impl Iterator<Item = &str> {
-    let mut rest = format;
+/// One piece of a strftime format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LabelPiece<'a> {
+    /// A byte copied as it is.
+    Literal(&'a u8),
+    /// `%`, optional flags, width and `E`/`O` modifier, then the
+    /// conversion character; a `%` that ends the format is one too.
+    Conversion(&'a str),
+}
+
+/// Splits a strftime format into its literal bytes and whole conversions.
+fn label_pieces(format: &str) -> impl Iterator<Item = LabelPiece<'_>> {
+    let bytes = format.as_bytes();
+    let mut position = 0;
     std::iter::from_fn(move || {
-        let mut chars = rest.char_indices();
-        let (_, first) = chars.next()?;
-        let mut end = first.len_utf8();
-        if first == '%' {
-            let after = &rest[1..];
-            let prefix = after
-                .find(|c: char| {
-                    !matches!(c, '_' | '-' | '0' | '^' | '#' | '+') && !c.is_ascii_digit()
-                })
-                .unwrap_or(after.len());
-            let mut tail = after[prefix..].chars();
-            let mut length = 1 + prefix;
-            match tail.next() {
-                Some(modifier @ ('E' | 'O')) => {
-                    length += modifier.len_utf8();
-                    if let Some(conversion) = tail.next() {
-                        length += conversion.len_utf8();
-                    }
-                }
-                Some(conversion) => length += conversion.len_utf8(),
-                None => {}
-            }
-            end = length;
+        let byte = bytes.get(position)?;
+        if *byte != b'%' {
+            position += 1;
+            return Some(LabelPiece::Literal(byte));
         }
-        let (piece, remainder) = rest.split_at(end);
-        rest = remainder;
-        Some(piece)
+        // `%` is ASCII, so it always starts a character.
+        let rest = &format[position..];
+        let after = &rest[1..];
+        let prefix = after
+            .find(|c: char| !matches!(c, '_' | '-' | '0' | '^' | '#' | '+') && !c.is_ascii_digit())
+            .unwrap_or(after.len());
+        let mut tail = after[prefix..].chars();
+        let mut length = 1 + prefix;
+        match tail.next() {
+            Some(modifier @ ('E' | 'O')) => {
+                length += modifier.len_utf8();
+                if let Some(conversion) = tail.next() {
+                    length += conversion.len_utf8();
+                }
+            }
+            Some(conversion) => length += conversion.len_utf8(),
+            None => {}
+        }
+        position += length;
+        Some(LabelPiece::Conversion(&rest[..length]))
     })
 }
 
 /// A `start` or `end` meta time in JSON: a number, or a quoted label
 /// (GR-103).
-fn push_json_time(out: &mut String, time: i64, format: Option<&str>) {
+fn push_json_time(out: &mut Vec<u8>, time: i64, format: Option<&str>) {
     if format.is_some() {
-        out.push('"');
+        out.push(b'"');
         push_time(out, time, format);
-        out.push('"');
+        out.push(b'"');
     } else {
         push_time(out, time, None);
     }
 }
 
 /// `{ "<tag>": "<text>" }` objects joined by `,⏎`.
-fn push_json_objects<'t>(out: &mut String, items: impl Iterator<Item = (&'t str, &'t str)>) {
+fn push_json_objects<'t>(out: &mut Vec<u8>, items: impl Iterator<Item = (&'t str, &'t str)>) {
     for (index, (tag, text)) in items.enumerate() {
         if index > 0 {
-            out.push_str(",\n");
+            out.extend_from_slice(b",\n");
         }
         let _ = write!(out, "        {{ \"{tag}\": \"");
         push_json_string(out, text);
-        out.push_str("\" }");
+        out.extend_from_slice(b"\" }");
     }
 }
 
 /// `text` with the JSON escapes of GR-107; every other character is
 /// copied.
-fn push_json_string(out: &mut String, text: &str) {
-    for character in text.chars() {
-        match character {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            control if u32::from(control) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", u32::from(control));
+fn push_json_string(out: &mut Vec<u8>, text: &str) {
+    for &byte in text.as_bytes() {
+        match byte {
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            0x08 => out.extend_from_slice(b"\\b"),
+            0x0c => out.extend_from_slice(b"\\f"),
+            control if control < 0x20 => {
+                let _ = write!(out, "\\u{control:04x}");
             }
             other => out.push(other),
         }
@@ -741,10 +815,14 @@ mod tests {
     use super::super::graph_args::DataFormat;
     use super::super::print_format::utc_tm;
     use super::{
-        EntryKind, ExportDocument, ExportFormat, ExportStyle, LabelLimit, LegendEntry, Rule,
-        label_pieces, push_json_string, time_label,
+        EntryKind, ExportDocument, ExportFormat, ExportStyle, LabelLimit, LabelPiece, LegendEntry,
+        Rule, label_pieces, push_json_string, time_label,
     };
     use rondi::graph::{Export, Graph};
+
+    fn text(bytes: Vec<u8>) -> String {
+        String::from_utf8(bytes).unwrap()
+    }
 
     fn export(rows: Vec<Vec<f64>>) -> Export {
         Export {
@@ -791,7 +869,7 @@ mod tests {
         ]);
         let style = ExportStyle::graph(DataFormat::XmlEnum, None);
         assert_eq!(
-            annotated(&data, &["x", "q\"b<&>"]).render(&style),
+            text(annotated(&data, &["x", "q\"b<&>"]).render(&style)),
             "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n\n<xport>\n  <meta>\n\
              \x20   <start>1000000020</start>\n    <end>1000000080</end>\n\
              \x20   <step>60</step>\n    <rows>2</rows>\n    <columns>2</columns>\n\
@@ -811,7 +889,7 @@ mod tests {
         let data = export(vec![vec![-3.33333333335]]);
         let style = ExportStyle::xport(false, false, false);
         assert_eq!(
-            document(&data, &[""]).render(&style),
+            text(document(&data, &[""]).render(&style)),
             "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n\n<xport>\n  <meta>\n\
              \x20   <start>1000000020</start>\n    <end>1000000080</end>\n\
              \x20   <step>60</step>\n    <rows>1</rows>\n    <columns>1</columns>\n\
@@ -825,7 +903,7 @@ mod tests {
         let data = export(vec![vec![f64::NAN, 2.0], vec![1.0, f64::INFINITY]]);
         let style = ExportStyle::graph(DataFormat::JsonTime, None);
         assert_eq!(
-            annotated(&data, &["p", "a\"b\\c"]).render(&style),
+            text(annotated(&data, &["p", "a\"b\\c"]).render(&style)),
             "{ \"about\": \"RRDtool graph JSON output\",\n  \"meta\": {\n\
              \x20   \"start\": 1000000020,\n    \"end\": 1000000080,\n    \"step\": 60,\n\
              \x20   \"legend\": [\n      \"p\",\n      \"a\\\"b\\\\c\"\n          ]\n\
@@ -845,7 +923,7 @@ mod tests {
         let style = ExportStyle::xport(true, false, true);
         assert_eq!(style.format, ExportFormat::Json);
         assert_eq!(
-            document(&data, &["xx"]).render(&style),
+            text(document(&data, &["xx"]).render(&style)),
             "{ \"about\": \"RRDtool graph JSON output\",\n  \"meta\": {\n\
              \x20   \"start\": 1000000020,\n    \"end\": 1000000080,\n    \"step\": 60,\n\
              \x20   \"legend\": [\n      \"xx\"\n          ]\n     },\n  \"data\": [\n\
@@ -858,7 +936,7 @@ mod tests {
         let data = export(vec![vec![f64::NAN, -6.66666666667], vec![0.0, 1e10]]);
         let style = ExportStyle::graph(DataFormat::Ssv, None);
         assert_eq!(
-            annotated(&data, &["x\ty\"z", ""]).render(&style),
+            text(annotated(&data, &["x\ty\"z", ""]).render(&style)),
             "\"time\";\"x\ty\"z\";\"\"\r\n1000000020;\"NaN\";\"-6.6666666667e+00\"\r\n\
              1000000080;\"0.0000000000e+00\";\"1.0000000000e+10\"\r\n"
         );
@@ -869,14 +947,14 @@ mod tests {
         let data = export(vec![vec![1.0]]);
         let document = annotated(&data, &["L"]);
         assert_eq!(
-            document.render_head(&ExportStyle::xport(false, true, false)),
+            text(document.render_head(&ExportStyle::xport(false, true, false))),
             "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n\n<xport>\n  <meta>\n\
              \x20   <start>1000000020</start>\n    <end>1000000080</end>\n\
              \x20   <step>60</step>\n    <rows>1</rows>\n    <columns>1</columns>\n\
              \x20   <legend>\n      <entry>L</entry>\n    </legend>\n"
         );
         assert_eq!(
-            document.render_head(&ExportStyle::xport(true, false, false)),
+            text(document.render_head(&ExportStyle::xport(true, false, false))),
             "{ \"about\": \"RRDtool graph JSON output\",\n  \"meta\": {\n\
              \x20   \"start\": 1000000020,\n    \"end\": 1000000080,\n    \"step\": 60,\n\
              \x20   \"legend\": [\n      \"L\"\n          ]\n"
@@ -885,8 +963,54 @@ mod tests {
 
     #[test]
     fn labels_split_into_literal_bytes_and_whole_conversions() {
-        let pieces: Vec<&str> = label_pieces("a%Y%-d%Ec%%é%5H%").collect();
-        assert_eq!(pieces, ["a", "%Y", "%-d", "%Ec", "%%", "é", "%5H", "%"]);
+        let pieces: Vec<LabelPiece> = label_pieces("a%Y%-d%Ec%%é%5H%").collect();
+        let e = "é".as_bytes();
+        assert_eq!(
+            pieces,
+            [
+                LabelPiece::Literal(&b'a'),
+                LabelPiece::Conversion("%Y"),
+                LabelPiece::Conversion("%-d"),
+                LabelPiece::Conversion("%Ec"),
+                LabelPiece::Conversion("%%"),
+                LabelPiece::Literal(&e[0]),
+                LabelPiece::Literal(&e[1]),
+                LabelPiece::Conversion("%5H"),
+                LabelPiece::Conversion("%"),
+            ]
+        );
+    }
+
+    #[test]
+    fn label_cuts_count_bytes_inside_characters() {
+        let tm = utc_tm(1_000_000_000);
+        let format = format!("{}é", "x".repeat(253));
+        let mut expected = "x".repeat(253).into_bytes();
+        expected.push("é".as_bytes()[0]);
+        assert_eq!(time_label(&format, &tm, LabelLimit::Bytes(254)), expected);
+        expected.pop();
+        expected.pop();
+        expected.push("é".as_bytes()[0]);
+        let format = format!("{}é", "x".repeat(252));
+        assert_eq!(time_label(&format, &tm, LabelLimit::Pieces(253)), expected);
+    }
+
+    #[test]
+    fn meta_lines_stop_after_255_bytes() {
+        let data = export(vec![vec![1.0]]);
+        let format = "L".repeat(260);
+        let style = ExportStyle {
+            format: ExportFormat::Json,
+            row_times: false,
+            time_format: Some(&format),
+        };
+        let bytes = document(&data, &["x"]).render(&style);
+        let start = b"    \"start\": \"";
+        let at = bytes.windows(start.len()).position(|w| w == start).unwrap();
+        let mut line = start.to_vec();
+        line.extend(std::iter::repeat_n(b'L', 255 - start.len()));
+        assert_eq!(&bytes[at..at + 255], &line[..]);
+        assert_eq!(&bytes[at + 255..at + 266], b"    \"end\": ");
     }
 
     #[test]
@@ -921,9 +1045,12 @@ mod tests {
 
     #[test]
     fn json_strings_escape_only_quotes_backslashes_and_controls() {
-        let mut out = String::new();
+        let mut out = Vec::new();
         push_json_string(&mut out, "\"\\\n\r\t\u{8}\u{c}\u{1}\u{1f} /\u{7f}é<&>'");
-        assert_eq!(out, "\\\"\\\\\\n\\r\\t\\b\\f\\u0001\\u001f /\u{7f}é<&>'");
+        assert_eq!(
+            text(out),
+            "\\\"\\\\\\n\\r\\t\\b\\f\\u0001\\u001f /\u{7f}é<&>'"
+        );
     }
 
     #[test]

@@ -68,6 +68,15 @@ impl GraphReport {
         self.add(name, KeyValue::Print(text));
     }
 
+    /// Adds `texts` as `print[n]` keys numbered from 0 again, after the
+    /// ones already there (GR-87).
+    pub(crate) fn repeat_prints(&mut self, texts: Vec<String>) {
+        self.prints = 0;
+        for text in texts {
+            self.print(text);
+        }
+    }
+
     pub(crate) fn blob(&mut self, name: impl Into<String>, bytes: Vec<u8>) {
         self.add(name, KeyValue::Blob(bytes));
     }
@@ -189,6 +198,21 @@ mod tests {
             summary(&report, false, false),
             "out.png 481 155\n19.333333\n"
         );
+    }
+
+    #[test]
+    fn repeated_prints_are_numbered_again_and_printed_twice() {
+        let mut report = GraphReport::default();
+        report.print(String::from("a"));
+        report.print(String::from("b"));
+        report.integer("graph_step", 60);
+        report.repeat_prints(vec![String::from("a"), String::from("b")]);
+        assert_eq!(
+            keys(&report),
+            "print[0] = \"a\"\nprint[1] = \"b\"\ngraph_step = 60\n\
+             print[0] = \"a\"\nprint[1] = \"b\"\n"
+        );
+        assert_eq!(summary(&report, false, true), "0x0\na\nb\na\nb\n");
     }
 
     #[test]

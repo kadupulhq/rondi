@@ -24,7 +24,7 @@ mod print_format;
 /// The `rrdcached` personality: reads the daemon's options and starts it.
 mod rrdcached;
 
-use export_document::{ExportStyle, render_export};
+use export_document::{ExportStyle, RenderedExport, render_export};
 use frontend::{OptionScanner, OptionSpec, RawMessage, system_error_text};
 use graph_report::GraphReport;
 use print_format::{PrintOutcome, printf_double as c_printf_double};
@@ -1121,16 +1121,30 @@ fn graph_data_output(
     let to_memory = output.to_memory;
     let style = ExportStyle::graph(data_format, options.x_label_format.as_deref());
     flush_and_prepare_data(im)?;
-    let data = im.export(true)?;
+    let data = match im.export(true) {
+        Ok(data) => data,
+        Err(error) => {
+            // GR-86: the named output file is created or truncated before
+            // the export finds nothing to write.
+            if !to_memory
+                && let Err(OutputError::Refused(message)) = write_output_file(output.filename, &[])
+            {
+                return Err(message.into());
+            }
+            return Err(error.into());
+        }
+    };
     output.report.integer("graph_start", data.start);
     output.report.integer("graph_end", data.end);
     output.report.integer("graph_step", data.step as i64);
-    let (text, error) = render_export(im, &data, &style, options.base);
+    let RenderedExport {
+        bytes: text, error, ..
+    } = render_export(im, &data, &style, options.base);
     // RRDtool's graph export only streams to the file when it could be opened;
     // otherwise the buffered data is returned like the "-" image.
     let mut buffered = to_memory;
     if !to_memory {
-        match write_output_file(output.filename, text.as_bytes()) {
+        match write_output_file(output.filename, &text) {
             Err(OutputError::Refused(message)) => return Err(message.into()),
             Err(OutputError::Open(_)) => buffered = true,
             Ok(()) | Err(OutputError::Write(_)) => {}
@@ -1140,7 +1154,7 @@ fn graph_data_output(
         return Err(error.into());
     }
     if buffered {
-        output.image = Some(text.into_bytes());
+        output.image = Some(text);
     }
     if let PrintOutcome::Abandoned =
         print_format::format_print_items(im, options.base, options.utc, &mut output.report)?
@@ -1394,14 +1408,21 @@ fn export_jsontime(
     report.integer("graph_end", data.end);
     report.integer("graph_step", data.step as i64);
     let style = ExportStyle::graph(graph_args::DataFormat::JsonTime, time_format);
-    let (output, error) = render_export(im, &data, &style, si_base);
+    let RenderedExport {
+        bytes,
+        prints,
+        error,
+    } = render_export(im, &data, &style, si_base);
+    // GR-87: the print output is repeated, numbered from 0 again, before
+    // the data.
+    report.repeat_prints(prints);
     let mut blob = Vec::new();
     if to_memory {
-        blob = output.into_bytes();
+        blob = bytes;
     } else {
-        match write_output_file(filename, output.as_bytes()) {
+        match write_output_file(filename, &bytes) {
             Err(OutputError::Refused(message)) => return Err(message.into()),
-            Err(OutputError::Open(_)) => blob = output.into_bytes(),
+            Err(OutputError::Open(_)) => blob = bytes,
             Ok(()) | Err(OutputError::Write(_)) => {}
         }
     }
@@ -1823,7 +1844,7 @@ fn rrdtool_xport(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let (output, error) = render_xport(args)?;
-    print!("{output}");
+    std::io::stdout().lock().write_all(&output)?;
     match error {
         Some(error) => Err(error.into()),
         None => Ok(()),
@@ -1832,7 +1853,7 @@ fn rrdtool_xport(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
 /// The xport document and, when formatting a PRINT failed part way, the
 /// error RRDtool reports after writing the head of the document.
-fn render_xport(args: &[String]) -> Result<(String, Option<String>), Box<dyn std::error::Error>> {
+fn render_xport(args: &[String]) -> Result<(Vec<u8>, Option<String>), Box<dyn std::error::Error>> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs() as i64;
@@ -1858,8 +1879,8 @@ fn render_xport(args: &[String]) -> Result<(String, Option<String>), Box<dyn std
     flush_and_prepare_data(&mut im)?;
     let data = im.export(false)?;
     let style = ExportStyle::xport(json, show_time, enum_ds);
-    let (output, error) = render_export(&mut im, &data, &style, 1000);
-    Ok((output, error.or_else(|| im.pending_error.clone())))
+    let RenderedExport { bytes, error, .. } = render_export(&mut im, &data, &style, 1000);
+    Ok((bytes, error.or_else(|| im.pending_error.clone())))
 }
 
 /// Turns graph elements into the native renderer's series, with one column
