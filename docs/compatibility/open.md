@@ -136,6 +136,15 @@ command needs a size that does not fit or a zero step, PDP count or row
 count (for example `dump`, `fetch` and `first`); `info`, `last` and
 `lastupdate` succeed on the inputs that still parse.
 
+**OP-11** (rondi policy; must). Rondi reads the header into memory, so it
+caps the header size at 64 MiB (67108864 bytes), enough for about 215000
+data sources with one archive. A file whose header sections all fit in the file (OP-7) but
+whose header size is larger fails with
+`RRD header of <size> bytes exceeds Rondi's 64 MiB limit` before the header
+is read. RRDtool has no such limit and maps the file instead; such a header
+needs a file of at least 64 MiB, which no vector stores. Unit tests in
+`crates/rondi/src/rrd_open.rs` pin the text.
+
 ## 4. Current-row words
 
 **OP-10** (black-box; must). `info` prints each archive's current-row word
@@ -164,6 +173,9 @@ every other `fetch` vector; `open.linux-x86_64.vectors` records the 17
 `fetch` cases that print one. Linux aarch64 needs no override.
 
 ## Known divergences
+
+- **OP-11**: a header larger than 64 MiB is refused (a Rondi resource
+  limit, not an RRDtool behavior).
 
 - **OP-div-1**: for *c* = 2^64 − 1 Rondi's `fetch` starts at row 1 instead
   of row 0 (`curptr-max-fetch`).
