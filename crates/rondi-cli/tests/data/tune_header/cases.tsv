@@ -1,0 +1,169 @@
+# id	input	expect	args... (tab separated)
+000-base-h-in-300	base	same	-h	in:300
+001-base-h-aaaaaaaaaaaaaaaaaaa-5	base	same	-h	aaaaaaaaaaaaaaaaaaa:5
+002-base-h-aaaaaaaaaaaaaaaaaaaa-5	base	same	-h	aaaaaaaaaaaaaaaaaaaa:5
+003-base-h-in-x-5	base	same	-h	in-x:5
+004-base-h-in-x-5	base	same	-h	in.x:5
+005-base-h-in-x-5	base	same	-h	in x:5
+006-base-h-5	base	same	-h	:5
+007-base-h-in	base	same	-h	in
+008-base-h-in	base	same	-h	in:
+009-base-h-in-5	base	same	-h	IN:5
+010-base-h-nope-5	base	same	-h	nope:5
+011-base-h-nope-abc	base	same	-h	nope:abc
+012-base-h-in-5-6	base	same	-h	in:5:6
+013-long-h-abcdefghijklmnopqrs-5	long	same	-h	abcdefghijklmnopqrs:5
+014-base-h-in-0	base	same	-h	in:0
+015-base-h-in-1	base	same	-h	in:-1
+016-base-h-in-5	base	same	-h	in: 5
+017-base-h-in-5	base	same	-h	in: -5
+018-base-h-in-5	base	same	-h	in:+5
+019-base-h-in-0	base	same	-h	in:-0
+020-base-h-in-5-9	base	same	-h	in:5.9
+021-base-h-in-1e3	base	same	-h	in:1e3
+022-base-h-in-0x10	base	same	-h	in:0x10
+023-base-h-in-010	base	same	-h	in:010
+024-base-h-in-300x	base	same	-h	in:300x
+025-base-h-in-4294967296	base	same	-h	in:4294967296
+026-base-h-in-99999999999999999999	base	same	-h	in:99999999999999999999
+027-base-h-in-9223372036854775807	base	same	-h	in:9223372036854775807
+028-base-h-in-9223372036854775808	base	same	-h	in:9223372036854775808
+029-base-h-in-9223372036854775808	base	same	-h	in:-9223372036854775808
+030-base-h-in-9223372036854775809	base	same	-h	in:-9223372036854775809
+031-base-h-in	base	same	-h	in:+
+032-base-h-in	base	same	-h	in:-
+033-base-h-in	base	same	-h	in: 
+034-base-h-in-abc	base	same	-h	in:abc
+035-base-heartbeat-out-5	base	same	--heartbeat	out:5
+036-base-heartbeat-out-5	base	same	--heartbeat=out:5
+037-base-hin-5	base	same	-hin:5
+038-base-h	base	same	-h
+039-base-i-in-5	base	same	-i	in:5
+040-base-a-in-5	base	same	-a	in:5
+041-base-i-in-5-5	base	same	-i	in:-5.5
+042-base-a-in-5-5	base	same	-a	in:-5.5
+043-base-i-in-u	base	same	-i	in:U
+044-base-a-in-u	base	same	-a	in:U
+045-base-i-in-unkn	base	same	-i	in:UNKN
+046-base-a-in-unkn	base	same	-a	in:UNKN
+047-base-i-in-ux	base	same	-i	in:Ux
+048-base-a-in-ux	base	same	-a	in:Ux
+049-base-i-in-u	base	same	-i	in:u
+050-base-a-in-u	base	same	-a	in:u
+051-base-i-in-u5	base	same	-i	in:U5
+052-base-a-in-u5	base	same	-a	in:U5
+053-base-i-in-5u	base	same	-i	in:5U
+054-base-a-in-5u	base	same	-a	in:5U
+055-base-i-in-inf	base	same	-i	in:inf
+056-base-a-in-inf	base	same	-a	in:inf
+057-base-i-in-nan	base	same	-i	in:NaN
+058-base-a-in-nan	base	same	-a	in:NaN
+059-base-i-in-0x1p4	base	same	-i	in:0x1p4
+060-base-a-in-0x1p4	base	same	-a	in:0x1p4
+061-base-i-in-5	base	same	-i	in: 5
+062-base-a-in-5	base	same	-a	in: 5
+063-base-i-in-5x	base	same	-i	in:5x
+064-base-a-in-5x	base	same	-a	in:5x
+065-base-i-in-5e3	base	same	-i	in:5E3
+066-base-a-in-5e3	base	same	-a	in:5E3
+067-base-i-in-1e	base	same	-i	in:1e
+068-base-a-in-1e	base	same	-a	in:1e
+069-base-i-in-1e400	base	same	-i	in:1e400
+070-base-a-in-1e400	base	same	-a	in:1e400
+071-base-i-in-1e-400	base	same	-i	in:1e-400
+072-base-a-in-1e-400	base	same	-a	in:1e-400
+073-base-i-in-0	base	same	-i	in:-0
+074-base-a-in-0	base	same	-a	in:-0
+075-base-i-in-5	base	same	-i	in:.5
+076-base-a-in-5	base	same	-a	in:.5
+077-base-i-in	base	same	-i	in:+
+078-base-a-in	base	same	-a	in:+
+079-base-i-in	base	same	-i	in:.
+080-base-a-in	base	same	-a	in:.
+081-base-i-in-1-5-5	base	same	-i	in:1.5.5
+082-base-a-in-1-5-5	base	same	-a	in:1.5.5
+083-base-i-in-5	base	same	-i	in:--5
+084-base-a-in-5	base	same	-a	in:--5
+085-base-i-in-0-1	base	same	-i	in:0.1
+086-base-a-in-0-1	base	same	-a	in:0.1
+087-base-i-in-500	base	same	-i	in:500
+088-base-a-in-500	base	same	-a	in:500
+089-base-i-in-12345678901234567890123456789012345678901	base	same	-i	in:12345678901234567890123456789012345678901
+090-base-a-in-12345678901234567890123456789012345678901	base	same	-a	in:12345678901234567890123456789012345678901
+091-base-i-d-5	base	same	-i	d:5
+092-base-a-out-u	base	same	-a	out:U
+093-base-minimum-in-1-maximum-in-2	base	same	--minimum	in:1	--maximum=in:2
+094-fresh-i-y-3-a-x-9	fresh	same	-i	y:-3	-a	x:9
+095-base-d-in-gauge	base	same	-d	in:GAUGE
+096-base-d-in-counter	base	same	-d	in:COUNTER
+097-base-d-in-derive	base	same	-d	in:DERIVE
+098-base-d-in-absolute	base	same	-d	in:ABSOLUTE
+099-base-d-in-dcounter	base	same	-d	in:DCOUNTER
+100-base-d-in-dderive	base	same	-d	in:DDERIVE
+101-base-d-in-gauge	base	same	-d	in:gauge
+102-base-d-in-gaugex	base	same	-d	in:GAUGEX
+103-base-d-in-counter2	base	same	-d	in:COUNTER2
+104-base-d-in-counter	base	same	-d	in:COUNTER_
+105-base-d-in-counter-x	base	same	-d	in:COUNTER:x
+106-base-d-in-counter	base	same	-d	in:Counter
+107-base-d-in-gau-ge	base	same	-d	in:GAU GE
+108-base-d-in	base	same	-d	in:
+109-base-d-in-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	base	same	-d	in:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+110-base-d-out-gauge	base	same	-d	out:GAUGE
+111-base-d-out-counter	base	same	-d	out:COUNTER
+112-base-d-d-absolute	base	same	-d	d:ABSOLUTE
+113-base-d-in-counter-d-in-gauge	base	same	-d	in:COUNTER	-d	in:GAUGE
+114-base-d-in-dcounter-d-out-dderive	base	same	-d	in:DCOUNTER	-d	out:DDERIVE
+115-base-d-nope-foo	base	same	-d	nope:FOO
+116-base-d-nope-gauge	base	same	-d	nope:gauge
+117-base-data-source-type-d-gauge	base	same	--data-source-type	d:GAUGE
+118-long-d-abcdefghijklmnopqrs-gauge	long	same	-d	abcdefghijklmnopqrs:GAUGE
+119-long-d-abs-counter	long	same	-d	abs:COUNTER
+120-fresh-d-x-derive	fresh	same	-d	x:DERIVE
+121-base-r-in-new	base	same	-r	in:new
+122-base-r-in-in	base	same	-r	in:in
+123-base-r-in-out	base	same	-r	in:out
+124-base-r-in-new-x	base	same	-r	in:new-x
+125-base-r-in-new-x	base	same	-r	in:new.x
+126-base-r-in-aaaaaaaaaaaaaaaaaaa	base	same	-r	in:aaaaaaaaaaaaaaaaaaa
+127-base-r-in-aaaaaaaaaaaaaaaaaaaaaaa	base	same	-r	in:aaaaaaaaaaaaaaaaaaaaaaa
+128-base-r-in-a-b	base	same	-r	in:a b
+129-base-r-in-a-b	base	same	-r	in:a:b
+130-base-r-in	base	same	-r	in:
+131-base-r-x	base	same	-r	:x
+132-base-r-in	base	same	-r	in
+133-base-r-nope-x	base	same	-r	nope:x
+134-base-r-nope	base	same	-r	nope:
+135-long-r-abcdefghijklmnopqrs-x	long	same	-r	abcdefghijklmnopqrs:x
+136-base-data-source-rename-d-dd	base	same	--data-source-rename	d:dd
+137-base-r-in-x-h-x-5	base	same	-r	in:x	-h	x:5
+138-base-r-in-x-h-in-5	base	same	-r	in:x	-h	in:5
+139-base-h-in-5-r-in-x	base	same	-h	in:5	-r	in:x
+140-base-r-in-out-h-out-5	base	same	-r	in:out	-h	out:5
+141-base-r-in-out-r-out-zz	base	same	-r	in:out	-r	out:zz
+142-base-h-in-300-h-in-400	base	same	-h	in:300	-h	in:400
+143-base-h-in-300-h-out-400	base	same	-h	in:300	-h	out:400
+144-base-h-in-300-h-nope-5	base	same	-h	in:300	-h	nope:5
+145-base-h-in-300-i-in-abc	base	same	-h	in:300	-i	in:abc
+146-base-i-in-300-h-in-abc	base	same	-i	in:300	-h	in:abc
+147-base-i-in-5-i-in-abc	base	same	-i	in:5	-i	in:abc
+148-base-h-in-5-nonsense	base	same	-h	in:5	nonsense
+149-base-i-in-1-a-in-2-d-in-counter-h-in-9-r-in-all	base	same	-i	in:1	-a	in:2	-d	in:COUNTER	-h	in:9	-r	in:all
+150-compute-h-a-5	compute	same	-h	a:5
+151-compute-i-a-1-a-a-2	compute	same	-i	a:1	-a	a:2
+152-compute-d-a-counter	compute	same	-d	a:COUNTER
+153-compute-r-c-z	compute	same	-r	c:z
+154-compute-r-s-t-h-a-7	compute	same	-r	s:t	-h	a:7
+155-compute-d-c-compute	compute	same	-d	c:COMPUTE
+156-compute-h-c-5	compute	refuse-own	-h	c:5
+157-compute-h-s-1000000	compute	refuse-own	-h	s:1000000
+158-compute-i-c-1	compute	refuse-own	-i	c:1
+159-compute-a-c-1	compute	refuse-own	-a	c:1
+160-compute-d-c-gauge	compute	refuse-own	-d	c:GAUGE
+161-compute-d-a-compute	compute	refuse-own	-d	a:COMPUTE
+162-compute-h-a-5-i-s-1	compute	refuse-own	-h	a:5	-i	s:1
+163-compute-r-c-z-d-z-derive	compute	refuse-own	-r	c:z	-d	z:DERIVE
+164-hw-h-a-5	hw	same	-h	a:5
+165-hw-d-a-counter	hw	same	-d	a:COUNTER
+166-hw-r-a-b	hw	same	-r	a:b
+167-hw-i-a-1-a-a-u	hw	same	-i	a:1	-a	a:U

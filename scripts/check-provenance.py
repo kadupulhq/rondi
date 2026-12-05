@@ -38,7 +38,7 @@ from pathlib import Path
 # what remains to be rewritten. Remove an entry when its module is replaced.
 LEGACY: dict[str, str] = {
     "crates/rondi-cli/src/main.rs": (
-        "tune header options and xport/graphv writers, rewrite scheduled for 0.2"
+        "xport/graphv writers and the tune RRA# scanner, rewrite scheduled"
     ),
     "crates/rondi/src/rrd_binary.rs": "pending human review, rewrite scheduled for 0.2",
 }

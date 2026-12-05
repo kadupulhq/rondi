@@ -26,10 +26,9 @@ use rondi::time::{
     UpdateTimestamp, parse_time_spec, parse_update_timestamp, resolve_start_end, resolve_window,
 };
 use rondi::{
-    DEFAULT_IDEMPOTENCY_WINDOW, DEFAULT_MAX_ROWS, DatabaseConfig, RrdDataSourceTune, RrdDumpHeader,
-    RrdResizeAction, RrdTuneBound, Store, StoreOptions, Update, dump_rrd_file_with_header,
-    fetch_rrd_rows, first_rrd_time, parse_rrd_scaled_duration, resize_rrd_file, restore_rrd_file,
-    tune_rrd_data_sources, update_rrd_text,
+    DEFAULT_IDEMPOTENCY_WINDOW, DEFAULT_MAX_ROWS, DatabaseConfig, RrdDumpHeader, RrdResizeAction,
+    Store, StoreOptions, Update, dump_rrd_file_with_header, fetch_rrd_rows, first_rrd_time,
+    parse_rrd_scaled_duration, resize_rrd_file, restore_rrd_file, update_rrd_text,
 };
 use std::fmt::Write as FmtWrite;
 use std::io::{BufRead, Read, Write};
@@ -4564,28 +4563,9 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         return tune_through_daemon(&address, &filename, raw_settings);
     }
     ensure_rrd_file_exists(std::path::Path::new(&filename))?;
-    let info = rondi::inspect_rrd_file(&filename)?;
-    let mut state = TuneState {
-        changes: info
-            .data_sources
-            .iter()
-            .map(|source| RrdDataSourceTune {
-                name: source.name.clone(),
-                kind: None,
-                new_name: None,
-                heartbeat: None,
-                minimum: None,
-                maximum: None,
-            })
-            .collect::<Vec<_>>(),
-        current_names: info
-            .data_sources
-            .iter()
-            .map(|source| source.name.clone())
-            .collect::<Vec<_>>(),
-        // --step feeds handle_modify's stretch.
-        newstep: -1,
-    };
+    rondi::inspect_rrd_file(&filename)?;
+    // --step feeds handle_modify's stretch.
+    let mut state = TuneState { newstep: -1 };
     // The second pass sees the options before the operands, so a trailing
     // short option without a value takes the file name as its value there.
     let second_words = first_pass.rearranged();
@@ -4593,16 +4573,6 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     // RRDtool's tune edits the header through the file mapping, so settings
     // applied before a failing option stay written.
     let applied = apply_tune_options(&mut options, &filename, &mut state);
-    let changed = state.changes.iter().any(|change| {
-        change.kind.is_some()
-            || change.new_name.is_some()
-            || change.heartbeat.is_some()
-            || change.minimum.is_some()
-            || change.maximum.is_some()
-    });
-    if changed {
-        tune_rrd_data_sources(&filename, &state.changes)?;
-    }
     applied?;
 
     // Only reached when an option consumed the file name.
@@ -4622,10 +4592,8 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The data source changes `tune` collects while it reads its options.
+/// What `tune` collects while it reads its options.
 struct TuneState {
-    changes: Vec<RrdDataSourceTune>,
-    current_names: Vec<String>,
     newstep: libc::c_int,
 }
 
@@ -4676,115 +4644,39 @@ fn tune_through_daemon(
     Ok(())
 }
 
-fn tune_ds_match(names: &[String], name: &str) -> Result<usize, String> {
-    names
-        .iter()
-        .position(|source| source == name)
-        .ok_or_else(|| format!("unknown data source name '{name}'"))
-}
-
+/// Applies the options in order, each to the file as the earlier ones left
+/// it, so settings before a failing option stay written (TH-1, TH-2).
 fn apply_tune_options(
     options: &mut OptionScanner<'_, char>,
     filename: &str,
     state: &mut TuneState,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::path::Path::new(filename);
     for found in options.by_ref() {
         let found = found?;
         let value = found.text();
         match found.key {
-            'h' => {
-                let Some((name, heartbeat)) = tune_scan_heartbeat(value) else {
-                    return Err("invalid arguments for heartbeat".into());
-                };
-                let ds = tune_ds_match(&state.current_names, &name)?;
-                state.changes[ds].heartbeat = Some(heartbeat as u64);
-            }
-            kind @ ('i' | 'a') => apply_tune_bound(kind, value, state)?,
-            'd' => apply_tune_kind(value, state)?,
-            'r' => {
-                let Some((name, new_name)) =
-                    tune_scan_pair(value, c"%19[a-zA-Z0-9_-]:%19[a-zA-Z0-9_-]")
-                else {
-                    return Err("invalid arguments for data source type".into());
-                };
-                let ds = tune_ds_match(&state.current_names, &name)?;
-                state.changes[ds].new_name = Some(new_name.clone());
-                state.current_names[ds] = new_name;
-            }
-            // Compatibility: each Holt-Winters option is checked and
-            // written when it is read, so a later failure keeps it
-            // (holt-winters.md HW-30 to HW-35, TM-4).
-            // Provenance: black-box compatibility test (hw vectors).
-            kind @ ('p' | 'n' | 'f' | 'w' | 'x' | 'y' | 'z' | 'v' | 's' | 'S') => {
-                rondi::tune_holt_winters(
-                    std::path::Path::new(filename),
-                    &[tune_holt_winters_option(kind, value)],
-                )?;
+            'h' => rondi::tune_header(path, &[rondi::HeaderOption::Heartbeat(value.to_owned())])?,
+            'i' => rondi::tune_header(path, &[rondi::HeaderOption::Minimum(value.to_owned())])?,
+            'a' => rondi::tune_header(path, &[rondi::HeaderOption::Maximum(value.to_owned())])?,
+            'd' => rondi::tune_header(
+                path,
+                &[rondi::HeaderOption::DataSourceType(value.to_owned())],
+            )?,
+            'r' => rondi::tune_header(path, &[rondi::HeaderOption::Rename(value.to_owned())])?,
+            kind @ ('x' | 'y' | 'z' | 'v' | 's' | 'S' | 'p' | 'n' | 'w' | 'f') => {
+                rondi::tune_holt_winters(path, &[tune_holt_winters_option(kind, value)])?;
             }
             'b' => {
-                let Some(name) = tune_scan_name(value) else {
-                    return Err("invalid argument for aberrant-reset".into());
-                };
-                let ds = tune_ds_match(&state.current_names, &name)?;
-                rondi::tune_holt_winters(
-                    std::path::Path::new(filename),
-                    &[rondi::HwTuneOption::AberrantReset(ds)],
-                )?;
+                // The name is looked up after the earlier renames (HW-35).
+                let info = rondi::inspect_rrd_file(filename)?;
+                let source = rondi::find_data_source(&info, value)?;
+                rondi::tune_holt_winters(path, &[rondi::HwTuneOption::AberrantReset(source)])?;
             }
             't' => state.newstep = cparse::atoi(value),
             _ => {}
         }
     }
-    Ok(())
-}
-
-fn apply_tune_bound(
-    kind: char,
-    value: &str,
-    state: &mut TuneState,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let which = if kind == 'i' { "minimum" } else { "maximum" };
-    let bound = tune_scan_pair(value, c"%19[a-zA-Z0-9_-]:%40[U0-9.e+-]")
-        .and_then(|(name, text)| Some((name, tune_bound(&text)?)));
-    let Some((name, bound)) = bound else {
-        return Err(format!("invalid arguments for {which} ds value").into());
-    };
-    let ds = tune_ds_match(&state.current_names, &name)?;
-    if kind == 'i' {
-        state.changes[ds].minimum = Some(bound);
-    } else {
-        state.changes[ds].maximum = Some(bound);
-    }
-    Ok(())
-}
-
-fn tune_bound(text: &str) -> Option<RrdTuneBound> {
-    if text == "U" {
-        return Some(RrdTuneBound::Unbounded);
-    }
-    // Compatibility: the value converts as restore.md
-    // RS-38 with the platform's multiply-add (RS-39).
-    // Provenance: black-box; see docs/compatibility/numbers.md.
-    let value = rondi::parse_rrd_number(text)?;
-    if value.is_nan() {
-        Some(RrdTuneBound::Unbounded)
-    } else {
-        Some(RrdTuneBound::Value(value))
-    }
-}
-
-fn apply_tune_kind(value: &str, state: &mut TuneState) -> Result<(), Box<dyn std::error::Error>> {
-    let Some((name, kind)) = tune_scan_pair(value, c"%19[a-zA-Z0-9_-]:%19[A-Z]") else {
-        return Err("invalid arguments for data source type".into());
-    };
-    let ds = tune_ds_match(&state.current_names, &name)?;
-    if !matches!(
-        kind.as_str(),
-        "COUNTER" | "ABSOLUTE" | "GAUGE" | "DERIVE" | "COMPUTE" | "DCOUNTER" | "DDERIVE"
-    ) {
-        return Err(format!("unknown data acquisition function '{kind}'").into());
-    }
-    state.changes[ds].kind = Some(kind);
     Ok(())
 }
 
@@ -4890,55 +4782,6 @@ fn tune_scan_rra_op(spec: &str) -> Option<(libc::c_uint, u8, libc::c_uint)> {
         )
     };
     (matched == 3).then_some((index, sign as u8, number))
-}
-
-/// `sscanf(value, DS_NAM_FMT ":%ld", ...) == 2`.
-fn tune_scan_heartbeat(value: &str) -> Option<(String, libc::c_long)> {
-    let input = cparse::c_string(value);
-    let mut name = [0_u8; 20];
-    let mut heartbeat: libc::c_long = 0;
-    // SAFETY: %19[ writes at most 20 bytes and %ld a long.
-    let matched = unsafe {
-        libc::sscanf(
-            input.as_ptr(),
-            c"%19[a-zA-Z0-9_-]:%ld".as_ptr(),
-            name.as_mut_ptr(),
-            &mut heartbeat as *mut libc::c_long,
-        )
-    };
-    (matched == 2).then(|| (cparse::buffer_text(&name), heartbeat))
-}
-
-/// Two string conversions of at most 40 bytes each.
-fn tune_scan_pair(value: &str, format: &std::ffi::CStr) -> Option<(String, String)> {
-    let input = cparse::c_string(value);
-    let mut first = [0_u8; 41];
-    let mut second = [0_u8; 41];
-    // SAFETY: every format passed has two %N[ conversions with N <= 40.
-    let matched = unsafe {
-        libc::sscanf(
-            input.as_ptr(),
-            format.as_ptr(),
-            first.as_mut_ptr(),
-            second.as_mut_ptr(),
-        )
-    };
-    (matched == 2).then(|| (cparse::buffer_text(&first), cparse::buffer_text(&second)))
-}
-
-/// `sscanf(value, DS_NAM_FMT, ds_nam) == 1`.
-fn tune_scan_name(value: &str) -> Option<String> {
-    let input = cparse::c_string(value);
-    let mut name = [0_u8; 20];
-    // SAFETY: %19[ writes at most 20 bytes.
-    let matched = unsafe {
-        libc::sscanf(
-            input.as_ptr(),
-            c"%19[a-zA-Z0-9_-]".as_ptr(),
-            name.as_mut_ptr(),
-        )
-    };
-    (matched == 1).then(|| cparse::buffer_text(&name))
 }
 
 fn rrdtool_resize(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
