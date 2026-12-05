@@ -169,7 +169,7 @@ UNDEFINED = {"ds0", "ds-wrap", "ds-max", "rra-wrap", "step0", "rows0",
 UNDEFINED_CASES = {(name, "dump") for name in
                    ("relabel0001", "relabel-empty", "relabel-neg", "relabel-abcd")}
 # Documented divergences Rondi still has: (input, command) -> note.
-DIVERGENT = {("curptr-max", "fetch"): "OP-div-1"}
+DIVERGENT: dict[tuple[str, str], str] = {}
 
 
 def cases(names):

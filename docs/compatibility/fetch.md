@@ -5,8 +5,8 @@ consolidation function, a window and a resolution, and which rows it
 returns. It was written from the `rrdfetch(1)` manual of RRDtool 1.11.0
 and black-box runs of `rrdtool fetch` and `rrdtool dump`; no RRDtool source
 was read. The `.rondi` store follows it in `Store::fetch_range`
-(`crates/rondi/src/queries.rs`). The `.rrd` reader in `rrd_binary.rs` is
-not derived from it.
+(`crates/rondi/src/queries.rs`), and the `.rrd` fetch in
+`crates/rondi/src/rrd_fetch.rs` is written from it.
 
 The manual says only that fetch "will try to match your request, but it
 will return data even if no absolute match is possible". The rules below
@@ -38,8 +38,12 @@ accepted and returns one row.
 **FE-2** (black-box; must). The *candidates* are the archives whose
 consolidation function is the requested one, together with every archive
 with *p* = 1 whatever its function, since a one-PDP row is the PDP under
-every function. A `MAX` fetch of a database whose only archives are
-`AVERAGE` with *p* = 3 and `AVERAGE` with *p* = 1 reads the second. With no
+every function. This fallback holds only between `AVERAGE`, `MIN`, `MAX`
+and `LAST`: a `MAX` fetch does not read a one-PDP `HWPREDICT` archive, and
+a `HWPREDICT` fetch does not read a one-PDP `AVERAGE` archive (black-box
+probes of RRDtool 1.11.0 and `csrc_header.rs`). A `MAX` fetch of a
+database whose only archives are `AVERAGE` with *p* = 3 and `AVERAGE`
+with *p* = 1 reads the second. With no
 candidate the fetch fails with
 `ERROR: the RRD does not contain an RRA matching the chosen CF`.
 
@@ -76,10 +80,62 @@ the caller's. A fetch whose result would have more than 10,000,000 rows,
 or whose stamps would not be representable, is refused, as graph.md GR-92
 and RD-017 refuse such fetches for graphs.
 
+## The `rrdtool fetch` command on an `.rrd` file
+
+FE-1 to FE-5 also describe `rrdtool fetch` on an `.rrd` file. These rules
+add what the command does around them. They were found by black-box runs
+of `rrdtool fetch` 1.11.0 and are checked by
+`crates/rondi-cli/tests/rrd_read_differential.rs` and the `cli-commands`
+vectors.
+
+**FE-7** (documentation, black-box; must). The synopsis is
+`rrdtool fetch <file> <CF> [options]`, with the options of `cli.md`
+(`--resolution|-r`, `--start|-s`, `--end|-e`, `--align-start|-a`,
+`--daemon|-d`). Fewer than two words after the options fail with
+`Usage: rrdtool fetch <file> <CF> [options]`. The CF must be the exact
+name of a consolidation function: `AVERAGE`, `MIN`, `MAX`, `LAST` or one
+of the Holt-Winters names `HWPREDICT`, `MHWPREDICT`, `SEASONAL`,
+`DEVSEASONAL`, `DEVPREDICT` and `FAILURES` (which FE-2 then matches only
+against archives of that function). Anything else, lower case included,
+fails with `unknown consolidation function '<CF>'`. The file is opened by
+the rules of `open.md`.
+
+**FE-8** (documentation, black-box; must). `--start` and `--end` are
+at-style times (`time-spec.md`). The end defaults to now and the start to
+`end-1d`, 86400 seconds earlier. Each may be given relative to the other;
+both relative fails with
+`the start and end times cannot be specified relative to each other`.
+`--resolution` is a duration in seconds with the suffixes of `cli.md`;
+without it *r* is the database step *S*.
+
+**FE-9** (documentation, black-box; must). `--align-start` matters only
+together with `--resolution`. With both, the start and the end are each
+moved down by *s* mod *r* before the archive is chosen, and the fetch then
+behaves as FE-2 to FE-5 with the moved window: 878 random windows over
+steps of 10, 60 and 300 seconds and resolutions from 1 to 3600 seconds,
+with and without `--align-start`, all agree with this. Without
+`--resolution`, `--align-start` changes nothing (300 of 300 windows).
+
+**FE-10** (black-box; must). The rows of the archive read are taken in age
+order starting after its current-row word, as `open.md` OP-10 states for a
+word outside the archive. The output is printed by `cli.md` CLI-66; the
+command prints every row of the result, with no limit on their number.
+
+**FE-11** (rondi policy). The library calls that collect the result of an
+`.rrd` fetch in memory (`fetch_rrd_file` and `fetch_rrd_open_file`)
+refuse a result of more than 10,000,000 rows, before reading any row, with
+`RRD fetch range exceeds the 10 million row safety limit` (the text of
+RD-017 and graph.md GR-92). The streaming calls (`fetch_rrd_rows` and
+`fetch_rrd_open_rows`) are not limited: the command of FE-10 prints every
+row, and rrdcached `FETCH` applies its own limit.
+
 ## Tests
 
+`crates/rondi-cli/tests/rrd_read_differential.rs` compares random
+`.rrd` fetches, with and without `-r` and `-a`, between RRDtool and Rondi.
 `crates/rondi/tests/native_differential.rs` fetches random windows,
 consolidation functions and resolutions from the random `.rondi`
 databases it builds and compares the step, stamps and values with
 `rrdtool fetch` on the equivalent `.rrd` file. Unit tests in
-`crates/rondi/src/queries.rs` cover FE-1 to FE-6.
+`crates/rondi/src/queries.rs` cover FE-1 to FE-6, and those in
+`crates/rondi/src/rrd_fetch.rs` the `.rrd` fetch and `first`.

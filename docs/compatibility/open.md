@@ -151,11 +151,12 @@ needs a file of at least 64 MiB, which no vector stores. Unit tests in
 *c* as stored. When *c* is not below the archive's row count *n*, the read
 commands still open the file (`curptr5`, `curptr99`, `curptr-max`):
 
-- `fetch` treats row (*c* + 1) mod *n* as the oldest for *c* below 2^32
-  (with *n* = 5, *c* = 5 starts at row 1 and *c* = 99 at row 0), and row 0
-  for *c* = 2^64 − 1. For other *c* of 2^32 or more the result is
-  **undefined**: probes show *c* = 2^63 − 1 starting at row 0 and values
-  from 2^63 up printing numbers from outside the archive.
+- `fetch` treats row ((*c* + 1) mod 2^64) mod *n* as the oldest for *c*
+  below 2^63 − 1 and for *c* = 2^64 − 1 (with *n* = 5: *c* = 5 starts at
+  row 1, *c* = 99 and *c* = 2^64 − 1 at row 0, and the relabelled files'
+  *c* = 0x3FF0000000000000 at row 4). For *c* from 2^63 − 1 to 2^64 − 2
+  the result is **undefined**: the reference prints values from outside
+  the archive.
 - `dump` starts at row *c* + 1 (mod 2^64) when that is below *n*, and at row
   0 otherwise: all three inputs start at row 0.
 - `first`, `last` and `lastupdate` do not depend on *c*.
@@ -176,9 +177,6 @@ every other `fetch` vector; `open.linux-x86_64.vectors` records the 17
 
 - **OP-11**: a header larger than 64 MiB is refused (a Rondi resource
   limit, not an RRDtool behavior).
-
-- **OP-div-1**: for *c* = 2^64 − 1 Rondi's `fetch` starts at row 1 instead
-  of row 0 (`curptr-max-fetch`).
 
 ## Tests
 

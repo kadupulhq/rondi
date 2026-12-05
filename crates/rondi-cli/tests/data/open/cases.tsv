@@ -354,7 +354,7 @@
 352-curptr-max-first1	same	-	curptr-max	first	--rraindex	1	curptr-max.rrd
 353-curptr-max-last	same	-	curptr-max	last	curptr-max.rrd
 354-curptr-max-lastupdate	same	-	curptr-max	lastupdate	curptr-max.rrd
-355-curptr-max-fetch	divergent	OP-div-1	curptr-max	fetch	curptr-max.rrd	AVERAGE	-s	999999990	-e	1000000100
+355-curptr-max-fetch	same	-	curptr-max	fetch	curptr-max.rrd	AVERAGE	-s	999999990	-e	1000000100
 356-curptr-max-dump	same	-	curptr-max	dump	curptr-max.rrd
 357-ds0-info	undefined	-	ds0	info	ds0.rrd
 358-ds0-first	undefined	-	ds0	first	ds0.rrd

@@ -488,7 +488,14 @@ epoch seconds and a newline.
 the selected archive (`--rraindex`, default 0) as decimal epoch seconds:
 the last update time rounded down to the archive's step, minus
 (rows − 1) × step. An index at or beyond the number of archives fails with
-`invalid rraindex number`.
+`invalid rraindex number`. The arithmetic is on unsigned 64-bit words and
+wraps: the archive's step (PDPs per row × database step), the rounding and
+the subtraction, with the result printed as a signed number. A last update
+of −25 with a 10-second archive step and 5 rows gives −66, where floored
+arithmetic would give −70; damaged PDP counts of 2^64 − 1 and 2^62 + 2
+give the wrapped results the `csrc_header` tests pin. When the archive step
+wraps to 0 the result is **undefined**: the reference prints 0 and Rondi
+fails with an error.
 
 **CLI-65** (doc, bb; must). `lastupdate` prints a header line made of a
 space and each data source name separated by single spaces, an empty
