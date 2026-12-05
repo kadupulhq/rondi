@@ -138,10 +138,22 @@ suites listed under Tests.
 
 **DU-13** (black-box; must). The file is opened by `open.md`. The command
 line, the `--header` choices and the optional output file are those of
-`cli.md` CLI-32.
+`cli.md` CLI-32. DU-14 replaces DU-4's fixed `<version>0003</version>`,
+and DU-16 replaces DU-7's stamps and its NS-11 positions.
 
 The output file is opened as `COMPATIBILITY_DEFECTS.md` RD-026 describes.
-A missing input fails before the output file is created.
+Before reading the input, RRDtool deletes an existing output file of that
+name and creates it only after the input opens, so an input that fails to
+open (missing, a directory, a bad cookie, a short file) leaves no output
+file; Rondi leaves an existing output file in place (RD-026). A file that
+opens but holds an unknown DS type or CF (OP-9) still produces the whole
+document, on standard output or in the output file, and then fails with
+`unknown data acquisition function '<type>'` or
+`unknown consolidation function '<cf>'`; Rondi does the same. With
+`--daemon` naming a daemon that cannot be reached, RRDtool writes the
+whole document and then exits 1; Rondi reports the connection error and
+writes nothing (Rondi policy: a dump the caller asked to flush first is
+not written unflushed).
 
 **DU-14** (black-box; must). `<version>` prints `0003` when the version
 value of `open.md` OP-6 is 3 or less, and otherwise the version text as
@@ -151,27 +163,57 @@ vectors `v1`, `v2`, `ver-plus3`, `ver-0003x`, `ver0004`, `ver0005`,
 
 **DU-15** (black-box; must). The items come from the file:
 
-- `<step>`: the database step; `<lastupdate>`: the whole seconds of the
-  last update (the microseconds are not shown).
+- `<step>`: the database step; `<lastupdate>`: the last update's whole
+  seconds as a signed decimal (the microseconds are not shown).
 - Per DS: `<name>` and `<type>` as the text of the definition's fields;
   `<minimal_heartbeat>`, `<min>` and `<max>` from the definition;
-  `<last_ds>` the stored text (UP-13; at most 29 bytes, so a longer
-  reading shows its first 29); `<value>` the PDP value *v* and
+  `<last_ds>` the stored text (UP-13); `<value>` the PDP value *v* and
   `<unknown_sec>` the unknown seconds *u* of the PDP state.
 - Per archive: `<cf>`, `<pdp_per_row>` and `<xff>` from the definition;
   per archive and DS, `<primary_value>`, `<secondary_value>`, `<value>`
   and `<unknown_datapoints>` are the CDP state's words 8, 9, 0 and 1.
-- Any NaN prints `NaN`, whatever its bits; −0 prints as DU-2 formats it.
+
+How items print:
+
+- **Integers** (`<step>`, `<minimal_heartbeat>`, `<unknown_sec>`,
+  `<pdp_per_row>`, `<unknown_datapoints>`, the `D seconds` comment) print
+  as unsigned 64-bit decimals: a stored heartbeat of −5 prints
+  `18446744073709551611`. Only `<lastupdate>` and the row stamps are
+  signed.
+- **Doubles** print as DU-2 says, whatever the NaN's bits (`NaN`), except
+  `<xff>`, whose NaN prints `nan` (`holt-winters.md` HW-4 value forms).
+  −0, infinities and subnormals (`0.0000000000e-308`) print as DU-2 and
+  `format-strings.md` FS-52 give them.
+- **Text** (`<name>`, `<type>`, `<cf>`, `<last_ds>`, the version) is
+  copied as raw bytes, without XML escaping: `<`, `&`, `"`, control bytes
+  and bytes above 0x7F appear as stored. Each text runs from the start of
+  its field to the first NUL byte, and bytes after that NUL are ignored.
+  A field with no NUL is read on past its end until a NUL: a 20-byte name
+  with no NUL continues into the type field, and a 30-byte `last_ds` with
+  no NUL continues into the two bytes after it and on into the PDP value.
 
 Holt-Winters archives print the items of `holt-winters.md` HW-4 and
-`COMPUTE` sources those of `compute.md` CP-8.
+`COMPUTE` sources those of `compute.md` CP-8 and CP-9.
 
-**DU-16** (black-box; must). `<database>` prints every row of the archive
-as DU-7 stamps them, starting at the row `open.md` OP-10 gives for `dump`
-(the row after the current-row word, or row 0 when that is past the
-archive) and wrapping at the end of the archive. Each value is the stored
-double: rows never written are `NaN` because `create` filled them with
-unknowns (CR-44), not because `dump` tracks them.
+**DU-16** (black-box; must). `<database>` prints every row of the archive,
+starting at the row `open.md` OP-10 gives for `dump` (the row after the
+current-row word, or row 0 when that is past the archive) and wrapping at
+the end of the archive. Each value is the stored double: rows never
+written are `NaN` because `create` filled them with unknowns (CR-44), not
+because `dump` tracks them. The stamps use unsigned 64-bit arithmetic:
+the archive step is *D* = *p*·*S* mod 2^64; the newest stamp is
+*L* = *lu* − ((*lu* mod 2^64) mod *D*), with *lu* the last update's whole
+seconds taken as an unsigned word; row *k* from the newest is stamped
+*L* − *k*·*D* mod 2^64, printed signed. A last update of −15 with
+*D* = 10 gives a newest stamp of −16, and a step of
+6148914691236517206 with *p* = 3 gives *D* = 2. When *D* is 0 the result
+is **undefined**.
+
+**DU-17** (black-box; must). The local-time comments (DU-3) are printed
+when the local year lies between −2147481748 and 2147485547, the years a
+32-bit year count from 1900 can hold: a last update of
+−67768040609740800 prints a year of −2147481748. Outside that range the
+comment is **undefined** (RRDtool prints unrelated digits).
 
 ## Tests
 

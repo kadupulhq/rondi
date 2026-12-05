@@ -316,7 +316,9 @@ wrong number of positional arguments, with one error whose text is its
 usage over four lines:
 `usage rrdtool dump [--header|-h {none,xsd,dtd}]`, `[--no-header|-n]`,
 `[--daemon|-d address]`, `file.rrd [file.xml]`. `--header` accepts any
-value; values other than `xsd` and `dtd` behave as `none`.
+value; values other than `xsd` and `dtd` behave as `none`. When
+`--header` and `--no-header` are both given, the last one wins:
+`-n -h xsd` writes the `xsd` header and `-h xsd -n` writes none.
 
 **CLI-33** (bb; must). `resize` takes exactly four positional arguments
 and does no option parsing: `--` and `--bogus` count as arguments, and any
