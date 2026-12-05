@@ -12,6 +12,7 @@ The specifications are being written.
 | `rrdtool restore` from an XML dump | [restore.md](restore.md) | `crates/rondi-cli/tests/restore_spec_vectors.rs` |
 | Decimal number conversion and its readers | [numbers.md](numbers.md) | `crates/rondi-cli/tests/numbers_spec_vectors.rs` |
 | `rrdtool create` definitions, layout and output file | [create.md](create.md) | `crates/rondi-cli/tests/create_spec_vectors.rs` |
+| Opening an `.rrd` file: header checks, versions, section and data sizes, current-row words | [open.md](open.md) | `crates/rondi-cli/tests/open_spec_vectors.rs` |
 | `rrdtool resize` row changes and `resize.rrd` | [resize.md](resize.md) | `crates/rondi-cli/tests/resize_spec_vectors.rs` |
 | `COMPUTE` data sources: grammar, storage, update, info/dump and restore | [compute.md](compute.md) | `crates/rondi-cli/tests/compute_spec_vectors.rs`, `create_spec_vectors.rs`, `restore_spec_vectors.rs` |
 | `rrdtool update` and `updatev` readings, rates, PDP and CDP state, rows and output | [update.md](update.md) | `crates/rondi-cli/tests/update_spec_vectors.rs` |

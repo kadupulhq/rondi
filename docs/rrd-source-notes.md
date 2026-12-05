@@ -29,6 +29,7 @@ use it as a source for new work.
 | `info`, `first`, `last`, `lastupdate` output | [cli.md](compatibility/cli.md) CLI-63 to CLI-65, CLI-68 |
 | `list` | [cli.md](compatibility/cli.md) CLI-70 to CLI-75, CLI-79 |
 | NaN and infinity text, locale decimal point | [format-strings.md](compatibility/format-strings.md) FS-14; [cli.md](compatibility/cli.md) CLI-49; [restore.md](compatibility/restore.md) RS-52 |
+| Opening a file: header checks, versions, sizes, current-row words | [open.md](compatibility/open.md) |
 | `restore` | [restore.md](compatibility/restore.md) |
 | `resize` | [resize.md](compatibility/resize.md) |
 | `tune` | [tune-modify.md](compatibility/tune-modify.md); header options in [tune-header.md](compatibility/tune-header.md); Holt-Winters parameters in [holt-winters.md](compatibility/holt-winters.md) |
