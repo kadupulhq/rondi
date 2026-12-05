@@ -1120,20 +1120,16 @@ fn graph_data_output(
 ) -> Result<std::ops::ControlFlow<()>, Box<dyn std::error::Error>> {
     let to_memory = output.to_memory;
     let style = ExportStyle::graph(data_format, options.x_label_format.as_deref());
+    // GR-86: the named file is created or truncated once the command line
+    // is accepted and before any data are read, so an error from here on,
+    // including an export with nothing to write, leaves it empty.
+    if !to_memory
+        && let Err(OutputError::Refused(message)) = write_output_file(output.filename, &[])
+    {
+        return Err(message.into());
+    }
     flush_and_prepare_data(im)?;
-    let data = match im.export(true) {
-        Ok(data) => data,
-        Err(error) => {
-            // GR-86: the named output file is created or truncated before
-            // the export finds nothing to write.
-            if !to_memory
-                && let Err(OutputError::Refused(message)) = write_output_file(output.filename, &[])
-            {
-                return Err(message.into());
-            }
-            return Err(error.into());
-        }
-    };
+    let data = im.export(true)?;
     output.report.integer("graph_start", data.start);
     output.report.integer("graph_end", data.end);
     output.report.integer("graph_step", data.step as i64);

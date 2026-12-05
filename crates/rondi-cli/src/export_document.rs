@@ -32,6 +32,9 @@ enum LabelLimit {
     Bytes(usize),
     /// Stop before the first piece that would go past this many bytes.
     Pieces(usize),
+    /// Keep the whole label: JSONTIME rows are not cut (exportdoc-110,
+    /// -111).
+    Whole,
 }
 
 /// The limit of the platform Rondi runs on. Only macOS and Linux were
@@ -454,7 +457,13 @@ impl<'a> ExportDocument<'a> {
             out.extend_from_slice(b"    [ ");
             if style.row_times {
                 out.push(b'"');
-                push_time(out, self.row_time(row), style.time_format);
+                // GR-109: unlike the meta entries, a row keeps its whole label.
+                push_time_within(
+                    out,
+                    self.row_time(row),
+                    style.time_format,
+                    LabelLimit::Whole,
+                );
                 out.extend_from_slice(b"\",");
             }
             for (column, &value) in values.iter().enumerate() {
@@ -683,13 +692,16 @@ fn push_limited(out: &mut Vec<u8>, write: impl FnOnce(&mut Vec<u8>)) {
     out.truncate(start + MOST_META_LINE_BYTES.min(out.len() - start));
 }
 
-/// A time as seconds, or as its label when `--x-grid` gave a format; the
-/// label is not escaped (GR-86, GR-107).
+/// A time as seconds, or as its label when `--x-grid` gave a format,
+/// cut as the host cuts it; the label is not escaped (GR-86, GR-107).
 fn push_time(out: &mut Vec<u8>, time: i64, format: Option<&str>) {
+    push_time_within(out, time, format, HOST_LABEL_LIMIT);
+}
+
+/// [`push_time`] with the label kept within `limit`.
+fn push_time_within(out: &mut Vec<u8>, time: i64, format: Option<&str>, limit: LabelLimit) {
     match format {
-        Some(format) => {
-            out.extend_from_slice(&time_label(format, &local_tm(time), HOST_LABEL_LIMIT));
-        }
+        Some(format) => out.extend_from_slice(&time_label(format, &local_tm(time), limit)),
         None => {
             let _ = write!(out, "{time}");
         }
@@ -1026,6 +1038,8 @@ mod tests {
         );
         assert_eq!(label, format!("{}20", "x".repeat(252)).as_bytes());
         assert_eq!(time_label("%Y-%m", &tm, LabelLimit::Bytes(254)), b"2001-09");
+        let whole = time_label(&"L".repeat(300), &tm, LabelLimit::Whole);
+        assert_eq!(whole.len(), 300);
     }
 
     #[test]
