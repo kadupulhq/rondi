@@ -464,6 +464,21 @@ fn decode_data_sources(
     let defs = bytes.span(layout.ds_defs.clone())?;
     let preps = bytes.span(layout.pdp_preps.clone())?;
     let def_at = |index: usize| layout.ds_defs.start + index * DS_DEF_LEN;
+    // Rondi policy (OP-12): an expression names a source by its whole text
+    // while the file's expressions have together copied at most
+    // TEXT_OVERRUN_BUDGET bytes of names, and by its 20-byte field after
+    // that, so overrun names repeated in expressions stay bounded.
+    // Provenance: specification; docs/compatibility/open.md OP-12.
+    let rendered = std::cell::Cell::new(TEXT_OVERRUN_BUDGET);
+    let name_for_expression = |name: &'_ [u8]| -> usize {
+        let left = rendered.get();
+        if name.len() <= left {
+            rendered.set(left - name.len());
+            name.len()
+        } else {
+            name.len().min(NAME_LEN)
+        }
+    };
     let names = (0..ds)
         .map(|index| texts.text(def_at(index), NAME_LEN))
         .collect::<Result<Vec<_>, _>>()?;
@@ -485,7 +500,13 @@ fn decode_data_sources(
             let cdef = (kind == b"COMPUTE").then(|| {
                 program
                     .as_ref()
-                    .map(|program| program.render(|index| names.get(index).copied()))
+                    .map(|program| {
+                        program.render(|index| {
+                            names
+                                .get(index)
+                                .map(|name| &name[..name_for_expression(name)])
+                        })
+                    })
                     .unwrap_or_default()
             });
             Ok(RrdDataSourceInfo {

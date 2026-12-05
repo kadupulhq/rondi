@@ -321,7 +321,11 @@ impl RrdDump {
                         let fields = &dump.info.data_sources;
                         program
                             .map(|program| {
-                                program.render(|i| fields.get(i).map(|s| s.raw_name.as_slice()))
+                                program.render(|i| {
+                                    fields.get(i).map(|s| {
+                                        &s.raw_name[..s.raw_name.len().min(NAME_FIELD_LEN)]
+                                    })
+                                })
                             })
                             .unwrap_or_default()
                     })

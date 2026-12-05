@@ -155,7 +155,10 @@ after it: a 20-byte name continues into the type field
 `fetch` cuts names further (`fetch.md` FE-12). Rondi policy: a text runs at
 most 1 MiB past its field and stops at the end of the header, and once a
 file's texts have together run 16 MiB past their fields, later texts end
-at their fields; RRDtool reads on into the rows. Vectors: the `text-*`
+at their fields; RRDtool reads on into the rows. Likewise a `COMPUTE`
+expression (`compute.md` CP-8) names its sources by their whole texts
+until the file's expressions have together copied 16 MiB of names, and by
+their 20-byte fields after that. Vectors: the `text-*`
 inputs of the open suite.
 
 ## 4. Current-row words
