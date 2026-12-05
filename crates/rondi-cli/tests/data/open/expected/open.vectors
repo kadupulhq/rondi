@@ -1,0 +1,5855 @@
+@@ 000-base-info status 1
+0
+@@ 000-base-info stdout 997
+filename = "base.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 000-base-info stderr 0
+
+@@ 000-base-info same:base.rrd 0
+
+@@ 001-base-first status 1
+0
+@@ 001-base-first stdout 11
+1000000050
+
+@@ 001-base-first stderr 0
+
+@@ 001-base-first same:base.rrd 0
+
+@@ 002-base-first1 status 1
+0
+@@ 002-base-first1 stdout 11
+1000000020
+
+@@ 002-base-first1 stderr 0
+
+@@ 002-base-first1 same:base.rrd 0
+
+@@ 003-base-last status 1
+0
+@@ 003-base-last stdout 11
+1000000090
+
+@@ 003-base-last stderr 0
+
+@@ 003-base-last same:base.rrd 0
+
+@@ 004-base-lastupdate status 1
+0
+@@ 004-base-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 004-base-lastupdate stderr 0
+
+@@ 004-base-lastupdate same:base.rrd 0
+
+@@ 005-base-fetch status 1
+0
+@@ 005-base-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 005-base-fetch stderr 0
+
+@@ 005-base-fetch same:base.rrd 0
+
+@@ 006-base-dump status 1
+0
+@@ 006-base-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 006-base-dump stderr 0
+
+@@ 006-base-dump same:base.rrd 0
+
+@@ 007-v1-info status 1
+0
+@@ 007-v1-info stdout 995
+filename = "v1.rrd"
+rrd_version = "0001"
+step = 10
+last_update = 1000000090
+header_size = 1176
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 007-v1-info stderr 0
+
+@@ 007-v1-info same:v1.rrd 0
+
+@@ 008-v1-first status 1
+0
+@@ 008-v1-first stdout 11
+1000000050
+
+@@ 008-v1-first stderr 0
+
+@@ 008-v1-first same:v1.rrd 0
+
+@@ 009-v1-first1 status 1
+0
+@@ 009-v1-first1 stdout 11
+1000000020
+
+@@ 009-v1-first1 stderr 0
+
+@@ 009-v1-first1 same:v1.rrd 0
+
+@@ 010-v1-last status 1
+0
+@@ 010-v1-last stdout 11
+1000000090
+
+@@ 010-v1-last stderr 0
+
+@@ 010-v1-last same:v1.rrd 0
+
+@@ 011-v1-lastupdate status 1
+0
+@@ 011-v1-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 011-v1-lastupdate stderr 0
+
+@@ 011-v1-lastupdate same:v1.rrd 0
+
+@@ 012-v1-fetch status 1
+0
+@@ 012-v1-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 012-v1-fetch stderr 0
+
+@@ 012-v1-fetch same:v1.rrd 0
+
+@@ 013-v1-dump status 1
+0
+@@ 013-v1-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 013-v1-dump stderr 0
+
+@@ 013-v1-dump same:v1.rrd 0
+
+@@ 014-v2-info status 1
+0
+@@ 014-v2-info stdout 995
+filename = "v2.rrd"
+rrd_version = "0002"
+step = 10
+last_update = 1000000090
+header_size = 1176
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 014-v2-info stderr 0
+
+@@ 014-v2-info same:v2.rrd 0
+
+@@ 015-v2-first status 1
+0
+@@ 015-v2-first stdout 11
+1000000050
+
+@@ 015-v2-first stderr 0
+
+@@ 015-v2-first same:v2.rrd 0
+
+@@ 016-v2-first1 status 1
+0
+@@ 016-v2-first1 stdout 11
+1000000020
+
+@@ 016-v2-first1 stderr 0
+
+@@ 016-v2-first1 same:v2.rrd 0
+
+@@ 017-v2-last status 1
+0
+@@ 017-v2-last stdout 11
+1000000090
+
+@@ 017-v2-last stderr 0
+
+@@ 017-v2-last same:v2.rrd 0
+
+@@ 018-v2-lastupdate status 1
+0
+@@ 018-v2-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 018-v2-lastupdate stderr 0
+
+@@ 018-v2-lastupdate same:v2.rrd 0
+
+@@ 019-v2-fetch status 1
+0
+@@ 019-v2-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 019-v2-fetch stderr 0
+
+@@ 019-v2-fetch same:v2.rrd 0
+
+@@ 020-v2-dump status 1
+0
+@@ 020-v2-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 020-v2-dump stderr 0
+
+@@ 020-v2-dump same:v2.rrd 0
+
+@@ 021-empty-info status 1
+1
+@@ 021-empty-info stdout 0
+
+@@ 021-empty-info stderr 50
+ERROR: mmaping file 'empty.rrd': Invalid argument
+
+@@ 021-empty-info same:empty.rrd 0
+
+@@ 022-empty-first status 1
+1
+@@ 022-empty-first stdout 3
+-1
+
+@@ 022-empty-first stderr 50
+ERROR: mmaping file 'empty.rrd': Invalid argument
+
+@@ 022-empty-first same:empty.rrd 0
+
+@@ 023-empty-first1 status 1
+1
+@@ 023-empty-first1 stdout 3
+-1
+
+@@ 023-empty-first1 stderr 50
+ERROR: mmaping file 'empty.rrd': Invalid argument
+
+@@ 023-empty-first1 same:empty.rrd 0
+
+@@ 024-empty-last status 1
+1
+@@ 024-empty-last stdout 3
+-1
+
+@@ 024-empty-last stderr 50
+ERROR: mmaping file 'empty.rrd': Invalid argument
+
+@@ 024-empty-last same:empty.rrd 0
+
+@@ 025-empty-lastupdate status 1
+1
+@@ 025-empty-lastupdate stdout 0
+
+@@ 025-empty-lastupdate stderr 50
+ERROR: mmaping file 'empty.rrd': Invalid argument
+
+@@ 025-empty-lastupdate same:empty.rrd 0
+
+@@ 026-empty-fetch status 1
+1
+@@ 026-empty-fetch stdout 0
+
+@@ 026-empty-fetch stderr 50
+ERROR: mmaping file 'empty.rrd': Invalid argument
+
+@@ 026-empty-fetch same:empty.rrd 0
+
+@@ 027-empty-dump status 1
+1
+@@ 027-empty-dump stdout 0
+
+@@ 027-empty-dump stderr 50
+ERROR: mmaping file 'empty.rrd': Invalid argument
+
+@@ 027-empty-dump same:empty.rrd 0
+
+@@ 028-text-info status 1
+1
+@@ 028-text-info stdout 0
+
+@@ 028-text-info stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 028-text-info same:text.rrd 0
+
+@@ 029-text-first status 1
+1
+@@ 029-text-first stdout 3
+-1
+
+@@ 029-text-first stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 029-text-first same:text.rrd 0
+
+@@ 030-text-first1 status 1
+1
+@@ 030-text-first1 stdout 3
+-1
+
+@@ 030-text-first1 stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 030-text-first1 same:text.rrd 0
+
+@@ 031-text-last status 1
+1
+@@ 031-text-last stdout 3
+-1
+
+@@ 031-text-last stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 031-text-last same:text.rrd 0
+
+@@ 032-text-lastupdate status 1
+1
+@@ 032-text-lastupdate stdout 0
+
+@@ 032-text-lastupdate stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 032-text-lastupdate same:text.rrd 0
+
+@@ 033-text-fetch status 1
+1
+@@ 033-text-fetch stdout 0
+
+@@ 033-text-fetch stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 033-text-fetch same:text.rrd 0
+
+@@ 034-text-dump status 1
+1
+@@ 034-text-dump stdout 0
+
+@@ 034-text-dump stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 034-text-dump same:text.rrd 0
+
+@@ 035-cookie3-info status 1
+1
+@@ 035-cookie3-info stdout 0
+
+@@ 035-cookie3-info stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 035-cookie3-info same:cookie3.rrd 0
+
+@@ 036-cookie3-first status 1
+1
+@@ 036-cookie3-first stdout 3
+-1
+
+@@ 036-cookie3-first stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 036-cookie3-first same:cookie3.rrd 0
+
+@@ 037-cookie3-first1 status 1
+1
+@@ 037-cookie3-first1 stdout 3
+-1
+
+@@ 037-cookie3-first1 stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 037-cookie3-first1 same:cookie3.rrd 0
+
+@@ 038-cookie3-last status 1
+1
+@@ 038-cookie3-last stdout 3
+-1
+
+@@ 038-cookie3-last stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 038-cookie3-last same:cookie3.rrd 0
+
+@@ 039-cookie3-lastupdate status 1
+1
+@@ 039-cookie3-lastupdate stdout 0
+
+@@ 039-cookie3-lastupdate stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 039-cookie3-lastupdate same:cookie3.rrd 0
+
+@@ 040-cookie3-fetch status 1
+1
+@@ 040-cookie3-fetch stdout 0
+
+@@ 040-cookie3-fetch stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 040-cookie3-fetch same:cookie3.rrd 0
+
+@@ 041-cookie3-dump status 1
+1
+@@ 041-cookie3-dump stdout 0
+
+@@ 041-cookie3-dump stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 041-cookie3-dump same:cookie3.rrd 0
+
+@@ 042-cookie4-info status 1
+1
+@@ 042-cookie4-info stdout 0
+
+@@ 042-cookie4-info stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 042-cookie4-info same:cookie4.rrd 0
+
+@@ 043-cookie4-first status 1
+1
+@@ 043-cookie4-first stdout 3
+-1
+
+@@ 043-cookie4-first stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 043-cookie4-first same:cookie4.rrd 0
+
+@@ 044-cookie4-first1 status 1
+1
+@@ 044-cookie4-first1 stdout 3
+-1
+
+@@ 044-cookie4-first1 stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 044-cookie4-first1 same:cookie4.rrd 0
+
+@@ 045-cookie4-last status 1
+1
+@@ 045-cookie4-last stdout 3
+-1
+
+@@ 045-cookie4-last stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 045-cookie4-last same:cookie4.rrd 0
+
+@@ 046-cookie4-lastupdate status 1
+1
+@@ 046-cookie4-lastupdate stdout 0
+
+@@ 046-cookie4-lastupdate stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 046-cookie4-lastupdate same:cookie4.rrd 0
+
+@@ 047-cookie4-fetch status 1
+1
+@@ 047-cookie4-fetch stdout 0
+
+@@ 047-cookie4-fetch stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 047-cookie4-fetch same:cookie4.rrd 0
+
+@@ 048-cookie4-dump status 1
+1
+@@ 048-cookie4-dump stdout 0
+
+@@ 048-cookie4-dump stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 048-cookie4-dump same:cookie4.rrd 0
+
+@@ 049-short127-info status 1
+1
+@@ 049-short127-info stdout 0
+
+@@ 049-short127-info stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 049-short127-info same:short127.rrd 0
+
+@@ 050-short127-first status 1
+1
+@@ 050-short127-first stdout 3
+-1
+
+@@ 050-short127-first stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 050-short127-first same:short127.rrd 0
+
+@@ 051-short127-first1 status 1
+1
+@@ 051-short127-first1 stdout 3
+-1
+
+@@ 051-short127-first1 stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 051-short127-first1 same:short127.rrd 0
+
+@@ 052-short127-last status 1
+1
+@@ 052-short127-last stdout 3
+-1
+
+@@ 052-short127-last stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 052-short127-last same:short127.rrd 0
+
+@@ 053-short127-lastupdate status 1
+1
+@@ 053-short127-lastupdate stdout 0
+
+@@ 053-short127-lastupdate stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 053-short127-lastupdate same:short127.rrd 0
+
+@@ 054-short127-fetch status 1
+1
+@@ 054-short127-fetch stdout 0
+
+@@ 054-short127-fetch stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 054-short127-fetch same:short127.rrd 0
+
+@@ 055-short127-dump status 1
+1
+@@ 055-short127-dump stdout 0
+
+@@ 055-short127-dump stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 055-short127-dump same:short127.rrd 0
+
+@@ 056-short127-badcookie-info status 1
+1
+@@ 056-short127-badcookie-info stdout 0
+
+@@ 056-short127-badcookie-info stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 056-short127-badcookie-info same:short127-badcookie.rrd 0
+
+@@ 057-short127-badcookie-first status 1
+1
+@@ 057-short127-badcookie-first stdout 3
+-1
+
+@@ 057-short127-badcookie-first stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 057-short127-badcookie-first same:short127-badcookie.rrd 0
+
+@@ 058-short127-badcookie-first1 status 1
+1
+@@ 058-short127-badcookie-first1 stdout 3
+-1
+
+@@ 058-short127-badcookie-first1 stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 058-short127-badcookie-first1 same:short127-badcookie.rrd 0
+
+@@ 059-short127-badcookie-last status 1
+1
+@@ 059-short127-badcookie-last stdout 3
+-1
+
+@@ 059-short127-badcookie-last stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 059-short127-badcookie-last same:short127-badcookie.rrd 0
+
+@@ 060-short127-badcookie-lastupdate status 1
+1
+@@ 060-short127-badcookie-lastupdate stdout 0
+
+@@ 060-short127-badcookie-lastupdate stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 060-short127-badcookie-lastupdate same:short127-badcookie.rrd 0
+
+@@ 061-short127-badcookie-fetch status 1
+1
+@@ 061-short127-badcookie-fetch stdout 0
+
+@@ 061-short127-badcookie-fetch stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 061-short127-badcookie-fetch same:short127-badcookie.rrd 0
+
+@@ 062-short127-badcookie-dump status 1
+1
+@@ 062-short127-badcookie-dump stdout 0
+
+@@ 062-short127-badcookie-dump stderr 55
+ERROR: reached EOF while loading header rrd->stat_head
+
+@@ 062-short127-badcookie-dump same:short127-badcookie.rrd 0
+
+@@ 063-badcookie-info status 1
+1
+@@ 063-badcookie-info stdout 0
+
+@@ 063-badcookie-info stderr 42
+ERROR: 'badcookie.rrd' is not an RRD file
+
+@@ 063-badcookie-info same:badcookie.rrd 0
+
+@@ 064-badcookie-first status 1
+1
+@@ 064-badcookie-first stdout 3
+-1
+
+@@ 064-badcookie-first stderr 42
+ERROR: 'badcookie.rrd' is not an RRD file
+
+@@ 064-badcookie-first same:badcookie.rrd 0
+
+@@ 065-badcookie-first1 status 1
+1
+@@ 065-badcookie-first1 stdout 3
+-1
+
+@@ 065-badcookie-first1 stderr 42
+ERROR: 'badcookie.rrd' is not an RRD file
+
+@@ 065-badcookie-first1 same:badcookie.rrd 0
+
+@@ 066-badcookie-last status 1
+1
+@@ 066-badcookie-last stdout 3
+-1
+
+@@ 066-badcookie-last stderr 42
+ERROR: 'badcookie.rrd' is not an RRD file
+
+@@ 066-badcookie-last same:badcookie.rrd 0
+
+@@ 067-badcookie-lastupdate status 1
+1
+@@ 067-badcookie-lastupdate stdout 0
+
+@@ 067-badcookie-lastupdate stderr 42
+ERROR: 'badcookie.rrd' is not an RRD file
+
+@@ 067-badcookie-lastupdate same:badcookie.rrd 0
+
+@@ 068-badcookie-fetch status 1
+1
+@@ 068-badcookie-fetch stdout 0
+
+@@ 068-badcookie-fetch stderr 42
+ERROR: 'badcookie.rrd' is not an RRD file
+
+@@ 068-badcookie-fetch same:badcookie.rrd 0
+
+@@ 069-badcookie-dump status 1
+1
+@@ 069-badcookie-dump stdout 0
+
+@@ 069-badcookie-dump stderr 42
+ERROR: 'badcookie.rrd' is not an RRD file
+
+@@ 069-badcookie-dump same:badcookie.rrd 0
+
+@@ 070-cookie-nonul-info status 1
+1
+@@ 070-cookie-nonul-info stdout 0
+
+@@ 070-cookie-nonul-info stderr 45
+ERROR: 'cookie-nonul.rrd' is not an RRD file
+
+@@ 070-cookie-nonul-info same:cookie-nonul.rrd 0
+
+@@ 071-cookie-nonul-first status 1
+1
+@@ 071-cookie-nonul-first stdout 3
+-1
+
+@@ 071-cookie-nonul-first stderr 45
+ERROR: 'cookie-nonul.rrd' is not an RRD file
+
+@@ 071-cookie-nonul-first same:cookie-nonul.rrd 0
+
+@@ 072-cookie-nonul-first1 status 1
+1
+@@ 072-cookie-nonul-first1 stdout 3
+-1
+
+@@ 072-cookie-nonul-first1 stderr 45
+ERROR: 'cookie-nonul.rrd' is not an RRD file
+
+@@ 072-cookie-nonul-first1 same:cookie-nonul.rrd 0
+
+@@ 073-cookie-nonul-last status 1
+1
+@@ 073-cookie-nonul-last stdout 3
+-1
+
+@@ 073-cookie-nonul-last stderr 45
+ERROR: 'cookie-nonul.rrd' is not an RRD file
+
+@@ 073-cookie-nonul-last same:cookie-nonul.rrd 0
+
+@@ 074-cookie-nonul-lastupdate status 1
+1
+@@ 074-cookie-nonul-lastupdate stdout 0
+
+@@ 074-cookie-nonul-lastupdate stderr 45
+ERROR: 'cookie-nonul.rrd' is not an RRD file
+
+@@ 074-cookie-nonul-lastupdate same:cookie-nonul.rrd 0
+
+@@ 075-cookie-nonul-fetch status 1
+1
+@@ 075-cookie-nonul-fetch stdout 0
+
+@@ 075-cookie-nonul-fetch stderr 45
+ERROR: 'cookie-nonul.rrd' is not an RRD file
+
+@@ 075-cookie-nonul-fetch same:cookie-nonul.rrd 0
+
+@@ 076-cookie-nonul-dump status 1
+1
+@@ 076-cookie-nonul-dump stdout 0
+
+@@ 076-cookie-nonul-dump stderr 45
+ERROR: 'cookie-nonul.rrd' is not an RRD file
+
+@@ 076-cookie-nonul-dump same:cookie-nonul.rrd 0
+
+@@ 077-badcookie-float-info status 1
+1
+@@ 077-badcookie-float-info stdout 0
+
+@@ 077-badcookie-float-info stderr 48
+ERROR: 'badcookie-float.rrd' is not an RRD file
+
+@@ 077-badcookie-float-info same:badcookie-float.rrd 0
+
+@@ 078-badcookie-float-first status 1
+1
+@@ 078-badcookie-float-first stdout 3
+-1
+
+@@ 078-badcookie-float-first stderr 48
+ERROR: 'badcookie-float.rrd' is not an RRD file
+
+@@ 078-badcookie-float-first same:badcookie-float.rrd 0
+
+@@ 079-badcookie-float-first1 status 1
+1
+@@ 079-badcookie-float-first1 stdout 3
+-1
+
+@@ 079-badcookie-float-first1 stderr 48
+ERROR: 'badcookie-float.rrd' is not an RRD file
+
+@@ 079-badcookie-float-first1 same:badcookie-float.rrd 0
+
+@@ 080-badcookie-float-last status 1
+1
+@@ 080-badcookie-float-last stdout 3
+-1
+
+@@ 080-badcookie-float-last stderr 48
+ERROR: 'badcookie-float.rrd' is not an RRD file
+
+@@ 080-badcookie-float-last same:badcookie-float.rrd 0
+
+@@ 081-badcookie-float-lastupdate status 1
+1
+@@ 081-badcookie-float-lastupdate stdout 0
+
+@@ 081-badcookie-float-lastupdate stderr 48
+ERROR: 'badcookie-float.rrd' is not an RRD file
+
+@@ 081-badcookie-float-lastupdate same:badcookie-float.rrd 0
+
+@@ 082-badcookie-float-fetch status 1
+1
+@@ 082-badcookie-float-fetch stdout 0
+
+@@ 082-badcookie-float-fetch stderr 48
+ERROR: 'badcookie-float.rrd' is not an RRD file
+
+@@ 082-badcookie-float-fetch same:badcookie-float.rrd 0
+
+@@ 083-badcookie-float-dump status 1
+1
+@@ 083-badcookie-float-dump stdout 0
+
+@@ 083-badcookie-float-dump stderr 48
+ERROR: 'badcookie-float.rrd' is not an RRD file
+
+@@ 083-badcookie-float-dump same:badcookie-float.rrd 0
+
+@@ 084-badcookie-ver9-info status 1
+1
+@@ 084-badcookie-ver9-info stdout 0
+
+@@ 084-badcookie-ver9-info stderr 47
+ERROR: 'badcookie-ver9.rrd' is not an RRD file
+
+@@ 084-badcookie-ver9-info same:badcookie-ver9.rrd 0
+
+@@ 085-badcookie-ver9-first status 1
+1
+@@ 085-badcookie-ver9-first stdout 3
+-1
+
+@@ 085-badcookie-ver9-first stderr 47
+ERROR: 'badcookie-ver9.rrd' is not an RRD file
+
+@@ 085-badcookie-ver9-first same:badcookie-ver9.rrd 0
+
+@@ 086-badcookie-ver9-first1 status 1
+1
+@@ 086-badcookie-ver9-first1 stdout 3
+-1
+
+@@ 086-badcookie-ver9-first1 stderr 47
+ERROR: 'badcookie-ver9.rrd' is not an RRD file
+
+@@ 086-badcookie-ver9-first1 same:badcookie-ver9.rrd 0
+
+@@ 087-badcookie-ver9-last status 1
+1
+@@ 087-badcookie-ver9-last stdout 3
+-1
+
+@@ 087-badcookie-ver9-last stderr 47
+ERROR: 'badcookie-ver9.rrd' is not an RRD file
+
+@@ 087-badcookie-ver9-last same:badcookie-ver9.rrd 0
+
+@@ 088-badcookie-ver9-lastupdate status 1
+1
+@@ 088-badcookie-ver9-lastupdate stdout 0
+
+@@ 088-badcookie-ver9-lastupdate stderr 47
+ERROR: 'badcookie-ver9.rrd' is not an RRD file
+
+@@ 088-badcookie-ver9-lastupdate same:badcookie-ver9.rrd 0
+
+@@ 089-badcookie-ver9-fetch status 1
+1
+@@ 089-badcookie-ver9-fetch stdout 0
+
+@@ 089-badcookie-ver9-fetch stderr 47
+ERROR: 'badcookie-ver9.rrd' is not an RRD file
+
+@@ 089-badcookie-ver9-fetch same:badcookie-ver9.rrd 0
+
+@@ 090-badcookie-ver9-dump status 1
+1
+@@ 090-badcookie-ver9-dump stdout 0
+
+@@ 090-badcookie-ver9-dump stderr 47
+ERROR: 'badcookie-ver9.rrd' is not an RRD file
+
+@@ 090-badcookie-ver9-dump same:badcookie-ver9.rrd 0
+
+@@ 091-float-info status 1
+1
+@@ 091-float-info stdout 0
+
+@@ 091-float-info stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 091-float-info same:float.rrd 0
+
+@@ 092-float-first status 1
+1
+@@ 092-float-first stdout 3
+-1
+
+@@ 092-float-first stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 092-float-first same:float.rrd 0
+
+@@ 093-float-first1 status 1
+1
+@@ 093-float-first1 stdout 3
+-1
+
+@@ 093-float-first1 stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 093-float-first1 same:float.rrd 0
+
+@@ 094-float-last status 1
+1
+@@ 094-float-last stdout 3
+-1
+
+@@ 094-float-last stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 094-float-last same:float.rrd 0
+
+@@ 095-float-lastupdate status 1
+1
+@@ 095-float-lastupdate stdout 0
+
+@@ 095-float-lastupdate stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 095-float-lastupdate same:float.rrd 0
+
+@@ 096-float-fetch status 1
+1
+@@ 096-float-fetch stdout 0
+
+@@ 096-float-fetch stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 096-float-fetch same:float.rrd 0
+
+@@ 097-float-dump status 1
+1
+@@ 097-float-dump stdout 0
+
+@@ 097-float-dump stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 097-float-dump same:float.rrd 0
+
+@@ 098-float-neg-info status 1
+1
+@@ 098-float-neg-info stdout 0
+
+@@ 098-float-neg-info stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 098-float-neg-info same:float-neg.rrd 0
+
+@@ 099-float-neg-first status 1
+1
+@@ 099-float-neg-first stdout 3
+-1
+
+@@ 099-float-neg-first stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 099-float-neg-first same:float-neg.rrd 0
+
+@@ 100-float-neg-first1 status 1
+1
+@@ 100-float-neg-first1 stdout 3
+-1
+
+@@ 100-float-neg-first1 stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 100-float-neg-first1 same:float-neg.rrd 0
+
+@@ 101-float-neg-last status 1
+1
+@@ 101-float-neg-last stdout 3
+-1
+
+@@ 101-float-neg-last stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 101-float-neg-last same:float-neg.rrd 0
+
+@@ 102-float-neg-lastupdate status 1
+1
+@@ 102-float-neg-lastupdate stdout 0
+
+@@ 102-float-neg-lastupdate stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 102-float-neg-lastupdate same:float-neg.rrd 0
+
+@@ 103-float-neg-fetch status 1
+1
+@@ 103-float-neg-fetch stdout 0
+
+@@ 103-float-neg-fetch stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 103-float-neg-fetch same:float-neg.rrd 0
+
+@@ 104-float-neg-dump status 1
+1
+@@ 104-float-neg-dump stdout 0
+
+@@ 104-float-neg-dump stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 104-float-neg-dump same:float-neg.rrd 0
+
+@@ 105-float-ver9-info status 1
+1
+@@ 105-float-ver9-info stdout 0
+
+@@ 105-float-ver9-info stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 105-float-ver9-info same:float-ver9.rrd 0
+
+@@ 106-float-ver9-first status 1
+1
+@@ 106-float-ver9-first stdout 3
+-1
+
+@@ 106-float-ver9-first stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 106-float-ver9-first same:float-ver9.rrd 0
+
+@@ 107-float-ver9-first1 status 1
+1
+@@ 107-float-ver9-first1 stdout 3
+-1
+
+@@ 107-float-ver9-first1 stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 107-float-ver9-first1 same:float-ver9.rrd 0
+
+@@ 108-float-ver9-last status 1
+1
+@@ 108-float-ver9-last stdout 3
+-1
+
+@@ 108-float-ver9-last stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 108-float-ver9-last same:float-ver9.rrd 0
+
+@@ 109-float-ver9-lastupdate status 1
+1
+@@ 109-float-ver9-lastupdate stdout 0
+
+@@ 109-float-ver9-lastupdate stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 109-float-ver9-lastupdate same:float-ver9.rrd 0
+
+@@ 110-float-ver9-fetch status 1
+1
+@@ 110-float-ver9-fetch stdout 0
+
+@@ 110-float-ver9-fetch stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 110-float-ver9-fetch same:float-ver9.rrd 0
+
+@@ 111-float-ver9-dump status 1
+1
+@@ 111-float-ver9-dump stdout 0
+
+@@ 111-float-ver9-dump stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 111-float-ver9-dump same:float-ver9.rrd 0
+
+@@ 112-float-short-info status 1
+1
+@@ 112-float-short-info stdout 0
+
+@@ 112-float-short-info stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 112-float-short-info same:float-short.rrd 0
+
+@@ 113-float-short-first status 1
+1
+@@ 113-float-short-first stdout 3
+-1
+
+@@ 113-float-short-first stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 113-float-short-first same:float-short.rrd 0
+
+@@ 114-float-short-first1 status 1
+1
+@@ 114-float-short-first1 stdout 3
+-1
+
+@@ 114-float-short-first1 stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 114-float-short-first1 same:float-short.rrd 0
+
+@@ 115-float-short-last status 1
+1
+@@ 115-float-short-last stdout 3
+-1
+
+@@ 115-float-short-last stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 115-float-short-last same:float-short.rrd 0
+
+@@ 116-float-short-lastupdate status 1
+1
+@@ 116-float-short-lastupdate stdout 0
+
+@@ 116-float-short-lastupdate stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 116-float-short-lastupdate same:float-short.rrd 0
+
+@@ 117-float-short-fetch status 1
+1
+@@ 117-float-short-fetch stdout 0
+
+@@ 117-float-short-fetch stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 117-float-short-fetch same:float-short.rrd 0
+
+@@ 118-float-short-dump status 1
+1
+@@ 118-float-short-dump stdout 0
+
+@@ 118-float-short-dump stderr 52
+ERROR: This RRD was created on another architecture
+
+@@ 118-float-short-dump same:float-short.rrd 0
+
+@@ 119-ver0004-info status 1
+0
+@@ 119-ver0004-info stdout 1000
+filename = "ver0004.rrd"
+rrd_version = "0004"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 119-ver0004-info stderr 0
+
+@@ 119-ver0004-info same:ver0004.rrd 0
+
+@@ 120-ver0004-first status 1
+0
+@@ 120-ver0004-first stdout 11
+1000000050
+
+@@ 120-ver0004-first stderr 0
+
+@@ 120-ver0004-first same:ver0004.rrd 0
+
+@@ 121-ver0004-first1 status 1
+0
+@@ 121-ver0004-first1 stdout 11
+1000000020
+
+@@ 121-ver0004-first1 stderr 0
+
+@@ 121-ver0004-first1 same:ver0004.rrd 0
+
+@@ 122-ver0004-last status 1
+0
+@@ 122-ver0004-last stdout 11
+1000000090
+
+@@ 122-ver0004-last stderr 0
+
+@@ 122-ver0004-last same:ver0004.rrd 0
+
+@@ 123-ver0004-lastupdate status 1
+0
+@@ 123-ver0004-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 123-ver0004-lastupdate stderr 0
+
+@@ 123-ver0004-lastupdate same:ver0004.rrd 0
+
+@@ 124-ver0004-fetch status 1
+0
+@@ 124-ver0004-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 124-ver0004-fetch stderr 0
+
+@@ 124-ver0004-fetch same:ver0004.rrd 0
+
+@@ 125-ver0004-dump status 1
+0
+@@ 125-ver0004-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0004</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 125-ver0004-dump stderr 0
+
+@@ 125-ver0004-dump same:ver0004.rrd 0
+
+@@ 126-ver0005-info status 1
+0
+@@ 126-ver0005-info stdout 1000
+filename = "ver0005.rrd"
+rrd_version = "0005"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 126-ver0005-info stderr 0
+
+@@ 126-ver0005-info same:ver0005.rrd 0
+
+@@ 127-ver0005-first status 1
+0
+@@ 127-ver0005-first stdout 11
+1000000050
+
+@@ 127-ver0005-first stderr 0
+
+@@ 127-ver0005-first same:ver0005.rrd 0
+
+@@ 128-ver0005-first1 status 1
+0
+@@ 128-ver0005-first1 stdout 11
+1000000020
+
+@@ 128-ver0005-first1 stderr 0
+
+@@ 128-ver0005-first1 same:ver0005.rrd 0
+
+@@ 129-ver0005-last status 1
+0
+@@ 129-ver0005-last stdout 11
+1000000090
+
+@@ 129-ver0005-last stderr 0
+
+@@ 129-ver0005-last same:ver0005.rrd 0
+
+@@ 130-ver0005-lastupdate status 1
+0
+@@ 130-ver0005-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 130-ver0005-lastupdate stderr 0
+
+@@ 130-ver0005-lastupdate same:ver0005.rrd 0
+
+@@ 131-ver0005-fetch status 1
+0
+@@ 131-ver0005-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 131-ver0005-fetch stderr 0
+
+@@ 131-ver0005-fetch same:ver0005.rrd 0
+
+@@ 132-ver0005-dump status 1
+0
+@@ 132-ver0005-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0005</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 132-ver0005-dump stderr 0
+
+@@ 132-ver0005-dump same:ver0005.rrd 0
+
+@@ 133-ver0006-info status 1
+1
+@@ 133-ver0006-info stdout 0
+
+@@ 133-ver0006-info stderr 42
+ERROR: can't handle RRD file version 0006
+
+@@ 133-ver0006-info same:ver0006.rrd 0
+
+@@ 134-ver0006-first status 1
+1
+@@ 134-ver0006-first stdout 3
+-1
+
+@@ 134-ver0006-first stderr 42
+ERROR: can't handle RRD file version 0006
+
+@@ 134-ver0006-first same:ver0006.rrd 0
+
+@@ 135-ver0006-first1 status 1
+1
+@@ 135-ver0006-first1 stdout 3
+-1
+
+@@ 135-ver0006-first1 stderr 42
+ERROR: can't handle RRD file version 0006
+
+@@ 135-ver0006-first1 same:ver0006.rrd 0
+
+@@ 136-ver0006-last status 1
+1
+@@ 136-ver0006-last stdout 3
+-1
+
+@@ 136-ver0006-last stderr 42
+ERROR: can't handle RRD file version 0006
+
+@@ 136-ver0006-last same:ver0006.rrd 0
+
+@@ 137-ver0006-lastupdate status 1
+1
+@@ 137-ver0006-lastupdate stdout 0
+
+@@ 137-ver0006-lastupdate stderr 42
+ERROR: can't handle RRD file version 0006
+
+@@ 137-ver0006-lastupdate same:ver0006.rrd 0
+
+@@ 138-ver0006-fetch status 1
+1
+@@ 138-ver0006-fetch stdout 0
+
+@@ 138-ver0006-fetch stderr 42
+ERROR: can't handle RRD file version 0006
+
+@@ 138-ver0006-fetch same:ver0006.rrd 0
+
+@@ 139-ver0006-dump status 1
+1
+@@ 139-ver0006-dump stdout 0
+
+@@ 139-ver0006-dump stderr 42
+ERROR: can't handle RRD file version 0006
+
+@@ 139-ver0006-dump same:ver0006.rrd 0
+
+@@ 140-ver0009-info status 1
+1
+@@ 140-ver0009-info stdout 0
+
+@@ 140-ver0009-info stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 140-ver0009-info same:ver0009.rrd 0
+
+@@ 141-ver0009-first status 1
+1
+@@ 141-ver0009-first stdout 3
+-1
+
+@@ 141-ver0009-first stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 141-ver0009-first same:ver0009.rrd 0
+
+@@ 142-ver0009-first1 status 1
+1
+@@ 142-ver0009-first1 stdout 3
+-1
+
+@@ 142-ver0009-first1 stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 142-ver0009-first1 same:ver0009.rrd 0
+
+@@ 143-ver0009-last status 1
+1
+@@ 143-ver0009-last stdout 3
+-1
+
+@@ 143-ver0009-last stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 143-ver0009-last same:ver0009.rrd 0
+
+@@ 144-ver0009-lastupdate status 1
+1
+@@ 144-ver0009-lastupdate stdout 0
+
+@@ 144-ver0009-lastupdate stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 144-ver0009-lastupdate same:ver0009.rrd 0
+
+@@ 145-ver0009-fetch status 1
+1
+@@ 145-ver0009-fetch stdout 0
+
+@@ 145-ver0009-fetch stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 145-ver0009-fetch same:ver0009.rrd 0
+
+@@ 146-ver0009-dump status 1
+1
+@@ 146-ver0009-dump stdout 0
+
+@@ 146-ver0009-dump stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 146-ver0009-dump same:ver0009.rrd 0
+
+@@ 147-ver99999-info status 1
+1
+@@ 147-ver99999-info stdout 0
+
+@@ 147-ver99999-info stderr 43
+ERROR: can't handle RRD file version 99999
+
+@@ 147-ver99999-info same:ver99999.rrd 0
+
+@@ 148-ver99999-first status 1
+1
+@@ 148-ver99999-first stdout 3
+-1
+
+@@ 148-ver99999-first stderr 43
+ERROR: can't handle RRD file version 99999
+
+@@ 148-ver99999-first same:ver99999.rrd 0
+
+@@ 149-ver99999-first1 status 1
+1
+@@ 149-ver99999-first1 stdout 3
+-1
+
+@@ 149-ver99999-first1 stderr 43
+ERROR: can't handle RRD file version 99999
+
+@@ 149-ver99999-first1 same:ver99999.rrd 0
+
+@@ 150-ver99999-last status 1
+1
+@@ 150-ver99999-last stdout 3
+-1
+
+@@ 150-ver99999-last stderr 43
+ERROR: can't handle RRD file version 99999
+
+@@ 150-ver99999-last same:ver99999.rrd 0
+
+@@ 151-ver99999-lastupdate status 1
+1
+@@ 151-ver99999-lastupdate stdout 0
+
+@@ 151-ver99999-lastupdate stderr 43
+ERROR: can't handle RRD file version 99999
+
+@@ 151-ver99999-lastupdate same:ver99999.rrd 0
+
+@@ 152-ver99999-fetch status 1
+1
+@@ 152-ver99999-fetch stdout 0
+
+@@ 152-ver99999-fetch stderr 43
+ERROR: can't handle RRD file version 99999
+
+@@ 152-ver99999-fetch same:ver99999.rrd 0
+
+@@ 153-ver99999-dump status 1
+1
+@@ 153-ver99999-dump stdout 0
+
+@@ 153-ver99999-dump stderr 43
+ERROR: can't handle RRD file version 99999
+
+@@ 153-ver99999-dump same:ver99999.rrd 0
+
+@@ 154-ver-6-info status 1
+1
+@@ 154-ver-6-info stdout 0
+
+@@ 154-ver-6-info stderr 39
+ERROR: can't handle RRD file version 6
+
+@@ 154-ver-6-info same:ver-6.rrd 0
+
+@@ 155-ver-6-first status 1
+1
+@@ 155-ver-6-first stdout 3
+-1
+
+@@ 155-ver-6-first stderr 39
+ERROR: can't handle RRD file version 6
+
+@@ 155-ver-6-first same:ver-6.rrd 0
+
+@@ 156-ver-6-first1 status 1
+1
+@@ 156-ver-6-first1 stdout 3
+-1
+
+@@ 156-ver-6-first1 stderr 39
+ERROR: can't handle RRD file version 6
+
+@@ 156-ver-6-first1 same:ver-6.rrd 0
+
+@@ 157-ver-6-last status 1
+1
+@@ 157-ver-6-last stdout 3
+-1
+
+@@ 157-ver-6-last stderr 39
+ERROR: can't handle RRD file version 6
+
+@@ 157-ver-6-last same:ver-6.rrd 0
+
+@@ 158-ver-6-lastupdate status 1
+1
+@@ 158-ver-6-lastupdate stdout 0
+
+@@ 158-ver-6-lastupdate stderr 39
+ERROR: can't handle RRD file version 6
+
+@@ 158-ver-6-lastupdate same:ver-6.rrd 0
+
+@@ 159-ver-6-fetch status 1
+1
+@@ 159-ver-6-fetch stdout 0
+
+@@ 159-ver-6-fetch stderr 39
+ERROR: can't handle RRD file version 6
+
+@@ 159-ver-6-fetch same:ver-6.rrd 0
+
+@@ 160-ver-6-dump status 1
+1
+@@ 160-ver-6-dump stdout 0
+
+@@ 160-ver-6-dump stderr 39
+ERROR: can't handle RRD file version 6
+
+@@ 160-ver-6-dump same:ver-6.rrd 0
+
+@@ 161-ver-space6-info status 1
+1
+@@ 161-ver-space6-info stdout 0
+
+@@ 161-ver-space6-info stderr 40
+ERROR: can't handle RRD file version  6
+
+@@ 161-ver-space6-info same:ver-space6.rrd 0
+
+@@ 162-ver-space6-first status 1
+1
+@@ 162-ver-space6-first stdout 3
+-1
+
+@@ 162-ver-space6-first stderr 40
+ERROR: can't handle RRD file version  6
+
+@@ 162-ver-space6-first same:ver-space6.rrd 0
+
+@@ 163-ver-space6-first1 status 1
+1
+@@ 163-ver-space6-first1 stdout 3
+-1
+
+@@ 163-ver-space6-first1 stderr 40
+ERROR: can't handle RRD file version  6
+
+@@ 163-ver-space6-first1 same:ver-space6.rrd 0
+
+@@ 164-ver-space6-last status 1
+1
+@@ 164-ver-space6-last stdout 3
+-1
+
+@@ 164-ver-space6-last stderr 40
+ERROR: can't handle RRD file version  6
+
+@@ 164-ver-space6-last same:ver-space6.rrd 0
+
+@@ 165-ver-space6-lastupdate status 1
+1
+@@ 165-ver-space6-lastupdate stdout 0
+
+@@ 165-ver-space6-lastupdate stderr 40
+ERROR: can't handle RRD file version  6
+
+@@ 165-ver-space6-lastupdate same:ver-space6.rrd 0
+
+@@ 166-ver-space6-fetch status 1
+1
+@@ 166-ver-space6-fetch stdout 0
+
+@@ 166-ver-space6-fetch stderr 40
+ERROR: can't handle RRD file version  6
+
+@@ 166-ver-space6-fetch same:ver-space6.rrd 0
+
+@@ 167-ver-space6-dump status 1
+1
+@@ 167-ver-space6-dump stdout 0
+
+@@ 167-ver-space6-dump stderr 40
+ERROR: can't handle RRD file version  6
+
+@@ 167-ver-space6-dump same:ver-space6.rrd 0
+
+@@ 168-ver-plus3-info status 1
+0
+@@ 168-ver-plus3-info stdout 1002
+filename = "ver-plus3.rrd"
+rrd_version = "+003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 168-ver-plus3-info stderr 0
+
+@@ 168-ver-plus3-info same:ver-plus3.rrd 0
+
+@@ 169-ver-plus3-first status 1
+0
+@@ 169-ver-plus3-first stdout 11
+1000000050
+
+@@ 169-ver-plus3-first stderr 0
+
+@@ 169-ver-plus3-first same:ver-plus3.rrd 0
+
+@@ 170-ver-plus3-first1 status 1
+0
+@@ 170-ver-plus3-first1 stdout 11
+1000000020
+
+@@ 170-ver-plus3-first1 stderr 0
+
+@@ 170-ver-plus3-first1 same:ver-plus3.rrd 0
+
+@@ 171-ver-plus3-last status 1
+0
+@@ 171-ver-plus3-last stdout 11
+1000000090
+
+@@ 171-ver-plus3-last stderr 0
+
+@@ 171-ver-plus3-last same:ver-plus3.rrd 0
+
+@@ 172-ver-plus3-lastupdate status 1
+0
+@@ 172-ver-plus3-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 172-ver-plus3-lastupdate stderr 0
+
+@@ 172-ver-plus3-lastupdate same:ver-plus3.rrd 0
+
+@@ 173-ver-plus3-fetch status 1
+0
+@@ 173-ver-plus3-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 173-ver-plus3-fetch stderr 0
+
+@@ 173-ver-plus3-fetch same:ver-plus3.rrd 0
+
+@@ 174-ver-plus3-dump status 1
+0
+@@ 174-ver-plus3-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 174-ver-plus3-dump stderr 0
+
+@@ 174-ver-plus3-dump same:ver-plus3.rrd 0
+
+@@ 175-ver-5abc-info status 1
+0
+@@ 175-ver-5abc-info stdout 1001
+filename = "ver-5abc.rrd"
+rrd_version = "5abc"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 175-ver-5abc-info stderr 0
+
+@@ 175-ver-5abc-info same:ver-5abc.rrd 0
+
+@@ 176-ver-5abc-first status 1
+0
+@@ 176-ver-5abc-first stdout 11
+1000000050
+
+@@ 176-ver-5abc-first stderr 0
+
+@@ 176-ver-5abc-first same:ver-5abc.rrd 0
+
+@@ 177-ver-5abc-first1 status 1
+0
+@@ 177-ver-5abc-first1 stdout 11
+1000000020
+
+@@ 177-ver-5abc-first1 stderr 0
+
+@@ 177-ver-5abc-first1 same:ver-5abc.rrd 0
+
+@@ 178-ver-5abc-last status 1
+0
+@@ 178-ver-5abc-last stdout 11
+1000000090
+
+@@ 178-ver-5abc-last stderr 0
+
+@@ 178-ver-5abc-last same:ver-5abc.rrd 0
+
+@@ 179-ver-5abc-lastupdate status 1
+0
+@@ 179-ver-5abc-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 179-ver-5abc-lastupdate stderr 0
+
+@@ 179-ver-5abc-lastupdate same:ver-5abc.rrd 0
+
+@@ 180-ver-5abc-fetch status 1
+0
+@@ 180-ver-5abc-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 180-ver-5abc-fetch stderr 0
+
+@@ 180-ver-5abc-fetch same:ver-5abc.rrd 0
+
+@@ 181-ver-5abc-dump status 1
+0
+@@ 181-ver-5abc-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>5abc</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 181-ver-5abc-dump stderr 0
+
+@@ 181-ver-5abc-dump same:ver-5abc.rrd 0
+
+@@ 182-ver-0003x-info status 1
+0
+@@ 182-ver-0003x-info stdout 1003
+filename = "ver-0003x.rrd"
+rrd_version = "0003x"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 182-ver-0003x-info stderr 0
+
+@@ 182-ver-0003x-info same:ver-0003x.rrd 0
+
+@@ 183-ver-0003x-first status 1
+0
+@@ 183-ver-0003x-first stdout 11
+1000000050
+
+@@ 183-ver-0003x-first stderr 0
+
+@@ 183-ver-0003x-first same:ver-0003x.rrd 0
+
+@@ 184-ver-0003x-first1 status 1
+0
+@@ 184-ver-0003x-first1 stdout 11
+1000000020
+
+@@ 184-ver-0003x-first1 stderr 0
+
+@@ 184-ver-0003x-first1 same:ver-0003x.rrd 0
+
+@@ 185-ver-0003x-last status 1
+0
+@@ 185-ver-0003x-last stdout 11
+1000000090
+
+@@ 185-ver-0003x-last stderr 0
+
+@@ 185-ver-0003x-last same:ver-0003x.rrd 0
+
+@@ 186-ver-0003x-lastupdate status 1
+0
+@@ 186-ver-0003x-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 186-ver-0003x-lastupdate stderr 0
+
+@@ 186-ver-0003x-lastupdate same:ver-0003x.rrd 0
+
+@@ 187-ver-0003x-fetch status 1
+0
+@@ 187-ver-0003x-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 187-ver-0003x-fetch stderr 0
+
+@@ 187-ver-0003x-fetch same:ver-0003x.rrd 0
+
+@@ 188-ver-0003x-dump status 1
+0
+@@ 188-ver-0003x-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 188-ver-0003x-dump stderr 0
+
+@@ 188-ver-0003x-dump same:ver-0003x.rrd 0
+
+@@ 189-ver9-short-info status 1
+1
+@@ 189-ver9-short-info stdout 0
+
+@@ 189-ver9-short-info stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 189-ver9-short-info same:ver9-short.rrd 0
+
+@@ 190-ver9-short-first status 1
+1
+@@ 190-ver9-short-first stdout 3
+-1
+
+@@ 190-ver9-short-first stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 190-ver9-short-first same:ver9-short.rrd 0
+
+@@ 191-ver9-short-first1 status 1
+1
+@@ 191-ver9-short-first1 stdout 3
+-1
+
+@@ 191-ver9-short-first1 stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 191-ver9-short-first1 same:ver9-short.rrd 0
+
+@@ 192-ver9-short-last status 1
+1
+@@ 192-ver9-short-last stdout 3
+-1
+
+@@ 192-ver9-short-last stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 192-ver9-short-last same:ver9-short.rrd 0
+
+@@ 193-ver9-short-lastupdate status 1
+1
+@@ 193-ver9-short-lastupdate stdout 0
+
+@@ 193-ver9-short-lastupdate stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 193-ver9-short-lastupdate same:ver9-short.rrd 0
+
+@@ 194-ver9-short-fetch status 1
+1
+@@ 194-ver9-short-fetch stdout 0
+
+@@ 194-ver9-short-fetch stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 194-ver9-short-fetch same:ver9-short.rrd 0
+
+@@ 195-ver9-short-dump status 1
+1
+@@ 195-ver9-short-dump stdout 0
+
+@@ 195-ver9-short-dump stderr 42
+ERROR: can't handle RRD file version 0009
+
+@@ 195-ver9-short-dump same:ver9-short.rrd 0
+
+@@ 196-relabel0001-info status 1
+0
+@@ 196-relabel0001-info stdout 1109
+filename = "relabel0001.rrd"
+rrd_version = "0001"
+step = 10
+last_update = 1000000090
+header_size = 1176
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = ""
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = ""
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4607182418800017408
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = 0.0000000000e+00
+rra[0].cdp_prep[0].unknown_datapoints = 9221120237041090560
+rra[0].cdp_prep[1].value = 0.0000000000e+00
+rra[0].cdp_prep[1].unknown_datapoints = 9221120237041090560
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 4
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 0.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 4617315517961601024
+rra[1].cdp_prep[1].value = 2.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 4607182418800017408
+
+@@ 196-relabel0001-info stderr 0
+
+@@ 196-relabel0001-info same:relabel0001.rrd 0
+
+@@ 197-relabel0001-first status 1
+0
+@@ 197-relabel0001-first stdout 11
+1000000050
+
+@@ 197-relabel0001-first stderr 0
+
+@@ 197-relabel0001-first same:relabel0001.rrd 0
+
+@@ 198-relabel0001-first1 status 1
+0
+@@ 198-relabel0001-first1 stdout 11
+1000000020
+
+@@ 198-relabel0001-first1 stderr 0
+
+@@ 198-relabel0001-first1 same:relabel0001.rrd 0
+
+@@ 199-relabel0001-last status 1
+0
+@@ 199-relabel0001-last stdout 11
+1000000090
+
+@@ 199-relabel0001-last stderr 0
+
+@@ 199-relabel0001-last same:relabel0001.rrd 0
+
+@@ 200-relabel0001-lastupdate status 1
+0
+@@ 200-relabel0001-lastupdate stdout 20
+ a b
+
+1000000090:  
+
+@@ 200-relabel0001-lastupdate stderr 0
+
+@@ 200-relabel0001-lastupdate same:relabel0001.rrd 0
+
+@@ 201-relabel0001-fetch status 1
+0
+@@ 201-relabel0001-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 1.0000000000e+00 5.0000000000e+00
+1000000060: 0.0000000000e+00 0.0000000000e+00
+1000000070: 1.0000000000e+00 3.0000000000e+00
+1000000080: 1.0000000000e+00 6.0000000000e+00
+1000000090: 1.0000000000e+00 2.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 201-relabel0001-fetch stderr 0
+
+@@ 201-relabel0001-fetch same:relabel0001.rrd 0
+
+@@ 202-relabel0001-dump status 1
+0
+@@ 202-relabel0001-dump stdout 0
+
+@@ 202-relabel0001-dump stderr 0
+
+@@ 203-relabel-empty-info status 1
+0
+@@ 203-relabel-empty-info stdout 1107
+filename = "relabel-empty.rrd"
+rrd_version = ""
+step = 10
+last_update = 1000000090
+header_size = 1176
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = ""
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = ""
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4607182418800017408
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = 0.0000000000e+00
+rra[0].cdp_prep[0].unknown_datapoints = 9221120237041090560
+rra[0].cdp_prep[1].value = 0.0000000000e+00
+rra[0].cdp_prep[1].unknown_datapoints = 9221120237041090560
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 4
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 0.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 4617315517961601024
+rra[1].cdp_prep[1].value = 2.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 4607182418800017408
+
+@@ 203-relabel-empty-info stderr 0
+
+@@ 203-relabel-empty-info same:relabel-empty.rrd 0
+
+@@ 204-relabel-empty-first status 1
+0
+@@ 204-relabel-empty-first stdout 11
+1000000050
+
+@@ 204-relabel-empty-first stderr 0
+
+@@ 204-relabel-empty-first same:relabel-empty.rrd 0
+
+@@ 205-relabel-empty-first1 status 1
+0
+@@ 205-relabel-empty-first1 stdout 11
+1000000020
+
+@@ 205-relabel-empty-first1 stderr 0
+
+@@ 205-relabel-empty-first1 same:relabel-empty.rrd 0
+
+@@ 206-relabel-empty-last status 1
+0
+@@ 206-relabel-empty-last stdout 11
+1000000090
+
+@@ 206-relabel-empty-last stderr 0
+
+@@ 206-relabel-empty-last same:relabel-empty.rrd 0
+
+@@ 207-relabel-empty-lastupdate status 1
+0
+@@ 207-relabel-empty-lastupdate stdout 20
+ a b
+
+1000000090:  
+
+@@ 207-relabel-empty-lastupdate stderr 0
+
+@@ 207-relabel-empty-lastupdate same:relabel-empty.rrd 0
+
+@@ 208-relabel-empty-fetch status 1
+0
+@@ 208-relabel-empty-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 1.0000000000e+00 5.0000000000e+00
+1000000060: 0.0000000000e+00 0.0000000000e+00
+1000000070: 1.0000000000e+00 3.0000000000e+00
+1000000080: 1.0000000000e+00 6.0000000000e+00
+1000000090: 1.0000000000e+00 2.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 208-relabel-empty-fetch stderr 0
+
+@@ 208-relabel-empty-fetch same:relabel-empty.rrd 0
+
+@@ 209-relabel-empty-dump status 1
+0
+@@ 209-relabel-empty-dump stdout 0
+
+@@ 209-relabel-empty-dump stderr 0
+
+@@ 210-relabel-neg-info status 1
+0
+@@ 210-relabel-neg-info stdout 1107
+filename = "relabel-neg.rrd"
+rrd_version = "-1"
+step = 10
+last_update = 1000000090
+header_size = 1176
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = ""
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = ""
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4607182418800017408
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = 0.0000000000e+00
+rra[0].cdp_prep[0].unknown_datapoints = 9221120237041090560
+rra[0].cdp_prep[1].value = 0.0000000000e+00
+rra[0].cdp_prep[1].unknown_datapoints = 9221120237041090560
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 4
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 0.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 4617315517961601024
+rra[1].cdp_prep[1].value = 2.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 4607182418800017408
+
+@@ 210-relabel-neg-info stderr 0
+
+@@ 210-relabel-neg-info same:relabel-neg.rrd 0
+
+@@ 211-relabel-neg-first status 1
+0
+@@ 211-relabel-neg-first stdout 11
+1000000050
+
+@@ 211-relabel-neg-first stderr 0
+
+@@ 211-relabel-neg-first same:relabel-neg.rrd 0
+
+@@ 212-relabel-neg-first1 status 1
+0
+@@ 212-relabel-neg-first1 stdout 11
+1000000020
+
+@@ 212-relabel-neg-first1 stderr 0
+
+@@ 212-relabel-neg-first1 same:relabel-neg.rrd 0
+
+@@ 213-relabel-neg-last status 1
+0
+@@ 213-relabel-neg-last stdout 11
+1000000090
+
+@@ 213-relabel-neg-last stderr 0
+
+@@ 213-relabel-neg-last same:relabel-neg.rrd 0
+
+@@ 214-relabel-neg-lastupdate status 1
+0
+@@ 214-relabel-neg-lastupdate stdout 20
+ a b
+
+1000000090:  
+
+@@ 214-relabel-neg-lastupdate stderr 0
+
+@@ 214-relabel-neg-lastupdate same:relabel-neg.rrd 0
+
+@@ 215-relabel-neg-fetch status 1
+0
+@@ 215-relabel-neg-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 1.0000000000e+00 5.0000000000e+00
+1000000060: 0.0000000000e+00 0.0000000000e+00
+1000000070: 1.0000000000e+00 3.0000000000e+00
+1000000080: 1.0000000000e+00 6.0000000000e+00
+1000000090: 1.0000000000e+00 2.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 215-relabel-neg-fetch stderr 0
+
+@@ 215-relabel-neg-fetch same:relabel-neg.rrd 0
+
+@@ 216-relabel-neg-dump status 1
+0
+@@ 216-relabel-neg-dump stdout 0
+
+@@ 216-relabel-neg-dump stderr 0
+
+@@ 217-relabel-abcd-info status 1
+0
+@@ 217-relabel-abcd-info stdout 1110
+filename = "relabel-abcd.rrd"
+rrd_version = "abcd"
+step = 10
+last_update = 1000000090
+header_size = 1176
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = ""
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = ""
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4607182418800017408
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = 0.0000000000e+00
+rra[0].cdp_prep[0].unknown_datapoints = 9221120237041090560
+rra[0].cdp_prep[1].value = 0.0000000000e+00
+rra[0].cdp_prep[1].unknown_datapoints = 9221120237041090560
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 4
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 0.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 4617315517961601024
+rra[1].cdp_prep[1].value = 2.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 4607182418800017408
+
+@@ 217-relabel-abcd-info stderr 0
+
+@@ 217-relabel-abcd-info same:relabel-abcd.rrd 0
+
+@@ 218-relabel-abcd-first status 1
+0
+@@ 218-relabel-abcd-first stdout 11
+1000000050
+
+@@ 218-relabel-abcd-first stderr 0
+
+@@ 218-relabel-abcd-first same:relabel-abcd.rrd 0
+
+@@ 219-relabel-abcd-first1 status 1
+0
+@@ 219-relabel-abcd-first1 stdout 11
+1000000020
+
+@@ 219-relabel-abcd-first1 stderr 0
+
+@@ 219-relabel-abcd-first1 same:relabel-abcd.rrd 0
+
+@@ 220-relabel-abcd-last status 1
+0
+@@ 220-relabel-abcd-last stdout 11
+1000000090
+
+@@ 220-relabel-abcd-last stderr 0
+
+@@ 220-relabel-abcd-last same:relabel-abcd.rrd 0
+
+@@ 221-relabel-abcd-lastupdate status 1
+0
+@@ 221-relabel-abcd-lastupdate stdout 20
+ a b
+
+1000000090:  
+
+@@ 221-relabel-abcd-lastupdate stderr 0
+
+@@ 221-relabel-abcd-lastupdate same:relabel-abcd.rrd 0
+
+@@ 222-relabel-abcd-fetch status 1
+0
+@@ 222-relabel-abcd-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 1.0000000000e+00 5.0000000000e+00
+1000000060: 0.0000000000e+00 0.0000000000e+00
+1000000070: 1.0000000000e+00 3.0000000000e+00
+1000000080: 1.0000000000e+00 6.0000000000e+00
+1000000090: 1.0000000000e+00 2.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 222-relabel-abcd-fetch stderr 0
+
+@@ 222-relabel-abcd-fetch same:relabel-abcd.rrd 0
+
+@@ 223-relabel-abcd-dump status 1
+0
+@@ 223-relabel-abcd-dump stdout 0
+
+@@ 223-relabel-abcd-dump stderr 0
+
+@@ 224-short-dsdef-info status 1
+1
+@@ 224-short-dsdef-info stdout 0
+
+@@ 224-short-dsdef-info stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 224-short-dsdef-info same:short-dsdef.rrd 0
+
+@@ 225-short-dsdef-first status 1
+1
+@@ 225-short-dsdef-first stdout 3
+-1
+
+@@ 225-short-dsdef-first stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 225-short-dsdef-first same:short-dsdef.rrd 0
+
+@@ 226-short-dsdef-first1 status 1
+1
+@@ 226-short-dsdef-first1 stdout 3
+-1
+
+@@ 226-short-dsdef-first1 stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 226-short-dsdef-first1 same:short-dsdef.rrd 0
+
+@@ 227-short-dsdef-last status 1
+1
+@@ 227-short-dsdef-last stdout 3
+-1
+
+@@ 227-short-dsdef-last stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 227-short-dsdef-last same:short-dsdef.rrd 0
+
+@@ 228-short-dsdef-lastupdate status 1
+1
+@@ 228-short-dsdef-lastupdate stdout 0
+
+@@ 228-short-dsdef-lastupdate stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 228-short-dsdef-lastupdate same:short-dsdef.rrd 0
+
+@@ 229-short-dsdef-fetch status 1
+1
+@@ 229-short-dsdef-fetch stdout 0
+
+@@ 229-short-dsdef-fetch stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 229-short-dsdef-fetch same:short-dsdef.rrd 0
+
+@@ 230-short-dsdef-dump status 1
+1
+@@ 230-short-dsdef-dump stdout 0
+
+@@ 230-short-dsdef-dump stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 230-short-dsdef-dump same:short-dsdef.rrd 0
+
+@@ 231-short-rradef-info status 1
+1
+@@ 231-short-rradef-info stdout 0
+
+@@ 231-short-rradef-info stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 231-short-rradef-info same:short-rradef.rrd 0
+
+@@ 232-short-rradef-first status 1
+1
+@@ 232-short-rradef-first stdout 3
+-1
+
+@@ 232-short-rradef-first stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 232-short-rradef-first same:short-rradef.rrd 0
+
+@@ 233-short-rradef-first1 status 1
+1
+@@ 233-short-rradef-first1 stdout 3
+-1
+
+@@ 233-short-rradef-first1 stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 233-short-rradef-first1 same:short-rradef.rrd 0
+
+@@ 234-short-rradef-last status 1
+1
+@@ 234-short-rradef-last stdout 3
+-1
+
+@@ 234-short-rradef-last stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 234-short-rradef-last same:short-rradef.rrd 0
+
+@@ 235-short-rradef-lastupdate status 1
+1
+@@ 235-short-rradef-lastupdate stdout 0
+
+@@ 235-short-rradef-lastupdate stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 235-short-rradef-lastupdate same:short-rradef.rrd 0
+
+@@ 236-short-rradef-fetch status 1
+1
+@@ 236-short-rradef-fetch stdout 0
+
+@@ 236-short-rradef-fetch stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 236-short-rradef-fetch same:short-rradef.rrd 0
+
+@@ 237-short-rradef-dump status 1
+1
+@@ 237-short-rradef-dump stdout 0
+
+@@ 237-short-rradef-dump stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 237-short-rradef-dump same:short-rradef.rrd 0
+
+@@ 238-short-livehead-info status 1
+1
+@@ 238-short-livehead-info stdout 0
+
+@@ 238-short-livehead-info stderr 55
+ERROR: reached EOF while loading header rrd->live_head
+
+@@ 238-short-livehead-info same:short-livehead.rrd 0
+
+@@ 239-short-livehead-first status 1
+1
+@@ 239-short-livehead-first stdout 3
+-1
+
+@@ 239-short-livehead-first stderr 55
+ERROR: reached EOF while loading header rrd->live_head
+
+@@ 239-short-livehead-first same:short-livehead.rrd 0
+
+@@ 240-short-livehead-first1 status 1
+1
+@@ 240-short-livehead-first1 stdout 3
+-1
+
+@@ 240-short-livehead-first1 stderr 55
+ERROR: reached EOF while loading header rrd->live_head
+
+@@ 240-short-livehead-first1 same:short-livehead.rrd 0
+
+@@ 241-short-livehead-last status 1
+1
+@@ 241-short-livehead-last stdout 3
+-1
+
+@@ 241-short-livehead-last stderr 55
+ERROR: reached EOF while loading header rrd->live_head
+
+@@ 241-short-livehead-last same:short-livehead.rrd 0
+
+@@ 242-short-livehead-lastupdate status 1
+1
+@@ 242-short-livehead-lastupdate stdout 0
+
+@@ 242-short-livehead-lastupdate stderr 55
+ERROR: reached EOF while loading header rrd->live_head
+
+@@ 242-short-livehead-lastupdate same:short-livehead.rrd 0
+
+@@ 243-short-livehead-fetch status 1
+1
+@@ 243-short-livehead-fetch stdout 0
+
+@@ 243-short-livehead-fetch stderr 55
+ERROR: reached EOF while loading header rrd->live_head
+
+@@ 243-short-livehead-fetch same:short-livehead.rrd 0
+
+@@ 244-short-livehead-dump status 1
+1
+@@ 244-short-livehead-dump stdout 0
+
+@@ 244-short-livehead-dump stderr 55
+ERROR: reached EOF while loading header rrd->live_head
+
+@@ 244-short-livehead-dump same:short-livehead.rrd 0
+
+@@ 245-short-pdp-info status 1
+1
+@@ 245-short-pdp-info stdout 0
+
+@@ 245-short-pdp-info stderr 54
+ERROR: reached EOF while loading header rrd->pdp_prep
+
+@@ 245-short-pdp-info same:short-pdp.rrd 0
+
+@@ 246-short-pdp-first status 1
+1
+@@ 246-short-pdp-first stdout 3
+-1
+
+@@ 246-short-pdp-first stderr 54
+ERROR: reached EOF while loading header rrd->pdp_prep
+
+@@ 246-short-pdp-first same:short-pdp.rrd 0
+
+@@ 247-short-pdp-first1 status 1
+1
+@@ 247-short-pdp-first1 stdout 3
+-1
+
+@@ 247-short-pdp-first1 stderr 54
+ERROR: reached EOF while loading header rrd->pdp_prep
+
+@@ 247-short-pdp-first1 same:short-pdp.rrd 0
+
+@@ 248-short-pdp-last status 1
+1
+@@ 248-short-pdp-last stdout 3
+-1
+
+@@ 248-short-pdp-last stderr 54
+ERROR: reached EOF while loading header rrd->pdp_prep
+
+@@ 248-short-pdp-last same:short-pdp.rrd 0
+
+@@ 249-short-pdp-lastupdate status 1
+1
+@@ 249-short-pdp-lastupdate stdout 0
+
+@@ 249-short-pdp-lastupdate stderr 54
+ERROR: reached EOF while loading header rrd->pdp_prep
+
+@@ 249-short-pdp-lastupdate same:short-pdp.rrd 0
+
+@@ 250-short-pdp-fetch status 1
+1
+@@ 250-short-pdp-fetch stdout 0
+
+@@ 250-short-pdp-fetch stderr 54
+ERROR: reached EOF while loading header rrd->pdp_prep
+
+@@ 250-short-pdp-fetch same:short-pdp.rrd 0
+
+@@ 251-short-pdp-dump status 1
+1
+@@ 251-short-pdp-dump stdout 0
+
+@@ 251-short-pdp-dump stderr 54
+ERROR: reached EOF while loading header rrd->pdp_prep
+
+@@ 251-short-pdp-dump same:short-pdp.rrd 0
+
+@@ 252-short-cdp-info status 1
+1
+@@ 252-short-cdp-info stdout 0
+
+@@ 252-short-cdp-info stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 252-short-cdp-info same:short-cdp.rrd 0
+
+@@ 253-short-cdp-first status 1
+1
+@@ 253-short-cdp-first stdout 3
+-1
+
+@@ 253-short-cdp-first stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 253-short-cdp-first same:short-cdp.rrd 0
+
+@@ 254-short-cdp-first1 status 1
+1
+@@ 254-short-cdp-first1 stdout 3
+-1
+
+@@ 254-short-cdp-first1 stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 254-short-cdp-first1 same:short-cdp.rrd 0
+
+@@ 255-short-cdp-last status 1
+1
+@@ 255-short-cdp-last stdout 3
+-1
+
+@@ 255-short-cdp-last stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 255-short-cdp-last same:short-cdp.rrd 0
+
+@@ 256-short-cdp-lastupdate status 1
+1
+@@ 256-short-cdp-lastupdate stdout 0
+
+@@ 256-short-cdp-lastupdate stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 256-short-cdp-lastupdate same:short-cdp.rrd 0
+
+@@ 257-short-cdp-fetch status 1
+1
+@@ 257-short-cdp-fetch stdout 0
+
+@@ 257-short-cdp-fetch stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 257-short-cdp-fetch same:short-cdp.rrd 0
+
+@@ 258-short-cdp-dump status 1
+1
+@@ 258-short-cdp-dump stdout 0
+
+@@ 258-short-cdp-dump stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 258-short-cdp-dump same:short-cdp.rrd 0
+
+@@ 259-short-rraptr-info status 1
+1
+@@ 259-short-rraptr-info stdout 0
+
+@@ 259-short-rraptr-info stderr 53
+ERROR: reached EOF while loading header rrd->rra_ptr
+
+@@ 259-short-rraptr-info same:short-rraptr.rrd 0
+
+@@ 260-short-rraptr-first status 1
+1
+@@ 260-short-rraptr-first stdout 3
+-1
+
+@@ 260-short-rraptr-first stderr 53
+ERROR: reached EOF while loading header rrd->rra_ptr
+
+@@ 260-short-rraptr-first same:short-rraptr.rrd 0
+
+@@ 261-short-rraptr-first1 status 1
+1
+@@ 261-short-rraptr-first1 stdout 3
+-1
+
+@@ 261-short-rraptr-first1 stderr 53
+ERROR: reached EOF while loading header rrd->rra_ptr
+
+@@ 261-short-rraptr-first1 same:short-rraptr.rrd 0
+
+@@ 262-short-rraptr-last status 1
+1
+@@ 262-short-rraptr-last stdout 3
+-1
+
+@@ 262-short-rraptr-last stderr 53
+ERROR: reached EOF while loading header rrd->rra_ptr
+
+@@ 262-short-rraptr-last same:short-rraptr.rrd 0
+
+@@ 263-short-rraptr-lastupdate status 1
+1
+@@ 263-short-rraptr-lastupdate stdout 0
+
+@@ 263-short-rraptr-lastupdate stderr 53
+ERROR: reached EOF while loading header rrd->rra_ptr
+
+@@ 263-short-rraptr-lastupdate same:short-rraptr.rrd 0
+
+@@ 264-short-rraptr-fetch status 1
+1
+@@ 264-short-rraptr-fetch stdout 0
+
+@@ 264-short-rraptr-fetch stderr 53
+ERROR: reached EOF while loading header rrd->rra_ptr
+
+@@ 264-short-rraptr-fetch same:short-rraptr.rrd 0
+
+@@ 265-short-rraptr-dump status 1
+1
+@@ 265-short-rraptr-dump stdout 0
+
+@@ 265-short-rraptr-dump stderr 53
+ERROR: reached EOF while loading header rrd->rra_ptr
+
+@@ 265-short-rraptr-dump same:short-rraptr.rrd 0
+
+@@ 266-ds3-info status 1
+1
+@@ 266-ds3-info stdout 0
+
+@@ 266-ds3-info stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 266-ds3-info same:ds3.rrd 0
+
+@@ 267-ds3-first status 1
+1
+@@ 267-ds3-first stdout 3
+-1
+
+@@ 267-ds3-first stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 267-ds3-first same:ds3.rrd 0
+
+@@ 268-ds3-first1 status 1
+1
+@@ 268-ds3-first1 stdout 3
+-1
+
+@@ 268-ds3-first1 stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 268-ds3-first1 same:ds3.rrd 0
+
+@@ 269-ds3-last status 1
+1
+@@ 269-ds3-last stdout 3
+-1
+
+@@ 269-ds3-last stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 269-ds3-last same:ds3.rrd 0
+
+@@ 270-ds3-lastupdate status 1
+1
+@@ 270-ds3-lastupdate stdout 0
+
+@@ 270-ds3-lastupdate stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 270-ds3-lastupdate same:ds3.rrd 0
+
+@@ 271-ds3-fetch status 1
+1
+@@ 271-ds3-fetch stdout 0
+
+@@ 271-ds3-fetch stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 271-ds3-fetch same:ds3.rrd 0
+
+@@ 272-ds3-dump status 1
+1
+@@ 272-ds3-dump stdout 0
+
+@@ 272-ds3-dump stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 272-ds3-dump same:ds3.rrd 0
+
+@@ 273-rra3-info status 1
+1
+@@ 273-rra3-info stdout 0
+
+@@ 273-rra3-info stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 273-rra3-info same:rra3.rrd 0
+
+@@ 274-rra3-first status 1
+1
+@@ 274-rra3-first stdout 3
+-1
+
+@@ 274-rra3-first stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 274-rra3-first same:rra3.rrd 0
+
+@@ 275-rra3-first1 status 1
+1
+@@ 275-rra3-first1 stdout 3
+-1
+
+@@ 275-rra3-first1 stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 275-rra3-first1 same:rra3.rrd 0
+
+@@ 276-rra3-last status 1
+1
+@@ 276-rra3-last stdout 3
+-1
+
+@@ 276-rra3-last stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 276-rra3-last same:rra3.rrd 0
+
+@@ 277-rra3-lastupdate status 1
+1
+@@ 277-rra3-lastupdate stdout 0
+
+@@ 277-rra3-lastupdate stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 277-rra3-lastupdate same:rra3.rrd 0
+
+@@ 278-rra3-fetch status 1
+1
+@@ 278-rra3-fetch stdout 0
+
+@@ 278-rra3-fetch stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 278-rra3-fetch same:rra3.rrd 0
+
+@@ 279-rra3-dump status 1
+1
+@@ 279-rra3-dump stdout 0
+
+@@ 279-rra3-dump stderr 54
+ERROR: reached EOF while loading header rrd->cdp_prep
+
+@@ 279-rra3-dump same:rra3.rrd 0
+
+@@ 280-ds-huge-info status 1
+1
+@@ 280-ds-huge-info stdout 0
+
+@@ 280-ds-huge-info stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 280-ds-huge-info same:ds-huge.rrd 0
+
+@@ 281-ds-huge-first status 1
+1
+@@ 281-ds-huge-first stdout 3
+-1
+
+@@ 281-ds-huge-first stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 281-ds-huge-first same:ds-huge.rrd 0
+
+@@ 282-ds-huge-first1 status 1
+1
+@@ 282-ds-huge-first1 stdout 3
+-1
+
+@@ 282-ds-huge-first1 stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 282-ds-huge-first1 same:ds-huge.rrd 0
+
+@@ 283-ds-huge-last status 1
+1
+@@ 283-ds-huge-last stdout 3
+-1
+
+@@ 283-ds-huge-last stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 283-ds-huge-last same:ds-huge.rrd 0
+
+@@ 284-ds-huge-lastupdate status 1
+1
+@@ 284-ds-huge-lastupdate stdout 0
+
+@@ 284-ds-huge-lastupdate stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 284-ds-huge-lastupdate same:ds-huge.rrd 0
+
+@@ 285-ds-huge-fetch status 1
+1
+@@ 285-ds-huge-fetch stdout 0
+
+@@ 285-ds-huge-fetch stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 285-ds-huge-fetch same:ds-huge.rrd 0
+
+@@ 286-ds-huge-dump status 1
+1
+@@ 286-ds-huge-dump stdout 0
+
+@@ 286-ds-huge-dump stderr 52
+ERROR: reached EOF while loading header rrd->ds_def
+
+@@ 286-ds-huge-dump same:ds-huge.rrd 0
+
+@@ 287-rra-huge-info status 1
+1
+@@ 287-rra-huge-info stdout 0
+
+@@ 287-rra-huge-info stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 287-rra-huge-info same:rra-huge.rrd 0
+
+@@ 288-rra-huge-first status 1
+1
+@@ 288-rra-huge-first stdout 3
+-1
+
+@@ 288-rra-huge-first stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 288-rra-huge-first same:rra-huge.rrd 0
+
+@@ 289-rra-huge-first1 status 1
+1
+@@ 289-rra-huge-first1 stdout 3
+-1
+
+@@ 289-rra-huge-first1 stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 289-rra-huge-first1 same:rra-huge.rrd 0
+
+@@ 290-rra-huge-last status 1
+1
+@@ 290-rra-huge-last stdout 3
+-1
+
+@@ 290-rra-huge-last stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 290-rra-huge-last same:rra-huge.rrd 0
+
+@@ 291-rra-huge-lastupdate status 1
+1
+@@ 291-rra-huge-lastupdate stdout 0
+
+@@ 291-rra-huge-lastupdate stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 291-rra-huge-lastupdate same:rra-huge.rrd 0
+
+@@ 292-rra-huge-fetch status 1
+1
+@@ 292-rra-huge-fetch stdout 0
+
+@@ 292-rra-huge-fetch stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 292-rra-huge-fetch same:rra-huge.rrd 0
+
+@@ 293-rra-huge-dump status 1
+1
+@@ 293-rra-huge-dump stdout 0
+
+@@ 293-rra-huge-dump stderr 53
+ERROR: reached EOF while loading header rrd->rra_def
+
+@@ 293-rra-huge-dump same:rra-huge.rrd 0
+
+@@ 294-short-data1-info status 1
+1
+@@ 294-short-data1-info stdout 0
+
+@@ 294-short-data1-info stderr 61
+ERROR: 'short-data1.rrd' is too small (should be 1328 bytes)
+
+@@ 294-short-data1-info same:short-data1.rrd 0
+
+@@ 295-short-data1-first status 1
+1
+@@ 295-short-data1-first stdout 3
+-1
+
+@@ 295-short-data1-first stderr 61
+ERROR: 'short-data1.rrd' is too small (should be 1328 bytes)
+
+@@ 295-short-data1-first same:short-data1.rrd 0
+
+@@ 296-short-data1-first1 status 1
+1
+@@ 296-short-data1-first1 stdout 3
+-1
+
+@@ 296-short-data1-first1 stderr 61
+ERROR: 'short-data1.rrd' is too small (should be 1328 bytes)
+
+@@ 296-short-data1-first1 same:short-data1.rrd 0
+
+@@ 297-short-data1-last status 1
+1
+@@ 297-short-data1-last stdout 3
+-1
+
+@@ 297-short-data1-last stderr 61
+ERROR: 'short-data1.rrd' is too small (should be 1328 bytes)
+
+@@ 297-short-data1-last same:short-data1.rrd 0
+
+@@ 298-short-data1-lastupdate status 1
+1
+@@ 298-short-data1-lastupdate stdout 0
+
+@@ 298-short-data1-lastupdate stderr 61
+ERROR: 'short-data1.rrd' is too small (should be 1328 bytes)
+
+@@ 298-short-data1-lastupdate same:short-data1.rrd 0
+
+@@ 299-short-data1-fetch status 1
+1
+@@ 299-short-data1-fetch stdout 0
+
+@@ 299-short-data1-fetch stderr 61
+ERROR: 'short-data1.rrd' is too small (should be 1328 bytes)
+
+@@ 299-short-data1-fetch same:short-data1.rrd 0
+
+@@ 300-short-data1-dump status 1
+1
+@@ 300-short-data1-dump stdout 0
+
+@@ 300-short-data1-dump stderr 61
+ERROR: 'short-data1.rrd' is too small (should be 1328 bytes)
+
+@@ 300-short-data1-dump same:short-data1.rrd 0
+
+@@ 301-short-data8-info status 1
+1
+@@ 301-short-data8-info stdout 0
+
+@@ 301-short-data8-info stderr 61
+ERROR: 'short-data8.rrd' is too small (should be 1328 bytes)
+
+@@ 301-short-data8-info same:short-data8.rrd 0
+
+@@ 302-short-data8-first status 1
+1
+@@ 302-short-data8-first stdout 3
+-1
+
+@@ 302-short-data8-first stderr 61
+ERROR: 'short-data8.rrd' is too small (should be 1328 bytes)
+
+@@ 302-short-data8-first same:short-data8.rrd 0
+
+@@ 303-short-data8-first1 status 1
+1
+@@ 303-short-data8-first1 stdout 3
+-1
+
+@@ 303-short-data8-first1 stderr 61
+ERROR: 'short-data8.rrd' is too small (should be 1328 bytes)
+
+@@ 303-short-data8-first1 same:short-data8.rrd 0
+
+@@ 304-short-data8-last status 1
+1
+@@ 304-short-data8-last stdout 3
+-1
+
+@@ 304-short-data8-last stderr 61
+ERROR: 'short-data8.rrd' is too small (should be 1328 bytes)
+
+@@ 304-short-data8-last same:short-data8.rrd 0
+
+@@ 305-short-data8-lastupdate status 1
+1
+@@ 305-short-data8-lastupdate stdout 0
+
+@@ 305-short-data8-lastupdate stderr 61
+ERROR: 'short-data8.rrd' is too small (should be 1328 bytes)
+
+@@ 305-short-data8-lastupdate same:short-data8.rrd 0
+
+@@ 306-short-data8-fetch status 1
+1
+@@ 306-short-data8-fetch stdout 0
+
+@@ 306-short-data8-fetch stderr 61
+ERROR: 'short-data8.rrd' is too small (should be 1328 bytes)
+
+@@ 306-short-data8-fetch same:short-data8.rrd 0
+
+@@ 307-short-data8-dump status 1
+1
+@@ 307-short-data8-dump stdout 0
+
+@@ 307-short-data8-dump stderr 61
+ERROR: 'short-data8.rrd' is too small (should be 1328 bytes)
+
+@@ 307-short-data8-dump same:short-data8.rrd 0
+
+@@ 308-header-only-info status 1
+1
+@@ 308-header-only-info stdout 0
+
+@@ 308-header-only-info stderr 61
+ERROR: 'header-only.rrd' is too small (should be 1328 bytes)
+
+@@ 308-header-only-info same:header-only.rrd 0
+
+@@ 309-header-only-first status 1
+1
+@@ 309-header-only-first stdout 3
+-1
+
+@@ 309-header-only-first stderr 61
+ERROR: 'header-only.rrd' is too small (should be 1328 bytes)
+
+@@ 309-header-only-first same:header-only.rrd 0
+
+@@ 310-header-only-first1 status 1
+1
+@@ 310-header-only-first1 stdout 3
+-1
+
+@@ 310-header-only-first1 stderr 61
+ERROR: 'header-only.rrd' is too small (should be 1328 bytes)
+
+@@ 310-header-only-first1 same:header-only.rrd 0
+
+@@ 311-header-only-last status 1
+1
+@@ 311-header-only-last stdout 3
+-1
+
+@@ 311-header-only-last stderr 61
+ERROR: 'header-only.rrd' is too small (should be 1328 bytes)
+
+@@ 311-header-only-last same:header-only.rrd 0
+
+@@ 312-header-only-lastupdate status 1
+1
+@@ 312-header-only-lastupdate stdout 0
+
+@@ 312-header-only-lastupdate stderr 61
+ERROR: 'header-only.rrd' is too small (should be 1328 bytes)
+
+@@ 312-header-only-lastupdate same:header-only.rrd 0
+
+@@ 313-header-only-fetch status 1
+1
+@@ 313-header-only-fetch stdout 0
+
+@@ 313-header-only-fetch stderr 61
+ERROR: 'header-only.rrd' is too small (should be 1328 bytes)
+
+@@ 313-header-only-fetch same:header-only.rrd 0
+
+@@ 314-header-only-dump status 1
+1
+@@ 314-header-only-dump stdout 0
+
+@@ 314-header-only-dump stderr 61
+ERROR: 'header-only.rrd' is too small (should be 1328 bytes)
+
+@@ 314-header-only-dump same:header-only.rrd 0
+
+@@ 315-extra1-info status 1
+0
+@@ 315-extra1-info stdout 999
+filename = "extra1.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 315-extra1-info stderr 0
+
+@@ 315-extra1-info same:extra1.rrd 0
+
+@@ 316-extra1-first status 1
+0
+@@ 316-extra1-first stdout 11
+1000000050
+
+@@ 316-extra1-first stderr 0
+
+@@ 316-extra1-first same:extra1.rrd 0
+
+@@ 317-extra1-first1 status 1
+0
+@@ 317-extra1-first1 stdout 11
+1000000020
+
+@@ 317-extra1-first1 stderr 0
+
+@@ 317-extra1-first1 same:extra1.rrd 0
+
+@@ 318-extra1-last status 1
+0
+@@ 318-extra1-last stdout 11
+1000000090
+
+@@ 318-extra1-last stderr 0
+
+@@ 318-extra1-last same:extra1.rrd 0
+
+@@ 319-extra1-lastupdate status 1
+0
+@@ 319-extra1-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 319-extra1-lastupdate stderr 0
+
+@@ 319-extra1-lastupdate same:extra1.rrd 0
+
+@@ 320-extra1-fetch status 1
+0
+@@ 320-extra1-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 320-extra1-fetch stderr 0
+
+@@ 320-extra1-fetch same:extra1.rrd 0
+
+@@ 321-extra1-dump status 1
+0
+@@ 321-extra1-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 321-extra1-dump stderr 0
+
+@@ 321-extra1-dump same:extra1.rrd 0
+
+@@ 322-extra8-info status 1
+0
+@@ 322-extra8-info stdout 999
+filename = "extra8.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 322-extra8-info stderr 0
+
+@@ 322-extra8-info same:extra8.rrd 0
+
+@@ 323-extra8-first status 1
+0
+@@ 323-extra8-first stdout 11
+1000000050
+
+@@ 323-extra8-first stderr 0
+
+@@ 323-extra8-first same:extra8.rrd 0
+
+@@ 324-extra8-first1 status 1
+0
+@@ 324-extra8-first1 stdout 11
+1000000020
+
+@@ 324-extra8-first1 stderr 0
+
+@@ 324-extra8-first1 same:extra8.rrd 0
+
+@@ 325-extra8-last status 1
+0
+@@ 325-extra8-last stdout 11
+1000000090
+
+@@ 325-extra8-last stderr 0
+
+@@ 325-extra8-last same:extra8.rrd 0
+
+@@ 326-extra8-lastupdate status 1
+0
+@@ 326-extra8-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 326-extra8-lastupdate stderr 0
+
+@@ 326-extra8-lastupdate same:extra8.rrd 0
+
+@@ 327-extra8-fetch status 1
+0
+@@ 327-extra8-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 327-extra8-fetch stderr 0
+
+@@ 327-extra8-fetch same:extra8.rrd 0
+
+@@ 328-extra8-dump status 1
+0
+@@ 328-extra8-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 328-extra8-dump stderr 0
+
+@@ 328-extra8-dump same:extra8.rrd 0
+
+@@ 329-rra0-info status 1
+0
+@@ 329-rra0-info stdout 476
+filename = "rra0.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 19500119271757377
+header_size = 608
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = ""
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = ""
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 4602678819172646912
+
+@@ 329-rra0-info stderr 0
+
+@@ 329-rra0-info same:rra0.rrd 0
+
+@@ 330-rra0-first status 1
+1
+@@ 330-rra0-first stdout 3
+-1
+
+@@ 330-rra0-first stderr 31
+ERROR: invalid rraindex number
+
+@@ 330-rra0-first same:rra0.rrd 0
+
+@@ 331-rra0-first1 status 1
+1
+@@ 331-rra0-first1 stdout 3
+-1
+
+@@ 331-rra0-first1 stderr 31
+ERROR: invalid rraindex number
+
+@@ 331-rra0-first1 same:rra0.rrd 0
+
+@@ 332-rra0-last status 1
+0
+@@ 332-rra0-last stdout 18
+19500119271757377
+
+@@ 332-rra0-last stderr 0
+
+@@ 332-rra0-last same:rra0.rrd 0
+
+@@ 333-rra0-lastupdate status 1
+0
+@@ 333-rra0-lastupdate stdout 27
+ a b
+
+19500119271757377:  
+
+@@ 333-rra0-lastupdate stderr 0
+
+@@ 333-rra0-lastupdate same:rra0.rrd 0
+
+@@ 334-rra0-fetch status 1
+1
+@@ 334-rra0-fetch stdout 0
+
+@@ 334-rra0-fetch stderr 62
+ERROR: the RRD does not contain an RRA matching the chosen CF
+
+@@ 334-rra0-fetch same:rra0.rrd 0
+
+@@ 335-rra0-dump status 1
+0
+@@ 335-rra0-dump stdout 854
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>19500119271757377</lastupdate> <!-- 617936150-06-15 14:22:57 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds></last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds></last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 4602678819172646912 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+</rrd>
+
+@@ 335-rra0-dump stderr 0
+
+@@ 335-rra0-dump same:rra0.rrd 0
+
+@@ 336-curptr5-info status 1
+0
+@@ 336-curptr5-info stdout 1000
+filename = "curptr5.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 5
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 336-curptr5-info stderr 0
+
+@@ 336-curptr5-info same:curptr5.rrd 0
+
+@@ 337-curptr5-first status 1
+0
+@@ 337-curptr5-first stdout 11
+1000000050
+
+@@ 337-curptr5-first stderr 0
+
+@@ 337-curptr5-first same:curptr5.rrd 0
+
+@@ 338-curptr5-first1 status 1
+0
+@@ 338-curptr5-first1 stdout 11
+1000000020
+
+@@ 338-curptr5-first1 stderr 0
+
+@@ 338-curptr5-first1 same:curptr5.rrd 0
+
+@@ 339-curptr5-last status 1
+0
+@@ 339-curptr5-last stdout 11
+1000000090
+
+@@ 339-curptr5-last stderr 0
+
+@@ 339-curptr5-last same:curptr5.rrd 0
+
+@@ 340-curptr5-lastupdate status 1
+0
+@@ 340-curptr5-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 340-curptr5-lastupdate stderr 0
+
+@@ 340-curptr5-lastupdate same:curptr5.rrd 0
+
+@@ 341-curptr5-fetch status 1
+0
+@@ 341-curptr5-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 3.0000000000e+00 1.0000000000e+00
+1000000060: 6.0000000000e+00 1.0000000000e+00
+1000000070: 2.0000000000e+00 1.0000000000e+00
+1000000080: 5.0000000000e+00 1.0000000000e+00
+1000000090: 0.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 341-curptr5-fetch stderr 0
+
+@@ 341-curptr5-fetch same:curptr5.rrd 0
+
+@@ 342-curptr5-dump status 1
+0
+@@ 342-curptr5-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 342-curptr5-dump stderr 0
+
+@@ 342-curptr5-dump same:curptr5.rrd 0
+
+@@ 343-curptr99-info status 1
+0
+@@ 343-curptr99-info stdout 1002
+filename = "curptr99.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 99
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 343-curptr99-info stderr 0
+
+@@ 343-curptr99-info same:curptr99.rrd 0
+
+@@ 344-curptr99-first status 1
+0
+@@ 344-curptr99-first stdout 11
+1000000050
+
+@@ 344-curptr99-first stderr 0
+
+@@ 344-curptr99-first same:curptr99.rrd 0
+
+@@ 345-curptr99-first1 status 1
+0
+@@ 345-curptr99-first1 stdout 11
+1000000020
+
+@@ 345-curptr99-first1 stderr 0
+
+@@ 345-curptr99-first1 same:curptr99.rrd 0
+
+@@ 346-curptr99-last status 1
+0
+@@ 346-curptr99-last stdout 11
+1000000090
+
+@@ 346-curptr99-last stderr 0
+
+@@ 346-curptr99-last same:curptr99.rrd 0
+
+@@ 347-curptr99-lastupdate status 1
+0
+@@ 347-curptr99-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 347-curptr99-lastupdate stderr 0
+
+@@ 347-curptr99-lastupdate same:curptr99.rrd 0
+
+@@ 348-curptr99-fetch status 1
+0
+@@ 348-curptr99-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 348-curptr99-fetch stderr 0
+
+@@ 348-curptr99-fetch same:curptr99.rrd 0
+
+@@ 349-curptr99-dump status 1
+0
+@@ 349-curptr99-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 349-curptr99-dump stderr 0
+
+@@ 349-curptr99-dump same:curptr99.rrd 0
+
+@@ 350-curptr-max-info status 1
+0
+@@ 350-curptr-max-info stdout 1022
+filename = "curptr-max.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 18446744073709551615
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 350-curptr-max-info stderr 0
+
+@@ 350-curptr-max-info same:curptr-max.rrd 0
+
+@@ 351-curptr-max-first status 1
+0
+@@ 351-curptr-max-first stdout 11
+1000000050
+
+@@ 351-curptr-max-first stderr 0
+
+@@ 351-curptr-max-first same:curptr-max.rrd 0
+
+@@ 352-curptr-max-first1 status 1
+0
+@@ 352-curptr-max-first1 stdout 11
+1000000020
+
+@@ 352-curptr-max-first1 stderr 0
+
+@@ 352-curptr-max-first1 same:curptr-max.rrd 0
+
+@@ 353-curptr-max-last status 1
+0
+@@ 353-curptr-max-last stdout 11
+1000000090
+
+@@ 353-curptr-max-last stderr 0
+
+@@ 353-curptr-max-last same:curptr-max.rrd 0
+
+@@ 354-curptr-max-lastupdate status 1
+0
+@@ 354-curptr-max-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 354-curptr-max-lastupdate stderr 0
+
+@@ 354-curptr-max-lastupdate same:curptr-max.rrd 0
+
+@@ 355-curptr-max-fetch status 1
+0
+@@ 355-curptr-max-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 0.0000000000e+00 1.0000000000e+00
+1000000060: 3.0000000000e+00 1.0000000000e+00
+1000000070: 6.0000000000e+00 1.0000000000e+00
+1000000080: 2.0000000000e+00 1.0000000000e+00
+1000000090: 5.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 355-curptr-max-fetch stderr 0
+
+@@ 355-curptr-max-fetch same:curptr-max.rrd 0
+
+@@ 356-curptr-max-dump status 1
+0
+@@ 356-curptr-max-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 356-curptr-max-dump stderr 0
+
+@@ 356-curptr-max-dump same:curptr-max.rrd 0
+
+@@ 357-ds0-info status 1
+1
+@@ 357-ds0-info stdout 0
+
+@@ 357-ds0-info stderr 0
+
+@@ 358-ds0-first status 1
+0
+@@ 358-ds0-first stdout 0
+
+@@ 358-ds0-first stderr 0
+
+@@ 359-ds0-first1 status 1
+0
+@@ 359-ds0-first1 stdout 0
+
+@@ 359-ds0-first1 stderr 0
+
+@@ 360-ds0-last status 1
+0
+@@ 360-ds0-last stdout 0
+
+@@ 360-ds0-last stderr 0
+
+@@ 361-ds0-lastupdate status 1
+0
+@@ 361-ds0-lastupdate stdout 0
+
+@@ 361-ds0-lastupdate stderr 0
+
+@@ 362-ds0-fetch status 1
+1
+@@ 362-ds0-fetch stdout 0
+
+@@ 362-ds0-fetch stderr 0
+
+@@ 363-ds0-dump status 1
+1
+@@ 363-ds0-dump stdout 0
+
+@@ 363-ds0-dump stderr 0
+
+@@ 364-ds-wrap-info status 6
+signal
+@@ 364-ds-wrap-info stdout 0
+
+@@ 364-ds-wrap-info stderr 0
+
+@@ 365-ds-wrap-first status 1
+0
+@@ 365-ds-wrap-first stdout 0
+
+@@ 365-ds-wrap-first stderr 0
+
+@@ 366-ds-wrap-first1 status 1
+0
+@@ 366-ds-wrap-first1 stdout 0
+
+@@ 366-ds-wrap-first1 stderr 0
+
+@@ 367-ds-wrap-last status 1
+0
+@@ 367-ds-wrap-last stdout 0
+
+@@ 367-ds-wrap-last stderr 0
+
+@@ 368-ds-wrap-lastupdate status 6
+signal
+@@ 368-ds-wrap-lastupdate stdout 0
+
+@@ 368-ds-wrap-lastupdate stderr 0
+
+@@ 369-ds-wrap-fetch status 6
+signal
+@@ 369-ds-wrap-fetch stdout 0
+
+@@ 369-ds-wrap-fetch stderr 0
+
+@@ 370-ds-wrap-dump status 6
+signal
+@@ 370-ds-wrap-dump stdout 0
+
+@@ 370-ds-wrap-dump stderr 0
+
+@@ 371-ds-max-info status 1
+1
+@@ 371-ds-max-info stdout 0
+
+@@ 371-ds-max-info stderr 0
+
+@@ 372-ds-max-first status 1
+1
+@@ 372-ds-max-first stdout 0
+
+@@ 372-ds-max-first stderr 0
+
+@@ 373-ds-max-first1 status 1
+1
+@@ 373-ds-max-first1 stdout 0
+
+@@ 373-ds-max-first1 stderr 0
+
+@@ 374-ds-max-last status 1
+1
+@@ 374-ds-max-last stdout 0
+
+@@ 374-ds-max-last stderr 0
+
+@@ 375-ds-max-lastupdate status 1
+1
+@@ 375-ds-max-lastupdate stdout 0
+
+@@ 375-ds-max-lastupdate stderr 0
+
+@@ 376-ds-max-fetch status 1
+1
+@@ 376-ds-max-fetch stdout 0
+
+@@ 376-ds-max-fetch stderr 0
+
+@@ 377-ds-max-dump status 1
+1
+@@ 377-ds-max-dump stdout 0
+
+@@ 377-ds-max-dump stderr 0
+
+@@ 378-rra-wrap-info status 6
+signal
+@@ 378-rra-wrap-info stdout 0
+
+@@ 378-rra-wrap-info stderr 0
+
+@@ 379-rra-wrap-first status 6
+signal
+@@ 379-rra-wrap-first stdout 0
+
+@@ 379-rra-wrap-first stderr 0
+
+@@ 380-rra-wrap-first1 status 6
+signal
+@@ 380-rra-wrap-first1 stdout 0
+
+@@ 380-rra-wrap-first1 stderr 0
+
+@@ 381-rra-wrap-last status 6
+signal
+@@ 381-rra-wrap-last stdout 0
+
+@@ 381-rra-wrap-last stderr 0
+
+@@ 382-rra-wrap-lastupdate status 6
+signal
+@@ 382-rra-wrap-lastupdate stdout 0
+
+@@ 382-rra-wrap-lastupdate stderr 0
+
+@@ 383-rra-wrap-fetch status 6
+signal
+@@ 383-rra-wrap-fetch stdout 0
+
+@@ 383-rra-wrap-fetch stderr 0
+
+@@ 384-rra-wrap-dump status 6
+signal
+@@ 384-rra-wrap-dump stdout 0
+
+@@ 384-rra-wrap-dump stderr 0
+
+@@ 385-step0-info status 1
+0
+@@ 385-step0-info stdout 0
+
+@@ 385-step0-info stderr 0
+
+@@ 386-step0-first status 1
+0
+@@ 386-step0-first stdout 0
+
+@@ 386-step0-first stderr 0
+
+@@ 387-step0-first1 status 1
+0
+@@ 387-step0-first1 stdout 0
+
+@@ 387-step0-first1 stderr 0
+
+@@ 388-step0-last status 1
+0
+@@ 388-step0-last stdout 0
+
+@@ 388-step0-last stderr 0
+
+@@ 389-step0-lastupdate status 1
+0
+@@ 389-step0-lastupdate stdout 0
+
+@@ 389-step0-lastupdate stderr 0
+
+@@ 390-step0-fetch status 6
+signal
+@@ 390-step0-fetch stdout 0
+
+@@ 390-step0-fetch stderr 0
+
+@@ 391-step0-dump status 1
+1
+@@ 391-step0-dump stdout 0
+
+@@ 391-step0-dump stderr 0
+
+@@ 392-rows0-info status 1
+0
+@@ 392-rows0-info stdout 0
+
+@@ 392-rows0-info stderr 0
+
+@@ 393-rows0-first status 1
+0
+@@ 393-rows0-first stdout 0
+
+@@ 393-rows0-first stderr 0
+
+@@ 394-rows0-first1 status 1
+0
+@@ 394-rows0-first1 stdout 0
+
+@@ 394-rows0-first1 stderr 0
+
+@@ 395-rows0-last status 1
+0
+@@ 395-rows0-last stdout 0
+
+@@ 395-rows0-last stderr 0
+
+@@ 396-rows0-lastupdate status 1
+0
+@@ 396-rows0-lastupdate stdout 0
+
+@@ 396-rows0-lastupdate stderr 0
+
+@@ 397-rows0-fetch status 1
+0
+@@ 397-rows0-fetch stdout 0
+
+@@ 397-rows0-fetch stderr 0
+
+@@ 398-rows0-dump status 1
+0
+@@ 398-rows0-dump stdout 0
+
+@@ 398-rows0-dump stderr 0
+
+@@ 399-pdp0-info status 1
+0
+@@ 399-pdp0-info stdout 0
+
+@@ 399-pdp0-info stderr 0
+
+@@ 400-pdp0-first status 1
+0
+@@ 400-pdp0-first stdout 0
+
+@@ 400-pdp0-first stderr 0
+
+@@ 401-pdp0-first1 status 1
+0
+@@ 401-pdp0-first1 stdout 0
+
+@@ 401-pdp0-first1 stderr 0
+
+@@ 402-pdp0-last status 1
+0
+@@ 402-pdp0-last stdout 0
+
+@@ 402-pdp0-last stderr 0
+
+@@ 403-pdp0-lastupdate status 1
+0
+@@ 403-pdp0-lastupdate stdout 0
+
+@@ 403-pdp0-lastupdate stderr 0
+
+@@ 404-pdp0-fetch status 6
+signal
+@@ 404-pdp0-fetch stdout 0
+
+@@ 404-pdp0-fetch stderr 0
+
+@@ 405-pdp0-dump status 1
+1
+@@ 405-pdp0-dump stdout 0
+
+@@ 405-pdp0-dump stderr 0
+
+@@ 406-rows-huge-info status 1
+0
+@@ 406-rows-huge-info stdout 0
+
+@@ 406-rows-huge-info stderr 0
+
+@@ 407-rows-huge-first status 1
+0
+@@ 407-rows-huge-first stdout 0
+
+@@ 407-rows-huge-first stderr 0
+
+@@ 408-rows-huge-first1 status 1
+0
+@@ 408-rows-huge-first1 stdout 0
+
+@@ 408-rows-huge-first1 stderr 0
+
+@@ 409-rows-huge-last status 1
+0
+@@ 409-rows-huge-last stdout 0
+
+@@ 409-rows-huge-last stderr 0
+
+@@ 410-rows-huge-lastupdate status 1
+0
+@@ 410-rows-huge-lastupdate stdout 0
+
+@@ 410-rows-huge-lastupdate stderr 0
+
+@@ 411-rows-huge-fetch status 6
+signal
+@@ 411-rows-huge-fetch stdout 0
+
+@@ 411-rows-huge-fetch stderr 0
+
+@@ 412-rows-huge-dump status 7
+timeout
+@@ 412-rows-huge-dump stdout 0
+
+@@ 412-rows-huge-dump stderr 0
+
+@@ 413-rows-max-info status 1
+0
+@@ 413-rows-max-info stdout 0
+
+@@ 413-rows-max-info stderr 0
+
+@@ 414-rows-max-first status 1
+0
+@@ 414-rows-max-first stdout 0
+
+@@ 414-rows-max-first stderr 0
+
+@@ 415-rows-max-first1 status 1
+0
+@@ 415-rows-max-first1 stdout 0
+
+@@ 415-rows-max-first1 stderr 0
+
+@@ 416-rows-max-last status 1
+0
+@@ 416-rows-max-last stdout 0
+
+@@ 416-rows-max-last stderr 0
+
+@@ 417-rows-max-lastupdate status 1
+0
+@@ 417-rows-max-lastupdate stdout 0
+
+@@ 417-rows-max-lastupdate stderr 0
+
+@@ 418-rows-max-fetch status 1
+0
+@@ 418-rows-max-fetch stdout 0
+
+@@ 418-rows-max-fetch stderr 0
+
+@@ 419-rows-max-dump status 7
+timeout
+@@ 419-rows-max-dump stdout 0
+
+@@ 419-rows-max-dump stderr 0
+
+@@ 420-missing-info status 1
+1
+@@ 420-missing-info stdout 0
+
+@@ 420-missing-info stderr 56
+ERROR: opening 'missing.rrd': No such file or directory
+
+@@ 421-missing-fetch status 1
+1
+@@ 421-missing-fetch stdout 0
+
+@@ 421-missing-fetch stderr 56
+ERROR: opening 'missing.rrd': No such file or directory
+
+@@ 422-missing-dump status 1
+1
+@@ 422-missing-dump stdout 0
+
+@@ 422-missing-dump stderr 56
+ERROR: opening 'missing.rrd': No such file or directory
+

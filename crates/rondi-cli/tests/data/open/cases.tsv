@@ -1,0 +1,424 @@
+# id	expect	note	inputs	args... (tab separated)
+000-base-info	same	-	base	info	base.rrd
+001-base-first	same	-	base	first	base.rrd
+002-base-first1	same	-	base	first	--rraindex	1	base.rrd
+003-base-last	same	-	base	last	base.rrd
+004-base-lastupdate	same	-	base	lastupdate	base.rrd
+005-base-fetch	same	-	base	fetch	base.rrd	AVERAGE	-s	999999990	-e	1000000100
+006-base-dump	same	-	base	dump	base.rrd
+007-v1-info	same	-	v1	info	v1.rrd
+008-v1-first	same	-	v1	first	v1.rrd
+009-v1-first1	same	-	v1	first	--rraindex	1	v1.rrd
+010-v1-last	same	-	v1	last	v1.rrd
+011-v1-lastupdate	same	-	v1	lastupdate	v1.rrd
+012-v1-fetch	same	-	v1	fetch	v1.rrd	AVERAGE	-s	999999990	-e	1000000100
+013-v1-dump	same	-	v1	dump	v1.rrd
+014-v2-info	same	-	v2	info	v2.rrd
+015-v2-first	same	-	v2	first	v2.rrd
+016-v2-first1	same	-	v2	first	--rraindex	1	v2.rrd
+017-v2-last	same	-	v2	last	v2.rrd
+018-v2-lastupdate	same	-	v2	lastupdate	v2.rrd
+019-v2-fetch	same	-	v2	fetch	v2.rrd	AVERAGE	-s	999999990	-e	1000000100
+020-v2-dump	same	-	v2	dump	v2.rrd
+021-empty-info	same	-	empty	info	empty.rrd
+022-empty-first	same	-	empty	first	empty.rrd
+023-empty-first1	same	-	empty	first	--rraindex	1	empty.rrd
+024-empty-last	same	-	empty	last	empty.rrd
+025-empty-lastupdate	same	-	empty	lastupdate	empty.rrd
+026-empty-fetch	same	-	empty	fetch	empty.rrd	AVERAGE	-s	999999990	-e	1000000100
+027-empty-dump	same	-	empty	dump	empty.rrd
+028-text-info	same	-	text	info	text.rrd
+029-text-first	same	-	text	first	text.rrd
+030-text-first1	same	-	text	first	--rraindex	1	text.rrd
+031-text-last	same	-	text	last	text.rrd
+032-text-lastupdate	same	-	text	lastupdate	text.rrd
+033-text-fetch	same	-	text	fetch	text.rrd	AVERAGE	-s	999999990	-e	1000000100
+034-text-dump	same	-	text	dump	text.rrd
+035-cookie3-info	same	-	cookie3	info	cookie3.rrd
+036-cookie3-first	same	-	cookie3	first	cookie3.rrd
+037-cookie3-first1	same	-	cookie3	first	--rraindex	1	cookie3.rrd
+038-cookie3-last	same	-	cookie3	last	cookie3.rrd
+039-cookie3-lastupdate	same	-	cookie3	lastupdate	cookie3.rrd
+040-cookie3-fetch	same	-	cookie3	fetch	cookie3.rrd	AVERAGE	-s	999999990	-e	1000000100
+041-cookie3-dump	same	-	cookie3	dump	cookie3.rrd
+042-cookie4-info	same	-	cookie4	info	cookie4.rrd
+043-cookie4-first	same	-	cookie4	first	cookie4.rrd
+044-cookie4-first1	same	-	cookie4	first	--rraindex	1	cookie4.rrd
+045-cookie4-last	same	-	cookie4	last	cookie4.rrd
+046-cookie4-lastupdate	same	-	cookie4	lastupdate	cookie4.rrd
+047-cookie4-fetch	same	-	cookie4	fetch	cookie4.rrd	AVERAGE	-s	999999990	-e	1000000100
+048-cookie4-dump	same	-	cookie4	dump	cookie4.rrd
+049-short127-info	same	-	short127	info	short127.rrd
+050-short127-first	same	-	short127	first	short127.rrd
+051-short127-first1	same	-	short127	first	--rraindex	1	short127.rrd
+052-short127-last	same	-	short127	last	short127.rrd
+053-short127-lastupdate	same	-	short127	lastupdate	short127.rrd
+054-short127-fetch	same	-	short127	fetch	short127.rrd	AVERAGE	-s	999999990	-e	1000000100
+055-short127-dump	same	-	short127	dump	short127.rrd
+056-short127-badcookie-info	same	-	short127-badcookie	info	short127-badcookie.rrd
+057-short127-badcookie-first	same	-	short127-badcookie	first	short127-badcookie.rrd
+058-short127-badcookie-first1	same	-	short127-badcookie	first	--rraindex	1	short127-badcookie.rrd
+059-short127-badcookie-last	same	-	short127-badcookie	last	short127-badcookie.rrd
+060-short127-badcookie-lastupdate	same	-	short127-badcookie	lastupdate	short127-badcookie.rrd
+061-short127-badcookie-fetch	same	-	short127-badcookie	fetch	short127-badcookie.rrd	AVERAGE	-s	999999990	-e	1000000100
+062-short127-badcookie-dump	same	-	short127-badcookie	dump	short127-badcookie.rrd
+063-badcookie-info	same	-	badcookie	info	badcookie.rrd
+064-badcookie-first	same	-	badcookie	first	badcookie.rrd
+065-badcookie-first1	same	-	badcookie	first	--rraindex	1	badcookie.rrd
+066-badcookie-last	same	-	badcookie	last	badcookie.rrd
+067-badcookie-lastupdate	same	-	badcookie	lastupdate	badcookie.rrd
+068-badcookie-fetch	same	-	badcookie	fetch	badcookie.rrd	AVERAGE	-s	999999990	-e	1000000100
+069-badcookie-dump	same	-	badcookie	dump	badcookie.rrd
+070-cookie-nonul-info	same	-	cookie-nonul	info	cookie-nonul.rrd
+071-cookie-nonul-first	same	-	cookie-nonul	first	cookie-nonul.rrd
+072-cookie-nonul-first1	same	-	cookie-nonul	first	--rraindex	1	cookie-nonul.rrd
+073-cookie-nonul-last	same	-	cookie-nonul	last	cookie-nonul.rrd
+074-cookie-nonul-lastupdate	same	-	cookie-nonul	lastupdate	cookie-nonul.rrd
+075-cookie-nonul-fetch	same	-	cookie-nonul	fetch	cookie-nonul.rrd	AVERAGE	-s	999999990	-e	1000000100
+076-cookie-nonul-dump	same	-	cookie-nonul	dump	cookie-nonul.rrd
+077-badcookie-float-info	same	-	badcookie-float	info	badcookie-float.rrd
+078-badcookie-float-first	same	-	badcookie-float	first	badcookie-float.rrd
+079-badcookie-float-first1	same	-	badcookie-float	first	--rraindex	1	badcookie-float.rrd
+080-badcookie-float-last	same	-	badcookie-float	last	badcookie-float.rrd
+081-badcookie-float-lastupdate	same	-	badcookie-float	lastupdate	badcookie-float.rrd
+082-badcookie-float-fetch	same	-	badcookie-float	fetch	badcookie-float.rrd	AVERAGE	-s	999999990	-e	1000000100
+083-badcookie-float-dump	same	-	badcookie-float	dump	badcookie-float.rrd
+084-badcookie-ver9-info	same	-	badcookie-ver9	info	badcookie-ver9.rrd
+085-badcookie-ver9-first	same	-	badcookie-ver9	first	badcookie-ver9.rrd
+086-badcookie-ver9-first1	same	-	badcookie-ver9	first	--rraindex	1	badcookie-ver9.rrd
+087-badcookie-ver9-last	same	-	badcookie-ver9	last	badcookie-ver9.rrd
+088-badcookie-ver9-lastupdate	same	-	badcookie-ver9	lastupdate	badcookie-ver9.rrd
+089-badcookie-ver9-fetch	same	-	badcookie-ver9	fetch	badcookie-ver9.rrd	AVERAGE	-s	999999990	-e	1000000100
+090-badcookie-ver9-dump	same	-	badcookie-ver9	dump	badcookie-ver9.rrd
+091-float-info	same	-	float	info	float.rrd
+092-float-first	same	-	float	first	float.rrd
+093-float-first1	same	-	float	first	--rraindex	1	float.rrd
+094-float-last	same	-	float	last	float.rrd
+095-float-lastupdate	same	-	float	lastupdate	float.rrd
+096-float-fetch	same	-	float	fetch	float.rrd	AVERAGE	-s	999999990	-e	1000000100
+097-float-dump	same	-	float	dump	float.rrd
+098-float-neg-info	same	-	float-neg	info	float-neg.rrd
+099-float-neg-first	same	-	float-neg	first	float-neg.rrd
+100-float-neg-first1	same	-	float-neg	first	--rraindex	1	float-neg.rrd
+101-float-neg-last	same	-	float-neg	last	float-neg.rrd
+102-float-neg-lastupdate	same	-	float-neg	lastupdate	float-neg.rrd
+103-float-neg-fetch	same	-	float-neg	fetch	float-neg.rrd	AVERAGE	-s	999999990	-e	1000000100
+104-float-neg-dump	same	-	float-neg	dump	float-neg.rrd
+105-float-ver9-info	same	-	float-ver9	info	float-ver9.rrd
+106-float-ver9-first	same	-	float-ver9	first	float-ver9.rrd
+107-float-ver9-first1	same	-	float-ver9	first	--rraindex	1	float-ver9.rrd
+108-float-ver9-last	same	-	float-ver9	last	float-ver9.rrd
+109-float-ver9-lastupdate	same	-	float-ver9	lastupdate	float-ver9.rrd
+110-float-ver9-fetch	same	-	float-ver9	fetch	float-ver9.rrd	AVERAGE	-s	999999990	-e	1000000100
+111-float-ver9-dump	same	-	float-ver9	dump	float-ver9.rrd
+112-float-short-info	same	-	float-short	info	float-short.rrd
+113-float-short-first	same	-	float-short	first	float-short.rrd
+114-float-short-first1	same	-	float-short	first	--rraindex	1	float-short.rrd
+115-float-short-last	same	-	float-short	last	float-short.rrd
+116-float-short-lastupdate	same	-	float-short	lastupdate	float-short.rrd
+117-float-short-fetch	same	-	float-short	fetch	float-short.rrd	AVERAGE	-s	999999990	-e	1000000100
+118-float-short-dump	same	-	float-short	dump	float-short.rrd
+119-ver0004-info	same	-	ver0004	info	ver0004.rrd
+120-ver0004-first	same	-	ver0004	first	ver0004.rrd
+121-ver0004-first1	same	-	ver0004	first	--rraindex	1	ver0004.rrd
+122-ver0004-last	same	-	ver0004	last	ver0004.rrd
+123-ver0004-lastupdate	same	-	ver0004	lastupdate	ver0004.rrd
+124-ver0004-fetch	same	-	ver0004	fetch	ver0004.rrd	AVERAGE	-s	999999990	-e	1000000100
+125-ver0004-dump	same	-	ver0004	dump	ver0004.rrd
+126-ver0005-info	same	-	ver0005	info	ver0005.rrd
+127-ver0005-first	same	-	ver0005	first	ver0005.rrd
+128-ver0005-first1	same	-	ver0005	first	--rraindex	1	ver0005.rrd
+129-ver0005-last	same	-	ver0005	last	ver0005.rrd
+130-ver0005-lastupdate	same	-	ver0005	lastupdate	ver0005.rrd
+131-ver0005-fetch	same	-	ver0005	fetch	ver0005.rrd	AVERAGE	-s	999999990	-e	1000000100
+132-ver0005-dump	same	-	ver0005	dump	ver0005.rrd
+133-ver0006-info	same	-	ver0006	info	ver0006.rrd
+134-ver0006-first	same	-	ver0006	first	ver0006.rrd
+135-ver0006-first1	same	-	ver0006	first	--rraindex	1	ver0006.rrd
+136-ver0006-last	same	-	ver0006	last	ver0006.rrd
+137-ver0006-lastupdate	same	-	ver0006	lastupdate	ver0006.rrd
+138-ver0006-fetch	same	-	ver0006	fetch	ver0006.rrd	AVERAGE	-s	999999990	-e	1000000100
+139-ver0006-dump	same	-	ver0006	dump	ver0006.rrd
+140-ver0009-info	same	-	ver0009	info	ver0009.rrd
+141-ver0009-first	same	-	ver0009	first	ver0009.rrd
+142-ver0009-first1	same	-	ver0009	first	--rraindex	1	ver0009.rrd
+143-ver0009-last	same	-	ver0009	last	ver0009.rrd
+144-ver0009-lastupdate	same	-	ver0009	lastupdate	ver0009.rrd
+145-ver0009-fetch	same	-	ver0009	fetch	ver0009.rrd	AVERAGE	-s	999999990	-e	1000000100
+146-ver0009-dump	same	-	ver0009	dump	ver0009.rrd
+147-ver99999-info	same	-	ver99999	info	ver99999.rrd
+148-ver99999-first	same	-	ver99999	first	ver99999.rrd
+149-ver99999-first1	same	-	ver99999	first	--rraindex	1	ver99999.rrd
+150-ver99999-last	same	-	ver99999	last	ver99999.rrd
+151-ver99999-lastupdate	same	-	ver99999	lastupdate	ver99999.rrd
+152-ver99999-fetch	same	-	ver99999	fetch	ver99999.rrd	AVERAGE	-s	999999990	-e	1000000100
+153-ver99999-dump	same	-	ver99999	dump	ver99999.rrd
+154-ver-6-info	same	-	ver-6	info	ver-6.rrd
+155-ver-6-first	same	-	ver-6	first	ver-6.rrd
+156-ver-6-first1	same	-	ver-6	first	--rraindex	1	ver-6.rrd
+157-ver-6-last	same	-	ver-6	last	ver-6.rrd
+158-ver-6-lastupdate	same	-	ver-6	lastupdate	ver-6.rrd
+159-ver-6-fetch	same	-	ver-6	fetch	ver-6.rrd	AVERAGE	-s	999999990	-e	1000000100
+160-ver-6-dump	same	-	ver-6	dump	ver-6.rrd
+161-ver-space6-info	same	-	ver-space6	info	ver-space6.rrd
+162-ver-space6-first	same	-	ver-space6	first	ver-space6.rrd
+163-ver-space6-first1	same	-	ver-space6	first	--rraindex	1	ver-space6.rrd
+164-ver-space6-last	same	-	ver-space6	last	ver-space6.rrd
+165-ver-space6-lastupdate	same	-	ver-space6	lastupdate	ver-space6.rrd
+166-ver-space6-fetch	same	-	ver-space6	fetch	ver-space6.rrd	AVERAGE	-s	999999990	-e	1000000100
+167-ver-space6-dump	same	-	ver-space6	dump	ver-space6.rrd
+168-ver-plus3-info	same	-	ver-plus3	info	ver-plus3.rrd
+169-ver-plus3-first	same	-	ver-plus3	first	ver-plus3.rrd
+170-ver-plus3-first1	same	-	ver-plus3	first	--rraindex	1	ver-plus3.rrd
+171-ver-plus3-last	same	-	ver-plus3	last	ver-plus3.rrd
+172-ver-plus3-lastupdate	same	-	ver-plus3	lastupdate	ver-plus3.rrd
+173-ver-plus3-fetch	same	-	ver-plus3	fetch	ver-plus3.rrd	AVERAGE	-s	999999990	-e	1000000100
+174-ver-plus3-dump	same	-	ver-plus3	dump	ver-plus3.rrd
+175-ver-5abc-info	same	-	ver-5abc	info	ver-5abc.rrd
+176-ver-5abc-first	same	-	ver-5abc	first	ver-5abc.rrd
+177-ver-5abc-first1	same	-	ver-5abc	first	--rraindex	1	ver-5abc.rrd
+178-ver-5abc-last	same	-	ver-5abc	last	ver-5abc.rrd
+179-ver-5abc-lastupdate	same	-	ver-5abc	lastupdate	ver-5abc.rrd
+180-ver-5abc-fetch	same	-	ver-5abc	fetch	ver-5abc.rrd	AVERAGE	-s	999999990	-e	1000000100
+181-ver-5abc-dump	same	-	ver-5abc	dump	ver-5abc.rrd
+182-ver-0003x-info	same	-	ver-0003x	info	ver-0003x.rrd
+183-ver-0003x-first	same	-	ver-0003x	first	ver-0003x.rrd
+184-ver-0003x-first1	same	-	ver-0003x	first	--rraindex	1	ver-0003x.rrd
+185-ver-0003x-last	same	-	ver-0003x	last	ver-0003x.rrd
+186-ver-0003x-lastupdate	same	-	ver-0003x	lastupdate	ver-0003x.rrd
+187-ver-0003x-fetch	same	-	ver-0003x	fetch	ver-0003x.rrd	AVERAGE	-s	999999990	-e	1000000100
+188-ver-0003x-dump	same	-	ver-0003x	dump	ver-0003x.rrd
+189-ver9-short-info	same	-	ver9-short	info	ver9-short.rrd
+190-ver9-short-first	same	-	ver9-short	first	ver9-short.rrd
+191-ver9-short-first1	same	-	ver9-short	first	--rraindex	1	ver9-short.rrd
+192-ver9-short-last	same	-	ver9-short	last	ver9-short.rrd
+193-ver9-short-lastupdate	same	-	ver9-short	lastupdate	ver9-short.rrd
+194-ver9-short-fetch	same	-	ver9-short	fetch	ver9-short.rrd	AVERAGE	-s	999999990	-e	1000000100
+195-ver9-short-dump	same	-	ver9-short	dump	ver9-short.rrd
+196-relabel0001-info	same	-	relabel0001	info	relabel0001.rrd
+197-relabel0001-first	same	-	relabel0001	first	relabel0001.rrd
+198-relabel0001-first1	same	-	relabel0001	first	--rraindex	1	relabel0001.rrd
+199-relabel0001-last	same	-	relabel0001	last	relabel0001.rrd
+200-relabel0001-lastupdate	same	-	relabel0001	lastupdate	relabel0001.rrd
+201-relabel0001-fetch	same	-	relabel0001	fetch	relabel0001.rrd	AVERAGE	-s	999999990	-e	1000000100
+202-relabel0001-dump	undefined	-	relabel0001	dump	relabel0001.rrd
+203-relabel-empty-info	same	-	relabel-empty	info	relabel-empty.rrd
+204-relabel-empty-first	same	-	relabel-empty	first	relabel-empty.rrd
+205-relabel-empty-first1	same	-	relabel-empty	first	--rraindex	1	relabel-empty.rrd
+206-relabel-empty-last	same	-	relabel-empty	last	relabel-empty.rrd
+207-relabel-empty-lastupdate	same	-	relabel-empty	lastupdate	relabel-empty.rrd
+208-relabel-empty-fetch	same	-	relabel-empty	fetch	relabel-empty.rrd	AVERAGE	-s	999999990	-e	1000000100
+209-relabel-empty-dump	undefined	-	relabel-empty	dump	relabel-empty.rrd
+210-relabel-neg-info	same	-	relabel-neg	info	relabel-neg.rrd
+211-relabel-neg-first	same	-	relabel-neg	first	relabel-neg.rrd
+212-relabel-neg-first1	same	-	relabel-neg	first	--rraindex	1	relabel-neg.rrd
+213-relabel-neg-last	same	-	relabel-neg	last	relabel-neg.rrd
+214-relabel-neg-lastupdate	same	-	relabel-neg	lastupdate	relabel-neg.rrd
+215-relabel-neg-fetch	same	-	relabel-neg	fetch	relabel-neg.rrd	AVERAGE	-s	999999990	-e	1000000100
+216-relabel-neg-dump	undefined	-	relabel-neg	dump	relabel-neg.rrd
+217-relabel-abcd-info	same	-	relabel-abcd	info	relabel-abcd.rrd
+218-relabel-abcd-first	same	-	relabel-abcd	first	relabel-abcd.rrd
+219-relabel-abcd-first1	same	-	relabel-abcd	first	--rraindex	1	relabel-abcd.rrd
+220-relabel-abcd-last	same	-	relabel-abcd	last	relabel-abcd.rrd
+221-relabel-abcd-lastupdate	same	-	relabel-abcd	lastupdate	relabel-abcd.rrd
+222-relabel-abcd-fetch	same	-	relabel-abcd	fetch	relabel-abcd.rrd	AVERAGE	-s	999999990	-e	1000000100
+223-relabel-abcd-dump	undefined	-	relabel-abcd	dump	relabel-abcd.rrd
+224-short-dsdef-info	same	-	short-dsdef	info	short-dsdef.rrd
+225-short-dsdef-first	same	-	short-dsdef	first	short-dsdef.rrd
+226-short-dsdef-first1	same	-	short-dsdef	first	--rraindex	1	short-dsdef.rrd
+227-short-dsdef-last	same	-	short-dsdef	last	short-dsdef.rrd
+228-short-dsdef-lastupdate	same	-	short-dsdef	lastupdate	short-dsdef.rrd
+229-short-dsdef-fetch	same	-	short-dsdef	fetch	short-dsdef.rrd	AVERAGE	-s	999999990	-e	1000000100
+230-short-dsdef-dump	same	-	short-dsdef	dump	short-dsdef.rrd
+231-short-rradef-info	same	-	short-rradef	info	short-rradef.rrd
+232-short-rradef-first	same	-	short-rradef	first	short-rradef.rrd
+233-short-rradef-first1	same	-	short-rradef	first	--rraindex	1	short-rradef.rrd
+234-short-rradef-last	same	-	short-rradef	last	short-rradef.rrd
+235-short-rradef-lastupdate	same	-	short-rradef	lastupdate	short-rradef.rrd
+236-short-rradef-fetch	same	-	short-rradef	fetch	short-rradef.rrd	AVERAGE	-s	999999990	-e	1000000100
+237-short-rradef-dump	same	-	short-rradef	dump	short-rradef.rrd
+238-short-livehead-info	same	-	short-livehead	info	short-livehead.rrd
+239-short-livehead-first	same	-	short-livehead	first	short-livehead.rrd
+240-short-livehead-first1	same	-	short-livehead	first	--rraindex	1	short-livehead.rrd
+241-short-livehead-last	same	-	short-livehead	last	short-livehead.rrd
+242-short-livehead-lastupdate	same	-	short-livehead	lastupdate	short-livehead.rrd
+243-short-livehead-fetch	same	-	short-livehead	fetch	short-livehead.rrd	AVERAGE	-s	999999990	-e	1000000100
+244-short-livehead-dump	same	-	short-livehead	dump	short-livehead.rrd
+245-short-pdp-info	same	-	short-pdp	info	short-pdp.rrd
+246-short-pdp-first	same	-	short-pdp	first	short-pdp.rrd
+247-short-pdp-first1	same	-	short-pdp	first	--rraindex	1	short-pdp.rrd
+248-short-pdp-last	same	-	short-pdp	last	short-pdp.rrd
+249-short-pdp-lastupdate	same	-	short-pdp	lastupdate	short-pdp.rrd
+250-short-pdp-fetch	same	-	short-pdp	fetch	short-pdp.rrd	AVERAGE	-s	999999990	-e	1000000100
+251-short-pdp-dump	same	-	short-pdp	dump	short-pdp.rrd
+252-short-cdp-info	same	-	short-cdp	info	short-cdp.rrd
+253-short-cdp-first	same	-	short-cdp	first	short-cdp.rrd
+254-short-cdp-first1	same	-	short-cdp	first	--rraindex	1	short-cdp.rrd
+255-short-cdp-last	same	-	short-cdp	last	short-cdp.rrd
+256-short-cdp-lastupdate	same	-	short-cdp	lastupdate	short-cdp.rrd
+257-short-cdp-fetch	same	-	short-cdp	fetch	short-cdp.rrd	AVERAGE	-s	999999990	-e	1000000100
+258-short-cdp-dump	same	-	short-cdp	dump	short-cdp.rrd
+259-short-rraptr-info	same	-	short-rraptr	info	short-rraptr.rrd
+260-short-rraptr-first	same	-	short-rraptr	first	short-rraptr.rrd
+261-short-rraptr-first1	same	-	short-rraptr	first	--rraindex	1	short-rraptr.rrd
+262-short-rraptr-last	same	-	short-rraptr	last	short-rraptr.rrd
+263-short-rraptr-lastupdate	same	-	short-rraptr	lastupdate	short-rraptr.rrd
+264-short-rraptr-fetch	same	-	short-rraptr	fetch	short-rraptr.rrd	AVERAGE	-s	999999990	-e	1000000100
+265-short-rraptr-dump	same	-	short-rraptr	dump	short-rraptr.rrd
+266-ds3-info	same	-	ds3	info	ds3.rrd
+267-ds3-first	same	-	ds3	first	ds3.rrd
+268-ds3-first1	same	-	ds3	first	--rraindex	1	ds3.rrd
+269-ds3-last	same	-	ds3	last	ds3.rrd
+270-ds3-lastupdate	same	-	ds3	lastupdate	ds3.rrd
+271-ds3-fetch	same	-	ds3	fetch	ds3.rrd	AVERAGE	-s	999999990	-e	1000000100
+272-ds3-dump	same	-	ds3	dump	ds3.rrd
+273-rra3-info	same	-	rra3	info	rra3.rrd
+274-rra3-first	same	-	rra3	first	rra3.rrd
+275-rra3-first1	same	-	rra3	first	--rraindex	1	rra3.rrd
+276-rra3-last	same	-	rra3	last	rra3.rrd
+277-rra3-lastupdate	same	-	rra3	lastupdate	rra3.rrd
+278-rra3-fetch	same	-	rra3	fetch	rra3.rrd	AVERAGE	-s	999999990	-e	1000000100
+279-rra3-dump	same	-	rra3	dump	rra3.rrd
+280-ds-huge-info	same	-	ds-huge	info	ds-huge.rrd
+281-ds-huge-first	same	-	ds-huge	first	ds-huge.rrd
+282-ds-huge-first1	same	-	ds-huge	first	--rraindex	1	ds-huge.rrd
+283-ds-huge-last	same	-	ds-huge	last	ds-huge.rrd
+284-ds-huge-lastupdate	same	-	ds-huge	lastupdate	ds-huge.rrd
+285-ds-huge-fetch	same	-	ds-huge	fetch	ds-huge.rrd	AVERAGE	-s	999999990	-e	1000000100
+286-ds-huge-dump	same	-	ds-huge	dump	ds-huge.rrd
+287-rra-huge-info	same	-	rra-huge	info	rra-huge.rrd
+288-rra-huge-first	same	-	rra-huge	first	rra-huge.rrd
+289-rra-huge-first1	same	-	rra-huge	first	--rraindex	1	rra-huge.rrd
+290-rra-huge-last	same	-	rra-huge	last	rra-huge.rrd
+291-rra-huge-lastupdate	same	-	rra-huge	lastupdate	rra-huge.rrd
+292-rra-huge-fetch	same	-	rra-huge	fetch	rra-huge.rrd	AVERAGE	-s	999999990	-e	1000000100
+293-rra-huge-dump	same	-	rra-huge	dump	rra-huge.rrd
+294-short-data1-info	same	-	short-data1	info	short-data1.rrd
+295-short-data1-first	same	-	short-data1	first	short-data1.rrd
+296-short-data1-first1	same	-	short-data1	first	--rraindex	1	short-data1.rrd
+297-short-data1-last	same	-	short-data1	last	short-data1.rrd
+298-short-data1-lastupdate	same	-	short-data1	lastupdate	short-data1.rrd
+299-short-data1-fetch	same	-	short-data1	fetch	short-data1.rrd	AVERAGE	-s	999999990	-e	1000000100
+300-short-data1-dump	same	-	short-data1	dump	short-data1.rrd
+301-short-data8-info	same	-	short-data8	info	short-data8.rrd
+302-short-data8-first	same	-	short-data8	first	short-data8.rrd
+303-short-data8-first1	same	-	short-data8	first	--rraindex	1	short-data8.rrd
+304-short-data8-last	same	-	short-data8	last	short-data8.rrd
+305-short-data8-lastupdate	same	-	short-data8	lastupdate	short-data8.rrd
+306-short-data8-fetch	same	-	short-data8	fetch	short-data8.rrd	AVERAGE	-s	999999990	-e	1000000100
+307-short-data8-dump	same	-	short-data8	dump	short-data8.rrd
+308-header-only-info	same	-	header-only	info	header-only.rrd
+309-header-only-first	same	-	header-only	first	header-only.rrd
+310-header-only-first1	same	-	header-only	first	--rraindex	1	header-only.rrd
+311-header-only-last	same	-	header-only	last	header-only.rrd
+312-header-only-lastupdate	same	-	header-only	lastupdate	header-only.rrd
+313-header-only-fetch	same	-	header-only	fetch	header-only.rrd	AVERAGE	-s	999999990	-e	1000000100
+314-header-only-dump	same	-	header-only	dump	header-only.rrd
+315-extra1-info	same	-	extra1	info	extra1.rrd
+316-extra1-first	same	-	extra1	first	extra1.rrd
+317-extra1-first1	same	-	extra1	first	--rraindex	1	extra1.rrd
+318-extra1-last	same	-	extra1	last	extra1.rrd
+319-extra1-lastupdate	same	-	extra1	lastupdate	extra1.rrd
+320-extra1-fetch	same	-	extra1	fetch	extra1.rrd	AVERAGE	-s	999999990	-e	1000000100
+321-extra1-dump	same	-	extra1	dump	extra1.rrd
+322-extra8-info	same	-	extra8	info	extra8.rrd
+323-extra8-first	same	-	extra8	first	extra8.rrd
+324-extra8-first1	same	-	extra8	first	--rraindex	1	extra8.rrd
+325-extra8-last	same	-	extra8	last	extra8.rrd
+326-extra8-lastupdate	same	-	extra8	lastupdate	extra8.rrd
+327-extra8-fetch	same	-	extra8	fetch	extra8.rrd	AVERAGE	-s	999999990	-e	1000000100
+328-extra8-dump	same	-	extra8	dump	extra8.rrd
+329-rra0-info	same	-	rra0	info	rra0.rrd
+330-rra0-first	same	-	rra0	first	rra0.rrd
+331-rra0-first1	same	-	rra0	first	--rraindex	1	rra0.rrd
+332-rra0-last	same	-	rra0	last	rra0.rrd
+333-rra0-lastupdate	same	-	rra0	lastupdate	rra0.rrd
+334-rra0-fetch	same	-	rra0	fetch	rra0.rrd	AVERAGE	-s	999999990	-e	1000000100
+335-rra0-dump	same	-	rra0	dump	rra0.rrd
+336-curptr5-info	same	-	curptr5	info	curptr5.rrd
+337-curptr5-first	same	-	curptr5	first	curptr5.rrd
+338-curptr5-first1	same	-	curptr5	first	--rraindex	1	curptr5.rrd
+339-curptr5-last	same	-	curptr5	last	curptr5.rrd
+340-curptr5-lastupdate	same	-	curptr5	lastupdate	curptr5.rrd
+341-curptr5-fetch	same	-	curptr5	fetch	curptr5.rrd	AVERAGE	-s	999999990	-e	1000000100
+342-curptr5-dump	same	-	curptr5	dump	curptr5.rrd
+343-curptr99-info	same	-	curptr99	info	curptr99.rrd
+344-curptr99-first	same	-	curptr99	first	curptr99.rrd
+345-curptr99-first1	same	-	curptr99	first	--rraindex	1	curptr99.rrd
+346-curptr99-last	same	-	curptr99	last	curptr99.rrd
+347-curptr99-lastupdate	same	-	curptr99	lastupdate	curptr99.rrd
+348-curptr99-fetch	same	-	curptr99	fetch	curptr99.rrd	AVERAGE	-s	999999990	-e	1000000100
+349-curptr99-dump	same	-	curptr99	dump	curptr99.rrd
+350-curptr-max-info	same	-	curptr-max	info	curptr-max.rrd
+351-curptr-max-first	same	-	curptr-max	first	curptr-max.rrd
+352-curptr-max-first1	same	-	curptr-max	first	--rraindex	1	curptr-max.rrd
+353-curptr-max-last	same	-	curptr-max	last	curptr-max.rrd
+354-curptr-max-lastupdate	same	-	curptr-max	lastupdate	curptr-max.rrd
+355-curptr-max-fetch	divergent	OP-div-1	curptr-max	fetch	curptr-max.rrd	AVERAGE	-s	999999990	-e	1000000100
+356-curptr-max-dump	same	-	curptr-max	dump	curptr-max.rrd
+357-ds0-info	undefined	-	ds0	info	ds0.rrd
+358-ds0-first	undefined	-	ds0	first	ds0.rrd
+359-ds0-first1	undefined	-	ds0	first	--rraindex	1	ds0.rrd
+360-ds0-last	undefined	-	ds0	last	ds0.rrd
+361-ds0-lastupdate	undefined	-	ds0	lastupdate	ds0.rrd
+362-ds0-fetch	undefined	-	ds0	fetch	ds0.rrd	AVERAGE	-s	999999990	-e	1000000100
+363-ds0-dump	undefined	-	ds0	dump	ds0.rrd
+364-ds-wrap-info	undefined	-	ds-wrap	info	ds-wrap.rrd
+365-ds-wrap-first	undefined	-	ds-wrap	first	ds-wrap.rrd
+366-ds-wrap-first1	undefined	-	ds-wrap	first	--rraindex	1	ds-wrap.rrd
+367-ds-wrap-last	undefined	-	ds-wrap	last	ds-wrap.rrd
+368-ds-wrap-lastupdate	undefined	-	ds-wrap	lastupdate	ds-wrap.rrd
+369-ds-wrap-fetch	undefined	-	ds-wrap	fetch	ds-wrap.rrd	AVERAGE	-s	999999990	-e	1000000100
+370-ds-wrap-dump	undefined	-	ds-wrap	dump	ds-wrap.rrd
+371-ds-max-info	undefined	-	ds-max	info	ds-max.rrd
+372-ds-max-first	undefined	-	ds-max	first	ds-max.rrd
+373-ds-max-first1	undefined	-	ds-max	first	--rraindex	1	ds-max.rrd
+374-ds-max-last	undefined	-	ds-max	last	ds-max.rrd
+375-ds-max-lastupdate	undefined	-	ds-max	lastupdate	ds-max.rrd
+376-ds-max-fetch	undefined	-	ds-max	fetch	ds-max.rrd	AVERAGE	-s	999999990	-e	1000000100
+377-ds-max-dump	undefined	-	ds-max	dump	ds-max.rrd
+378-rra-wrap-info	undefined	-	rra-wrap	info	rra-wrap.rrd
+379-rra-wrap-first	undefined	-	rra-wrap	first	rra-wrap.rrd
+380-rra-wrap-first1	undefined	-	rra-wrap	first	--rraindex	1	rra-wrap.rrd
+381-rra-wrap-last	undefined	-	rra-wrap	last	rra-wrap.rrd
+382-rra-wrap-lastupdate	undefined	-	rra-wrap	lastupdate	rra-wrap.rrd
+383-rra-wrap-fetch	undefined	-	rra-wrap	fetch	rra-wrap.rrd	AVERAGE	-s	999999990	-e	1000000100
+384-rra-wrap-dump	undefined	-	rra-wrap	dump	rra-wrap.rrd
+385-step0-info	undefined	-	step0	info	step0.rrd
+386-step0-first	undefined	-	step0	first	step0.rrd
+387-step0-first1	undefined	-	step0	first	--rraindex	1	step0.rrd
+388-step0-last	undefined	-	step0	last	step0.rrd
+389-step0-lastupdate	undefined	-	step0	lastupdate	step0.rrd
+390-step0-fetch	undefined	-	step0	fetch	step0.rrd	AVERAGE	-s	999999990	-e	1000000100
+391-step0-dump	undefined	-	step0	dump	step0.rrd
+392-rows0-info	undefined	-	rows0	info	rows0.rrd
+393-rows0-first	undefined	-	rows0	first	rows0.rrd
+394-rows0-first1	undefined	-	rows0	first	--rraindex	1	rows0.rrd
+395-rows0-last	undefined	-	rows0	last	rows0.rrd
+396-rows0-lastupdate	undefined	-	rows0	lastupdate	rows0.rrd
+397-rows0-fetch	undefined	-	rows0	fetch	rows0.rrd	AVERAGE	-s	999999990	-e	1000000100
+398-rows0-dump	undefined	-	rows0	dump	rows0.rrd
+399-pdp0-info	undefined	-	pdp0	info	pdp0.rrd
+400-pdp0-first	undefined	-	pdp0	first	pdp0.rrd
+401-pdp0-first1	undefined	-	pdp0	first	--rraindex	1	pdp0.rrd
+402-pdp0-last	undefined	-	pdp0	last	pdp0.rrd
+403-pdp0-lastupdate	undefined	-	pdp0	lastupdate	pdp0.rrd
+404-pdp0-fetch	undefined	-	pdp0	fetch	pdp0.rrd	AVERAGE	-s	999999990	-e	1000000100
+405-pdp0-dump	undefined	-	pdp0	dump	pdp0.rrd
+406-rows-huge-info	undefined	-	rows-huge	info	rows-huge.rrd
+407-rows-huge-first	undefined	-	rows-huge	first	rows-huge.rrd
+408-rows-huge-first1	undefined	-	rows-huge	first	--rraindex	1	rows-huge.rrd
+409-rows-huge-last	undefined	-	rows-huge	last	rows-huge.rrd
+410-rows-huge-lastupdate	undefined	-	rows-huge	lastupdate	rows-huge.rrd
+411-rows-huge-fetch	undefined	-	rows-huge	fetch	rows-huge.rrd	AVERAGE	-s	999999990	-e	1000000100
+412-rows-huge-dump	undefined	-	rows-huge	dump	rows-huge.rrd
+413-rows-max-info	undefined	-	rows-max	info	rows-max.rrd
+414-rows-max-first	undefined	-	rows-max	first	rows-max.rrd
+415-rows-max-first1	undefined	-	rows-max	first	--rraindex	1	rows-max.rrd
+416-rows-max-last	undefined	-	rows-max	last	rows-max.rrd
+417-rows-max-lastupdate	undefined	-	rows-max	lastupdate	rows-max.rrd
+418-rows-max-fetch	undefined	-	rows-max	fetch	rows-max.rrd	AVERAGE	-s	999999990	-e	1000000100
+419-rows-max-dump	undefined	-	rows-max	dump	rows-max.rrd
+420-missing-info	same	-	-	info	missing.rrd
+421-missing-fetch	same	-	-	fetch	missing.rrd	AVERAGE	-s	999999990	-e	1000000100
+422-missing-dump	same	-	-	dump	missing.rrd
