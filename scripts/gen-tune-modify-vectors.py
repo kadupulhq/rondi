@@ -464,6 +464,21 @@ def cases():
     add("base", "RRA#0:+4294967295", expect="clean-error")
     add("base", "DS:y:COMPUTE:g,2,*", expect="unsupported")
     add("base", "RRA:HWPREDICT:100:0.1:0.0035:10", expect="unsupported")
+    # TM-12: any white space before a number, numbers of 2^64 or more
+    # saturate before the reduction modulo 2^32, a hexadecimal prefix stops
+    # at the 0.
+    # (Tab, line feed and carriage return cannot appear in cases.tsv; vertical
+    # tab and form feed stand for them.)
+    for word in ["RRA#\v0:+1", "RRA#\f1:+1", "RRA#0:+\v2", "RRA#0:=\f7",
+                 "RRA#+0:+1", "RRA#-0:+1", "RRA#0:+0x10",
+                 "RRA#0:=+5", "RRA#0:=4294967303", "RRA#0:=-4294967289",
+                 "RRA#4294967297:+1", "RRA#18446744073709551616:+1",
+                 "RRA#0:=18446744073709551621",
+                 "RRA#0:=-18446744073709551621",
+                 "RRA#1:=18446744073709551615"]:
+        add("base", word)
+    for word in ["RRA#0:=", "RRA#0::1", "RRA#0:x", "RRA#:+1", "RRA#0:+-"]:
+        add("base", word, expect="same")
     return c
 
 

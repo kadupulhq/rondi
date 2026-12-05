@@ -281,3 +281,23 @@
 279-base-rra-0-4294967295	base	clean-error	RRA#0:+4294967295
 280-base-ds-y-compute-g-2	base	unsupported	DS:y:COMPUTE:g,2,*
 281-base-rra-hwpredict-100-0-1-0-0035-10	base	unsupported	RRA:HWPREDICT:100:0.1:0.0035:10
+282-base-rra-0-1	base	same	RRA#0:+1
+283-base-rra-1-1	base	same	RRA#1:+1
+284-base-rra-0-2	base	same	RRA#0:+2
+285-base-rra-0-7	base	same	RRA#0:=7
+286-base-rra-0-1	base	same	RRA#+0:+1
+287-base-rra-0-1	base	same	RRA#-0:+1
+288-base-rra-0-0x10	base	same	RRA#0:+0x10
+289-base-rra-0-5	base	same	RRA#0:=+5
+290-base-rra-0-4294967303	base	same	RRA#0:=4294967303
+291-base-rra-0-4294967289	base	same	RRA#0:=-4294967289
+292-base-rra-4294967297-1	base	same	RRA#4294967297:+1
+293-base-rra-18446744073709551616-1	base	same	RRA#18446744073709551616:+1
+294-base-rra-0-18446744073709551621	base	same	RRA#0:=18446744073709551621
+295-base-rra-0-18446744073709551621	base	same	RRA#0:=-18446744073709551621
+296-base-rra-1-18446744073709551615	base	same	RRA#1:=18446744073709551615
+297-base-rra-0	base	same	RRA#0:=
+298-base-rra-0-1	base	same	RRA#0::1
+299-base-rra-0-x	base	same	RRA#0:x
+300-base-rra-1	base	same	RRA#:+1
+301-base-rra-0	base	same	RRA#0:+-

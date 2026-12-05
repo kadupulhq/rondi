@@ -117,15 +117,25 @@ delete archive 0, `DELRRA:2junk` deletes archive 2, `DELRRA: 1` and
 
 **TM-12** (black-box; must). `RRA#index:<op><number>` reads an unsigned
 decimal index, a colon, one operator character and an unsigned decimal
-number. Each number may have leading blanks and an optional sign; a minus
-sign negates it modulo 2^32, and a value of 2^32 or more is reduced modulo
-2^32. Text after the number is ignored. `RRA#00:+1`, `RRA# 1:+1` and
-`RRA#1:+2junk` are valid; `RRA#1:-+1` removes one row; `RRA#4294967296:+1`
-grows archive 0; `RRA#0:=-1` sets the row count to 4294967295.
+number. Each number may have leading white space (space, tab, line feed,
+vertical tab, form feed or carriage return) and an optional sign, then one
+or more decimal digits; reading stops at the first other character, so
+`0x10` reads as 0. A magnitude below 2^64 is negated modulo 2^64 when the
+sign is a minus; a magnitude of 2^64 or more gives 2^64 − 1 whatever the
+sign. The result is reduced modulo 2^32. Text after the number is ignored.
+`RRA#00:+1`, `RRA# 1:+1`, `RRA#+0:+1`, `RRA#-0:+1` and `RRA#1:+2junk` are
+valid; `RRA#1:-+1` removes one row; `RRA#4294967296:+1` and
+`RRA#4294967297:+1` grow archives 0 and 1; `RRA#18446744073709551616:+1`
+names archive 4294967295, which matches nothing (TM-14);
+`RRA#0:=4294967303` sets 7 rows; `RRA#0:=-1`, `RRA#0:=18446744073709551621`
+and `RRA#0:=-18446744073709551621` all set 4294967295, which deletes the
+archive (TM-31). The vectors use vertical tab and form feed for the white
+space, since `cases.tsv` cannot hold a tab, line feed or carriage return.
 
 **TM-13** (black-box; must). If the index, the colon, the operator or the
 number cannot be read, the word fails with `Failed to parse RRA# command`
-(for example `RRA#x`, `RRA#0`, `RRA#0:+`). If the operator is not `=`, `+`
+(for example `RRA#x`, `RRA#0`, `RRA#:+1`, `RRA#0:+`, `RRA#0:=`, `RRA#0:x`,
+`RRA#0:+-`). If the operator is not `=`, `+`
 or `-`, it fails with `Failed to parse RRA# command: invalid operation: <c>`
 where `<c>` is the operator character, including a blank (`RRA#0: +1`).
 
