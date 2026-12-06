@@ -10,6 +10,14 @@ described in docs/compatibility/tune-modify.md.
         and replace the vectors. Inputs get new random rows each time, so
         every expected file changes too.
 
+    scripts/gen-tune-modify-vectors.py append [--rrdtool PATH]
+        Keep the committed inputs and vectors, create only the inputs that
+        are missing, run only the cases appended to cases() since the last
+        recording and add their vectors. The recorded cases must be an
+        unchanged prefix of cases(). cases.tsv is rewritten, so this mode
+        also applies changed expectations (see COMPUTE_PENDING) without
+        running anything.
+
     scripts/gen-tune-modify-vectors.py overrides --platform linux [--rrdtool PATH]
         Replay the committed inputs with the reference rrdtool on another
         platform and write expected/<input>.<platform>.vectors holding the
@@ -198,12 +206,40 @@ def inputs():
         [series(1100000000, 600, 20, unkn_sample)
          + ["1100016000:4", "1100016450:U"]],
     )
+
+    # Computed sources before and after input sources, one referring to an
+    # earlier computed source (TM-61 to TM-66).
+    compute_counter = [0]
+
+    def compute_sample(i, t):
+        compute_counter[0] += 13 * i
+        gauge = "U" if i % 9 == 4 else f"{i % 7}.5"
+        return f"{t}:{gauge}:{compute_counter[0]}:{(i * 5) % 11}"
+
+    out["compute"] = (
+        ["--start", "1100000000", "--step", "60",
+         "DS:a:GAUGE:120:U:U", "DS:b:COUNTER:120:U:U", "DS:c:COMPUTE:a,b,+",
+         "DS:d:GAUGE:120:U:U", "DS:e:COMPUTE:c,d,*,2,/",
+         "RRA:AVERAGE:0.5:1:10", "RRA:MAX:0.5:3:8", "RRA:LAST:0.5:1:5",
+         "RRA:MIN:0.5:2:6", "RRA:AVERAGE:0.5:2:9"],
+        [[compute_sample(i, 1100000000 + 60 * i + (i % 3) * 7) for i in range(1, 45)]],
+    )
+
+    out["computewide"] = (
+        ["--start", "1100000040", "--step", "60"]
+        + [f"DS:g{i}:GAUGE:120:U:U" for i in range(8)]
+        + ["DS:p:COMPUTE:g7,1,+", "RRA:LAST:0.5:1:4"],
+        [["1100000100:1:2:3:4:5:6:7:1234567890123456789012345678",
+          "1100000160:1:2:3:4:5:6:7:1234567890123456789012345678"]],
+    )
     return out
 
 
-def build_inputs(rrdtool, workdir):
+def build_inputs(rrdtool, workdir, only=None):
     made = {}
     for name, (create, steps) in inputs().items():
+        if only is not None and name not in only:
+            continue
         path = os.path.join(workdir, f"{name}.rrd")
         run_checked(rrdtool, ["create", path] + create)
         for step in steps:
@@ -223,12 +259,26 @@ def build_inputs(rrdtool, workdir):
 #               fails; Rondi must fail with the same text and leave the file.
 #   clean-error RRDtool crashes; Rondi must fail cleanly and leave the file.
 #   unsupported Rondi refuses a feature it does not implement.
+#
+# A case may also name the expectation it gets once Rondi implements the
+# rule (`pending`). While COMPUTE_PENDING is true such cases are recorded
+# as `unsupported`, so the suite passes before the implementation lands;
+# set it to false and run `append` to switch them over. The reference
+# variance check always uses the final expectation.
+
+# TM-61 to TM-67 (COMPUTE sources in structure changes): implementation
+# pending.
+COMPUTE_PENDING = True
+
 
 def cases():
+    """(input, args, expectation written to cases.tsv, final expectation)."""
     c = []
 
-    def add(inp, *args, expect="same"):
-        c.append((inp, list(args), expect))
+    def add(inp, *args, expect="same", pending=None):
+        final = pending or expect
+        written = "unsupported" if pending and COMPUTE_PENDING else final
+        c.append((inp, list(args), written, final))
 
     # Data sources: add each type, delete, delete all, re-add.
     for dst, spec in [("GAUGE", "600:U:U"), ("COUNTER", "600:0:U"),
@@ -462,7 +512,7 @@ def cases():
     # reports a duplicate; Rondi reports the parse error instead.
     add("base", "DS:x:GAUGE:600:U:U", "DS:bad", expect="clean-error")
     add("base", "RRA#0:+4294967295", expect="clean-error")
-    add("base", "DS:y:COMPUTE:g,2,*", expect="unsupported")
+    add("base", "DS:y:COMPUTE:g,2,*", pending="same")
     add("base", "RRA:HWPREDICT:100:0.1:0.0035:10", expect="unsupported")
     # TM-12: any white space before a number, numbers of 2^64 or more
     # saturate before the reduction modulo 2^32, a hexadecimal prefix stops
@@ -479,6 +529,96 @@ def cases():
         add("base", word)
     for word in ["RRA#0:=", "RRA#0::1", "RRA#0:x", "RRA#:+1", "RRA#0:+-"]:
         add("base", word, expect="same")
+
+    # COMPUTE sources (TM-61 to TM-66). In `compute`, c = a,b,+ and
+    # e = c,d,*,2,/ refer to sources by index; deletions do not renumber.
+    def cx(*args, pending="same"):
+        add("compute", *args, pending=pending)
+
+    for args in [
+        ["DEL:a"], ["DEL:b"], ["DEL:c"], ["DEL:d"], ["DEL:e"],
+        ["DEL:a", "DEL:b"],             # c refers to itself and to d
+        ["DEL:a", "DEL:b", "DEL:d"],    # e's indices name archive CFs
+        ["DEL:c", "DEL:e"],
+        ["DS:x:GAUGE:120:U:U"],
+        ["DS:f:COMPUTE:a,2,*"],
+        ["DS:f:COMPUTE:e,c,-,d,/"],
+        ["DS:f:COMPUTE:a,PREV(d),+"],
+        ["DS:f:COMPUTE:-32768,a,MAX,32767,MIN,INF,NEGINF,LIMIT"],
+        ["DS:f:COMPUTE:a,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+"],
+        ["DS:f:COMPUTE:a,b,+,"],
+        ["DS:f:COMPUTE:a,b"],
+        ["DS:f:COMPUTE:UNKN,a,SIN,COS,LOG,EXP,SQRT,ADDNAN"],
+        ["DS:g:GAUGE:120:U:U", "DS:f:COMPUTE:g,a,+"],
+        ["DS:f:COMPUTE:a,2,*", "DS:g:COMPUTE:f,e,+"],
+        ["DEL:a", "DS:f:COMPUTE:b,2,*"],
+        ["DEL:c", "DS:c:COMPUTE:d,1,+"],
+        ["DS:x=zz:COMPUTE:a,1,+"],
+        ["DS:f:COMPUTE:a,2,*", "RRA:AVERAGE:0.5:2:12"],
+        ["DS:f:COMPUTE:a,2,*", "DEL:d", "RRA#0:+3", "DELRRA:1"],
+        ["--step", "30", "DS:f:COMPUTE:a,2,*"],
+        ["DELRRA:0"],
+        ["DELRRA:1", "DELRRA:0"],
+        ["RRA#0:+5"],
+        ["RRA#1:+4"],
+        ["RRA#2:-2"],
+        ["RRA#3:=10"],
+        ["RRA#4:+6"],
+        ["RRA:AVERAGE:0.5:1:20"],
+        ["RRA:MAX:0.5:2:10"],
+        ["RRA:MIN:0.5:3:10"],
+        ["RRA:LAST:0.5:1:12"],
+        ["RRA:AVERAGE:0.5:4:6"],
+        ["DEL:c", "RRA#0:+3", "RRA:LAST:0.5:2:7"],
+        ["DELRRA:0", "RRA#1:+4"],
+        ["--step", "30", "RRA#0:+2"],
+        ["--step", "20", "DEL:a"],
+        ["--step", "30", "RRA:AVERAGE:0.5:3:8"],
+        # Errors the reference reports without writing.
+        ["DS:a:COMPUTE:zz,1,+"],
+        ["DS:f:COMPUTE:a,1,+", "DS:f:COMPUTE:zz"],
+        ["DS:f:COMPUTE:zz,1,+", "DS:a:GAUGE:120:U:U"],
+        ["DS:f:COMPUTE:zz,1,+", "RRA:AVERAGE:0.5:1:3"],
+        ["DS:f:COMPUTE:zz,1,+", "RRA:FOO:0.5:1:3"],
+        ["DS:f:COMPUTE:a,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+",
+         "RRA:AVERAGE:0.5:1:3"],
+        ["--step", "7", "DS:f:COMPUTE:zz,1,+"],
+        ["DS:f:COMPUTE:zz,1,+", "RRA#0:*3"],
+    ]:
+        # A word that fails to parse is reported before any COMPUTE
+        # expression is looked at; Rondi already does this.
+        cx(*args, pending=None if "RRA#0:*3" in args else "same")
+    # Errors after which the reference writes a damaged file (TM-18).
+    for args in [
+        ["DS:f:COMPUTE:f,1,+"],
+        ["DS:f:COMPUTE:zz,1,+"],
+        ["DS:f:COMPUTE:A,1,+"],
+        ["DEL:a", "DS:f:COMPUTE:a,1,+"],
+        ["DS:f:COMPUTE:a,1,+", "DEL:a"],
+        ["DS:f:COMPUTE:g,1,+", "DS:g:GAUGE:120:U:U"],
+        ["DS:x=a:COMPUTE:x,1,+"],
+        ["DS:f:COMPUTE:PREV(zz),1,+"],
+        ["DS:f:COMPUTE:a,TIME,+"],
+        ["DS:f:COMPUTE:a,40000,+"],
+        ["DS:f:COMPUTE:a,1"],
+        ["DS:f:COMPUTE:a,b,+,,"],
+        ["DS:f:COMPUTE:a,b,+:x"],
+        ["DS:f:COMPUTE:a,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+"],
+        ["DS:f:COMPUTE:"],
+        ["DS:f:compute:a,1,+"],
+        ["DS:g:GAUGE:120:U:U", "DS:f:COMPUTE:zz,1,+"],
+        ["DS:f:COMPUTE:zz,1,+", "DS:g:COMPUTE:a,1,+"],
+        ["DS:f:COMPUTE:zz,1,+", "DS:g:COMPUTE:a,1.5,+"],
+        ["DS:f:COMPUTE:a,1.5,+", "DS:g:COMPUTE:zz,1,+"],
+        ["DS:f:COMPUTE:a,1.5,+", "DS:g:COMPUTE:a,TIME,+", "DELRRA:0"],
+        ["DS:bad", "DS:f:COMPUTE:a,1.5,+"],
+    ]:
+        cx(*args, pending="refuse")
+
+    # An index past the last source names the text at its definition's
+    # would-be offset (TM-66): a last_ds string, or nothing past the end.
+    add("computewide", *[f"DEL:g{i}" for i in range(5)], pending="same")
+    add("computewide", *[f"DEL:g{i}" for i in range(7)], pending="same")
     return c
 
 
@@ -523,7 +663,15 @@ def mask_offsets(b, args):
             break
         if b[o:o + 20].split(b"\0")[0] in names:
             out.add(o + 39)
-            out.update(range(o + 64, o + 120))
+            if b[o + 20:o + 28] == b"COMPUTE\0":
+                # TM-64: the program ends with an end node (code 32);
+                # the bytes after it are left over.
+                end = o + 40
+                while end + 4 <= o + 120 and b[end] != 32:
+                    end += 4
+                out.update(range(end + 4, o + 120))
+            else:
+                out.update(range(o + 64, o + 120))
     return out
 
 
@@ -548,11 +696,14 @@ def status_text(rc):
     return "signal" if rc < 0 else str(rc)
 
 
-def inspected(cid, args):
+def inspected(cid, args, inp):
     """Whether the vector keeps the info and dump text. The file bytes are
     the contract and are kept for every case; the text is kept for a
-    quarter of the cases and every step change to bound the data size."""
-    return int(cid[:3]) % 4 == 0 or "--step" in args or "-t" in args
+    quarter of the cases, every step change and every case on a file with
+    COMPUTE sources (whose expressions info and dump show) to bound the
+    data size."""
+    return (int(cid[:3]) % 4 == 0 or "--step" in args or "-t" in args
+            or inp.startswith("compute"))
 
 
 def render(cid, rc, out, err, data, info, dump, unchanged, inspect):
@@ -590,11 +741,15 @@ def slug(args):
     return keep.strip("-")[:48] or "noargs"
 
 
-def execute(rrdtool, case_list, input_paths, workdir):
+def case_id(n, inp, args):
+    return f"{n:03d}-{inp}-{slug(args)}"
+
+
+def execute(rrdtool, case_list, input_paths, workdir, first_index=0):
     results = []
     seen = set()
-    for n, (inp, args, expect) in enumerate(case_list):
-        cid = f"{n:03d}-{inp}-{slug(args)}"
+    for n, (inp, args, expect, final) in enumerate(case_list, first_index):
+        cid = case_id(n, inp, args)
         runs = [run_case(rrdtool, input_paths[inp], args, workdir, pad) for pad in (0, 4096, 70001)]
         first = runs[0]
         allowed = mask_offsets(first[3], args)
@@ -604,9 +759,9 @@ def execute(rrdtool, case_list, input_paths, workdir):
             if len(other[3]) != len(first[3]):
                 sys.exit(f"{cid}: file length varies between identical runs")
             varying = {i for i, (x, y) in enumerate(zip(first[3], other[3])) if x != y}
-            if expect == "same" and not varying <= allowed:
+            if final == "same" and not varying <= allowed:
                 sys.exit(f"{cid}: unmasked bytes vary: {sorted(varying - allowed)[:16]}")
-            if expect == "same":
+            if final == "same":
                 seen.update((i - 128) % 120 for i in varying)
         results.append((cid, inp, args, expect, first))
     print(f"masked definition offsets seen varying: {sorted(seen)}")
@@ -632,21 +787,60 @@ def write(rrdtool):
         os.makedirs(work)
         case_list = cases()
         results = execute(rrdtool, case_list, stored, work)
-        lines = ["# id\tinput\texpect\targs... (tab separated)"]
-        packed = {}
-        for cid, inp, args, expect, (rc, out, err, data, info, dump) in results:
-            with open(stored[inp], "rb") as handle:
-                original = handle.read()
-            packed.setdefault(inp, b"")
-            packed[inp] += render(cid, rc, out, err, data, info, dump,
-                                  data == original, inspected(cid, args))
-            lines.append("\t".join([cid, inp, expect] + args))
+        packed = pack(results, stored)
         for inp, blob in packed.items():
             with open(os.path.join(DATA, "expected", f"{inp}.vectors"), "wb") as fh:
                 fh.write(blob)
-        with open(os.path.join(DATA, "cases.tsv"), "w") as fh:
-            fh.write("\n".join(lines) + "\n")
+        write_manifest(case_list)
         print(f"wrote {len(results)} cases")
+
+
+def pack(results, stored):
+    """Renders results as framed vectors grouped by input."""
+    packed = {}
+    for cid, inp, args, expect, (rc, out, err, data, info, dump) in results:
+        with open(stored[inp], "rb") as handle:
+            original = handle.read()
+        packed.setdefault(inp, b"")
+        packed[inp] += render(cid, rc, out, err, data, info, dump,
+                              data == original, inspected(cid, args, inp))
+    return packed
+
+
+def write_manifest(case_list):
+    lines = ["# id\tinput\texpect\targs... (tab separated)"]
+    for n, (inp, args, expect, _) in enumerate(case_list):
+        lines.append("\t".join([case_id(n, inp, args), inp, expect] + args))
+    with open(os.path.join(DATA, "cases.tsv"), "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def append(rrdtool):
+    """Records only the cases added to cases() since the last recording,
+    keeping every committed input and vector."""
+    recorded = load_cases()
+    case_list = cases()
+    if len(recorded) > len(case_list):
+        sys.exit("cases.tsv holds more cases than cases() defines")
+    for (cid, inp, _, args), (inp2, args2, _, _), n in zip(recorded, case_list, range(len(recorded))):
+        if cid != case_id(n, inp2, args2) or inp != inp2 or args != args2:
+            sys.exit(f"recorded case {cid} no longer matches cases(); use write")
+    have = {name[:-4] for name in os.listdir(os.path.join(DATA, "inputs"))}
+    new = case_list[len(recorded):]
+    with tempfile.TemporaryDirectory() as tmp:
+        missing = {inp for inp, *_ in new} - have
+        for name, path in build_inputs(rrdtool, tmp, only=missing).items():
+            shutil.copyfile(path, os.path.join(DATA, "inputs", f"{name}.rrd"))
+        stored = {name: os.path.join(DATA, "inputs", f"{name}.rrd")
+                  for name in have | missing}
+        work = os.path.join(tmp, "work")
+        os.makedirs(work)
+        results = execute(rrdtool, new, stored, work, first_index=len(recorded))
+        for inp, blob in pack(results, stored).items():
+            with open(os.path.join(DATA, "expected", f"{inp}.vectors"), "ab") as fh:
+                fh.write(blob)
+    write_manifest(case_list)
+    print(f"appended {len(results)} cases, {len(case_list)} in all")
 
 
 def load_cases():
@@ -674,13 +868,16 @@ def overrides(rrdtool, platform):
             recorded.update(parse_vectors(fh.read()))
     differing = []
     packed = {}
+    final = {case_id(n, inp, args): f for n, (inp, args, _, f) in enumerate(cases())}
     with tempfile.TemporaryDirectory() as tmp:
-        for cid, inp, expect, args in load_cases():
+        for cid, inp, _, args in load_cases():
+            expect = final[cid]
             rc, out, err, data, info, dump = run_case(rrdtool, stored[inp], args, tmp, 0)
             with open(stored[inp], "rb") as handle:
                 original = handle.read()
             unchanged = data == original
-            blob = render(cid, rc, out, err, data, info, dump, unchanged, inspected(cid, args))
+            blob = render(cid, rc, out, err, data, info, dump, unchanged,
+                          inspected(cid, args, inp))
             want = recorded[cid]
             got = parse_vectors(blob)[cid]
             want_file = want.get("file", original)
@@ -701,7 +898,7 @@ def overrides(rrdtool, platform):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("mode", choices=["write", "overrides"])
+    parser.add_argument("mode", choices=["write", "append", "overrides"])
     parser.add_argument("--rrdtool", default="rrdtool")
     parser.add_argument("--platform", default="linux")
     opts = parser.parse_args()
@@ -710,6 +907,8 @@ def main():
         sys.exit(f"expected RRDtool 1.11.0, found: {version.splitlines()[:1]}")
     if opts.mode == "write":
         write(opts.rrdtool)
+    elif opts.mode == "append":
+        append(opts.rrdtool)
     else:
         overrides(opts.rrdtool, opts.platform)
 

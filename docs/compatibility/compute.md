@@ -216,8 +216,10 @@ empty `<cdef>`, and the other errors are pinned by the restore vectors
 an input source are handled as the vectors show. Restore otherwise follows
 `restore.md`.
 
-**CP-20** (black-box; must). `tune` is out of scope for this document;
-`tune` cases with computed sources stay as in `tune-modify.md`.
+**CP-20** (black-box; must). `tune` structure changes on computed sources
+are specified in `tune-modify.md` TM-61 to TM-67, including how `update`,
+`info` and `dump` treat the references to the source itself, to a later
+source or past the last source that a deletion can leave (TM-66, TM-67).
 
 **CP-21** (black-box; must). Definition grammar, continued (CP-1). As in
 `rpn.md`, one trailing comma is accepted and leaves no node: `a,b,+,` is
@@ -227,8 +229,10 @@ not the last token. Two trailing commas (`a,b,+,,`) fail with
 
 **CP-22** (black-box; defect). An expression made only of `PREV(<name>)`
 nodes, such as `PREV(a)`, is accepted and shows as empty (CP-8); RRDtool
-1.11.0 `info` then dies from a signal on macOS. This is not pinned by a
-vector; a replacement prints the empty expression.
+1.11.0 `info` then dies from a signal on macOS. The same happens to `info`
+and `dump` whenever the first node is `PREV(<name>)` (`PREV(a),1,+`). This
+is not pinned by a vector; a replacement prints the expression as CP-8
+gives it (`,1,+`).
 
 ## Platform notes
 
