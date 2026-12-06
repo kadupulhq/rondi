@@ -501,29 +501,183 @@ with the current count all still rewrite the file (TM-27 rotation and the
 other rules apply), with exit status 0.
 
 **TM-60** (black-box; should). In structure changes Rondi refuses
-`COMPUTE` data sources and Holt-Winters archives (`HWPREDICT`,
-`MHWPREDICT`, `SEASONAL`, `DEVSEASONAL`, `DEVPREDICT`, `FAILURES`), both
-when a word adds one and when the file already holds one, with its own
-`... not supported by Rondi` error, and leaves the file unchanged. The
-reference accepts them. This specification does not describe their effect.
-The Holt-Winters header options are implemented as
-[`holt-winters.md`](holt-winters.md) section 4 describes.
+Holt-Winters archives (`HWPREDICT`, `MHWPREDICT`, `SEASONAL`,
+`DEVSEASONAL`, `DEVPREDICT`, `FAILURES`), both when a word adds one and
+when the file already holds one, with its own `... not supported by Rondi`
+error, and leaves the file unchanged. The reference accepts them. This
+specification does not describe their effect. The Holt-Winters header
+options are implemented as [`holt-winters.md`](holt-winters.md) section 4
+describes. `COMPUTE` data sources are specified in section 11; until that
+is implemented Rondi refuses them in structure changes in the same way,
+with `COMPUTE data sources are not supported by Rondi`.
+
+## 11. `COMPUTE` data sources
+
+These rules describe structure changes on files that hold `COMPUTE`
+(*computed*) sources and words that add one. Terms, node layout and
+operator codes are those of [`compute.md`](compute.md) (CP-5, CP-6); *D*
+is the number of data sources in the resulting file. All rules are
+black-box: observed with RRDtool 1.11.0 on macOS arm64 and, unless stated
+otherwise, identically on Linux aarch64 and x86_64. The examples use the
+`compute` input of the vectors, whose sources are `a` (GAUGE), `b`
+(COUNTER), `c = a,b,+`, `d` (GAUGE) and `e = c,d,*,2,/`.
+
+**TM-61** (black-box; must). Apart from its definition, a computed source
+takes part in every structure change exactly as an input source does:
+`DEL:` removes it and its columns, a kept one keeps its PDP state, CDP
+state and row values (TM-23, TM-25, TM-28, TM-32), its columns are filled
+by back-fill (TM-38 to TM-44) and prepared for added archives (TM-45 to
+TM-47) like any other source, and `--step` treats it like any other
+(TM-51). A computed source added by `DS:` gets the state of TM-25 and
+TM-28 (`last_ds` = `U`, `unknown_sec` = *L mod S*, PDP `value` = 0.0,
+unknown CDP value), not the unknown PDP value `create` writes (CP-7), and
+its column stays unknown. Changing each computed source of a file into a
+`GAUGE` source and running the same words gives the same result outside
+the definitions, for every word the vectors use.
+
+**TM-62** (black-box; must, reference defect reproduced). Kept computed
+definitions are copied byte for byte (TM-23), so their references are not
+renumbered: a variable or `PREV(<name>)` node keeps the index it had, and
+after deletions that index names whatever source now sits at that position
+in the result. It can name the computed source itself, a source defined
+after it, or no source at all (index ≥ *D*). Deleting a referenced source
+is not an error, and deleting a computed source removes only it. On the
+`compute` input, `DEL:b` gives `c = a,c,+`; `DEL:a` gives `c = b,c,+` and
+`e = d,e,*,2,/`; `DEL:d` gives `e = c,e,*,2,/`; `DEL:a DEL:b` gives
+`c = c,d,+` and leaves `e`'s second index past the end (TM-66).
+[`compute.md`](compute.md) CP-12 assumes references to earlier sources;
+TM-67 states what `update` does with the others.
+
+**TM-63** (black-box; must). A `DS:<name>:COMPUTE:<expression>` word follows
+the grammar and checks of CP-1 to CP-4 and CP-21, with names resolved
+against the result instead of the earlier words of a `create` command:
+
+- A variable or `PREV(<name>)` may name a kept source or a source added by
+  an earlier `DS:` word of the same command. It is stored as that source's
+  position in the result (kept sources in their order, then added sources
+  in argument order, TM-23). `DEL:a DS:f:COMPUTE:b,2,*` stores `b` as 0.
+- The source being defined, a source added by a later word, a source
+  deleted by any `DEL:` word (deletions are applied first, TM-17, so the
+  position of the `DEL:` word does not matter) and an unknown or
+  differently cased name fail with `failed to parse computed data source`.
+- In `DS:<name>=<other>:COMPUTE:...` the `=<other>` part is ignored, even
+  when `<other>` names no source; the name is `<name>`
+  (`DS:x=zz:COMPUTE:a,1,+` adds `x = a,1,+`). `<name>` does not resolve in
+  its own expression (`DS:x=a:COMPUTE:x,1,+` fails).
+- A lower-case type (`DS:f:compute:a,1,+`) and an empty expression fail with
+  `invalid DS format`.
+
+**TM-64** (black-box; must, with a mask). An added computed definition holds
+the name at 0, `COMPUTE` at 20 with zero bytes after both, and from byte 40
+the nodes of CP-5 ending with the end node (code 32). Byte 39 and every
+byte after the end node are not defined by the reference: they hold
+leftover memory, which in the observed runs was the same between runs at
+some offsets and varied at others. Comparisons mask them (bytes
+40 + 4·(n + 1) to 119 for *n* nodes before the end node); a 19-node
+expression leaves nothing to mask. A replacement writes zeros there, as
+`create` does.
+
+**TM-65** (black-box; must). Errors of `COMPUTE` words:
+
+1. The duplicate-name check of TM-17 step 2 comes first, over all `DS:`
+   words, whatever their expressions: `DS:a:COMPUTE:zz,1,+` reports
+   `Duplicate DS name: a`, and `DS:f:COMPUTE:zz,1,+ DS:a:GAUGE:120:U:U`
+   reports `Duplicate DS name: a`.
+2. Expression errors (the messages of CP-1 to CP-4) are reported only after
+   the `--step` check and the `RRA:` words are parsed:
+   `DS:f:COMPUTE:zz,1,+ RRA:FOO:0.5:1:3` reports
+   `Unrecognized consolidation function FOO`, and `--step 7` reports the
+   step error. Word syntax errors of TM-8 and TM-13 come before both.
+3. Every added computed definition is checked, even after one has failed,
+   and the message reported is that of the last failing one in argument
+   order: `DS:f:COMPUTE:zz,1,+ DS:g:COMPUTE:a,1.5,+` reports
+   `constants must be integers in the interval (-32768, 32767)` and the
+   reverse order reports `failed to parse computed data source`. A
+   definition that fails with `invalid DS format` before a failing
+   expression is overridden the same way (`DS:bad DS:f:COMPUTE:a,1.5,+`
+   reports the constant error). A failing expression after a valid `DS:`
+   word reports its own message, not TM-19's duplicate name
+   (`DS:g:GAUGE:120:U:U DS:f:COMPUTE:zz,1,+`).
+4. When no `RRA:` word is given, the reference writes a new file holding
+   the failed definition, then reports the error with exit status 1. This
+   is TM-18's defect: a replacement reports the same text and status and
+   leaves the file unchanged (expectation `refuse`). With an `RRA:` word,
+   the reference reports the error without writing.
+
+**TM-66** (black-box; must). `info`, `dump` and `restore` show a computed
+expression as CP-8 describes, with each variable named by the source at
+its stored index (TM-62). For an index *k* ≥ *D* the name shown is the text
+found in the file at byte 128 + 120·*k* (where the *k*-th definition would
+start), up to the first zero byte, without the 19-character limit of a
+name: when that offset falls in the archive definitions it is the CF name
+of archive *k* − *D* (`DEL:a DEL:b DEL:d` on the `compute` input shows
+`e = AVERAGE,MAX,*,2,/`), and in the PDP state it can be a `last_ds` string
+(`computewide` vectors, 28 digits). At or past the end of the file the name
+is empty (`,1,+`); this was observed with the offset inside the file's last
+memory page and is a should for offsets farther out.
+An expression whose first node is `PREV(<name>)` makes RRDtool's `info`
+and `dump` die from a signal, as CP-22 describes; the vectors avoid it.
+
+**TM-67** (black-box; must, not pinned by vectors). `update` on a file
+where a computed source refers to itself, to a later source or past the
+end (TM-62) evaluates as follows; for references to earlier sources it
+gives the results of CP-12.
+
+- One `update` command keeps one value per data source for all its
+  arguments, starting at 0.0.
+- Each argument that completes at least one step runs one evaluation pass
+  if the last update time before it (with its microseconds) is a multiple
+  of *S*, and otherwise one pass for the first completed step and, when it
+  completes more than one, a second pass for the remaining steps. The
+  computed source's PDP from a pass is used for every step that pass
+  covers. Arguments that complete no step change nothing here.
+- A pass takes the sources in definition order. An input source's value
+  becomes its PDP for the pass's steps (unknown included). A computed
+  source's value becomes unknown, its expression is evaluated reading the
+  current values, and the result becomes its value and its PDP.
+- So a reference to the source itself reads unknown; a reference to a later
+  source reads that source's value from the previous pass of the same
+  command, or 0.0 if there was none; and an index ≥ *D* read 0.0 on all
+  three platforms (a should).
+
+Observed with `c = d,10,*` placed before `d`, step 60, GAUGE inputs and a
+last update at a step boundary *T* (only `d`'s value is shown):
+
+- One command `update f T+60:…:2 T+120:…:4` stores `c` = 0, then 20.
+  Two separate commands store 0 both times.
+- Heartbeat 300, one command `update f T+30:…:2 T+250:…:4`: the second
+  argument starts after an unaligned update and completes four steps, with
+  `d` = 3 for the first and 4 for the rest. `c` is 0 for the first and 30
+  for the other three.
+- Heartbeat 300, one command `update f T+60:…:2 T+250:…:4`: the second
+  argument starts after an aligned update, so `c` is 20 for all three
+  steps it completes.
+- Heartbeat 120, one command `update f T+60:…:2 T+240:…:4`: `d` is unknown
+  for the three steps of the second argument and `c` is 20 for all of
+  them; a third argument then reads `d`'s unknown and stores unknown.
+- With `c = c,1,ADDNAN` (a self reference) every step stores 1, and with
+  `c = a,c,+` every step stores unknown.
+
+Rondi's `update` currently evaluates such references against the current
+step's values and shows an index past the end as an empty name; both
+differ from RRDtool.
 
 ## Summary by class
 
 Must reproduce exactly: TM-1 to TM-17, TM-20 to TM-35, TM-38 to TM-42,
-TM-45 to TM-54, TM-58 and TM-59. Where these touch file bytes the vectors
-compare whole files, masking only TM-24's bytes and folding x86_64 NaN signs
-(TM-29).
+TM-45 to TM-54, TM-58, TM-59 and TM-61 to TM-67. Where these touch file
+bytes the vectors compare whole files, masking only TM-24's and TM-64's
+bytes and folding x86_64 NaN signs (TM-29).
 
 Should reproduce: TM-43, TM-44 and TM-57 (per platform), TM-55, TM-56 and
 TM-60.
 
-Reference defects not to copy: TM-18 (write garbage then fail), TM-19
-(misleading duplicate-name text), TM-36 (crash on huge growth), TM-37
-(unfilled rows after a wrapped shrink), the unrelated read in TM-40 when no
-archive sits at the grown archive's position, and the uninitialised bytes of
-TM-24. TM-35 is a deterministic reference defect that is reproduced for now.
+Reference defects not to copy: TM-18 (write garbage then fail, also for
+the `COMPUTE` errors of TM-65), TM-19 (misleading duplicate-name text),
+TM-36 (crash on huge growth), TM-37 (unfilled rows after a wrapped shrink),
+the unrelated read in TM-40 when no archive sits at the grown archive's
+position, and the uninitialised bytes of TM-24 and TM-64. TM-35, TM-62,
+TM-66 and TM-67 are deterministic reference defects that are reproduced.
 
 ## Known divergences
 
@@ -540,12 +694,18 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
   content (undefined in the reference; not pinned).
 - TM-40, no archive at the grown position: RRDtool's result varies between
   runs; Rondi's is stable (not pinned).
-- TM-60: COMPUTE and Holt-Winters additions are refused (expectation
-  `unsupported`).
+- TM-60: Holt-Winters additions are refused (expectation `unsupported`).
+- TM-61 to TM-67: specified, implementation pending. Rondi refuses
+  structure changes on files with `COMPUTE` sources and words that add one,
+  so these 73 vectors (and `280-base-ds-y-compute-g-2`) are recorded as
+  `unsupported`; `scripts/gen-tune-modify-vectors.py` notes for each the
+  expectation it gets once implemented (51 `same`, 22 `refuse`). Rondi's
+  `update`, `info` and `dump` also differ for the references of TM-66 and
+  TM-67.
 
-No other difference was found: Rondi matches all 282 vectors on macOS arm64
-and, with the Linux overrides, on Linux x86_64 and aarch64, where CI also
-runs every case live against the pinned RRDtool build.
+No other difference was found: Rondi matches the other vectors on macOS
+arm64 and, with the Linux overrides, on Linux x86_64 and aarch64, where CI
+also runs every case live against the pinned RRDtool build.
 
 ## Tests
 
@@ -555,18 +715,25 @@ runs every case live against the pinned RRDtool build.
   directly, and checks the file replacement rules of section 9.
 - `crates/rondi-cli/tests/data/tune_modify/inputs/*.rrd` are input files
   created and updated by RRDtool 1.11.0 on macOS. They are frozen because
-  `create` picks random initial rows.
+  `create` picks random initial rows. `compute.rrd` and `computewide.rrd`
+  hold computed sources (section 11).
 - `cases.tsv` lists each case: id, input, Rondi expectation (`same`,
   `refuse`, `clean-error`, `unsupported`) and the tune arguments.
 - `expected/<input>.vectors` holds, for every case on that input, the exit
   status, standard output, standard error, the resulting file (or an
   `unchanged` marker) and, for about a quarter of the cases and every
-  `--step` case, the `info` and `dump` text of the result. Sections are
+  `--step` case and every case on a file with computed sources, the `info`
+  and `dump` text of the result. Sections are
   framed as `@@ <id> <section> <length>` followed by the bytes and a
   newline. `expected/<input>.linux.vectors` replace individual cases on
   Linux.
 - `scripts/gen-tune-modify-vectors.py write` rebuilds everything from a
   local RRDtool 1.11.0. It runs each case three times with different
-  environment sizes and fails if any byte outside the TM-24 mask varies.
+  environment sizes and fails if any byte outside the TM-24 and TM-64 masks
+  varies. `append` keeps the committed inputs and vectors and records only
+  cases added since; it also rewrites the expectations in `cases.tsv`, which
+  is how the pending `COMPUTE` cases are switched on (`COMPUTE_PENDING`).
+  The Rust tests mask TM-24's bytes only; switching the cases on needs
+  their mask extended to TM-64.
   `scripts/gen-tune-modify-vectors.py overrides --platform linux`, run in a
   Linux container with the pinned build, records the Linux overrides.
