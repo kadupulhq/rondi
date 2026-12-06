@@ -737,11 +737,10 @@ of the restore path:
 - **RS-87** A second `<database>` appends its rows and restores with exit 0
   instead of crashing (RS-64), and the endless retry of RS-15a ends with the
   library error.
-- **RS-88** New files are created with mode 0600 rather than
-  `0666 & ~umask` (RS-55), restores always place the row pointer at the last
-  row (RS-61), and symbolic links and hard-linked files are refused as
-  targets where RRDtool writes through them (outside this table; see
-  `crates/rondi-cli/tests/csrc_mutate.rs`). On x86_64, where RRDtool dies
+- **RS-88** Restores always place the row pointer at the last row
+  (RS-61). New files get `0666 & ~umask` (RS-55) and symbolic links and
+  hard-linked files are written through as in RRDtool (cli.md CLI-80). On
+  x86_64, where RRDtool dies
   from SIGFPE on an archive without rows (RS-63), Rondi reports
   `restore of an RRA without rows is not supported`.
 

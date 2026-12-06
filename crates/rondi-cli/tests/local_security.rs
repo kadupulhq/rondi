@@ -23,32 +23,6 @@ fn seed(dir: &std::path::Path) -> std::path::PathBuf {
 }
 
 #[test]
-fn dump_to_fifo_fails_promptly_without_a_reader() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
-    let seed = seed(dir.path());
-    let fifo = dir.path().join("output");
-    let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
-    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-    let mut child = Command::new(alias(dir.path(), "rrdtool"))
-        .args(["dump", seed.to_str().unwrap(), fifo.to_str().unwrap()])
-        .spawn()
-        .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert!(!status.success());
-            break;
-        }
-        if std::time::Instant::now() > deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("dump blocked on a FIFO");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-}
-
-#[test]
 fn resize_preserves_a_precreated_destination() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     seed(dir.path());

@@ -141,11 +141,17 @@ line, the `--header` choices and the optional output file are those of
 `cli.md` CLI-32. DU-14 replaces DU-4's fixed `<version>0003</version>`,
 and DU-16 replaces DU-7's stamps and its NS-11 positions.
 
-The output file is opened as `COMPATIBILITY_DEFECTS.md` RD-026 describes.
-Before reading the input, RRDtool deletes an existing output file of that
-name and creates it only after the input opens, so an input that fails to
-open (missing, a directory, a bad cookie, a short file) leaves no output
-file; Rondi leaves an existing output file in place (RD-026). A file that
+The output file is opened as `cli.md` CLI-80 describes, before the input
+is read. When it cannot be opened (a directory, a read-only file), `dump`
+prints nothing and exits 0, even when the input is missing. Otherwise it
+is emptied, and when the input then cannot be read (missing, a directory,
+a bad cookie, a short file), the input error is printed, the command exits
+1 and the output path is removed: a new or existing file and a FIFO are
+deleted, and a symbolic link is removed while its target stays empty. When
+the removal fails (an unwritable directory), the empty file stays and only
+the input error is printed. Rondi does the same, except that an output that
+is the input file itself, under any name, is refused before it is emptied,
+and a device is never removed (`COMPATIBILITY_DEFECTS.md` ID-004). A file that
 opens but holds an unknown DS type or CF still produces the whole
 document, on standard output or in the output file, and then fails with
 `unknown data acquisition function '<type>'` or
@@ -160,7 +166,9 @@ reports `'TTTTTTTTTTTTTTTTTTTT\x14'`). With
 `--daemon` naming a daemon that cannot be reached, RRDtool writes the
 whole document and then exits 1; Rondi reports the connection error and
 writes nothing (Rondi policy: a dump the caller asked to flush first is
-not written unflushed).
+not written unflushed). Rondi sends the flush before it opens the output
+file, so then the output file is left as it was; RRDtool opens it first,
+and with a missing input reports only the input error and removes it.
 Rondi streams the document, so an input that fails after the output file
 was opened (a read error, or a file truncated while it is dumped) leaves
 the part already written in the output file, and the command exits 1.

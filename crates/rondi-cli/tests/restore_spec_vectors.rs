@@ -792,10 +792,7 @@ fn restore_file_creation_and_row_pointers() {
             "{who}"
         );
         let mode = std::fs::metadata(dir.join("new.rrd")).unwrap().mode() & 0o7777;
-        assert_eq!(mode & !0o640, 0, "{who}: mode {mode:o} exceeds 0666 & ~027");
-        if who == "rrdtool" {
-            assert_eq!(mode, 0o640, "{who}: mode");
-        }
+        assert_eq!(mode, 0o640, "{who}: mode");
 
         std::fs::write(dir.join("old.rrd"), b"old\n").unwrap();
         let inode = std::fs::metadata(dir.join("old.rrd")).unwrap().ino();
