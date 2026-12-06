@@ -553,7 +553,7 @@ fn restore_writes_the_target_in_place() {
         assert!(status.success());
     }
     assert_eq!(mode(&sides.up), 0o640);
-    assert_eq!(mode(&sides.ro), 0o600);
+    assert_eq!(mode(&sides.ro), 0o640);
 }
 
 // D12, an intentional divergence: RRDtool does not truncate, so restoring
@@ -575,49 +575,45 @@ fn d12_restore_over_a_longer_file_truncates_it() {
     assert!(common::masked_rrd(&ro) == common::masked_rrd(&up[..ro.len()]));
 }
 
-// Deliberate safety deviation: RRDtool follows a symbolic link at resize.rrd,
-// at a restore target and at a dump output file and writes through it. Rondi
-// opens those with O_NOFOLLOW and refuses links and hard-linked files, and
-// the file they point at is left untouched.
+// A restore target and a dump output file are written through a symbolic
+// or hard link, as RRDtool does (cli.md CLI-80). resize.rrd stays a
+// deliberate safety deviation: RRDtool follows a link there, Rondi creates
+// the file exclusively and leaves the link's target untouched
+// (resize.md RZ-div-existing-output).
 #[test]
-fn outputs_refuse_symbolic_and_hard_links() {
+fn outputs_follow_links_except_resize() {
     let Some(sides) = common::Sides::new(SOURCE, &[]) else {
         return;
     };
-    let dir = &sides.ro;
-    let rondi = |args: &[&str]| {
-        std::process::Command::new(sides.rondi())
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap()
-    };
-    std::fs::write(dir.join("victim"), b"keep").unwrap();
-    for name in ["resize.rrd", "link.rrd", "link.xml"] {
-        std::os::unix::fs::symlink(dir.join("victim"), dir.join(name)).unwrap();
+    for dir in [&sides.up, &sides.ro] {
+        for victim in ["v1", "v2", "v3", "v4"] {
+            std::fs::write(dir.join(victim), b"keep").unwrap();
+        }
+        std::os::unix::fs::symlink("v1", dir.join("link.rrd")).unwrap();
+        std::os::unix::fs::symlink("v2", dir.join("link.xml")).unwrap();
+        std::fs::hard_link(dir.join("v3"), dir.join("hard.rrd")).unwrap();
+        std::os::unix::fs::symlink("v4", dir.join("resize.rrd")).unwrap();
     }
-    std::fs::hard_link(dir.join("victim"), dir.join("hard.rrd")).unwrap();
     for args in [
-        &["resize", "s.rrd", "0", "GROW", "1"][..],
+        &["restore", "s.xml", "link.rrd"][..],
         &["restore", "-f", "s.xml", "link.rrd"],
-        &["restore", "s.xml", "link.rrd"],
         &["restore", "-f", "s.xml", "hard.rrd"],
         &["dump", "s.rrd", "link.xml"],
     ] {
-        let output = rondi(args);
-        assert_eq!(output.status.code(), Some(1), "{args:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).starts_with("ERROR: "),
-            "{args:?}: {output:?}"
-        );
-        assert_eq!(
-            std::fs::read(dir.join("victim")).unwrap(),
-            b"keep",
-            "{args:?}"
-        );
+        sides.assert_same(args);
     }
+    assert_same_restored(&sides, "v1");
+    assert_same_restored(&sides, "v3");
+    sides.assert_same_file("v2");
+    let output = std::process::Command::new(sides.rondi())
+        .args(["resize", "s.rrd", "0", "GROW", "1"])
+        .current_dir(&sides.ro)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(std::fs::read(sides.ro.join("v4")).unwrap(), b"keep");
     assert!(
-        std::fs::symlink_metadata(dir.join("resize.rrd"))
+        std::fs::symlink_metadata(sides.ro.join("resize.rrd"))
             .unwrap()
             .file_type()
             .is_symlink()

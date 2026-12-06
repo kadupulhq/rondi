@@ -335,8 +335,7 @@ fn graph_accepts_every_documented_option() {
     f.assert_all_same(&cases);
 }
 
-// Output goes to a file in the fixture directory because Rondi refuses to
-// open /dev/null for writing when it is owned by another user.
+// Output goes to a file in the fixture directory.
 // RRDtool's empty fetch divides by (end - start) / 100, which is zero for a range
 // under 100 seconds and traps in the pinned build, so only Rondi's result is
 // checked: the graph is drawn from NaN data.

@@ -205,25 +205,6 @@ pub struct RrdDump {
 }
 
 impl RrdDump {
-    /// Whether `other` is the file being dumped, compared by device and
-    /// inode of the open handles so a path swapped since the open cannot
-    /// hide it.
-    pub fn is_input(&self, other: &File) -> bool {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            match (self.file.metadata(), other.metadata()) {
-                (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
-                _ => false,
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = other;
-            false
-        }
-    }
-
     /// Opens the `.rrd` file at `path` for dumping.
     pub fn open_path(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let path = path.as_ref();

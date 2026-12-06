@@ -1126,10 +1126,8 @@ fn graph_data_output(
     // GR-86: the named file is created or truncated once the command line
     // is accepted and before any data are read, so an error from here on,
     // including an export with nothing to write, leaves it empty.
-    if !to_memory
-        && let Err(OutputError::Refused(message)) = write_output_file(output.filename, &[])
-    {
-        return Err(message.into());
+    if !to_memory {
+        let _ = write_output_file(output.filename, &[]);
     }
     flush_and_prepare_data(im)?;
     let data = im.export(true)?;
@@ -1144,7 +1142,6 @@ fn graph_data_output(
     let mut buffered = to_memory;
     if !to_memory {
         match write_output_file(output.filename, &text) {
-            Err(OutputError::Refused(message)) => return Err(message.into()),
             Err(OutputError::Open(_)) => buffered = true,
             Ok(()) | Err(OutputError::Write(_)) => {}
         }
@@ -1286,8 +1283,8 @@ fn paint_graph_png(
         if zoom.is_nan() {
             eprintln!("OOPS: Cairo has issues it can't even die: invalid matrix (not invertible)");
         }
-        if !to_memory && let Err(OutputError::Refused(message)) = write_output_file(filename, &[]) {
-            return Err(message.into());
+        if !to_memory {
+            let _ = write_output_file(filename, &[]);
         }
         output.save_error = Some(save_failed);
     } else {
@@ -1334,10 +1331,8 @@ fn save_graph_png(
     } else {
         // RRDtool's graphv keeps building the result after a failed
         // save and rrdtool reports the error once it has printed it.
-        match write_output_file(output.filename, &png) {
-            Ok(()) => {}
-            Err(OutputError::Refused(message)) => return Err(message.into()),
-            Err(_) => output.save_error = Some(save_failed),
+        if write_output_file(output.filename, &png).is_err() {
+            output.save_error = Some(save_failed);
         }
     }
     Ok(())
@@ -1394,10 +1389,8 @@ fn export_jsontime(
             // Compatibility: the file is opened, and so truncated, before
             // the export finds nothing to write.
             // Provenance: black-box compatibility test (jsontime-009).
-            if !to_memory
-                && let Err(OutputError::Refused(message)) = write_output_file(filename, &[])
-            {
-                return Err(message.into());
+            if !to_memory {
+                let _ = write_output_file(filename, &[]);
             }
             report.blob("datapoints", Vec::new());
             return Ok(Some(error.to_string()));
@@ -1420,7 +1413,6 @@ fn export_jsontime(
         blob = bytes;
     } else {
         match write_output_file(filename, &bytes) {
-            Err(OutputError::Refused(message)) => return Err(message.into()),
             Err(OutputError::Open(_)) => blob = bytes,
             Ok(()) | Err(OutputError::Write(_)) => {}
         }
@@ -1799,7 +1791,6 @@ fn flush_and_prepare_data(im: &mut rondi::graph::Graph) -> Result<(), Box<dyn st
 /// The strerror text.
 #[derive(Debug)]
 enum OutputError {
-    Refused(String),
     Open(libc::c_int),
     Write(libc::c_int),
 }
@@ -1807,7 +1798,6 @@ enum OutputError {
 impl std::fmt::Display for OutputError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Refused(message) => f.write_str(message),
             Self::Open(errno) | Self::Write(errno) => f.write_str(&system_error_text(*errno)),
         }
     }
@@ -1819,7 +1809,8 @@ fn errno_of(error: &std::io::Error) -> libc::c_int {
     error.raw_os_error().unwrap_or(libc::EIO)
 }
 
-/// Write only an owned, singly linked regular file.
+/// Writes `bytes` to the output file at `path` (cli.md CLI-80), emptied
+/// first.
 fn write_output_file(path: &str, bytes: &[u8]) -> Result<(), OutputError> {
     open_truncated_output(path)?
         .write_all(bytes)
@@ -1834,13 +1825,8 @@ fn open_truncated_output(path: &str) -> Result<std::fs::File, OutputError> {
 
 /// Opens an output file as [`write_output_file`] does, without emptying it.
 fn open_output(path: &str) -> Result<std::fs::File, OutputError> {
-    // Errors without an errno are the refusals open_output_file raises.
-    rondi::open_output_file(std::path::Path::new(path), false).map_err(|error| {
-        error.raw_os_error().map_or_else(
-            || OutputError::Refused(error.to_string()),
-            OutputError::Open,
-        )
-    })
+    rondi::open_output_file(std::path::Path::new(path), false)
+        .map_err(|error| OutputError::Open(errno_of(&error)))
 }
 
 /// Empties an opened output file.
@@ -3944,34 +3930,39 @@ fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     {
         send_rrdcached_flush(&address, &positional[0])?;
     }
-    ensure_rrd_file_exists(std::path::Path::new(&positional[0]))?;
-    // The input is opened and checked before the output file is touched,
-    // so an input that fails leaves an existing output file in place
-    // (dump.md DU-13, RD-026). The document is then streamed.
-    let mut dump = rondi::RrdDump::open_path(&positional[0])?;
-    if let Some(output) = positional.get(1) {
-        let file = match open_output(output).and_then(|file| {
-            // Rondi policy: the dump is streamed from the input, so an
-            // output that is the input file itself is refused before it is
-            // emptied (COMPATIBILITY_DEFECTS.md RD-026).
-            if dump.is_input(&file) {
-                return Err(OutputError::Refused(format!(
-                    "refusing to write the dump over its input '{}'",
-                    positional[0]
-                )));
-            }
-            truncate_output(file)
-        }) {
-            Ok(file) => file,
+    let input = std::path::Path::new(&positional[0]);
+    let dump = if let Some(output) = positional.get(1) {
+        // Compatibility: the output file is opened and emptied before the
+        // input is read, and removed again when the input cannot be read.
+        // Provenance: black-box; dump.md DU-13.
+        let Ok(file) = open_output(output) else {
             // RRDtool's dump returns -1 from a failed fopen without setting
             // an error, so rrdtool reports nothing and exits 0.
-            Err(OutputError::Open(_)) => return Ok(()),
-            Err(OutputError::Write(errno)) => {
-                return Err(
-                    format!("error writing output file: {}", system_error_text(errno)).into(),
-                );
+            return Ok(());
+        };
+        // Rondi policy: the dump is streamed from the input, so an output
+        // that is the input file itself, under any name, is refused before
+        // it is emptied (COMPATIBILITY_DEFECTS.md ID-004).
+        if is_same_regular_file(input, &file) {
+            return Err(format!(
+                "refusing to write the dump over its input '{}'",
+                positional[0]
+            )
+            .into());
+        }
+        let file =
+            truncate_output(file).map_err(|error| format!("error writing output file: {error}"))?;
+        let mut dump = match open_dump_input(input) {
+            Ok(dump) => dump,
+            Err(error) => {
+                // Rondi policy: a device such as /dev/null is never removed,
+                // even by root; a link to one is (COMPATIBILITY_DEFECTS.md
+                // ID-004).
+                if !names_device(std::path::Path::new(output)) {
+                    let _ = std::fs::remove_file(output);
+                }
+                return Err(error);
             }
-            Err(error) => return Err(error.into()),
         };
         let mut out = TrackedWriter {
             inner: std::io::BufWriter::new(file),
@@ -3982,15 +3973,61 @@ fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("error writing output file: {}", system_error_text(errno)).into());
         }
         written?;
+        dump
     } else {
+        let mut dump = open_dump_input(input)?;
         let mut out = std::io::BufWriter::new(std::io::stdout().lock());
         dump.write_to(header, &mut out)?;
-    }
+        dump
+    };
     // The whole document is written before the error an unknown DS type or
     // consolidation function leaves behind (DU-13).
     match dump.name_error() {
         Some(message) => Err(RawMessage(message.to_vec()).into()),
         None => Ok(()),
+    }
+}
+
+/// Opens and checks the input of `dump` (open.md).
+fn open_dump_input(input: &std::path::Path) -> Result<rondi::RrdDump, Box<dyn std::error::Error>> {
+    ensure_rrd_file_exists(input)?;
+    Ok(rondi::RrdDump::open_path(input)?)
+}
+
+/// Whether `path` itself, not what a symbolic link there points to, is a
+/// character or block device.
+fn names_device(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+            metadata.file_type().is_char_device() || metadata.file_type().is_block_device()
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// Whether `file` is the regular file `path` names, through any symbolic
+/// or hard link.
+fn is_same_regular_file(path: &std::path::Path, file: &std::fs::File) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::metadata(path), file.metadata()) {
+            (Ok(named), Ok(opened)) => {
+                opened.is_file() && named.dev() == opened.dev() && named.ino() == opened.ino()
+            }
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, file);
+        false
     }
 }
 

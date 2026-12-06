@@ -539,17 +539,19 @@ pub(crate) fn open_rrd_write(path: &Path) -> Result<File, StoreError> {
     options.open(path).map_err(|error| open_error(path, &error))
 }
 
-/// Open an output file for writing, creating it with mode 0600 (less the
-/// umask) or, with `exclusive`, only if it does not exist. RRDtool follows a
-/// symbolic link at the final component and writes through any inode; Rondi
-/// requires an owned regular file with one hard link, so an output path
-/// cannot redirect the write. A character device owned by the caller, or the
-/// system null device, may also be opened, directly or through a symbolic
-/// link. The file is not truncated; callers that truncate do so after this
-/// check.
+/// Opens an output file of a command for writing, as RRDtool does: the
+/// path is followed like any other (a symbolic link to its target, which is
+/// created when missing), a new file gets mode 0666 less the umask, and an
+/// existing file keeps its mode. With `exclusive` the open fails when the
+/// name exists, a symbolic link included. A FIFO is opened write-only, so
+/// the open waits for a reader. The file is not truncated; callers that
+/// truncate do so after any check of what was opened.
+// Compatibility: RRDtool writes outputs through symbolic links, hard links,
+// FIFOs and devices, and creates them with mode 0666 less the umask.
+// Provenance: black-box; cli.md CLI-80.
 pub fn open_output_file(path: &Path, exclusive: bool) -> std::io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
-    options.read(true).write(true);
+    options.write(true);
     if exclusive {
         options.create_new(true);
     } else {
@@ -557,111 +559,16 @@ pub fn open_output_file(path: &Path, exclusive: bool) -> std::io::Result<File> {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-        // Private output and nonblocking opens keep FIFO destinations from waiting.
+        use std::os::unix::fs::OpenOptionsExt;
+        // A terminal named as the output must not become the controlling
+        // terminal.
         options
-            .mode(0o600)
-            .custom_flags(output_open_flags(OFlags::NOFOLLOW));
-        let file = match options.open(path) {
-            Ok(file) => file,
-            Err(error)
-                if rustix::io::Errno::from_io_error(&error) == Some(rustix::io::Errno::LOOP) =>
-            {
-                return open_linked_character_device(path);
-            }
-            Err(error) => return Err(error),
-        };
-        let metadata = file.metadata()?;
-        if is_character_device(&metadata) {
-            prepare_character_output(&file)?;
-            return Ok(file);
-        }
-        if metadata.uid() != rustix::process::geteuid().as_raw() {
-            return Err(std::io::Error::other(
-                "refusing to write a file owned by another user",
+            .mode(0o666)
+            .custom_flags(crate::safe_fs::custom_flags(
+                OFlags::CLOEXEC | OFlags::NOCTTY,
             ));
-        }
-        if !metadata.is_file() {
-            return Err(std::io::Error::other("not a regular file"));
-        }
-        if metadata.nlink() > 1 {
-            return Err(std::io::Error::other(
-                "refusing to write a file with more than one hard link",
-            ));
-        }
-        Ok(file)
     }
-    #[cfg(not(unix))]
-    {
-        options.open(path)
-    }
-}
-
-/// Flags for opening an output: never become the controlling terminal and
-/// never wait on a FIFO, plus `extra`.
-#[cfg(unix)]
-fn output_open_flags(extra: OFlags) -> i32 {
-    crate::safe_fs::custom_flags(OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY | extra)
-}
-
-#[cfg(unix)]
-fn is_character_device(metadata: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::FileTypeExt;
-    metadata.file_type().is_char_device()
-}
-
-/// Refuses a character device owned by another user, other than the system
-/// null device, and restores blocking writes.
-// Rondi policy: a writable terminal forwards what is written to whoever
-// owns it, so device permissions alone do not keep RRD data private. A
-// link planted at an output path must not send it to another user's
-// terminal.
-#[cfg(unix)]
-fn prepare_character_output(file: &File) -> std::io::Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = file.metadata()?;
-    if metadata.uid() != rustix::process::geteuid().as_raw() {
-        let null_sink = std::fs::symlink_metadata("/dev/null").is_ok_and(|null| {
-            is_character_device(&null) && null.uid() == 0 && null.rdev() == metadata.rdev()
-        });
-        if !null_sink {
-            return Err(std::io::Error::other(
-                "refusing to write a device owned by another user",
-            ));
-        }
-    }
-    clear_nonblocking(file)
-}
-
-#[cfg(unix)]
-fn clear_nonblocking(file: &File) -> std::io::Result<()> {
-    let flags = rustix::fs::fcntl_getfl(file)?;
-    rustix::fs::fcntl_setfl(file, flags - OFlags::NONBLOCK)?;
-    Ok(())
-}
-
-/// A symbolic link at the output path is followed only to a character
-/// device such as /dev/stdout. Nothing is created, and the opened descriptor
-/// is checked again so a retargeted link cannot reach a regular file.
-#[cfg(unix)]
-fn open_linked_character_device(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let refused = || std::io::Error::other("refusing to follow a symbolic link");
-    // Skip the open entirely for targets whose open could have side effects.
-    if !std::fs::metadata(path).is_ok_and(|metadata| is_character_device(&metadata)) {
-        return Err(refused());
-    }
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(output_open_flags(OFlags::empty()))
-        .open(path)
-        .map_err(|_| refused())?;
-    if !is_character_device(&file.metadata()?) {
-        return Err(refused());
-    }
-    prepare_character_output(&file)?;
-    Ok(file)
+    options.open(path)
 }
 
 fn open_error(path: &Path, error: &std::io::Error) -> StoreError {

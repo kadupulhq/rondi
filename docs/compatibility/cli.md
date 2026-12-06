@@ -361,6 +361,20 @@ one line per `PRINT` ([format-strings.md](format-strings.md));
 and version output always exit 0. The only other statuses come from pipe
 mode (PM-4).
 
+**CLI-80** (bb; must). An output file a command writes itself (the
+`graph` and `graphv` image or data export, `dump` to a file, the `restore`
+target) is opened like any other path. A new file gets mode 0666 less the
+umask (0644 under umask 022, 0600 under 077, 0664 under 002); an existing
+file keeps its mode. A symbolic link is followed: an existing target is
+written, and a missing target is created when its directory exists. A
+hard-linked file, a FIFO (the open waits for a reader), a character device
+and a file owned by another user are written when the permissions allow.
+`restore` without `-f` still fails on any existing name, a symbolic link
+included (`creating '<name>': File exists`). `create` has its own mode rule
+([create.md](create.md)); `dump` adds DU-13; `resize` is
+[resize.md](resize.md) RZ-12. Probed on macOS arm64 with RRDtool 1.11.0;
+`crates/rondi-cli/tests/cli_output_files.rs` pins it.
+
 ## 5. Environment
 
 **CLI-41** (doc, bb; must). `RRDCACHED_ADDRESS` names a caching daemon for

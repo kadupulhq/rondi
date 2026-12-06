@@ -131,7 +131,7 @@ A replacement should reproduce the mode rule and the in-place rewrite of an
 existing regular file. Following a symbolic link is a defect (a fixed name
 in the working directory followed through a link can overwrite any file the
 user can write); a replacement may refuse it. Rondi diverges from all of
-RZ-12 (RZ-div-existing-output).
+RZ-12 except the mode rule (RZ-div-existing-output).
 
 **RZ-13** (black-box; defect). Because of RZ-12, an input named
 `./resize.rrd` (or any other spelling of the output's path) is truncated
@@ -224,13 +224,13 @@ RZ-18 (partial outputs, currently reproduced), RZ-19, RZ-21.
 Current Rondi against RRDtool 1.11.0, as of this specification:
 
 - RZ-div-existing-output (RZ-12, RZ-13): Rondi creates `resize.rrd`
-  exclusively with mode 0600. When the name already exists (regular file,
+  exclusively. When the name already exists (regular file,
   symbolic link or directory) it fails with
   `Can't create '<absolute path>': File exists` and changes nothing, where
   RRDtool rewrites the file in place, follows the link, or reports
-  `Can't create 'resize.rrd': Is a directory`. A new file gets 0600 instead
-  of 0666 minus the umask. Both are intentional (safer); the mode and the
-  absolute path in the message are not pinned by vectors.
+  `Can't create 'resize.rrd': Is a directory`. This is intentional (safer);
+  the absolute path in the message is not pinned by vectors. A new file
+  gets 0666 minus the umask, as in RRDtool.
 
 No other difference was found: Rondi matches the other 87 vectors on macOS
 arm64.
