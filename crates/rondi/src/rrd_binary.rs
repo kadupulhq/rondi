@@ -561,12 +561,11 @@ pub fn open_output_file(path: &Path, exclusive: bool) -> std::io::Result<File> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         // A terminal named as the output must not become the controlling
-        // terminal.
-        options
-            .mode(0o666)
-            .custom_flags(crate::safe_fs::custom_flags(
-                OFlags::CLOEXEC | OFlags::NOCTTY,
-            ));
+        // terminal. New files keep the standard creation mode, 0666 less
+        // the umask, as RRDtool's outputs do (cli.md CLI-80).
+        options.custom_flags(crate::safe_fs::custom_flags(
+            OFlags::CLOEXEC | OFlags::NOCTTY,
+        ));
     }
     options.open(path)
 }
