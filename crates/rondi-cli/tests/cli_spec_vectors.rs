@@ -140,16 +140,6 @@ const KNOWN_DIVERGENCES: &[(&str, &[&str], &str)] = &[
         "create applies RRDCACHED_ADDRESS and fails; RRDtool create ignores it",
     ),
     (
-        "cli-optparse-204",
-        ALL,
-        "create --source requires the start time to match the source last update",
-    ),
-    (
-        "cli-optparse-205",
-        ALL,
-        "create --source requires the start time to match the source last update",
-    ),
-    (
         "cli-commands-160",
         ALL,
         "graph /dev/null with no graph elements prints 0x0",

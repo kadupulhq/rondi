@@ -188,11 +188,29 @@ pub(crate) struct DataSourceDef {
 }
 
 /// The pieces of a `DS:` word that pass the format check of CR-17.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct DsWord<'a> {
     name: &'a str,
+    lookup: SourceLookup,
     kind: &'a str,
     arguments: &'a str,
+}
+
+/// Which data source of the `--source` files feeds a new data source
+/// (CR-81): `name`, or the mapped name after `=`, optionally restricted to
+/// the 1-based `index`-th source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceLookup {
+    pub(crate) name: Vec<u8>,
+    /// `None` without `[index]`; an index too large for `u64` saturates and
+    /// so matches no source, like any index beyond the source count.
+    pub(crate) index: Option<u64>,
+}
+
+/// The source lookup of the text after `DS:`, or `None` when the word does
+/// not have the shape of CR-17.
+pub(crate) fn source_lookup(spec: &str) -> Option<SourceLookup> {
+    split_ds_word(spec).map(|word| word.lookup)
 }
 
 fn is_name_byte(byte: u8) -> bool {
@@ -201,8 +219,7 @@ fn is_name_byte(byte: u8) -> bool {
 
 /// Splits `name[=source[[index]]]:TYPE:arguments`, or `None` when the word
 /// does not have that shape. The source mapping is only meaningful to
-/// `--source`, which this module does not serve, so it is checked and
-/// dropped (CR-18, CR-22).
+/// `--source` and is never stored (CR-18, CR-22).
 fn split_ds_word(spec: &str) -> Option<DsWord<'_>> {
     let bytes = spec.as_bytes();
     let run = |from: usize, accept: fn(u8) -> bool| {
@@ -213,17 +230,31 @@ fn split_ds_word(spec: &str) -> Option<DsWord<'_>> {
         return None;
     }
     let mut at = name_end;
+    let mut lookup = SourceLookup {
+        name: bytes[..name_end].to_vec(),
+        index: None,
+    };
     if bytes.get(at) == Some(&b'=') {
         let source_end = run(at + 1, is_name_byte);
         if !(1..=MAX_NAME_LEN).contains(&(source_end - at - 1)) {
             return None;
         }
+        lookup.name = bytes[at + 1..source_end].to_vec();
         at = source_end;
         if bytes.get(at) == Some(&b'[') {
             let digits_end = run(at + 1, |b| b.is_ascii_digit());
             if digits_end == at + 1 || bytes.get(digits_end) != Some(&b']') {
                 return None;
             }
+            lookup.index = Some(
+                bytes[at + 1..digits_end]
+                    .iter()
+                    .fold(0_u64, |total, digit| {
+                        total
+                            .saturating_mul(10)
+                            .saturating_add(u64::from(digit - b'0'))
+                    }),
+            );
             at = digits_end + 1;
         }
     }
@@ -238,6 +269,7 @@ fn split_ds_word(spec: &str) -> Option<DsWord<'_>> {
     // Every byte consumed so far is ASCII, so these are char boundaries.
     Some(DsWord {
         name: &spec[..name_end],
+        lookup,
         kind: &spec[kind_start..kind_end],
         arguments: &spec[kind_end + 1..],
     })
@@ -362,7 +394,7 @@ impl SourceDef {
 /// A `DS:` word that passed the format check (CR-17), so its name is
 /// known, before its type and arguments are read. `tune` needs the name of
 /// a computed source whose expression fails (TM-65).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct SourceWord<'a>(DsWord<'a>);
 
 impl<'a> SourceWord<'a> {
@@ -385,11 +417,11 @@ impl<'a> SourceWord<'a> {
     /// Reads the type and arguments. `lookup` resolves a name a computed
     /// source's expression may use to its index (CP-1 item 1, TM-63).
     pub(crate) fn parse(
-        self,
+        &self,
         lookup: impl Fn(&str) -> Option<usize>,
     ) -> Result<SourceDef, DefinitionError> {
         if !self.is_computed() {
-            return DataSourceDef::from_word(self.0).map(SourceDef::Input);
+            return DataSourceDef::from_word(self.0.clone()).map(SourceDef::Input);
         }
         let program =
             ComputeProgram::compile(self.0.arguments, lookup).map_err(DefinitionError::Compute)?;
@@ -860,6 +892,18 @@ fn field_text(field: &[u8]) -> &[u8] {
 /// The name stored in a data source record.
 pub(crate) fn stored_ds_name(record: &[u8; DS_DEF_LEN]) -> &[u8] {
     field_text(&record[..NAME_FIELD])
+}
+
+/// The type stored in a data source record.
+pub(crate) fn stored_ds_kind(record: &[u8; DS_DEF_LEN]) -> &[u8] {
+    field_text(&record[TYPE_OFFSET..TYPE_OFFSET + NAME_FIELD])
+}
+
+/// The `xff` stored in a classic archive record.
+pub(crate) fn stored_xff(record: &[u8; RRA_DEF_LEN]) -> f64 {
+    let mut bytes = [0_u8; 8];
+    bytes.copy_from_slice(&record[XFF_OFFSET..XFF_OFFSET + 8]);
+    f64::from_le_bytes(bytes)
 }
 
 /// The consolidation function stored in an archive record.

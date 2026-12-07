@@ -186,6 +186,11 @@ def legacy_v1(b):
     return b[:4] + b"0001" + b[8:live + 8] + b[live + 16:]
 
 
+# Update times of the `srcs1` input: steps of 1 and 2 seconds.
+S1_TIMES = [1000000000 + i + sum(1 for k in range(1, i + 1) if k % 5 in (1, 3))
+            for i in range(1, 151)]
+
+
 def build_inputs(rrdtool, tmp):
     """Returns {suite: {name: bytes}}."""
     made = {"create": {}, "resize": {}, "compute": {}, "hw": {}, "numbers": {}}
@@ -244,6 +249,18 @@ def build_inputs(rrdtool, tmp):
            "RRA:HWPREDICT:20:0.1:0.01:5"),
         up(series(1000000000, 60, 25, lambda i, t: f"{t}:{10 + (i % 5) * 3.5}"))])
     made["create"]["srcv1"] = legacy_v1(made["create"]["src"])
+    make("create", "src10", [
+        cr("-b", "1000000000", "-s", "10", "DS:a:GAUGE:30:U:U", "RRA:AVERAGE:0.5:1:70",
+           "RRA:MAX:0.5:3:25"),
+        up(series(1000000000, 10, 66,
+                  lambda i, t: f"{t}:{'U' if i % 11 == 6 else (i * 29) % 31 + i / 4}"))])
+    # A 1-second source with irregular 1 and 2 second updates, for the
+    # one-second rules of create.md CR-86 and CR-91.
+    make("create", "srcs1", [
+        cr("-b", "1000000000", "-s", "1", "DS:a:GAUGE:600:U:U", "RRA:AVERAGE:0.5:1:200",
+           "RRA:AVERAGE:0.5:4:40"),
+        up([f"{t}:{'U' if i % 9 == 4 else (i * 13) % 17 + i / 8}"
+            for i, t in enumerate(S1_TIMES, 1)])])
     made["create"]["text"] = b"not an rrd file\n"
     make("numbers", "gauge", [cr(*B, "DS:x:GAUGE:120:U:U", "RRA:LAST:0.5:1:2")])
 
@@ -761,12 +778,11 @@ def create_cases():
     add("o.rrd", "-t", "tpl.rrd", "-t", "tpl.rrd", inputs=["tpl"])
     add("tpl.rrd", "-t", "tpl.rrd", "-b", "1000000000", inputs=["tpl"])
 
-    # 11. Sources (prefill). Rondi supports only a narrow subset.
-    src = dict(inputs=["src", "src2"], expect="unsupported", note="CR-div-source")
+    # 11. Sources (prefill).
+    src = dict(inputs=["src", "src2"])
     s_defs = ["DS:a:GAUGE:120:U:U", "DS:b:COUNTER:120:U:U"]
     s_rras = ["RRA:AVERAGE:0.5:1:10", "RRA:MAX:0.5:3:4", "RRA:MIN:0.5:2:5", "RRA:LAST:0.5:1:7"]
-    add("o.rrd", "-r", "src.rrd", "-s", "60", *s_defs, *s_rras, inputs=["src", "src2"],
-        expect="divergent", note="CR-div-source")
+    add("o.rrd", "-r", "src.rrd", "-s", "60", *s_defs, *s_rras, inputs=["src", "src2"])
     for extra in ["RRA:AVERAGE:0.5:2:8", "RRA:MAX:0.5:1:12", "RRA:MIN:0.5:4:3",
                   "RRA:LAST:0.5:3:5"]:
         add("o.rrd", "-r", "src.rrd", "-s", "60", *s_defs, *s_rras, extra, **src)
@@ -892,11 +908,10 @@ def create_cases():
         mk(*two, f"DS:c:COMPUTE:{expr}", RRA)
 
     # 11a. Prefill rules (create.md CR-81 to CR-96). Appended so that the
-    # positional ids above stay unchanged. Rondi refuses these until the
-    # rules are implemented; each note names the rule the case pins.
+    # positional ids above stay unchanged; each note names the rule the case
+    # pins.
     def pre(*args, rule, out="o.rrd", inputs=("src",)):
-        add(out, *args, inputs=list(inputs), expect="unsupported",
-            note=f"CR-div-source:{rule}")
+        add(out, *args, inputs=list(inputs), note=rule)
 
     da, db = "DS:a:GAUGE:120:U:U", "DS:b:COUNTER:120:U:U"
     pre("-r", "src.rrd", "-s", "60", da, db, "RRA:AVERAGE:0.5:4:6", "RRA:MIN:0.5:3:5",
@@ -947,6 +962,27 @@ def create_cases():
     pre("-t", "tpl.rrd", "-r", "src.rrd", rule="CR-82", inputs=("src", "tpl"))
     pre("-r", "src.rrd", "-s", "60", da, db, "RRA:MAX:0.5:2:6", "RRA:AVERAGE:0.5:5:4",
         rule="CR-59", out="src.rrd")
+
+    # 11b. One-second pieces and a 1-second step (create.md CR-86, CR-91,
+    # CR-92). Appended after 11a.
+    def one(*args, rule, inputs=("srcs1",), expect="same"):
+        add("o.rrd", *args, inputs=list(inputs), expect=expect,
+            note=rule if expect == "same" else f"CR-div-source:{rule}")
+
+    ds = "DS:a:GAUGE:600:U:U"
+    # 618 pins a one-second pattern that CR-96 leaves open (`divergent`).
+    one("-r", "srcs1.rrd", "-s", "2", ds, "RRA:AVERAGE:0.75:1:100", rule="CR-86")
+    one("-r", "srcs1.rrd", "-s", "2", ds, "RRA:AVERAGE:0.1:1:100", "RRA:LAST:0.1:1:100",
+        "RRA:MAX:0.5:3:30", rule="CR-86")
+    one("-r", "srcs1.rrd", "-s", "5", ds, "RRA:AVERAGE:0.2:1:40", "RRA:MIN:0.5:2:20",
+        rule="CR-96", expect="divergent")
+    one("-r", "srcs1.rrd", "-s", "1", ds, "RRA:MAX:0.7:3:20", "RRA:AVERAGE:0.5:4:10",
+        "RRA:LAST:0.5:3:10", "RRA:MIN:0.9:10:5", rule="CR-91")
+    one("-r", "srcs1.rrd", "-b", str(S1_TIMES[-1] + 40), "-s", "1", ds, "RRA:MAX:0.7:3:20",
+        "RRA:MIN:0.6:3:20", "RRA:AVERAGE:0.95:10:5", rule="CR-92")
+    for step in ["11", "9"]:
+        one("-r", "src10.rrd", "-s", step, "DS:a:GAUGE:30:U:U", "RRA:AVERAGE:0.1:1:50",
+            "RRA:LAST:0.1:1:50", "RRA:MAX:0.5:1:50", rule="CR-86", inputs=("src10",))
     return c
 
 

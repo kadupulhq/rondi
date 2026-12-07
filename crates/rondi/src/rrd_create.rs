@@ -6,12 +6,15 @@
 //! [`crate::rrd_definitions`] into a [`NewRrd`], which knows the complete
 //! layout of the file before a byte is written. The bytes are then streamed
 //! to a temporary file beside the target, or to standard output for `-`, so
-//! the size of the archives never has to fit in memory.
+//! the size of the archives never has to fit in memory. With `--source`,
+//! [`crate::create_prefill`] supplies the state and row values instead of
+//! the fresh ones.
 
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+use crate::create_prefill::{Prefill, Source, Wanted};
 use crate::holt_winters::Role;
 use crate::rrd_binary::{
     CDP_PREP_LEN, DS_DEF_LEN, FLOAT_COOKIE, LIVE_HEAD_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RRA_PTR_LEN,
@@ -19,7 +22,8 @@ use crate::rrd_binary::{
     rrd_strerror,
 };
 use crate::rrd_definitions::{
-    CreateArchive, HwArchiveDef, SourceDef, stored_archive_shape, stored_cf, stored_ds_name,
+    CreateArchive, HwArchiveDef, SourceDef, SourceLookup, source_lookup, stored_archive_shape,
+    stored_cf, stored_ds_name,
 };
 use crate::storage::StoreError;
 
@@ -46,6 +50,8 @@ pub struct CreateOptions<'a> {
     pub no_overwrite: bool,
     /// `--template`.
     pub template: Option<&'a str>,
+    /// `--source` files, in command-line order (create.md section 12).
+    pub sources: &'a [String],
 }
 
 /// A fully validated new file: everything needed to produce its bytes.
@@ -55,6 +61,8 @@ struct NewRrd {
     step: u64,
     last_update: i64,
     sources: Vec<[u8; DS_DEF_LEN]>,
+    /// Per data source, what it looks for in `--source` files (CR-81).
+    lookups: Vec<SourceLookup>,
     archives: Vec<[u8; RRA_DEF_LEN]>,
 }
 
@@ -78,6 +86,14 @@ impl NewRrd {
             Some(template) => (template.ds_defs, template.rra_defs),
             None => (Vec::new(), Vec::new()),
         };
+        // Template data sources look for their own names (CR-81).
+        let mut lookups: Vec<SourceLookup> = sources
+            .iter()
+            .map(|record| SourceLookup {
+                name: stored_ds_name(record).to_vec(),
+                index: None,
+            })
+            .collect();
         let mut double_counters = false;
         let mut holt_winters_v4 = false;
         let mut linked: Vec<HwArchiveDef> = Vec::new();
@@ -102,6 +118,10 @@ impl NewRrd {
                 }
                 double_counters |= def.needs_version_5();
                 sources.push(def.to_bytes());
+                lookups.push(source_lookup(spec).unwrap_or_else(|| SourceLookup {
+                    name: def.name().as_bytes().to_vec(),
+                    index: None,
+                }));
             } else if let Some(spec) = word.strip_prefix("RRA:") {
                 for def in CreateArchive::parse(spec, step, archives.len() as u64)? {
                     archives.push(def.to_bytes());
@@ -140,6 +160,7 @@ impl NewRrd {
             step,
             last_update,
             sources,
+            lookups,
             archives,
         };
         rrd.total_len().ok_or_else(cannot_allocate)?;
@@ -253,20 +274,54 @@ impl NewRrd {
         Ok(bytes)
     }
 
-    /// Writes the whole file: the head, then every row filled with unknown.
-    fn write_to(&self, head: &[u8], out: &mut impl Write) -> io::Result<()> {
-        out.write_all(head)?;
-        let fill: Vec<u8> = std::iter::repeat_n(rrd_nan().to_le_bytes(), FILL_VALUES)
-            .flatten()
-            .collect();
-        let mut remaining = self.row_values().unwrap_or(0);
-        while remaining > 0 {
-            let values = remaining.min(FILL_VALUES as u64) as usize;
-            out.write_all(&fill[..values * VALUE_LEN])?;
-            remaining -= values as u64;
-        }
-        Ok(())
+    /// Where the PDP records start, then where the CDP records start and
+    /// end, in [`Self::head_bytes`].
+    fn state_offsets(&self) -> (usize, usize, usize) {
+        let pdp = STAT_HEAD_LEN
+            + self.sources.len() * DS_DEF_LEN
+            + self.archives.len() * RRA_DEF_LEN
+            + LIVE_HEAD_LEN;
+        let cdp = pdp + self.sources.len() * PDP_PREP_LEN;
+        (
+            pdp,
+            cdp,
+            cdp + self.sources.len() * self.archives.len() * CDP_PREP_LEN,
+        )
     }
+
+    /// Writes the whole file: the head, then the rows, unknown unless a
+    /// prefill supplies them.
+    fn write_to(
+        &self,
+        head: &[u8],
+        prefill: Option<&Prefill<'_>>,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        out.write_all(head)?;
+        match prefill {
+            None => write_unknown(out, self.row_values().unwrap_or(0)),
+            Some(prefill) => {
+                for index in 0..self.archives.len() {
+                    prefill.write_rows(index, out)?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Writes `values` unknown values.
+pub(crate) fn write_unknown(out: &mut dyn Write, values: u64) -> io::Result<()> {
+    let fill: Vec<u8> = std::iter::repeat_n(rrd_nan().to_le_bytes(), FILL_VALUES)
+        .flatten()
+        .collect();
+    let mut remaining = values;
+    while remaining > 0 {
+        let count = remaining.min(FILL_VALUES as u64) as usize;
+        out.write_all(&fill[..count * VALUE_LEN])?;
+        remaining -= count as u64;
+    }
+    Ok(())
 }
 
 fn now_seconds() -> i64 {
@@ -307,19 +362,74 @@ pub fn create_rrd(
             _ => "step size: value must be positive".into(),
         }));
     }
-    let last_update = options
+    let template_last_update = template.as_ref().map(|template| template.last_up);
+    let mut rrd = NewRrd::build(step, 0, template, words)?;
+    // CR-56: sources are opened after the definitions are read.
+    let wanted = Wanted::new(&rrd.lookups, &rrd.archives);
+    // A file given several times is read once; `occurrences` maps each
+    // `--source` to the file read for it.
+    let mut sources: Vec<Source> = Vec::new();
+    let mut identities = Vec::new();
+    let mut occurrences = Vec::with_capacity(options.sources.len());
+    for name in options.sources {
+        let identity = file_identity(name);
+        if let Some(index) =
+            identity.and_then(|key| identities.iter().position(|seen| *seen == Some(key)))
+        {
+            occurrences.push(index);
+            continue;
+        }
+        let source = Source::read(Path::new(name), &wanted)
+            .map_err(|_| StoreError::Rrd(format!("Cannot open source RRD {name}")))?;
+        occurrences.push(sources.len());
+        sources.push(source);
+        identities.push(identity);
+    }
+    // CR-56, CR-95: `--start`, then the latest source, then the template.
+    rrd.last_update = options
         .start
-        .or(template.as_ref().map(|template| template.last_up))
+        .or(sources.iter().map(Source::last_update).max())
+        .or(template_last_update)
         .unwrap_or_else(|| now_seconds() - DEFAULT_START_OFFSET);
-    let rrd = NewRrd::build(step, last_update, template, words)?;
-    let head = rrd.head_bytes()?;
+    let mut head = rrd.head_bytes()?;
+    let prefill = (!sources.is_empty()).then(|| {
+        Prefill::new(
+            rrd.step,
+            rrd.last_update,
+            &rrd.sources,
+            &rrd.lookups,
+            &rrd.archives,
+            &sources,
+            &occurrences,
+        )
+    });
+    if let Some(prefill) = &prefill {
+        // CR-58: prefill changes only the state and the rows.
+        let (pdp, cdp, end) = rrd.state_offsets();
+        let (pdp_records, cdp_records) = head[pdp..end].split_at_mut(cdp - pdp);
+        prefill.fill_state(pdp_records, cdp_records);
+    }
     if path == "-" {
         let mut out = BufWriter::new(io::stdout().lock());
-        rrd.write_to(&head, &mut out)?;
+        rrd.write_to(&head, prefill.as_ref(), &mut out)?;
         out.flush()?;
         return Ok(());
     }
-    publish_file(path, &rrd, &head, options.no_overwrite)
+    publish_file(path, &rrd, &head, prefill.as_ref(), options.no_overwrite)
+}
+
+/// The device and inode of the file `name` names, when known.
+#[cfg(unix)]
+fn file_identity(name: &str) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(name)
+        .ok()
+        .map(|metadata| (metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_identity(_name: &str) -> Option<(u64, u64)> {
+    None
 }
 
 /// Writes the file beside `path` and moves it into place (CR-61 to CR-65).
@@ -327,6 +437,7 @@ fn publish_file(
     path: &str,
     rrd: &NewRrd,
     head: &[u8],
+    prefill: Option<&Prefill<'_>>,
     no_overwrite: bool,
 ) -> Result<(), StoreError> {
     let length = rrd.total_len().ok_or_else(cannot_allocate)?;
@@ -340,7 +451,7 @@ fn publish_file(
     let mode = target_mode(path);
     let (temporary, file) = create_temporary(path)
         .ok_or_else(|| StoreError::Rrd("Cannot create temporary file".into()))?;
-    let written = write_and_sync(rrd, head, file, mode);
+    let written = write_and_sync(rrd, head, prefill, file, mode);
     if let Err(error) = written {
         let _ = std::fs::remove_file(&temporary);
         return Err(StoreError::Rrd(format!(
@@ -359,9 +470,15 @@ fn publish_file(
     })
 }
 
-fn write_and_sync(rrd: &NewRrd, head: &[u8], file: File, mode: u32) -> io::Result<()> {
+fn write_and_sync(
+    rrd: &NewRrd,
+    head: &[u8],
+    prefill: Option<&Prefill<'_>>,
+    file: File,
+    mode: u32,
+) -> io::Result<()> {
     let mut out = BufWriter::with_capacity(1 << 16, file);
-    rrd.write_to(head, &mut out)?;
+    rrd.write_to(head, prefill, &mut out)?;
     let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
     // After the writes, which would clear set-user-ID and set-group-ID.
     set_mode(&file, mode)?;
@@ -530,7 +647,7 @@ pub fn create_rrd_at(
         OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
         Mode::from_raw_mode(0o600),
     )?;
-    write_and_sync(&rrd, &head, file, mode)?;
+    write_and_sync(&rrd, &head, None, file, mode)?;
     let source = &staging.directory;
     if no_overwrite {
         rustix::fs::linkat(source, c"rrd", directory, name.as_c_str(), AtFlags::empty())
@@ -659,7 +776,7 @@ mod tests {
         .unwrap();
         let head = rrd.head_bytes().unwrap();
         let mut bytes = Vec::new();
-        rrd.write_to(&head, &mut bytes).unwrap();
+        rrd.write_to(&head, None, &mut bytes).unwrap();
         assert_eq!(bytes.len() as u64, rrd.total_len().unwrap());
         assert_eq!(bytes.len(), head.len() + (4 + 3) * 2 * 8);
 
@@ -704,7 +821,7 @@ mod tests {
     fn written(rrd: &NewRrd, dir: &Path, name: &str) -> crate::RrdInfo {
         let head = rrd.head_bytes().unwrap();
         let mut bytes = Vec::new();
-        rrd.write_to(&head, &mut bytes).unwrap();
+        rrd.write_to(&head, None, &mut bytes).unwrap();
         let path = dir.join(name);
         std::fs::write(&path, &bytes).unwrap();
         crate::inspect_rrd_file(&path).unwrap()
@@ -1025,7 +1142,7 @@ mod tests {
         let fresh = build(&["DS:x:GAUGE:20:U:U", "RRA:HWPREDICT:20:0.1:0.01:5"]).unwrap();
         let head = fresh.head_bytes().unwrap();
         let mut bytes = Vec::new();
-        fresh.write_to(&head, &mut bytes).unwrap();
+        fresh.write_to(&head, None, &mut bytes).unwrap();
         // Patch the SEASONAL smoothing index and every CDP word, as a
         // learned file would hold them.
         let defs = 128 + 120;
@@ -1055,12 +1172,72 @@ mod tests {
         }
     }
 
+    /// Damaged sources are refused with the CR-56 message or, where the
+    /// file is consistent, used, without a panic or an allocation beyond
+    /// the file: a cut file, a zero step, an impossible row count and slot
+    /// lengths that overflow 64 bits.
+    #[test]
+    fn damaged_sources_are_refused_or_used_safely() {
+        let temp = tempfile::tempdir().unwrap();
+        let good = temp.path().join("good.rrd");
+        let defs = words(&[
+            "DS:x:GAUGE:20:U:U",
+            "RRA:AVERAGE:0.5:1:5",
+            "RRA:AVERAGE:0.5:2:4",
+        ]);
+        create_rrd(good.to_str().unwrap(), &options(), &defs).unwrap();
+        let bytes = std::fs::read(&good).unwrap();
+        let rra =
+            |index: usize, word: usize| STAT_HEAD_LEN + DS_DEF_LEN + index * RRA_DEF_LEN + 8 * word;
+        let patched = |at: usize, value: u64| {
+            let mut copy = bytes.clone();
+            copy[at..at + 8].copy_from_slice(&value.to_le_bytes());
+            copy
+        };
+        let cases: Vec<(&str, Vec<u8>, bool)> = vec![
+            ("intact", bytes.clone(), true),
+            ("cut", bytes[..bytes.len() - 9].to_vec(), false),
+            ("zero-step", patched(40, 0), false),
+            ("huge-rows", patched(rra(1, 3), u64::MAX / 2), false),
+            ("one-more-row", patched(rra(1, 3), 5), false),
+            ("huge-slot", patched(rra(1, 4), u64::MAX), true),
+            ("huge-slot-2", patched(rra(0, 4), 1 << 62), true),
+        ];
+        for (name, content, usable) in cases {
+            let source = temp.path().join(format!("{name}.rrd"));
+            std::fs::write(&source, content).unwrap();
+            let sources = [source.to_str().unwrap().to_owned()];
+            let options = CreateOptions {
+                sources: &sources,
+                ..options()
+            };
+            let out = temp.path().join(format!("{name}-out.rrd"));
+            let target = words(&[
+                "DS:x:GAUGE:20:U:U",
+                "RRA:AVERAGE:0.5:3:7",
+                "RRA:MIN:0.5:1:9",
+            ]);
+            let result = create_rrd(out.to_str().unwrap(), &options, &target);
+            match result {
+                Ok(()) => assert!(usable, "{name} was used"),
+                Err(error) => {
+                    assert!(!usable, "{name}: {error}");
+                    assert_eq!(
+                        error.to_string(),
+                        format!("Cannot open source RRD {}", sources[0])
+                    );
+                }
+            }
+        }
+    }
+
     fn options() -> CreateOptions<'static> {
         CreateOptions {
             step: Some(10),
             start: Some(1_000_000_000),
             no_overwrite: false,
             template: None,
+            sources: &[],
         }
     }
 
@@ -1131,6 +1308,7 @@ mod tests {
             start: Some(1_000_000_000),
             no_overwrite: true,
             template: None,
+            sources: &[],
         };
         let defs = words(&["DS:x:GAUGE:20:U:U", "RRA:AVERAGE:0.5:1:5"]);
         create_rrd(name, &options, &defs).unwrap();

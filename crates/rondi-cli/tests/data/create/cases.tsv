@@ -370,26 +370,26 @@
 368-o-rrd-t-d-rrd	same	-	@dir:d.rrd	create	o.rrd	-t	d.rrd
 369-o-rrd-t-tpl-rrd-t-tpl-rrd	same	-	tpl	create	o.rrd	-t	tpl.rrd	-t	tpl.rrd
 370-tpl-rrd-t-tpl-rrd-b-1000000000	same	-	tpl	create	tpl.rrd	-t	tpl.rrd	-b	1000000000
-371-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	divergent	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4	RRA:MIN:0.5:2:5	RRA:LAST:0.5:1:7
-372-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4	RRA:MIN:0.5:2:5	RRA:LAST:0.5:1:7	RRA:AVERAGE:0.5:2:8
-373-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4	RRA:MIN:0.5:2:5	RRA:LAST:0.5:1:7	RRA:MAX:0.5:1:12
-374-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4	RRA:MIN:0.5:2:5	RRA:LAST:0.5:1:7	RRA:MIN:0.5:4:3
-375-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4	RRA:MIN:0.5:2:5	RRA:LAST:0.5:1:7	RRA:LAST:0.5:3:5
-376-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:2:6
-377-o-rrd-r-src-rrd-r-src2-rrd-s-60-ds-a-gau	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-r	src2.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:c:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
-378-o-rrd-r-src2-rrd-r-src-rrd-s-60-ds-a-gau	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src2.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:c:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
-379-o-rrd-r-src-rrd-r-src2-rrd-s-60-ds-a-a-2	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-r	src2.rrd	-s	60	DS:a=a[2]:GAUGE:120:U:U	DS:x=b:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
-380-o-rrd-r-src-rrd-s-60-ds-a-a-3-gauge-120-	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a=a[3]:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
-381-o-rrd-r-src-rrd-s-60-ds-a-a-0-gauge-120-	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a=a[0]:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
-382-o-rrd-r-src-rrd-s-60-ds-a-zz-gauge-120-u	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a=zz:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
-383-o-rrd-r-src-rrd-s-60-ds-a-counter-120-u-	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:12
-384-o-rrd-r-src-rrd-s-60-ds-q-b-counter-120-	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:q=b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:12
-385-o-rrd-r-src-rrd-b-1000000500-ds-a-gauge-	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-b	1000000500	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
-386-o-rrd-r-src-rrd-b-1000005000-ds-a-gauge-	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-b	1000005000	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
-387-o-rrd-r-src-rrd-s-30-ds-a-gauge-120-u-u-	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-s	30	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
-388-o-rrd-r-src-rrd-ds-a-gauge-120-u-u-rra-a	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
-389-src-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-	unsupported	CR-div-source	src,src2	create	src.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
-390-o-rrd-r-src-rrd-t-src2-rrd	unsupported	CR-div-source	src,src2	create	o.rrd	-r	src.rrd	-t	src2.rrd
+371-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	same	-	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4	RRA:MIN:0.5:2:5	RRA:LAST:0.5:1:7
+372-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	same	-	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4	RRA:MIN:0.5:2:5	RRA:LAST:0.5:1:7	RRA:AVERAGE:0.5:2:8
+373-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	same	-	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4	RRA:MIN:0.5:2:5	RRA:LAST:0.5:1:7	RRA:MAX:0.5:1:12
+374-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	same	-	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4	RRA:MIN:0.5:2:5	RRA:LAST:0.5:1:7	RRA:MIN:0.5:4:3
+375-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	same	-	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4	RRA:MIN:0.5:2:5	RRA:LAST:0.5:1:7	RRA:LAST:0.5:3:5
+376-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	same	-	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:2:6
+377-o-rrd-r-src-rrd-r-src2-rrd-s-60-ds-a-gau	same	-	src,src2	create	o.rrd	-r	src.rrd	-r	src2.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:c:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
+378-o-rrd-r-src2-rrd-r-src-rrd-s-60-ds-a-gau	same	-	src,src2	create	o.rrd	-r	src2.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:c:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
+379-o-rrd-r-src-rrd-r-src2-rrd-s-60-ds-a-a-2	same	-	src,src2	create	o.rrd	-r	src.rrd	-r	src2.rrd	-s	60	DS:a=a[2]:GAUGE:120:U:U	DS:x=b:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
+380-o-rrd-r-src-rrd-s-60-ds-a-a-3-gauge-120-	same	-	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a=a[3]:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
+381-o-rrd-r-src-rrd-s-60-ds-a-a-0-gauge-120-	same	-	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a=a[0]:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
+382-o-rrd-r-src-rrd-s-60-ds-a-zz-gauge-120-u	same	-	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a=zz:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
+383-o-rrd-r-src-rrd-s-60-ds-a-counter-120-u-	same	-	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:a:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:12
+384-o-rrd-r-src-rrd-s-60-ds-q-b-counter-120-	same	-	src,src2	create	o.rrd	-r	src.rrd	-s	60	DS:q=b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:12
+385-o-rrd-r-src-rrd-b-1000000500-ds-a-gauge-	same	-	src,src2	create	o.rrd	-r	src.rrd	-b	1000000500	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
+386-o-rrd-r-src-rrd-b-1000005000-ds-a-gauge-	same	-	src,src2	create	o.rrd	-r	src.rrd	-b	1000005000	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
+387-o-rrd-r-src-rrd-s-30-ds-a-gauge-120-u-u-	same	-	src,src2	create	o.rrd	-r	src.rrd	-s	30	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
+388-o-rrd-r-src-rrd-ds-a-gauge-120-u-u-rra-a	same	-	src,src2	create	o.rrd	-r	src.rrd	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
+389-src-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-	same	-	src,src2	create	src.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
+390-o-rrd-r-src-rrd-t-src2-rrd	same	-	src,src2	create	o.rrd	-r	src.rrd	-t	src2.rrd
 391-o-rrd-r-missing-rrd-b-1000000000-s-10-ds	same	-	-	create	o.rrd	-r	missing.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5
 392-o-rrd-r-text-rrd-b-1000000000-s-10-ds-x-	same	-	text	create	o.rrd	-r	text.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5
 393-o-rrd-r-d-rrd-b-1000000000-s-10-ds-x-gau	same	-	@dir:d.rrd	create	o.rrd	-r	d.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5
@@ -589,29 +589,36 @@
 587-o-rrd-b-1000000000-s-10-ds-a-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:a:GAUGE:20:U:U	DS:b:GAUGE:20:0:100	DS:c:COMPUTE:a,b,+,	RRA:AVERAGE:0.5:1:5
 588-o-rrd-b-1000000000-s-10-ds-a-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:a:GAUGE:20:U:U	DS:b:GAUGE:20:0:100	DS:c:COMPUTE:a,1,	RRA:AVERAGE:0.5:1:5
 589-o-rrd-b-1000000000-s-10-ds-a-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:a:GAUGE:20:U:U	DS:b:GAUGE:20:0:100	DS:c:COMPUTE:a,b,+,,	RRA:AVERAGE:0.5:1:5
-590-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	unsupported	CR-div-source:CR-86	src	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:4:6	RRA:MIN:0.5:3:5	RRA:LAST:0.5:2:9	RRA:MAX:0.5:6:3
-591-o-rrd-r-src-rrd-s-20-ds-a-gauge-120-u-u-	unsupported	CR-div-source:CR-85	src	create	o.rrd	-r	src.rrd	-s	20	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:30	RRA:MAX:0.5:2:20	RRA:MIN:0.5:5:8	RRA:LAST:0.5:3:12
-592-o-rrd-r-src-rrd-s-90-ds-a-gauge-120-u-u-	unsupported	CR-div-source:CR-85	src	create	o.rrd	-r	src.rrd	-s	90	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12	RRA:AVERAGE:0.5:3:5	RRA:MIN:0.5:2:6
-593-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	unsupported	CR-div-source:CR-86	src	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.1:2:10	RRA:AVERAGE:0.9:2:10	RRA:LAST:0.5:2:10
-594-o-rrd-r-src-rrd-b-1000001759-s-60-ds-a-g	unsupported	CR-div-source:CR-89	src	create	o.rrd	-r	src.rrd	-b	1000001759	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4
-595-o-rrd-r-src-rrd-b-1000001500-s-60-ds-a-g	unsupported	CR-div-source:CR-88	src	create	o.rrd	-r	src.rrd	-b	1000001500	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:2:8	RRA:MIN:0.5:1:6
-596-o-rrd-r-src-rrd-b-1000002000-s-60-ds-a-g	unsupported	CR-div-source:CR-84	src	create	o.rrd	-r	src.rrd	-b	1000002000	-s	60	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12	RRA:LAST:0.5:4:5
-597-o-rrd-r-src-rrd-s-60-ds-b-gauge-120-u-u-	unsupported	CR-div-source:CR-81	src	create	o.rrd	-r	src.rrd	-s	60	DS:b:GAUGE:120:U:U	DS:a:DERIVE:120:0:5	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4
-598-o-rrd-r-src2-rrd-r-src-rrd-s-60-ds-a-gau	unsupported	CR-div-source:CR-81	src,src2	create	o.rrd	-r	src2.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:x=a[2]:GAUGE:120:U:U	DS:c=c[1]:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:30	RRA:AVERAGE:0.5:4:8
-599-o-rrd-r-src-rrd-r-src-rrd-s-60-ds-a-gaug	unsupported	CR-div-source:CR-81	src	create	o.rrd	-r	src.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
-600-o-rrd-r-src-rrd-s-120-ds-a-gauge-120-u-u	unsupported	CR-div-source:CR-90	src	create	o.rrd	-r	src.rrd	-s	120	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.75:1:10	RRA:AVERAGE:0.5:2:4
-601-o-rrd-r-src-rrd-s-120-ds-a-gauge-120-u-u	unsupported	CR-div-source:CR-90	src	create	o.rrd	-r	src.rrd	-s	120	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.75:1:3	RRA:AVERAGE:0.5:2:4
-602-o-rrd-r-src-rrd-s-60-ds-zz-gauge-120-u-u	unsupported	CR-div-source:CR-92	src	create	o.rrd	-r	src.rrd	-s	60	DS:zz:GAUGE:120:U:U	RRA:AVERAGE:0.5:3:4	RRA:MAX:0.5:1:4
-603-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	unsupported	CR-div-source:CR-87	src	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:HWPREDICT:12:0.1:0.01:4
-604-o-rrd-r-src-rrd-s-30-ds-a-gauge-120-u-u-	unsupported	CR-div-source:CR-93	src	create	o.rrd	-r	src.rrd	-s	30	DS:a:GAUGE:120:U:U	RRA:MHWPREDICT:12:0.1:0.01:4
-605-o-rrd-r-srchw-rrd-s-60-ds-a-gauge-120-u-	unsupported	CR-div-source:CR-87	srchw	create	o.rrd	-r	srchw.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:HWPREDICT:16:0.1:0.01:5	RRA:AVERAGE:0.5:2:8
-606-o-rrd-r-src90-rrd-s-60-ds-a-gauge-200-u-	unsupported	CR-div-source:CR-85	src90	create	o.rrd	-r	src90.rrd	-s	60	DS:a:GAUGE:200:U:U	DS:c:DERIVE:200:U:U	RRA:AVERAGE:0.5:1:30	RRA:MAX:0.5:2:12	RRA:LAST:0.5:5:6
-607-o-rrd-r-src90-rrd-s-270-ds-a-gauge-200-u	unsupported	CR-div-source:CR-85	src90	create	o.rrd	-r	src90.rrd	-s	270	DS:a:GAUGE:200:U:U	RRA:AVERAGE:0.5:1:4
-608-o-rrd-r-srcdup-rrd-s-60-ds-a-gauge-120-u	unsupported	CR-div-source:CR-83	srcdup	create	o.rrd	-r	srcdup.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:50
-609-o-rrd-r-srcdup-rrd-s-60-ds-a-gauge-120-u	unsupported	CR-div-source:CR-83	srcdup	create	o.rrd	-r	srcdup.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:MIN:0.5:1:50
-610-o-rrd-r-srcdup-rrd-s-60-ds-a-gauge-120-u	unsupported	CR-div-source:CR-83	srcdup	create	o.rrd	-r	srcdup.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:LAST:0.5:2:30
-611-o-rrd-r-srcv1-rrd-s-60-ds-a-gauge-120-u-	unsupported	CR-div-source:CR-82	srcv1	create	o.rrd	-r	srcv1.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:2:6
-612-o-rrd-r-v5-rrd-s-10-ds-d-dcounter-20-u-u	unsupported	CR-div-source:CR-82	v5	create	o.rrd	-r	v5.rrd	-s	10	DS:d:DCOUNTER:20:U:U	DS:e:DDERIVE:20:0:U	RRA:AVERAGE:0.5:2:4
-613-o-rrd-r-cp-rrd-s-10-ds-x-gauge-20-u-u-ds	unsupported	CR-div-source:CR-81	cp	create	o.rrd	-r	cp.rrd	-s	10	DS:x:GAUGE:20:U:U	DS:z=y:COMPUTE:x,3,*	RRA:AVERAGE:0.5:1:6
-614-o-rrd-t-tpl-rrd-r-src-rrd	unsupported	CR-div-source:CR-82	src,tpl	create	o.rrd	-t	tpl.rrd	-r	src.rrd
-615-src-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-	unsupported	CR-div-source:CR-59	src	create	src.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:MAX:0.5:2:6	RRA:AVERAGE:0.5:5:4
+590-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	same	CR-86	src	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:4:6	RRA:MIN:0.5:3:5	RRA:LAST:0.5:2:9	RRA:MAX:0.5:6:3
+591-o-rrd-r-src-rrd-s-20-ds-a-gauge-120-u-u-	same	CR-85	src	create	o.rrd	-r	src.rrd	-s	20	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:30	RRA:MAX:0.5:2:20	RRA:MIN:0.5:5:8	RRA:LAST:0.5:3:12
+592-o-rrd-r-src-rrd-s-90-ds-a-gauge-120-u-u-	same	CR-85	src	create	o.rrd	-r	src.rrd	-s	90	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12	RRA:AVERAGE:0.5:3:5	RRA:MIN:0.5:2:6
+593-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	same	CR-86	src	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.1:2:10	RRA:AVERAGE:0.9:2:10	RRA:LAST:0.5:2:10
+594-o-rrd-r-src-rrd-b-1000001759-s-60-ds-a-g	same	CR-89	src	create	o.rrd	-r	src.rrd	-b	1000001759	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4
+595-o-rrd-r-src-rrd-b-1000001500-s-60-ds-a-g	same	CR-88	src	create	o.rrd	-r	src.rrd	-b	1000001500	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:2:8	RRA:MIN:0.5:1:6
+596-o-rrd-r-src-rrd-b-1000002000-s-60-ds-a-g	same	CR-84	src	create	o.rrd	-r	src.rrd	-b	1000002000	-s	60	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12	RRA:LAST:0.5:4:5
+597-o-rrd-r-src-rrd-s-60-ds-b-gauge-120-u-u-	same	CR-81	src	create	o.rrd	-r	src.rrd	-s	60	DS:b:GAUGE:120:U:U	DS:a:DERIVE:120:0:5	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:3:4
+598-o-rrd-r-src2-rrd-r-src-rrd-s-60-ds-a-gau	same	CR-81	src,src2	create	o.rrd	-r	src2.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:x=a[2]:GAUGE:120:U:U	DS:c=c[1]:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:30	RRA:AVERAGE:0.5:4:8
+599-o-rrd-r-src-rrd-r-src-rrd-s-60-ds-a-gaug	same	CR-81	src	create	o.rrd	-r	src.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:12
+600-o-rrd-r-src-rrd-s-120-ds-a-gauge-120-u-u	same	CR-90	src	create	o.rrd	-r	src.rrd	-s	120	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.75:1:10	RRA:AVERAGE:0.5:2:4
+601-o-rrd-r-src-rrd-s-120-ds-a-gauge-120-u-u	same	CR-90	src	create	o.rrd	-r	src.rrd	-s	120	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.75:1:3	RRA:AVERAGE:0.5:2:4
+602-o-rrd-r-src-rrd-s-60-ds-zz-gauge-120-u-u	same	CR-92	src	create	o.rrd	-r	src.rrd	-s	60	DS:zz:GAUGE:120:U:U	RRA:AVERAGE:0.5:3:4	RRA:MAX:0.5:1:4
+603-o-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-u-	same	CR-87	src	create	o.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:HWPREDICT:12:0.1:0.01:4
+604-o-rrd-r-src-rrd-s-30-ds-a-gauge-120-u-u-	same	CR-93	src	create	o.rrd	-r	src.rrd	-s	30	DS:a:GAUGE:120:U:U	RRA:MHWPREDICT:12:0.1:0.01:4
+605-o-rrd-r-srchw-rrd-s-60-ds-a-gauge-120-u-	same	CR-87	srchw	create	o.rrd	-r	srchw.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:HWPREDICT:16:0.1:0.01:5	RRA:AVERAGE:0.5:2:8
+606-o-rrd-r-src90-rrd-s-60-ds-a-gauge-200-u-	same	CR-85	src90	create	o.rrd	-r	src90.rrd	-s	60	DS:a:GAUGE:200:U:U	DS:c:DERIVE:200:U:U	RRA:AVERAGE:0.5:1:30	RRA:MAX:0.5:2:12	RRA:LAST:0.5:5:6
+607-o-rrd-r-src90-rrd-s-270-ds-a-gauge-200-u	same	CR-85	src90	create	o.rrd	-r	src90.rrd	-s	270	DS:a:GAUGE:200:U:U	RRA:AVERAGE:0.5:1:4
+608-o-rrd-r-srcdup-rrd-s-60-ds-a-gauge-120-u	same	CR-83	srcdup	create	o.rrd	-r	srcdup.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:AVERAGE:0.5:1:50
+609-o-rrd-r-srcdup-rrd-s-60-ds-a-gauge-120-u	same	CR-83	srcdup	create	o.rrd	-r	srcdup.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:MIN:0.5:1:50
+610-o-rrd-r-srcdup-rrd-s-60-ds-a-gauge-120-u	same	CR-83	srcdup	create	o.rrd	-r	srcdup.rrd	-s	60	DS:a:GAUGE:120:U:U	RRA:LAST:0.5:2:30
+611-o-rrd-r-srcv1-rrd-s-60-ds-a-gauge-120-u-	same	CR-82	srcv1	create	o.rrd	-r	srcv1.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:AVERAGE:0.5:1:10	RRA:MAX:0.5:2:6
+612-o-rrd-r-v5-rrd-s-10-ds-d-dcounter-20-u-u	same	CR-82	v5	create	o.rrd	-r	v5.rrd	-s	10	DS:d:DCOUNTER:20:U:U	DS:e:DDERIVE:20:0:U	RRA:AVERAGE:0.5:2:4
+613-o-rrd-r-cp-rrd-s-10-ds-x-gauge-20-u-u-ds	same	CR-81	cp	create	o.rrd	-r	cp.rrd	-s	10	DS:x:GAUGE:20:U:U	DS:z=y:COMPUTE:x,3,*	RRA:AVERAGE:0.5:1:6
+614-o-rrd-t-tpl-rrd-r-src-rrd	same	CR-82	src,tpl	create	o.rrd	-t	tpl.rrd	-r	src.rrd
+615-src-rrd-r-src-rrd-s-60-ds-a-gauge-120-u-	same	CR-59	src	create	src.rrd	-r	src.rrd	-s	60	DS:a:GAUGE:120:U:U	DS:b:COUNTER:120:U:U	RRA:MAX:0.5:2:6	RRA:AVERAGE:0.5:5:4
+616-o-rrd-r-srcs1-rrd-s-2-ds-a-gauge-600-u-u	same	CR-86	srcs1	create	o.rrd	-r	srcs1.rrd	-s	2	DS:a:GAUGE:600:U:U	RRA:AVERAGE:0.75:1:100
+617-o-rrd-r-srcs1-rrd-s-2-ds-a-gauge-600-u-u	same	CR-86	srcs1	create	o.rrd	-r	srcs1.rrd	-s	2	DS:a:GAUGE:600:U:U	RRA:AVERAGE:0.1:1:100	RRA:LAST:0.1:1:100	RRA:MAX:0.5:3:30
+618-o-rrd-r-srcs1-rrd-s-5-ds-a-gauge-600-u-u	divergent	CR-div-source:CR-96	srcs1	create	o.rrd	-r	srcs1.rrd	-s	5	DS:a:GAUGE:600:U:U	RRA:AVERAGE:0.2:1:40	RRA:MIN:0.5:2:20
+619-o-rrd-r-srcs1-rrd-s-1-ds-a-gauge-600-u-u	same	CR-91	srcs1	create	o.rrd	-r	srcs1.rrd	-s	1	DS:a:GAUGE:600:U:U	RRA:MAX:0.7:3:20	RRA:AVERAGE:0.5:4:10	RRA:LAST:0.5:3:10	RRA:MIN:0.9:10:5
+620-o-rrd-r-srcs1-rrd-b-1000000250-s-1-ds-a-	same	CR-92	srcs1	create	o.rrd	-r	srcs1.rrd	-b	1000000250	-s	1	DS:a:GAUGE:600:U:U	RRA:MAX:0.7:3:20	RRA:MIN:0.6:3:20	RRA:AVERAGE:0.95:10:5
+621-o-rrd-r-src10-rrd-s-11-ds-a-gauge-30-u-u	same	CR-86	src10	create	o.rrd	-r	src10.rrd	-s	11	DS:a:GAUGE:30:U:U	RRA:AVERAGE:0.1:1:50	RRA:LAST:0.1:1:50	RRA:MAX:0.5:1:50
+622-o-rrd-r-src10-rrd-s-9-ds-a-gauge-30-u-u-	same	CR-86	src10	create	o.rrd	-r	src10.rrd	-s	9	DS:a:GAUGE:30:U:U	RRA:AVERAGE:0.1:1:50	RRA:LAST:0.1:1:50	RRA:MAX:0.5:1:50

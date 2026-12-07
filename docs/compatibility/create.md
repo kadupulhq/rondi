@@ -554,12 +554,11 @@ definition records, parameter slots included (`seasonal_smooth_idx` and
 
 ## 12. Sources (prefill)
 
-Rondi implements only one source with the same definitions and last update,
-and loses precision there (CR-div-source); every other use is refused. The
-rules below specify RRDtool's results completely enough to reproduce its
-files byte for byte, apart from the open questions of CR-96.
-Implementation pending: the vectors that pin these rules (`590` to `615`
-and the earlier `371` to `395`) are `unsupported`.
+The rules below specify RRDtool's results completely enough to reproduce its
+files byte for byte, apart from the open questions of CR-96. Rondi
+implements them (`crates/rondi/src/create_prefill.rs`); the vectors that pin
+them (`371` to `395`, `590` to `617` and `619` to `622`) are `same`;
+`618` pins an open pattern of CR-96 and is `divergent`.
 
 The rules were derived by black-box differential testing only. In the
 final run, an independent model of CR-81 to CR-95 was compared with
@@ -570,7 +569,28 @@ commands were refused by RRDtool as invalid definitions, and 1 differed
 through an open ordering of CR-96. The model also reproduces every source
 vector (`371` to `395` and `590` to `615`) on arm64 and x86_64. The model
 and its random harness are not part of the repository; the committed
-evidence is the vectors.
+evidence is the vectors and the differential test
+`crates/rondi-cli/tests/create_source_differential.rs`. A later run of
+Rondi against RRDtool on macOS arm64 found that a source row which fills
+several gaps contributes once (CR-86); 3,600 resampled rows of sources
+with full-precision values confirmed that order of terms. A final run of
+2,500 commands, whose sources often held several archives of one CF, gave
+2,475 identical outcomes; the 16 masked files that differed all had
+candidates tied in the sense of CR-96, and 9 commands were not generated.
+An independent review then found two mismatches with 1-second sources and
+targets. Black-box runs established the one-second rule of CR-86 and the
+1-second step rule of CR-91. With them, the model was compared with
+RRDtool on macOS arm64 on 1,050 random commands: sources and targets with
+steps of 1 to 15 seconds (800), 60-second steps with Holt-Winters archives
+(150) and several sources (100). 1,035 masked files were identical, 3
+commands were refused by RRDtool as invalid definitions, and 12 differed.
+The 7 differing rows that were inspected all hold the one-second patterns
+that CR-96 leaves open; the other 5 differ only in computed CDP state.
+Rondi with both rules then matched RRDtool on all 3,000 commands of the
+differential test, about a third of them with 1- and 10-second sources and
+targets of 1 to 11 seconds. A 1-second source named twice is a second
+candidate in the sense of CR-96 and gave values that CR-86 does not
+predict.
 
 Terms for this section: the target has step *S* and last update *Lt*; a
 source has step *Ss* and last update *Ls* (whole seconds). A target
@@ -668,12 +688,13 @@ archive is never used (vectors `591`, `592`, `606`, `607`).
 **CR-86** (black-box; must). Row values of a classic target archive. For
 each target row *(a, b]* of length *T*, walk the candidates in CR-83 order,
 skipping those not usable for *(a, b]* (CR-85), keeping a set of *gaps*, initially
-*(a, b]*. For each usable candidate, for each gap in time order, for each
-candidate row that overlaps the gap, in time order: let *ov* be the length
-of the overlap. A known value *v* contributes *ov* known seconds; an
-unknown value leaves its overlap as a gap. The gaps that remain after a
+*(a, b]*. For each usable candidate, for each of its rows that overlaps a gap, in
+time order: let *ov* be the total length of the row's overlaps with all the
+gaps. A known value *v* contributes *ov* known seconds, as one term; an
+unknown value leaves its overlaps as gaps. The gaps that remain after a
 candidate are those unknown overlaps (adjacent pieces merged); later
-candidates fill only them. Stop when no gap remains. With *K* the total
+candidates fill only them. Stop when no gap remains. (A row that spans two
+gaps adds one term, not two; the rounding differs.) With *K* the total
 known seconds:
 
 - the row is unknown if *K* = 0 or *K/T > xff* is false, where xff is the
@@ -687,6 +708,24 @@ known seconds:
   in from a later candidate wins over an earlier candidate's.
 
 Vectors `590` and `593` pin mixed CFs and xff values.
+
+One-second pieces. A candidate's *pieces* are its rows' overlaps with the
+whole target row *(a, b]*, in time order, before any gap is considered.
+The rule looks at the candidate's first piece within the target row (not
+at its first row in the file, nor at the first piece within a gap). If
+that piece is known, each of the candidate's later pieces that is
+exactly one second long is not used: that row counts as unknown for this
+target row, so its overlap stays a gap that a later candidate may fill.
+A first piece that is unknown, or one-second pieces in a candidate whose
+first piece is unknown, are not affected (but see CR-96). For a source
+with a 1-second step, every piece is one second long, so a candidate
+whose first second is known contributes only that second. For example,
+with a 1-second source and `-s 2 ... RRA:AVERAGE:0.75:1:100`, a target row
+whose first second is known has *K* = 1 and is unknown (vector `616`);
+with xff 0.1 it takes that second's value (vector `617`). With a
+10-second source and `-s 11` or `-s 9`, the one-second piece at the start
+or end of some target rows is affected in the same way (vectors `621`,
+`622`).
 
 **CR-87** (black-box; must). Row values of a Holt-Winters target archive
 (any of the six CFs): as CR-86 with the candidates of CR-83, but the value
@@ -715,8 +754,10 @@ The copy happens with `--start` too, and when the steps differ (vector
 source, the 80-byte CDP record is copied unchanged from the first match,
 in command-line order, that satisfies CR-88's last condition and whose
 source has the same step and an archive with the same CF and the same
-PDPs per row (rows may differ); the first such archive in the source file
-is used (vector `594`). A copied record may hold a fresh state if the
+PDPs per row (rows may differ). Of several such archives, the one with the
+most rows is used, the first in the file on ties (vector `594`; observed
+with up to five such archives whose records were patched to distinct
+values). A copied record may hold a fresh state if the
 source's did.
 
 **CR-90** (black-box; must). PDP series for CDP state. Where no CDP is
@@ -746,12 +787,26 @@ candidates every *P(t)* is unknown.
 - Finish, with count *u*: unknown if *u > xff·p*; `AVERAGE` gives
   *sum/(p − u)*; `LAST` is unknown when *P(R)* is unknown; `MIN` and
   `MAX` give the folded value.
+- With *S* = 1 and *p* > 1 the series is shifted by one PDP and the
+  primary value folds one PDP fewer. The value and count fold *P(R)*,
+  ..., *P(Lp − 1)*; the primary value is the finish of the fold of the
+  *p − 1* PDPs *P(R − T + 1)*, ..., *P(R − 1)*, still finished with *p*
+  (unknown if *u > xff·p*, `AVERAGE` *sum/(p − u)*); the secondary value
+  and `LAST`'s test use *P(R − 1)*. So when every PDP is unknown, *u* is
+  *p − 1* and, for xff ≥ (*p* − 1)/*p*, the primary value is the empty
+  fold: −∞ for `MAX`, +∞ for `MIN`, 0.0 for `AVERAGE` (vectors `619`,
+  `620`). Observed: unknown at xff 0.6 and the empty fold at 0.7 for
+  *p* = 3, unknown at 0.74 and empty at 0.76 for *p* = 4, unknown at 0.8
+  and empty at 0.9 for *p* = 10. *p* = 1 and steps above 1
+  second are not affected (150 random 1-second targets with *p* from 2
+  to 6 and all four CFs matched this rule).
 
 **CR-92** (black-box; must). A target data source with no match (vector
 `602`) gets unknown rows, the fresh PDP record and, as CR-90 and CR-91
 say, computed CDP state in which every PDP is unknown: for *p* > 1 the
 unknown-PDP count is the number of folded PDPs and the primary and
-secondary values are unknown.
+secondary values are unknown, except that with *S* = 1 the primary value
+can be the empty fold (CR-91, vector `620`).
 
 **CR-93** (black-box; must). Computed CDP state of a Holt-Winters archive:
 the primary value (offset 64) is *P(Lp)*; every other word keeps what
@@ -770,9 +825,10 @@ records keep the source's bytes.
 last update, not the template's; definitions come from the template and
 the command line as in section 11.
 
-**CR-96** (black-box; should). Open questions. These orders are
-deterministic and the same on every platform tested, but were not reduced
-to a rule:
+**CR-96** (black-box; should). Open questions. These behaviors are
+deterministic, but were not reduced to a rule (the orders were the same on
+every platform tested; the one-second patterns were observed on macOS
+arm64 only):
 
 - several exact candidates (CR-83 step 1) in one source. Observed orders,
   as indices into the exact candidates sorted by rows ascending, for *k*
@@ -790,10 +846,32 @@ to a rule:
   `608` to `610` pin the table's common cases.
 - two non-exact candidates of one source with the same CF class, *Tc* and
   row count: the order observed was not always later-first.
+- one-second pieces beyond CR-86's rule. With a single candidate whose
+  first piece is an unknown one-second part of a row that starts before
+  *a*, and whose second piece is known, the next known piece after the
+  second that is a whole row is credited one extra second (*K* grows by
+  1): pieces of 1, 2 and 2 seconds with the first unknown give weights 0,
+  2 and 3 (*K* = 5), and 1, 3 and 3 seconds give 0, 3 and 4. A final
+  one-second piece was then sometimes left out. With a 1-second source
+  and a second candidate, a later candidate's piece was observed to count
+  for more than its overlap with the gaps (2 seconds for a 1-second gap),
+  and a gap left by CR-86's rule was not filled by a later candidate whose
+  own piece there is one second long. These cases were not reduced to a
+  rule; vector `618` pins one of them.
 
 The order only matters when the tied candidates hold different values for
-the same interval. The random current row (CR-46) and the Holt-Winters
+the same interval. Rondi uses the table (equal row counts in file
+order), its *m* = 3 column for more other candidates, and outside the table
+(*k* ≥ 5) more rows first, the later archive first on equal rows. The random current row (CR-46) and the Holt-Winters
 `seasonal_smooth_idx` (HW-2) remain masked as for any created file.
+
+Rondi's choices where RRDtool's result was not observed: a source whose
+step is 0 is refused with `Cannot open source RRD <name>`, and an archive
+whose slot length does not fit in 64 bits (source or target) takes no part
+in prefill as a candidate; a target archive with such a slot keeps unknown
+rows and gets only a copied CDP record (CR-89), never a computed one. Memory for a
+source is bounded by its file; rows of the new file are computed while it
+is written.
 
 Worked example. Source: `-b 1000000080 -s 60
 DS:a:GAUGE:120:U:U RRA:AVERAGE:0.5:1:10 RRA:AVERAGE:0.5:3:4
@@ -992,12 +1070,6 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
   reached instead of creating locally; it also prints daemon errors without
   the `rrdcached@<address>: ` prefix and checks `--template` locally before
   contacting the daemon (CR-72, not pinned).
-- CR-div-source (section 12): Rondi refuses every `--source` use except one
-  source with the same definitions and last update, and in that case it
-  copies data through the text dump, losing precision (vector `371`).
-  Other source cases are `unsupported`; CR-81 to CR-96 specify them and
-  their implementation is pending. The notes of vectors `590` to `615`
-  name the rule each pins.
 - CR-div-hw-defects (CR-35): Rondi rejects unchecked links, a zero
   prediction period and extra fields that RRDtool stores or ignores
   (vectors `317`, `318` and `332`, expectation `clean-error`; `314` stays
@@ -1005,6 +1077,9 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
   test `cr35_defects_rejected` pins Rondi's error).
 - CR-div-smooth-idx (HW-2): Rondi stores `seasonal_smooth_idx` 0 where
   RRDtool derives it from the file name; the masked form hides the slot.
+- CR-div-source (CR-96): Rondi applies only CR-86's one-second rule and
+  differs where RRDtool shows the open one-second patterns of CR-96
+  (vector `618`, expectation `divergent`).
 
 ## Tests
 
@@ -1014,6 +1089,9 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
   compares Rondi with it directly, and checks the rules that vectors cannot
   pin: file modes and replacement (CR-64, CR-65), the default start and step
   (CR-11, CR-12) and the random current row (CR-46).
+- `crates/rondi-cli/tests/create_source_differential.rs` builds random
+  sources with RRDtool and compares masked `create --source` files with it
+  (section 12); `RONDI_CREATE_SOURCE_CASES` sets the number of commands.
 - `crates/rondi-cli/tests/data/create/cases.tsv` lists each case: id,
   Rondi expectation (`same`, `unsupported`, `divergent`, `clean-error`,
   `undefined`), divergence note, inputs and the command words. A `divergent`
