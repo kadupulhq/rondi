@@ -839,11 +839,9 @@ def create_cases():
         mk(DS, f"RRA:AVERAGE:0.5:1:{rows}")
     mk("DS:a:GAUGE:20:U:U", "DS:b:GAUGE:20:U:U", "RRA:AVERAGE:0.5:1:1152921504606846976")
 
-    # 14. An unreachable daemon.
-    add("o.rrd", "--daemon", "unix:/nonexistent/rondi.sock", *B, DS, RRA,
-        expect="divergent", note="CR-div-daemon-fallback")
-    add("o.rrd", "-d", "unix:/nonexistent/rondi.sock", *B, "DS:bad", RRA,
-        expect="divergent", note="CR-div-daemon-fallback")
+    # 14. An unreachable daemon (CR-73).
+    add("o.rrd", "--daemon", "unix:/nonexistent/rondi.sock", *B, DS, RRA)
+    add("o.rrd", "-d", "unix:/nonexistent/rondi.sock", *B, "DS:bad", RRA)
 
     # 15. Order of the early checks.
     add("--step", "10")

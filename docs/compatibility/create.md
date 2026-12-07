@@ -965,21 +965,24 @@ archive counts, rows or PDPs per row. Large valid files are written in full
 **CR-72** (documentation, black-box; should). With `--daemon <address>`,
 or the `RRDCACHED_ADDRESS` environment variable when `--daemon` is absent,
 the create request is sent to rrdcached, with the file name made absolute
-against the client's working directory. Errors reported by the daemon are
+against the client's working directory. Only the options are checked
+before sending; the definitions, `--template` and the `--source` contents
+are left to the daemon, and the request carries `-b` only for a given
+start, `-s 0` when no step was given, and `-r`/`-t` with the names as
+written (`cli.md` CLI-86). Errors reported by the daemon are
 printed as `rrdcached@<address>: <daemon message>`, for example
 `rrdcached@unix:/run/s.sock: RRD Error: invalid DS format` or
 `rrdcached@<address>: Too many DS/RRA definitions (max 128)`. The daemon
 accepts at most 128 DS and RRA words in one request; 127 data sources and
 one archive are accepted. Not pinned by the vectors (they never set the
-variable); observed with a local rrdcached.
+variable); observed with a local rrdcached and checked by
+`crates/rondi-cli/tests/rrdcached_fallback.rs`.
 
 **CR-73** (black-box; must). If the daemon cannot be reached (no such
 socket, unresolvable host), RRDtool silently creates the file locally as if
 no daemon had been named, and reports local errors without the
-`rrdcached@` prefix (vectors `--daemon unix:/nonexistent/rondi.sock`).
-Rondi instead fails with
-`Unable to connect to rrdcached: <reason>` (divergence
-CR-div-daemon-fallback).
+`rrdcached@` prefix (vectors `--daemon unix:/nonexistent/rondi.sock`,
+`cli.md` CLI-81).
 
 ## 16. Platform differences
 
@@ -1046,7 +1049,7 @@ keep these entry points consistent with this specification:
 
 Must reproduce exactly: CR-1 to CR-20, CR-22 to CR-31, CR-37 to CR-45,
 CR-47 to CR-51, CR-55 to CR-59, CR-60 to CR-65, CR-70 (pinned sizes),
-CR-73 (RRDtool's behavior; Rondi diverges), CR-74 to CR-77 and CR-81 to
+CR-73, CR-74 to CR-77 and CR-81 to
 CR-95.
 
 Should reproduce: CR-21, CR-32 to CR-34, CR-36, CR-46, CR-52, CR-66,
@@ -1066,10 +1069,6 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
 - CR-div-noclobber-dangling (CR-66): with `-O`, Rondi refuses a dangling
   symbolic link (`Cannot rename temporary file to final file!`) where
   RRDtool replaces it. Intentional (safer).
-- CR-div-daemon-fallback (CR-73): Rondi fails when the daemon cannot be
-  reached instead of creating locally; it also prints daemon errors without
-  the `rrdcached@<address>: ` prefix and checks `--template` locally before
-  contacting the daemon (CR-72, not pinned).
 - CR-div-hw-defects (CR-35): Rondi rejects unchecked links, a zero
   prediction period and extra fields that RRDtool stores or ignores
   (vectors `317`, `318` and `332`, expectation `clean-error`; `314` stays

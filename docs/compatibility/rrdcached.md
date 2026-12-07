@@ -563,7 +563,10 @@ file has mode 0644 (umask 022). Pending values of a replaced file are kept
 (`create-047`). (`create-*`.)
 
 *Rondi difference (known defect)*: Rondi refuses `-r` and `-t`
-(`-1 unsupported CREATE option: -r`; `create-043`, `create-044`).
+(`-1 unsupported CREATE option: -r`; `create-043`, `create-044`). The
+`rrdtool create --daemon` client sends them as RRDtool does (`cli.md`
+CLI-86), so `create --template` or `--source` through a Rondi daemon
+fails with this error.
 COMPUTE data sources and Holt-Winters archives are created as by
 `rrdtool create` (`create-045`, `create-046`; see compute.md and
 create.md section 8).
