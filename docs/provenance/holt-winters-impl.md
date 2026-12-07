@@ -175,12 +175,12 @@ None known. No context saw RRDtool C source.
 
 ## Remaining refusals
 
-- `update` of groups whose archives differ in PDPs per row (HW-23, open)
-  and of the links HW-26 lists as unmodelled, among them links past the
-  last archive (HW-27).
-- On files with archives of 0 rows: `update`, `fetch` of an empty
-  archive, `tune` structure words and `resize GROW` of an empty archive
-  (HW-28).
+- `update` of groups whose archives differ in PDPs per row (HW-23, open).
+- On files with the links HW-26 lists as unmodelled (links past the last
+  archive among them, HW-27) or with archives of 0 rows (HW-28): the
+  `update` argument that completes a PDP; earlier arguments are kept.
+- On files with archives of 0 rows: `fetch` of an empty archive, `tune`
+  structure words and `resize GROW` of an empty archive (HW-28).
 
 ## Verification
 

@@ -830,8 +830,11 @@ groups, which matched RRDtool byte for byte wherever Rondi updates them
 (tests `wrong_links_update_like_rrdtool` and
 `shifted_links_update_like_rrdtool`, and the one-off runs under Vectors).
 
-Rondi refuses an `update` of a file with links it does not model, before
-writing anything: a SEASONAL archive naming a prediction archive that
+Rondi refuses an `update` argument that completes a PDP in a file with
+links it does not model, before that argument reads or writes any archive
+(arguments before it are kept, `update.md` UP-34; arguments that complete
+no PDP, and the time and value errors that come first, are handled as for
+any file; HW-27 gives the boundary): a SEASONAL archive naming a prediction archive that
 does not name it back, a prediction archive naming another prediction
 archive, a FAILURES archive that checks values or a season archive linked
 to another prediction archive, two DEVSEASONAL archives naming one
@@ -848,17 +851,31 @@ so a link of 0 (stored 2^64 − 1), a negative one or one past the last
 archive is in the file from the start, not only after `tune DELRRA`.
 Every command that does not run the Holt-Winters update treats such a
 file as any other and Rondi matches RRDtool: `fetch`, `dump`, `info`,
-`first`, `last`, `lastupdate`, `xport` and `graph`, the `tune` options of
+`first`, `last`, `lastupdate`, `xport` and `graph` with `DEF`s of the
+classic CFs, the `tune` options of
 section 4 and structure changes (`tune-modify.md` TM-24 and TM-27 bytes
 aside), `resize`, `restore` of the dump (its random current rows aside,
 `restore.md` RS-61), `create --template` and `--source`, and the
-daemon's `INFO`, `FETCH`, `TUNE` and `CREATE`. RRDtool's `update` reads
-the definition and CDP records the link names, outside the file's
-arrays: depending on the value it exits 0 with rows computed from
-whatever memory holds, fails with `unknown consolidation function` after
-writing part of the update, or dies from SIGSEGV or SIGBUS. Safety
-divergence: Rondi refuses the `update` and the daemon's flush of it as
-HW-26 says, before writing anything, and the daemon keeps serving
+daemon's `INFO`, `FETCH`, `TUNE` and `CREATE`. A `DEF` with a
+Holt-Winters CF (`DEF:a=f.rrd:x:SEASONAL`) succeeds in RRDtool and fails
+in Rondi with `bad CF: SEASONAL`, on these files as on any Holt-Winters
+file; that is a gap of `xport` and `graph`, not of this rule.
+
+`update` is handled as for any file up to the first argument that
+completes a PDP: an argument that stays inside the current step (on a
+fresh file with step 10, `1000000001:1 1000000005:2`), a time at or
+before the last update (`illegal attempt to update using time …`), a
+reading that does not convert, and `--skip-past-updates` give the same
+status, output and file on macOS arm64, Linux arm64 and Linux x86_64. The
+argument that completes a PDP is where RRDtool reads the definition and
+CDP records the link names, outside the file's arrays: depending on the
+value it exits 0 with rows computed from whatever memory holds, fails
+with `unknown consolidation function` after writing part of the update,
+or dies from SIGSEGV or SIGBUS. Safety divergence: Rondi refuses that
+argument, after its readings are converted and before any archive is
+read, with the HW-26 text; the arguments before it are kept (UP-34), and
+the daemon's flush of such an update is refused the same way while the
+daemon keeps serving
 (tests in `crates/rondi-cli/tests/hw_unchecked_links.rs` and
 `unchecked_holt_winters_words_like_rrdcached`).
 
@@ -867,17 +884,22 @@ A `HWPREDICT` or `MHWPREDICT` word with a seasonal period of 0 creates
 SEASONAL, DEVSEASONAL and FAILURES archives of 0 rows (CR-35), from
 `create` or as a `tune` addition (TM-71). On such files (Rondi's
 refusals below print `ERROR: unsupported RRD operation: ` and the text
-given, exit with status 1 and leave the file unchanged):
+given and exit with status 1; except for `update`, which keeps earlier
+arguments, they leave the file unchanged):
 
-- `info`, `first`, `last`, `lastupdate`, `xport` and `graph` of the other
-  archives, the `tune` options of section 4, `resize` of another archive
+- `info`, `first`, `last`, `lastupdate`, and `xport` and `graph` with
+  `DEF`s of the classic CFs (Holt-Winters CFs are the gap HW-27 notes), the `tune` options of section 4, `resize` of another archive
   and `SHRINK` of the empty one (`This RRA is not that big`) match
   RRDtool. `dump` prints each empty archive with an empty `<database>`
   element, as RRDtool does on every build.
-- `update`: RRDtool reads a season row outside the file (`read operation
-  failed in lookup_seasonal()` after a partial write, or SIGSEGV), and on
-  x86_64 dies from SIGFPE. Rondi refuses it before writing anything with
-  `RRD step, pdp_cnt or row_cnt is zero`.
+- `update`: as for links (HW-27), arguments that complete no PDP and the
+  errors before one match RRDtool on every build. At the argument that
+  completes a PDP RRDtool reads a season row outside the file (`read
+  operation failed in lookup_seasonal()` after a partial write, or
+  SIGSEGV), and on x86_64 dies from SIGFPE. Rondi refuses that argument,
+  before any archive is read, with `RRD step, pdp_cnt or row_cnt is
+  zero`, keeping the arguments before it. A classic archive of 0 rows in
+  a damaged file (`open.md` OP-9) is refused at the same point.
 - `fetch` that selects an empty archive: RRDtool returns unknown rows on
   arm64 and dies from SIGFPE on x86_64. Rondi keeps its refusal.
 - `tune` structure words (`RRA#`, `DELRRA`, `RRA:`, with or without
