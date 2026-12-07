@@ -188,7 +188,7 @@ pub(crate) struct DataSourceDef {
 }
 
 /// The pieces of a `DS:` word that pass the format check of CR-17.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct DsWord<'a> {
     name: &'a str,
     lookup: SourceLookup,
@@ -394,7 +394,7 @@ impl SourceDef {
 /// A `DS:` word that passed the format check (CR-17), so its name is
 /// known, before its type and arguments are read. `tune` needs the name of
 /// a computed source whose expression fails (TM-65).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct SourceWord<'a>(DsWord<'a>);
 
 impl<'a> SourceWord<'a> {
@@ -417,11 +417,11 @@ impl<'a> SourceWord<'a> {
     /// Reads the type and arguments. `lookup` resolves a name a computed
     /// source's expression may use to its index (CP-1 item 1, TM-63).
     pub(crate) fn parse(
-        self,
+        &self,
         lookup: impl Fn(&str) -> Option<usize>,
     ) -> Result<SourceDef, DefinitionError> {
         if !self.is_computed() {
-            return DataSourceDef::from_word(self.0).map(SourceDef::Input);
+            return DataSourceDef::from_word(self.0.clone()).map(SourceDef::Input);
         }
         let program =
             ComputeProgram::compile(self.0.arguments, lookup).map_err(DefinitionError::Compute)?;
