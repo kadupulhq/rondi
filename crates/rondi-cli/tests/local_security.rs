@@ -140,7 +140,16 @@ fn resize_output_edge_cases() {
     std::fs::remove_file(&output).unwrap();
 
     std::fs::write(&output, b"keep").unwrap();
-    assert_eq!(resize(true), failed("File too large"));
+    // Under coverage instrumentation the same limit also stops the profile
+    // write, which adds its own line after Rondi's error.
+    let (status, stderr) = resize(true);
+    let (want_status, want_stderr) = failed("File too large");
+    assert_eq!(status, want_status);
+    assert_eq!(
+        stderr.lines().next(),
+        want_stderr.lines().next(),
+        "{stderr}"
+    );
     assert_eq!(std::fs::read(&output).unwrap(), b"");
 }
 
