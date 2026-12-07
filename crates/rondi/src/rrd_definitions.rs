@@ -47,7 +47,6 @@ pub(crate) enum DefinitionError {
     DsBound(String),
     /// A `COMPUTE` expression that does not compile (CP-1 to CP-4).
     Compute(CompileError),
-    ComputeRefused,
     UnknownCf(String),
     HoltWintersRefused(String),
     /// CR-33: a Holt-Winters parameter outside its range.
@@ -88,12 +87,10 @@ impl fmt::Display for DefinitionError {
             }
             Self::DsBound(message) => f.write_str(message),
             Self::Compute(error) => error.fmt(f),
-            // Compatibility: RRDtool accepts COMPUTE and Holt-Winters
-            // definitions; Rondi refuses Holt-Winters archives (CR-80) and
-            // COMPUTE definitions added by tune (TM-60, CP-20).
-            // Provenance: black-box compatibility test.
-            Self::ComputeRefused => f.write_str("COMPUTE data sources are not supported by Rondi"),
             Self::UnknownCf(run) => write!(f, "Unrecognized consolidation function {run}"),
+            // Compatibility: RRDtool accepts Holt-Winters definitions; Rondi
+            // refuses Holt-Winters archives (CR-80, TM-60).
+            // Provenance: black-box; docs/compatibility/tune-modify.md TM-60.
             Self::HoltWintersRefused(cf) => write!(
                 f,
                 "Holt-Winters consolidation function {cf} is not supported by Rondi"
@@ -199,6 +196,7 @@ pub(crate) struct DataSourceDef {
 }
 
 /// The pieces of a `DS:` word that pass the format check of CR-17.
+#[derive(Clone, Copy)]
 struct DsWord<'a> {
     name: &'a str,
     kind: &'a str,
@@ -262,14 +260,10 @@ fn parse_bound(text: &str, context: &str) -> Result<f64, DefinitionError> {
 }
 
 impl DataSourceDef {
-    /// Parses the text after `DS:`.
-    pub(crate) fn parse(spec: &str) -> Result<Self, DefinitionError> {
-        let word = split_ds_word(spec).ok_or(DefinitionError::DsFormat)?;
-        let kind = match DsKind::from_word(word.kind) {
-            Some(kind) => kind,
-            None if word.kind == "COMPUTE" => return Err(DefinitionError::ComputeRefused),
-            None => return Err(DefinitionError::DsType(word.kind.to_owned())),
-        };
+    /// Reads the type and arguments of a word that is not `COMPUTE`.
+    fn from_word(word: DsWord<'_>) -> Result<Self, DefinitionError> {
+        let kind = DsKind::from_word(word.kind)
+            .ok_or_else(|| DefinitionError::DsType(word.kind.to_owned()))?;
         let arguments = word.arguments;
         let failed = |reason: &str| DefinitionError::DsArguments {
             arguments: arguments.to_owned(),
@@ -350,16 +344,7 @@ impl SourceDef {
         spec: &str,
         earlier: impl Fn(&str) -> Option<usize>,
     ) -> Result<Self, DefinitionError> {
-        let word = split_ds_word(spec).ok_or(DefinitionError::DsFormat)?;
-        if word.kind != "COMPUTE" {
-            return DataSourceDef::parse(spec).map(Self::Input);
-        }
-        let program =
-            ComputeProgram::compile(word.arguments, earlier).map_err(DefinitionError::Compute)?;
-        Ok(Self::Computed(ComputedSourceDef {
-            name: word.name.to_owned(),
-            program,
-        }))
+        SourceWord::split(spec)?.parse(earlier)
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -379,6 +364,47 @@ impl SourceDef {
             Self::Input(def) => def.to_bytes(),
             Self::Computed(def) => def.to_bytes(),
         }
+    }
+}
+
+/// A `DS:` word that passed the format check (CR-17), so its name is
+/// known, before its type and arguments are read. `tune` needs the name of
+/// a computed source whose expression fails (TM-65).
+#[derive(Clone, Copy)]
+pub(crate) struct SourceWord<'a>(DsWord<'a>);
+
+impl<'a> SourceWord<'a> {
+    /// The format check of the text after `DS:`.
+    pub(crate) fn split(spec: &'a str) -> Result<Self, DefinitionError> {
+        split_ds_word(spec)
+            .map(Self)
+            .ok_or(DefinitionError::DsFormat)
+    }
+
+    /// The stored name, without any `=` mapping.
+    pub(crate) fn name(&self) -> &'a str {
+        self.0.name
+    }
+
+    pub(crate) fn is_computed(&self) -> bool {
+        self.0.kind == "COMPUTE"
+    }
+
+    /// Reads the type and arguments. `lookup` resolves a name a computed
+    /// source's expression may use to its index (CP-1 item 1, TM-63).
+    pub(crate) fn parse(
+        self,
+        lookup: impl Fn(&str) -> Option<usize>,
+    ) -> Result<SourceDef, DefinitionError> {
+        if !self.is_computed() {
+            return DataSourceDef::from_word(self.0).map(SourceDef::Input);
+        }
+        let program =
+            ComputeProgram::compile(self.0.arguments, lookup).map_err(DefinitionError::Compute)?;
+        Ok(SourceDef::Computed(ComputedSourceDef {
+            name: self.0.name.to_owned(),
+            program,
+        }))
     }
 }
 
@@ -865,8 +891,13 @@ pub(crate) fn stored_archive_shape(record: &[u8; RRA_DEF_LEN]) -> (u64, u64) {
 mod tests {
     use super::*;
 
+    /// An input source definition; a computed one may name no source.
     fn ds(spec: &str) -> Result<DataSourceDef, String> {
-        DataSourceDef::parse(spec).map_err(|error| error.to_string())
+        match SourceDef::parse(spec, |_| None) {
+            Ok(SourceDef::Input(def)) => Ok(def),
+            Ok(computed) => panic!("{spec} parsed as {computed:?}"),
+            Err(error) => Err(error.to_string()),
+        }
     }
 
     fn rra(spec: &str, step: u64) -> Result<ArchiveDef, String> {
@@ -915,7 +946,7 @@ mod tests {
     }
 
     #[test]
-    fn ds_type_and_refusals_follow_the_format_check() {
+    fn ds_type_and_expression_errors_follow_the_format_check() {
         assert_eq!(
             ds("x:GAUGEX:20:U:U"),
             Err("invalid DS type specified (GAUGEX)".into())
@@ -926,7 +957,7 @@ mod tests {
         );
         assert_eq!(
             ds("y:COMPUTE:x,2,*"),
-            Err("COMPUTE data sources are not supported by Rondi".into())
+            Err("failed to parse computed data source".into())
         );
     }
 
@@ -1112,14 +1143,14 @@ mod tests {
                 .collect();
             let text = String::from_utf8_lossy(&bytes);
             let step = next() % 4 + 1;
-            if let Ok(def) = DataSourceDef::parse(&text) {
+            if let Ok(def) = SourceDef::parse(&text, |_| Some(0)) {
                 let _ = def.to_bytes();
             }
             if let Ok(def) = ArchiveDef::parse(&text, step << (next() % 64)) {
                 let _ = def.to_bytes();
             }
             for prefix in ["x:GAUGE:", "AVERAGE:", "x:COUNTER:20:"] {
-                let _ = DataSourceDef::parse(&format!("{prefix}{text}"));
+                let _ = SourceDef::parse(&format!("{prefix}{text}"), |_| Some(0));
                 let _ = ArchiveDef::parse(&format!("{prefix}{text}"), step);
             }
         }

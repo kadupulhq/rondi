@@ -266,9 +266,9 @@ def build_inputs(rrdtool, workdir, only=None):
 # set it to false and run `append` to switch them over. The reference
 # variance check always uses the final expectation.
 
-# TM-61 to TM-67 (COMPUTE sources in structure changes): implementation
-# pending.
-COMPUTE_PENDING = True
+# TM-61 to TM-67 (COMPUTE sources in structure changes): implemented, so
+# their cases carry their final expectations.
+COMPUTE_PENDING = False
 
 
 def cases():

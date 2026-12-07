@@ -437,9 +437,22 @@ fn pick(completed: &[Completed], rest: bool) -> Vec<f64> {
 /// Replaces each computed source's PDPs with its expression evaluated over
 /// the PDPs of the same step (CP-12, CP-13). Nothing is evaluated when no
 /// step completes (CP-16).
+///
+/// `values` holds one value per data source for the whole command, 0.0
+/// before its first pass. A pass runs over the PDPs of the whole update, or
+/// of its first step and then of the rest when the update is split. It
+/// takes the sources in order: an input source's value becomes its PDP, and
+/// a computed source's value becomes unknown and is then replaced by its
+/// expression evaluated over the current values.
+// Compatibility: so a reference to the source itself reads unknown, and
+// one to a later source reads that source's value from the command's
+// previous pass, or 0.0 before its first.
+// Provenance: black-box; docs/compatibility/tune-modify.md TM-67 (the
+// passes follow the whole and split updates of update.md UP-20).
 fn evaluate_computed(
     programs: &[Option<Option<ComputeProgram>>],
     completed: &mut [Completed],
+    values: &mut [f64],
 ) -> Result<(), String> {
     if !programs.iter().any(Option::is_some) {
         return Ok(());
@@ -450,13 +463,17 @@ fn evaluate_computed(
         Some(Completed::Split { .. }) => &[false, true],
     };
     for &rest in shapes {
-        let mut values = pick(completed, rest);
+        let pdps = pick(completed, rest);
         for (index, program) in programs.iter().enumerate() {
-            let Some(program) = program else { continue };
+            let Some(program) = program else {
+                values[index] = pdps[index];
+                continue;
+            };
+            values[index] = rrd_nan();
             // An expression whose stored nodes do not decode yields unknown.
             values[index] = match program {
                 Some(program) => program
-                    .evaluate(&values)
+                    .evaluate(values)
                     .map_err(|error| error.to_string())?,
                 None => rrd_nan(),
             };
@@ -795,6 +812,7 @@ fn apply(
         .iter()
         .map(|source| source.is_computed().then(|| source.program.clone()))
         .collect();
+    let pass_values = vec![0.0; programs.len()];
     let seasons = match &group {
         Some(group) => Seasons::load(&mut file, &info, group)?,
         None => Seasons::default(),
@@ -817,6 +835,7 @@ fn apply(
         rows_in_file,
         computed,
         programs,
+        pass_values,
         seasons,
         triggered: false,
     };
@@ -900,6 +919,9 @@ struct Command<'a> {
     rows_in_file: Vec<u64>,
     computed: Vec<bool>,
     programs: Vec<Option<Option<ComputeProgram>>>,
+    /// The values computed sources read, kept across the command's
+    /// arguments (TM-67).
+    pass_values: Vec<f64>,
     seasons: Seasons,
     /// Set when a season counter reaches a smoothing point (HW-17).
     triggered: bool,
@@ -1065,8 +1087,12 @@ impl Command<'_> {
         advance_sources(&self.info, amounts, plan, advanced);
 
         // Provenance: specification (docs/compatibility/compute.md CP-12,
-        // CP-13, CP-16).
-        if let Err(error) = evaluate_computed(&self.programs, &mut advanced.completed) {
+        // CP-13, CP-16; tune-modify.md TM-67).
+        if let Err(error) = evaluate_computed(
+            &self.programs,
+            &mut advanced.completed,
+            &mut self.pass_values,
+        ) {
             return self.store_computed_failure(argument, &advanced.states, error);
         }
 
@@ -1772,6 +1798,98 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].values[0], 3.0);
         assert!(rows[0].values[1].is_nan());
+    }
+
+    /// A file whose computed source `tune` deletions left reading other
+    /// positions: created with `sources`, then `words` applied.
+    fn tuned(path: &Path, sources: &[&str], words: &[crate::RrdStructureOp]) {
+        let sources: Vec<String> = sources.iter().map(|s| (*s).to_string()).collect();
+        crate::create_rrd_file(
+            path,
+            1_100_000_040,
+            60,
+            &sources,
+            &["RRA:LAST:0.5:1:20".to_string()],
+            false,
+        )
+        .unwrap();
+        crate::modify_rrd_file(path, words, -1).unwrap();
+    }
+
+    /// The value of source `source` in each row one update command stores.
+    fn stored(path: &Path, arguments: &[&str], source: usize) -> Vec<f64> {
+        let (rows, result) = update_rrd_text(path, None, arguments, false);
+        result.unwrap();
+        rows.iter().map(|row| row.values[source]).collect()
+    }
+
+    #[test]
+    fn references_left_by_tune_read_the_command_passes() {
+        use crate::RrdStructureOp::{AddSource, DeleteSource};
+        let temp = tempfile::tempdir().unwrap();
+        // c = d,10,* with d after c.
+        let forward = temp.path().join("forward.rrd");
+        tuned(
+            &forward,
+            &[
+                "DS:a:GAUGE:300:U:U",
+                "DS:b:GAUGE:300:U:U",
+                "DS:c:COMPUTE:b,10,*",
+            ],
+            &[
+                DeleteSource("a".into()),
+                DeleteSource("b".into()),
+                AddSource("d:GAUGE:300:U:U".into()),
+            ],
+        );
+        let copy = |name: &str| {
+            let path = temp.path().join(name);
+            std::fs::copy(&forward, &path).unwrap();
+            path
+        };
+        let one = copy("one.rrd");
+        assert_eq!(
+            stored(&one, &["1100000100:2", "1100000160:4"], 0),
+            [0.0, 20.0]
+        );
+        let two = copy("two.rrd");
+        assert_eq!(stored(&two, &["1100000100:2"], 0), [0.0]);
+        assert_eq!(stored(&two, &["1100000160:4"], 0), [0.0]);
+        // Split after an unaligned update: the first step reads the
+        // previous pass, the rest read the first step's d.
+        let split = copy("split.rrd");
+        let values = stored(&split, &["1100000070:2", "1100000290:4"], 0);
+        assert_eq!(values, [0.0, 30.0, 30.0, 30.0]);
+
+        // c = c,1,ADDNAN: the source itself reads unknown.
+        let itself = temp.path().join("self.rrd");
+        tuned(
+            &itself,
+            &[
+                "DS:a:GAUGE:300:U:U",
+                "DS:c:COMPUTE:a,1,ADDNAN",
+                "DS:d:GAUGE:300:U:U",
+            ],
+            &[DeleteSource("a".into())],
+        );
+        assert_eq!(
+            stored(&itself, &["1100000100:2", "1100000160:4"], 0),
+            [1.0, 1.0]
+        );
+
+        // e = a,<index 2>,+ in a file of two sources: past the end reads 0.
+        let dangling = temp.path().join("dangling.rrd");
+        tuned(
+            &dangling,
+            &[
+                "DS:a:GAUGE:300:U:U",
+                "DS:b:GAUGE:300:U:U",
+                "DS:c:GAUGE:300:U:U",
+                "DS:e:COMPUTE:a,c,+",
+            ],
+            &[DeleteSource("b".into()), DeleteSource("c".into())],
+        );
+        assert_eq!(stored(&dangling, &["1100000100:2"], 1), [2.0]);
     }
 
     #[test]

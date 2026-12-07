@@ -282,6 +282,26 @@ impl RrdDump {
                 };
                 names.push(name);
             }
+            // Compatibility: an index past the last source names the text
+            // where its definition would start, read on into the file,
+            // and nothing at or past its end.
+            // Provenance: black-box; docs/compatibility/tune-modify.md TM-66.
+            let referenced: std::collections::BTreeSet<usize> = dump
+                .info
+                .data_sources
+                .iter()
+                .filter_map(|source| source.program.as_ref())
+                .flat_map(|program| program.variables())
+                .filter(|index| *index >= ds)
+                .collect();
+            let mut past_end = std::collections::BTreeMap::new();
+            for index in referenced {
+                let limit = HELD_TEXT_LIMIT.min(budget);
+                let name = dump.text(STAT_HEAD_LEN + index * DS_DEF_LEN, limit)?;
+                budget = budget.saturating_sub(name.len());
+                past_end.insert(index, name);
+            }
+            let name_of = |index: usize| names.get(index).or_else(|| past_end.get(&index));
             // Every copy of a name into an expression is charged to the
             // budget as it is made, so no expression is built past it; once
             // it is spent, a name appears as the text of its field.
@@ -304,7 +324,7 @@ impl RrdDump {
                             .program
                             .as_ref()
                             .map(|program| {
-                                program.render(|i| names.get(i).map(|name| &name[..copied(name)]))
+                                program.render(|i| name_of(i).map(|name| &name[..copied(name)]))
                             })
                             .unwrap_or_default()
                     })

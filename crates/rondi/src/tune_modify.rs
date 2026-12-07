@@ -11,7 +11,7 @@ use crate::rrd_binary::{
     CDP_PREP_LEN, DS_DEF_LEN, FLOAT_COOKIE, LIVE_HEAD_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RRA_PTR_LEN,
     RrdFileLock, STAT_HEAD_LEN, VALUE_LEN, open_rrd_write, rrd_nan,
 };
-use crate::rrd_definitions::{ArchiveDef, DataSourceDef};
+use crate::rrd_definitions::{ArchiveDef, SourceWord};
 use crate::storage::StoreError;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -19,7 +19,6 @@ use std::path::Path;
 const NAME_LEN: usize = 20;
 const CF_LEN: usize = 20;
 // Field offsets inside the fixed-size records (TM terms section).
-const DS_TYPE_OFFSET: usize = 20;
 const RRA_ROWS_OFFSET: usize = 24;
 const RRA_PDP_OFFSET: usize = 32;
 const PDP_UNKNOWN_SEC_OFFSET: usize = 32;
@@ -286,13 +285,6 @@ impl Model {
             .zip(pdp)
             .map(|(def, pdp)| Source { def, pdp })
             .collect();
-        if sources.iter().any(|source| {
-            field_text(&source.def[DS_TYPE_OFFSET..DS_TYPE_OFFSET + 20]) == b"COMPUTE"
-        }) {
-            return Err(StoreError::Rrd(
-                "COMPUTE data sources are not supported by Rondi".into(),
-            ));
-        }
         let mut archives = Vec::with_capacity(archive_count);
         for (def, pointer) in archive_defs.into_iter().zip(pointers) {
             let cf = Cf::from_field(&def[..CF_LEN]).ok_or_else(|| {
@@ -1020,11 +1012,14 @@ impl Plan {
         let step = stretch.map_or(model.step, |factor| model.step / factor);
 
         // 2. Data sources. A definition that fails to parse is reported only
-        // if nothing later fails.
+        // if nothing later fails, and then only the last failing one.
         // Compatibility: a bad DS: word gives way to a later RRA: parse
-        // error, and a failed definition takes no part in the duplicate
-        // check (TM-19 asks for its own parse error instead).
-        // Provenance: black-box compatibility test.
+        // error and to a later failing DS: word, and a definition whose
+        // format or arguments fail takes no part in the duplicate check
+        // (TM-19 asks for its own parse error instead). A computed source
+        // takes part whatever its expression.
+        // Provenance: black-box; docs/compatibility/tune-modify.md TM-17,
+        // TM-65.
         let deleted_sources: Vec<String> = ops
             .iter()
             .filter_map(|op| match op {
@@ -1048,23 +1043,37 @@ impl Plan {
             let RrdStructureOp::AddSource(spec) = op else {
                 continue;
             };
-            // tune keeps the file's version whatever the type (TM-21).
-            let def = match DataSourceDef::parse(spec) {
-                Ok(def) => def.to_bytes(),
+            let word = match SourceWord::split(spec) {
+                Ok(word) => word,
                 Err(error) => {
-                    source_error.get_or_insert(error.to_string());
+                    source_error = Some(error.to_string());
                     continue;
                 }
             };
-            let name = field_text(&def[..NAME_LEN]).to_vec();
-            if names.contains(&name) {
-                return Err(StoreError::Rrd(format!(
-                    "Duplicate DS name: {}",
-                    String::from_utf8_lossy(&name)
-                )));
+            let parsed = if word.is_computed() {
+                check_new_name(&names, word.name())?;
+                // Compatibility: an expression names the sources of the
+                // result, the kept ones and then those added by earlier
+                // words, by their position there.
+                // Provenance: black-box; docs/compatibility/tune-modify.md
+                // TM-63.
+                let parsed =
+                    word.parse(|name| names.iter().position(|known| known == name.as_bytes()));
+                names.push(word.name().as_bytes().to_vec());
+                parsed
+            } else {
+                let parsed = word.parse(|_| None);
+                if parsed.is_ok() {
+                    check_new_name(&names, word.name())?;
+                    names.push(word.name().as_bytes().to_vec());
+                }
+                parsed
+            };
+            // tune keeps the file's version whatever the type (TM-21).
+            match parsed {
+                Ok(def) => added_sources.push(def.to_bytes()),
+                Err(error) => source_error = Some(error.to_string()),
             }
-            names.push(name);
-            added_sources.push(def);
         }
 
         // 3. Archive resizes and deletions (TM-14, TM-16, TM-31, TM-36, TM-37).
@@ -1143,6 +1152,14 @@ impl Plan {
             _ => Ok(()),
         }
     }
+}
+
+/// TM-17: an added name must not be one the result already holds.
+fn check_new_name(names: &[Vec<u8>], name: &str) -> Result<(), StoreError> {
+    if names.iter().any(|known| known == name.as_bytes()) {
+        return Err(StoreError::Rrd(format!("Duplicate DS name: {name}")));
+    }
+    Ok(())
 }
 
 /// TM-31, TM-36, TM-37: the row count after `RRA#position:<change>`, or
@@ -1248,7 +1265,7 @@ mod tests {
         let source = |name: &str| {
             let mut def = [0_u8; DS_DEF_LEN];
             def[..name.len()].copy_from_slice(name.as_bytes());
-            def[DS_TYPE_OFFSET..DS_TYPE_OFFSET + 5].copy_from_slice(b"GAUGE");
+            def[20..25].copy_from_slice(b"GAUGE");
             set_u64(&mut def, 40, 120);
             let mut pdp = [0_u8; PDP_PREP_LEN];
             pdp[..2].copy_from_slice(b"7\0");
@@ -1415,6 +1432,75 @@ mod tests {
         let ops = [add_source("x:GAUGE:600:U:U"), add_source("bad")];
         assert_eq!(error(run(&rrd, &ops, -1)), "invalid DS format");
         let ops = [add_source("a:GAUGE:600:U:U")];
+        assert!(error(run(&rrd, &ops, 7)).starts_with("invalid 'newstep'"));
+    }
+
+    #[test]
+    fn computed_sources_resolve_against_the_result() {
+        let rrd = model(vec![archive("AVERAGE", 3, 1, 2)]);
+        // TM-63: b is at position 0 once a is deleted; f is added at 1.
+        let ops = [delete_source("a"), add_source("f:COMPUTE:b,2,*")];
+        let out = run(&rrd, &ops, -1).unwrap();
+        assert_eq!(out.sources[1].name(), b"f");
+        assert_eq!(&out.sources[1].def[20..28], b"COMPUTE\0");
+        let nodes: [u8; 16] = [1, 0, 0, 0, 0, 0, 2, 0, 11, 0, 0, 0, 32, 0, 0, 0];
+        assert_eq!(out.sources[1].def[40..56], nodes);
+        assert!(out.sources[1].def[56..].iter().all(|byte| *byte == 0));
+        // TM-61: its state is that of any added source.
+        assert_eq!(&out.sources[1].pdp[..2], b"U\0");
+        assert_eq!(get_f64(&out.sources[1].pdp, PDP_VALUE_OFFSET), 0.0);
+        // TM-62: the kept file's computed source is copied byte for byte.
+        let again = run(&out, &[delete_source("b")], -1).unwrap();
+        assert_eq!(again.sources[0].def, out.sources[1].def);
+
+        let parse = "failed to parse computed data source";
+        for ops in [
+            vec![add_source("f:COMPUTE:f,1,+")],
+            vec![delete_source("a"), add_source("f:COMPUTE:a,1,+")],
+            vec![add_source("f:COMPUTE:a,1,+"), delete_source("a")],
+            vec![add_source("f:COMPUTE:g,1,+"), add_source("g:GAUGE:60:U:U")],
+        ] {
+            assert_eq!(error(run(&rrd, &ops, -1)), parse, "{ops:?}");
+        }
+        let ops = [add_source("g:GAUGE:60:U:U"), add_source("f:COMPUTE:g,a,+")];
+        assert!(run(&rrd, &ops, -1).is_ok());
+    }
+
+    #[test]
+    fn computed_source_errors_follow_tm_65() {
+        let rrd = model(vec![archive("AVERAGE", 3, 1, 2)]);
+        let range = "constants must be integers in the interval (-32768, 32767)";
+        let parse = "failed to parse computed data source";
+        let cases: [(&[RrdStructureOp], &str); 6] = [
+            (&[add_source("a:COMPUTE:zz,1,+")], "Duplicate DS name: a"),
+            (
+                &[add_source("f:COMPUTE:zz,1,+"), add_source("a:GAUGE:60:U:U")],
+                "Duplicate DS name: a",
+            ),
+            (
+                &[add_source("f:COMPUTE:zz,1,+"), add_archive("FOO:0.5:1:3")],
+                "Unrecognized consolidation function FOO",
+            ),
+            (
+                &[
+                    add_source("f:COMPUTE:zz,1,+"),
+                    add_source("g:COMPUTE:a,1.5,+"),
+                ],
+                range,
+            ),
+            (
+                &[
+                    add_source("f:COMPUTE:a,1.5,+"),
+                    add_source("g:COMPUTE:zz,1,+"),
+                ],
+                parse,
+            ),
+            (&[add_source("bad"), add_source("f:COMPUTE:a,1.5,+")], range),
+        ];
+        for (ops, message) in cases {
+            assert_eq!(error(run(&rrd, ops, -1)), message, "{ops:?}");
+        }
+        let ops = [add_source("f:COMPUTE:zz,1,+")];
         assert!(error(run(&rrd, &ops, 7)).starts_with("invalid 'newstep'"));
     }
 

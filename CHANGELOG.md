@@ -10,12 +10,14 @@ follows [Semantic Versioning](VERSIONING.md).
 
 - A dependency policy (`docs/DEPENDENCIES.md`), enforced by `cargo deny`: everything Cargo builds, including tests, benchmarks and dev-dependencies, is pure Rust.
 - The plan for the pure Rust graph renderer (`docs/plans/graph-rendering.md`).
+- `tune` structure changes (`DEL:`, `DS:`, `DELRRA:`, `RRA:`, `RRA#`, `--step`) work on files with `COMPUTE` sources and can add them, as `docs/compatibility/tune-modify.md` TM-61 to TM-67 specify. Kept expressions are not renumbered after a deletion, as in RRDtool; `info` and `dump` name an index past the last source as RRDtool does, and `update` evaluates references to the source itself, to a later source or past the end as RRDtool does.
 
 ### Changed
 
 - The `rrd_queries` benchmark uses a small standard-library harness instead of Criterion, which compiled C through `alloca`. Baselines and filters still work; HTML reports are gone.
 - System calls go through `rustix` instead of hand-written `libc` calls: descriptor-relative file operations, locks, `statvfs`, the `mmap` probe, directory reading, the rrdcached pid file, journal and Unix socket staging. On Linux these reach the kernel directly. Locale and time formatting, C number formatting and parsing, account lookups, privilege changes, signal masks and `getaddrinfo` stay on the C library (see `docs/DEPENDENCIES.md`). `fs2` is no longer a dependency.
 - Breaking: `rondi::safe_fs::open_at` and `open_file` take `rustix::fs::OFlags` and `Mode` instead of C integers, and `safe_fs::custom_flags` converts flags for `OpenOptionsExt::custom_flags`.
+- Of several `DS:` words of one `tune` that fail to parse, the last one's error is reported, as RRDtool does, instead of the first.
 - `tune -h`, `-i`, `-a`, `-d` and `-r` are reimplemented from `docs/compatibility/tune-header.md`, shared by the CLI and rrdcached `TUNE`. They now work on files with `COMPUTE` sources, refusing only the four changes that would overwrite a `COMPUTE` formula; a type changed twice in one command stores what RRDtool stores; and rrdcached `TUNE` reads heartbeats as RRDtool does (signed, saturating). Breaking: `rondi::tune_rrd_data_sources`, `tune_rrd_data_sources_file`, `RrdTuneBound` and `RrdDataSourceTune` are replaced by `rondi::tune_header`, `tune_header_file` and `HeaderOption`.
 - The `xport` writer, the data formats of `graph --imgformat` and `--add-jsontime`, and the `graphv` keys are reimplemented from `docs/compatibility/graph.md` GR-102 to GR-112. Output now matches RRDtool where it did not before: leading white space is dropped from column names and line entries, long `--x-grid` time labels are cut per platform and byte for byte, the XML and JSON `start` and `end` lines are limited to 255 bytes, `--add-jsontime` repeats the print output, and a named data export file is created empty when the export fails after the data stage starts.
 

@@ -4,7 +4,8 @@
 //! RRDtool once and copied to both sides, so both start from the same
 //! randomly chosen rows. Results are compared byte for byte, except the
 //! parts of an added DS definition that RRDtool leaves uninitialized
-//! (the type name tail and the unused parameter slots).
+//! (the type name tail and the unused parameter slots, or for a computed
+//! source the bytes after its program's end node).
 
 mod common;
 
@@ -25,7 +26,17 @@ fn masked(bytes: &[u8], added: &[&str]) -> Vec<u8> {
         let name = &field[..field.iter().position(|b| *b == 0).unwrap_or(20)];
         if added.iter().any(|added| added.as_bytes() == name) {
             out[offset + 39] = 0;
-            out[offset + 64..offset + 120].fill(0);
+            // TM-24, or TM-64 for a computed source: nodes are 4 bytes from
+            // 40 and code 32 ends the program.
+            let unused = if &bytes[offset + 20..offset + 28] == b"COMPUTE\0" {
+                (offset + 40..offset + 120)
+                    .step_by(4)
+                    .find(|node| bytes[*node] == 32)
+                    .map_or(offset + 120, |end| end + 4)
+            } else {
+                offset + 64
+            };
+            out[unused..offset + 120].fill(0);
         }
     }
     out
@@ -278,6 +289,11 @@ fn tune_modify_rewrites_files_like_rrdtool() {
         ("fresh.rrd", &["DS:new:DCOUNTER:600:U:U"]),
         ("sparse.rrd", &["RRA#1:+5", "RRA:AVERAGE:0.5:6:10"]),
         ("sparse.rrd", &["DEL:in", "RRA#2:=1"]),
+        ("base.rrd", &["DS:y:COMPUTE:g,2,*"]),
+        (
+            "base.rrd",
+            &["DS:y:COMPUTE:g,2,*", "DEL:c", "DS:z:COMPUTE:y,g,+"],
+        ),
     ];
     for (case, (base, args)) in cases.iter().enumerate() {
         assert_same_tune(&sides, base, case, args, true);
@@ -341,8 +357,9 @@ fn tune_modify_errors_match_rrdtool() {
 
 // A DS definition that fails to parse does not stop the tune: RRDtool
 // writes unspecified bytes for that definition and then reports the error.
-// Rondi reports the same error and leaves the file as it was. COMPUTE
-// data sources and Holt-Winters archives stay refused, as in create.
+// Rondi reports the same error and leaves the file as it was, also for a
+// COMPUTE expression that does not compile (TM-65). Holt-Winters archives
+// stay refused, as in create.
 #[test]
 fn tune_modify_refuses_without_writing_where_upstream_writes_garbage() {
     let Some(sides) = fixtures() else {
@@ -352,10 +369,7 @@ fn tune_modify_refuses_without_writing_where_upstream_writes_garbage() {
         (&["DS:bad"][..], None),
         (&["DS:9bad:GAUGE:x:U:U"], None),
         (&["DS:z:GAUGE:600:5:1"], None),
-        (
-            &["DS:y:COMPUTE:g,2,*"],
-            Some("ERROR: COMPUTE data sources are not supported by Rondi\n"),
-        ),
+        (&["DS:y:COMPUTE:zz,2,*"], None),
         (
             &["RRA:HWPREDICT:100:0.1:0.0035:10"],
             Some(
