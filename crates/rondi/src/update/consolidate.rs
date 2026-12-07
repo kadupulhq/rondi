@@ -606,6 +606,15 @@ pub(crate) fn consolidate_all(
             .collect(),
         None => Vec::new(),
     };
+    // Where each archive's rows are in `group_rows`; empty, without
+    // allocating, for a file without Holt-Winters groups.
+    let mut rows_at: Vec<Option<usize>> = Vec::new();
+    if !group_rows.is_empty() {
+        rows_at.resize(archives.len(), None);
+        for (at, rows) in group_rows.iter().enumerate() {
+            rows_at[rows.archive] = Some(at);
+        }
+    }
     // The archives of groups updated as HW-22 says; empty, without
     // allocating, when there are none.
     let mut stretched = Vec::new();
@@ -650,22 +659,20 @@ pub(crate) fn consolidate_all(
                     None => Ok(()),
                 }
             }
-            ArchiveKind::HoltWinters(_) => {
-                match group_rows.iter_mut().find(|row| row.archive == index) {
-                    Some(row) => write_group_rows(
-                        index,
-                        archive,
-                        fit,
-                        row,
-                        run,
-                        step,
-                        early_first_row,
-                        rows_out,
-                        summaries.as_deref_mut(),
-                    ),
-                    None => Ok(()),
-                }
-            }
+            ArchiveKind::HoltWinters(_) => match rows_at.get(index).copied().flatten() {
+                Some(at) => write_group_rows(
+                    index,
+                    archive,
+                    fit,
+                    &mut group_rows[at],
+                    run,
+                    step,
+                    early_first_row,
+                    rows_out,
+                    summaries.as_deref_mut(),
+                ),
+                None => Ok(()),
+            },
         };
         if result.is_err() && stopped.is_none() {
             let reported = summaries.as_deref().map_or(0, Vec::len);

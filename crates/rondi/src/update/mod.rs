@@ -544,10 +544,10 @@ impl Writes {
             }
             let archive = &archives[range.archive];
             let slot = &mut runs[range.archive];
-            let continues = slot.as_ref().is_some_and(|run| {
-                run.next_row(archive.rows) == range.first_row
-                    && run.rows + range.count <= archive.rows
-            });
+            let continues = range.count <= archive.rows
+                && slot
+                    .as_ref()
+                    .is_some_and(|run| run.next_row(archive.rows) == range.first_row);
             if !continues {
                 if let Some(run) = slot.take() {
                     run.store(file, archive, row_len)?;
@@ -561,11 +561,12 @@ impl Writes {
                 *slot = Some(Run {
                     first_row: range.first_row,
                     rows: 0,
+                    written: 0,
                     bytes: Vec::new(),
                 });
             }
             if let Some(run) = slot {
-                run.push(values, range.count);
+                run.push(values, range.count, archive.rows);
             }
         }
         for (run, archive) in runs.into_iter().zip(archives) {
@@ -578,32 +579,46 @@ impl Writes {
 }
 
 /// Consecutive rows of one archive, in ring order from `first_row`,
-/// waiting to be stored together.
+/// waiting to be stored together. Once the run has gone round the whole
+/// archive, later rows replace the copies they overwrite in the file, so
+/// the run holds at most one copy of each row and is stored in at most two
+/// writes however many rows the command wrote.
 struct Run {
     first_row: u64,
+    /// The rows `bytes` holds: at most the archive's row count.
     rows: u64,
+    /// The rows pushed, counting the ones overwritten.
+    written: u64,
     bytes: Vec<u8>,
 }
 
 impl Run {
     /// The row after the run's last one.
     fn next_row(&self, archive_rows: u64) -> u64 {
-        (self.first_row + self.rows) % archive_rows
+        // first_row < archive_rows, so the sum stays in range for any
+        // count of rows a command can write.
+        ((u128::from(self.first_row) + u128::from(self.written)) % u128::from(archive_rows)) as u64
     }
 
-    /// Appends `count` rows of `values`.
-    fn push(&mut self, values: &[f64], count: u64) {
-        let start = self.bytes.len();
-        self.bytes.extend(
-            values
-                .iter()
-                .flat_map(|value| value.to_bits().to_le_bytes()),
-        );
-        let row_len = self.bytes.len() - start;
-        for _ in 1..count {
-            self.bytes.extend_from_within(start..start + row_len);
+    /// Appends `count` rows of `values`, `count` at most `archive_rows`.
+    fn push(&mut self, values: &[f64], count: u64, archive_rows: u64) {
+        let row: Vec<u8> = values
+            .iter()
+            .flat_map(|value| value.to_bits().to_le_bytes())
+            .collect();
+        let row_len = row.len();
+        for _ in 0..count {
+            if self.rows < archive_rows {
+                self.bytes.extend_from_slice(&row);
+                self.rows += 1;
+            } else {
+                // Slot i holds row first_row + i, so the row after a full
+                // ring goes where its earlier copy was.
+                let at = (self.written % archive_rows) as usize * row_len;
+                self.bytes[at..at + row_len].copy_from_slice(&row);
+            }
+            self.written += 1;
         }
-        self.rows += count;
     }
 
     /// Writes the run: once, or twice when it wraps past the archive's
@@ -667,14 +682,9 @@ fn holt_winters_groups(info: &RrdInfo, kinds: &[ArchiveKind]) -> Result<Vec<Grou
             )));
         }
     }
-    // Compatibility: a SEASONAL or DEVSEASONAL link that names an archive
-    // of another type changes what RRDtool computes in ways no vector pins;
-    // Rondi refuses such a file before writing anything. `rrdtool create`
-    // stores a misnumbered rra-num as given (create.md CR-35), so an
-    // ordinary create can produce one, not only a crafted file. DEVPREDICT
-    // and FAILURES links are followed.
-    // Provenance: black-box compatibility test (hwimp with each link
-    // patched); docs/compatibility/holt-winters.md Open questions.
+    // Links that name an archive of another type are followed as
+    // Group::find_all describes (HW-26); the shapes it does not model, and
+    // links past the last archive, were refused above.
     Ok(groups)
 }
 
