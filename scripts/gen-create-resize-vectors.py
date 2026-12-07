@@ -921,7 +921,7 @@ def resize_cases():
     add("resize.rrd", inputs=())
     add("resize.rrd", "0", "GROW", "1", inputs=["resize.rrd=base"])
     add("./resize.rrd", "0", "GROW", "1", inputs=["resize.rrd=base"],
-        expect="divergent", note="RZ-div-existing-output")
+        expect="divergent", note="RZ-div-own-input")
     add("base.rrd", "0", "BAD", "0")
     add("base.rrd", "0", "grow", "1")
     add("base.rrd", "0", "GROWX", "1")
@@ -972,12 +972,9 @@ def resize_cases():
     add("short.rrd", "1", "SHRINK", "1", inputs=["short"])
     add("currow.rrd", "0", "SHRINK", "1", inputs=["currow"])
     add("currow.rrd", "1", "GROW", "1", inputs=["currow"])
-    add("base.rrd", "0", "GROW", "1", inputs=["base", "@text:resize.rrd"],
-        expect="divergent", note="RZ-div-existing-output")
-    add("base.rrd", "0", "GROW", "1", inputs=["base", "@text:t.rrd", "@link:resize.rrd>t.rrd"],
-        expect="divergent", note="RZ-div-existing-output")
-    add("base.rrd", "0", "GROW", "1", inputs=["base", "@dir:resize.rrd"],
-        expect="divergent", note="RZ-div-existing-output")
+    add("base.rrd", "0", "GROW", "1", inputs=["base", "@text:resize.rrd"])
+    add("base.rrd", "0", "GROW", "1", inputs=["base", "@text:t.rrd", "@link:resize.rrd>t.rrd"])
+    add("base.rrd", "0", "GROW", "1", inputs=["base", "@dir:resize.rrd"])
     add("base.rrd", "0", "SHRINK", "9", inputs=["base", "@text:resize.rrd"])
     for name in ["trailing5", "trailing24", "trailing7"]:
         add(f"{name}.rrd", "0", "GROW", "1", inputs=[name])

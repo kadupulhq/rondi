@@ -6,7 +6,7 @@
 004-base-rrd-0-grow-1-extra	same	-	base	resize	base.rrd	0	GROW	1	extra
 005-resize-rrd	same	-	-	resize	resize.rrd
 006-resize-rrd-0-grow-1	same	-	resize.rrd=base	resize	resize.rrd	0	GROW	1
-007-resize-rrd-0-grow-1	divergent	RZ-div-existing-output	resize.rrd=base	resize	./resize.rrd	0	GROW	1
+007-resize-rrd-0-grow-1	divergent	RZ-div-own-input	resize.rrd=base	resize	./resize.rrd	0	GROW	1
 008-base-rrd-0-bad-0	same	-	base	resize	base.rrd	0	BAD	0
 009-base-rrd-0-grow-1	same	-	base	resize	base.rrd	0	grow	1
 010-base-rrd-0-growx-1	same	-	base	resize	base.rrd	0	GROWX	1
@@ -83,9 +83,9 @@
 081-short-rrd-1-shrink-1	same	-	short	resize	short.rrd	1	SHRINK	1
 082-currow-rrd-0-shrink-1	same	-	currow	resize	currow.rrd	0	SHRINK	1
 083-currow-rrd-1-grow-1	same	-	currow	resize	currow.rrd	1	GROW	1
-084-base-rrd-0-grow-1	divergent	RZ-div-existing-output	base,@text:resize.rrd	resize	base.rrd	0	GROW	1
-085-base-rrd-0-grow-1	divergent	RZ-div-existing-output	base,@text:t.rrd,@link:resize.rrd>t.rrd	resize	base.rrd	0	GROW	1
-086-base-rrd-0-grow-1	divergent	RZ-div-existing-output	base,@dir:resize.rrd	resize	base.rrd	0	GROW	1
+084-base-rrd-0-grow-1	same	-	base,@text:resize.rrd	resize	base.rrd	0	GROW	1
+085-base-rrd-0-grow-1	same	-	base,@text:t.rrd,@link:resize.rrd>t.rrd	resize	base.rrd	0	GROW	1
+086-base-rrd-0-grow-1	same	-	base,@dir:resize.rrd	resize	base.rrd	0	GROW	1
 087-base-rrd-0-shrink-9	same	-	base,@text:resize.rrd	resize	base.rrd	0	SHRINK	9
 088-trailing5-rrd-0-grow-1	same	-	trailing5	resize	trailing5.rrd	0	GROW	1
 089-trailing24-rrd-0-grow-1	same	-	trailing24	resize	trailing24.rrd	0	GROW	1

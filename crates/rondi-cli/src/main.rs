@@ -4444,7 +4444,10 @@ fn rrdtool_resize(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     resize_rrd_file(
         &args[1],
-        std::env::current_dir()?.join("resize.rrd"),
+        // Compatibility: the output is `resize.rrd` in the working directory,
+        // and errors name it so (`Can't create 'resize.rrd': ...`).
+        // Provenance: black-box; docs/compatibility/resize.md RZ-12.
+        "resize.rrd",
         usize::try_from(target_rra).unwrap_or(usize::MAX),
         action,
         modify as u64,
