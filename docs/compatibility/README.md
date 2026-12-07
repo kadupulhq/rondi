@@ -22,6 +22,7 @@ The specifications are being written.
 | Pipe mode (`rrdtool -`): line reading, quoting, built-in commands, replies | [pipe-mode.md](pipe-mode.md) | `crates/rondi-cli/tests/cli_spec_vectors.rs` |
 | `PRINT`/`GPRINT` formats, SI scaling, `strftime` and duration suffixes, `--imginfo` | [format-strings.md](format-strings.md) | `crates/rondi-cli/tests/cli_spec_vectors.rs` |
 | `graph`, `graphv` and `xport` options, elements, value range, image size, legend layout, output and limits | [graph.md](graph.md) | `crates/rondi-cli/tests/graph_spec_vectors.rs` |
+| `graph --imgformat SVG` document structure, drawing, text, identifiers and normalization; PDF and EPS samples | [graph-svg.md](graph-svg.md) | `crates/rondi-cli/tests/graph_svg_vectors.rs` (pending until SVG is implemented) |
 | `rrdcached` request protocol and commands | [rrdcached.md](rrdcached.md) | `crates/rondi-cli/tests/rrdcached_spec_vectors.rs` |
 | `rrdcached` options, listeners, pid file, signals, journal and timers | [rrdcached-daemon.md](rrdcached-daemon.md) | `crates/rondi-cli/tests/rrdcached_spec_vectors.rs` |
 | Native `.rondi` store: definitions, updates, rows, snapshots | [native-store.md](native-store.md) | `crates/rondi/tests/native_differential.rs`, `crates/rondi/src/data_source.rs` |

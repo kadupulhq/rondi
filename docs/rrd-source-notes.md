@@ -40,6 +40,7 @@ use it as a source for new work.
 | Client use of a daemon (`--daemon`, `RRDCACHED_ADDRESS`) | [cli.md](compatibility/cli.md) CLI-41 to CLI-46; [create.md](compatibility/create.md) CR-72, CR-73 |
 | `PRINT` and `GPRINT` formats, SI scaling, `strftime` and duration suffixes, `--imginfo` | [format-strings.md](compatibility/format-strings.md) FS-1 to FS-52; [graph.md](compatibility/graph.md) GR-83 |
 | Graph options, elements, value range, image size and legend layout | [graph.md](compatibility/graph.md) sections 2 to 11 (GR-60 to GR-73 for layout) |
+| SVG output of `graph` (structure, numbers, colors, clipping, text as glyphs); PDF and EPS samples | [graph-svg.md](compatibility/graph-svg.md) SV-1 to SV-93 |
 | `xport` | [graph.md](compatibility/graph.md) section 12 (GR-88 to GR-94) |
 | VDEF functions and their arithmetic | [graph.md](compatibility/graph.md) GR-46, GR-49, GR-100 |
 | RPN operators in CDEF, VDEF and xport, including sort order with unknowns and infinities | [rpn.md](compatibility/rpn.md) |

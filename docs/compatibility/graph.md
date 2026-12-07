@@ -21,6 +21,8 @@ Related specifications, which this one does not repeat:
 - [rpn.md](rpn.md): the RPN language of `CDEF` and the values it produces.
 - [time-spec.md](time-spec.md): at-style times in `--start`, `--end` and
   the `start=`/`end=` fields of `DEF`.
+- [graph-svg.md](graph-svg.md): the SVG document (and PDF and EPS
+  samples) written for `--imgformat SVG|PDF|EPS`.
 - [cli.md](cli.md): command dispatch, `rrdtool graph` with no arguments
   (help), pipe mode, `RRDCACHED_ADDRESS` handling and exit status in
   general.
@@ -1886,12 +1888,12 @@ compared is the PNG width and height, the size line, the print lines, the
 `graphv` keys, the data formats and the error text.
 
 **GR-93** (bb; rondi-policy). Vector formats. The reference writes SVG,
-PDF and EPS for `--imgformat SVG|PDF|EPS`, with a size line computed from
-the vector backend's text metrics (481x155 where PNG gives 481x141 for
-the same elements; `imgformat-004` to `-006`, `out-013`, `-016` to
-`-019`). Rondi policy (RD-006): these formats are refused before any
-output with `ERROR: RRDtool graph format <FORMAT> is unsupported`,
-exit 1.
+PDF and EPS for `--imgformat SVG|PDF|EPS`, with the same size line and
+`graphv` keys as PNG (481x155 for `LINE1:x#ff0000:x` in every format;
+`imgformat-001` to `-006`, `out-013`, `-016` to `-019`). The documents
+themselves are specified in [graph-svg.md](graph-svg.md). Rondi policy
+(RD-006): these formats are refused before any output with
+`ERROR: RRDtool graph format <FORMAT> is unsupported`, exit 1.
 
 **GR-91** (bb; compat). PNG size. The reference renders any image whose
 sides are at most 32767 pixels, whatever its pixel count: `-D -w 32767
