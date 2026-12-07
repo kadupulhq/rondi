@@ -3891,6 +3891,11 @@ fn rrdtool_info(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 /// file's fields: type 0 like `%0.10e` (or `NaN`), type 1 as an unsigned
 /// number and type 2 quoted (rrdcached.md RC-60, cli.md CLI-83).
 fn print_daemon_info(body: &str) -> Result<(), Box<dyn std::error::Error>> {
+    // Compatibility: a type-0 value is read with the locale's strtod and
+    // printed with its decimal point, so under a comma locale the daemon's
+    // `5.0e-01` reads as 5 and prints as `5,0000000000e+00`.
+    // Provenance: black-box; docs/compatibility/cli.md CLI-49, CLI-83.
+    let point = print_format::locale_decimal_point();
     let mut out = Vec::new();
     for line in body.lines() {
         let mut fields = line.splitn(3, ' ');
@@ -3898,7 +3903,11 @@ fn print_daemon_info(body: &str) -> Result<(), Box<dyn std::error::Error>> {
         let kind = rondi::c_strtol(fields.next().unwrap_or_default(), 10).0;
         let value = fields.next().unwrap_or_default();
         match kind {
-            0 => writeln!(out, "{key} = {}", format_info_float(c_strtod(value)))?,
+            0 => writeln!(
+                out,
+                "{key} = {}",
+                format_info_float(c_strtod(value), &point)
+            )?,
             // strtoul: a negative number wraps around.
             1 => writeln!(out, "{key} = {}", c_strtoul(value))?,
             2 => writeln!(out, "{key} = \"{value}\"")?,
@@ -3962,6 +3971,9 @@ fn print_info(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
     }
     // RRDtool's info output writes names and strings with %s, byte for byte.
     let mut out = Vec::new();
+    // Compatibility: floating point values use the numeric locale's decimal
+    // separator. Provenance: black-box; docs/compatibility/cli.md CLI-49.
+    let point = print_format::locale_decimal_point();
     writeln!(out, "filename = \"{filename}\"")?;
     writeln!(out, "rrd_version = \"{}\"", info.version)?;
     writeln!(out, "step = {}", info.step)?;
@@ -3992,13 +4004,13 @@ fn print_info(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
             key(&mut out, "minimal_heartbeat");
             writeln!(out, "{}", source.heartbeat)?;
             key(&mut out, "min");
-            writeln!(out, "{}", format_info_value(source.minimum))?;
+            writeln!(out, "{}", format_info_value(source.minimum, &point))?;
             key(&mut out, "max");
-            writeln!(out, "{}", format_info_value(source.maximum))?;
+            writeln!(out, "{}", format_info_value(source.maximum, &point))?;
         }
         quoted(&mut out, "last_ds", &source.raw_last_value);
         key(&mut out, "value");
-        writeln!(out, "{}", format_info_float(source.pdp_value))?;
+        writeln!(out, "{}", format_info_float(source.pdp_value, &point))?;
         key(&mut out, "unknown_sec");
         writeln!(out, "{}", source.unknown_seconds)?;
     }
@@ -4017,7 +4029,7 @@ fn print_info(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
                 write!(out, "rra[{index}].{key} = ")?;
                 match value {
                     rondi::holt_winters::InfoValue::Float(v) => {
-                        write!(out, "{}", format_info_float(v))?;
+                        write!(out, "{}", format_info_float(v, &point))?;
                     }
                     rondi::holt_winters::InfoValue::Uint(v) => write!(out, "{v}")?,
                     // `info` quotes strings; rrdcached's INFO does not.
@@ -4031,12 +4043,16 @@ fn print_info(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
             }
             continue;
         }
-        writeln!(out, "rra[{index}].xff = {}", format_rrd_float(archive.xff))?;
+        writeln!(
+            out,
+            "rra[{index}].xff = {}",
+            format_info_float(archive.xff, &point)
+        )?;
         for (ds_index, prep) in archive.cdp_prep.iter().enumerate() {
             writeln!(
                 out,
                 "rra[{index}].cdp_prep[{ds_index}].value = {}",
-                format_info_float(prep.value)
+                format_info_float(prep.value, &point)
             )?;
             writeln!(
                 out,
@@ -5143,16 +5159,18 @@ fn send_rrdcached_multiline_command(
     Err("rrdcached Unix socket commands are unavailable on this platform".into())
 }
 
-fn format_info_float(value: f64) -> String {
+/// An `info` number as `%0.10e` with `point` as the decimal separator;
+/// NaN is spelled `NaN`.
+fn format_info_float(value: f64, point: &str) -> String {
     if value.is_nan() {
         "NaN".to_owned()
     } else {
-        format_rrd_float(value)
+        format_rrd_float(value).replacen('.', point, 1)
     }
 }
 
-fn format_info_value(value: Option<f64>) -> String {
-    value.map_or_else(|| "NaN".to_owned(), format_rrd_float)
+fn format_info_value(value: Option<f64>, point: &str) -> String {
+    format_info_float(value.unwrap_or(f64::NAN), point)
 }
 
 fn inspect_rrd(path: &str) -> Result<rondi::RrdInfo, Box<dyn std::error::Error>> {
@@ -5972,5 +5990,21 @@ mod fetch_format_tests {
         let mut formatter = FetchValueFormatter::new(",".to_owned());
         assert_eq!(rust(&mut formatter, 1.5), "1,5000000000e+00");
         assert_eq!(rust(&mut formatter, -2.5e-300), "-2,5000000000e-300");
+    }
+}
+
+#[cfg(test)]
+mod info_format_tests {
+    use super::{format_info_float, format_info_value};
+
+    #[test]
+    fn info_numbers_take_the_locale_decimal_point() {
+        assert_eq!(format_info_float(1100.0, ","), "1,1000000000e+03");
+        assert_eq!(format_info_float(-2.5e-300, ","), "-2,5000000000e-300");
+        assert_eq!(format_info_float(0.5, "."), "5.0000000000e-01");
+        assert_eq!(format_info_float(f64::NEG_INFINITY, ","), "-inf");
+        assert_eq!(format_info_float(f64::NAN, ","), "NaN");
+        assert_eq!(format_info_value(None, ","), "NaN");
+        assert_eq!(format_info_value(Some(1000.0), ","), "1,0000000000e+03");
     }
 }

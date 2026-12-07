@@ -181,7 +181,17 @@ name: `graph '' ...` renders and then fails with
 and exits 0; no file is written (`grammar-055`, `-056`, `-060`, `-061`,
 `out-008`, `layout-070`, `-071`). `COMMENT` alone does not count as a graph
 element (`layout-071`). `HRULE`, `VRULE`, `LINE`, `AREA`, `TICK` and
-`GPRINT` do (`layout-072`, `scale-196` to `-200`).
+`GPRINT` do (`layout-072`, `scale-196` to `-200`); `SHIFT` and `TEXTALIGN`
+do not. This holds for `graph` and `graphv`, for a file name, `-` and
+`/dev/null`, with `--lazy`, `--title` or `--watermark`, and an existing
+file of that name is left unchanged; `XPORT` elements alone change
+nothing either. In particular `graph` prints no `0x0` size line in this
+case. The size line belongs to the summary that `graph` prints when the
+run produced anything to report: a `PRINT` line (GR-4, also with
+`XPORT`), an `--imginfo` line (`<name> 0 0` without an image, and then
+no size line, GR-83) or `--add-jsontime` data (`0x0`, followed by the
+`no XPORT found` error when there is no `XPORT`). With nothing to report
+and an unreachable `--daemon`, the error is printed alone.
 
 **GR-4** (bb; compat). A graph with print elements (`PRINT`) and no graph
 element computes the prints, writes no image and prints `0x0` as the size
@@ -1231,6 +1241,30 @@ changes the metrics in a host-dependent way (`layout-049`). (Fitted to
 The font sizes default to 9 (title), 7 (axis), 8 (unit), 8 (legend) and
 5.5 (watermark); `--font DEFAULT:<size>:` sets all five.
 
+**GR-114** (bb; platform-specific). `RRD_DEFAULT_FONT`, when set, replaces
+the default font name of all five texts (title, axis, unit, legend,
+watermark); it never changes a size. The value is a font description handed
+to the host's font matching, not a file: a comma list takes the first family
+the host has (`Monospace,Sans` stays monospace, `Sans,Monospace` is
+proportional), a trailing style word applies (`Sans Bold` is wider than
+`Sans`), a trailing size is ignored (`Sans 30` measures like `Sans`), and a
+path such as `/usr/share/fonts/.../DejaVuSansMono.ttf` or an unknown name is
+not loaded but matched like any unknown family, which gives a proportional
+face of the host. An empty value is a name too. A font name in `--font` wins
+over the variable: `--font LEGEND:0:Monospace` changes the legend only,
+`--font DEFAULT:0:<name>` changes all five, and the `--font` options apply
+in order as for sizes (GR-23), so `LEGEND:0:Sans DEFAULT:0:Monospace` leaves
+the legend monospace. `--font TAG:<size>` and `--font TAG:<size>:` without a
+name keep the name the text had. Which face a name selects, and so every
+metric of GR-60, depends on the installed fonts: on the Debian oracle, which
+has only the DejaVu families, `Courier`, `Monospace` and `DejaVu Sans Mono`
+keep the GR-60 metrics, while the legend `legend text here` at size 8, 126
+px wide by default, is 101 px with `Sans`, a path or an unknown name and 102
+px with `Times` or the empty value; on macOS without DejaVu, `Monospace`
+keeps the GR-60 metrics and the other names, `DejaVu Sans Mono` included,
+give 84 px (80 px for the empty value). No vectors: the variable is cleared
+by the harness (section "Compatibility tests").
+
 **GR-61** (bb; compat). With a south legend, for a graph of width W and
 height H, and with *t*, *a*, *u*, *g* and *w* the title, axis, unit,
 legend and watermark sizes (GR-60):
@@ -1934,11 +1968,11 @@ their class; the expectation stays RRDtool's. They are summarized here.
 | Vectors | Rule | Class | Rondi today |
 |---|---|---|---|
 | `imgformat-004` to `-006`, `out-013`, `-016` to `-019` | GR-93 | policy | refuses SVG, PDF, EPS |
-| `grammar-055`, `-056`, `-061`, `out-008`, `order-009`, `-010`, `scan-001`, `-002`, `-009`, `-010`, `-012` to `-014`, `-016`, `-029`, `-031`, `-035`, `-038`, `-039`, `-048`, `-049`, `-057` to `-060`, `-062`, `-072`, `-073`, `-080`, `-087`, `-091`, `repeat-015` | GR-3 | defect | prints `0x0` for a graph with no elements |
 | `def-073` | GR-43 | defect | `-Z` with a missing DS gives `nan`; the reference prints another value (`-5.438596`) |
 | `grid-dash-011`, `line-044`, `-045`, `hrule-027`, `-028`, `vrule-027`, `-028` | GR-24, GR-50, GR-54 | defect | no Cairo warning for zero or negative dashes |
 | `font-003`, `layout-049` (macOS); `font-019` (Linux) | GR-60 | defect | one font's metrics for every family |
 | `legend-030` | GR-60 | defect | CJK fallback metrics |
+| none | GR-114 | defect | `RRD_DEFAULT_FONT` is not read; no font name changes metrics or glyphs |
 | `comment-009` | GR-66 | defect | a legend that starts with an empty `\u` line is 1 px off (RD-024) |
 | `layout-026` to `-028` (Linux) | GR-81 | defect | legend `coords` under `--zoom` |
 
@@ -1965,7 +1999,10 @@ provenance.
    differ from macOS; the `layout` zoom cases record both platforms.
 5. **Fonts other than the default.** `--font` with a family name and
    `RRD_DEFAULT_FONT` change text metrics in a host-dependent way; only the
-   default monospace metrics of GR-60 are specified.
+   default monospace metrics of GR-60 are specified. GR-114 records which
+   texts the variable affects; Rondi does not read it yet, because its
+   renderer measures and draws every text with the GR-60 face and has no
+   font discovery (docs/plans/graph-rendering.md, phase 4).
 6. **`--tabwidth`** below 1 and **`--x-grid` with a zero step** depend on
    undefined reference behavior (Pango warnings with a process id; a
    crash). Rondi finishes without a signal; the outputs are not compared.

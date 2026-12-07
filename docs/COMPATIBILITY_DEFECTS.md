@@ -41,6 +41,7 @@ The audits behind #86 to #98 left these differences open. Each is tracked in the
 | `dump` with `cur_row` far past `row_cnt` | RD-023 | Reported, not reproduced |
 | Legend height and position with runs of empty `\u` lines | RD-024 | Checked |
 | PNG bytes and fonts differ; SVG, PDF and EPS are refused | RD-006 | Checked |
+| `RRD_DEFAULT_FONT` is not read, and no font name changes text metrics (`graph.md` GR-114); needs the font discovery of `docs/plans/graph-rendering.md` phase 4 | RD-006 | Checked |
 | Legend `coords` under `--zoom` on Linux | RD-006 | Reported |
 | rrdcached `FETCH` stops at 10 million rows | RD-017 | Read from code |
 | `graph`, `graphv` and `xport` with `--daemon` send `FLUSH` per file, where RRDtool sends one `FETCH` per DEF | RD-025 | Checked against GR-37 (no vectors) |
@@ -84,3 +85,5 @@ IDs are not reused. The pull request listed closed these entries, or the gaps na
 | RD-019 | `tune --daemon` sent only the options, so `DS:`, `DEL:`, `DELRRA:`, `RRA#` and `RRA:` words never reached rrdcached, and Rondi's rrdcached refused them and `--step` in a TUNE request. The client now sends the command line as RRDtool 1.11.0 does and the daemon applies it (`rrdcached.md` RC-92, RC-93), checked in all four pairings of RRDtool's and Rondi's client and daemon. | #209 |
 | RD-001, RD-004 (part) | `tune` structure changes (`DEL:`, `DS:`, `DELRRA:`, `RRA#`, `RRA:`, `--step`) refused files with Holt-Winters archives and words that add them (TM-60), in the CLI and in rrdcached's `TUNE`. They now follow RRDtool 1.11.0 (`tune-modify.md` TM-68 to TM-74); `update` of the section 5 files this can produce stays refused. | #212 |
 | RD-001 (part) | `update` read the Holt-Winters prediction and deviation in one fixed order, so a file whose archives are stored in another order got a different FAILURES history, and in some states different DEVPREDICT, DEVSEASONAL and SEASONAL rows (`holt-winters.md` HW-25); it refused files with several Holt-Winters groups or with a second DEVPREDICT or FAILURES archive (HW-24), and groups whose archives all take more than one PDP per row (HW-22), and season and prediction archives whose links name an archive of the wrong type (HW-26). | #215 |
+| RD-006 (part) | `graph` and `graphv` with nothing to draw or print printed a `0x0` size line; they now print nothing, as RRDtool 1.11.0 does (`graph.md` GR-3, `cli.md` CLI-39). | #216 |
+| RD-002 (part) | `info` printed floating point values with a point under a numeric locale whose decimal separator is a comma; it now uses the locale's separator as RRDtool 1.11.0 does (`cli.md` CLI-49, vectors `cli-locale-002`, `-006`, `-010`). | #216 |
