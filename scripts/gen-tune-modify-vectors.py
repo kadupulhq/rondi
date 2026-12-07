@@ -232,6 +232,18 @@ def inputs():
         [["1100000100:1:2:3:4:5:6:7:1234567890123456789012345678",
           "1100000160:1:2:3:4:5:6:7:1234567890123456789012345678"]],
     )
+    # Holt-Winters archives (holt-winters.md, TM-68 to TM-74): an implicit
+    # group beside a classic archive, updated through two seasons with gaps.
+    def hw_sample(i, t):
+        a = "U" if i % 11 == 7 else str([10, 20, 40, 20][i % 4] + i // 4)
+        return f"{t}:{a}:{30 + (i * 3) % 7}"
+
+    out["hw"] = (
+        ["--start", "1000000080", "--step", "60",
+         "DS:a:GAUGE:120:U:U", "DS:b:GAUGE:120:U:U",
+         "RRA:AVERAGE:0.5:1:6", "RRA:HWPREDICT:12:0.3:0.2:4"],
+        [series(1000000080, 60, 30, hw_sample)],
+    )
     return out
 
 
@@ -270,14 +282,21 @@ def build_inputs(rrdtool, workdir, only=None):
 # their cases carry their final expectations.
 COMPUTE_PENDING = False
 
+# TM-68 to TM-74 (Holt-Winters archives in structure changes): pending in
+# Rondi, which refuses them (TM-60), so their cases are recorded as
+# `unsupported`. Set to false once Rondi implements them, then run `append`;
+# the Rust test must then mask the bytes of TM-72 as mask_offsets() does.
+HW_PENDING = True
+
 
 def cases():
     """(input, args, expectation written to cases.tsv, final expectation)."""
     c = []
 
-    def add(inp, *args, expect="same", pending=None):
+    def add(inp, *args, expect="same", pending=None, gate="compute"):
         final = pending or expect
-        written = "unsupported" if pending and COMPUTE_PENDING else final
+        held = HW_PENDING if gate == "hw" else COMPUTE_PENDING
+        written = "unsupported" if pending and held else final
         c.append((inp, list(args), written, final))
 
     # Data sources: add each type, delete, delete all, re-add.
@@ -513,7 +532,7 @@ def cases():
     add("base", "DS:x:GAUGE:600:U:U", "DS:bad", expect="clean-error")
     add("base", "RRA#0:+4294967295", expect="clean-error")
     add("base", "DS:y:COMPUTE:g,2,*", pending="same")
-    add("base", "RRA:HWPREDICT:100:0.1:0.0035:10", expect="unsupported")
+    add("base", "RRA:HWPREDICT:100:0.1:0.0035:10", pending="same", gate="hw")
     # TM-12: any white space before a number, numbers of 2^64 or more
     # saturate before the reduction modulo 2^32, a hexadecimal prefix stops
     # at the 0.
@@ -619,6 +638,52 @@ def cases():
     # would-be offset (TM-66): a last_ds string, or nothing past the end.
     add("computewide", *[f"DEL:g{i}" for i in range(5)], pending="same")
     add("computewide", *[f"DEL:g{i}" for i in range(7)], pending="same")
+    # TM-68 to TM-74: Holt-Winters archives. The `hw` input holds AVERAGE
+    # (archive 0) and the implicit group HWPREDICT, SEASONAL, DEVSEASONAL,
+    # DEVPREDICT, FAILURES (archives 1 to 5).
+    for args in [
+        ["DS:n:GAUGE:120:U:U"],
+        ["DEL:b"],
+        ["DEL:a", "DS:c:COUNTER:120:0:U"],
+        ["RRA#0:+2"],
+        ["RRA#1:+3"],
+        ["RRA#2:+2"],
+        ["RRA#3:-1"],
+        ["RRA#4:+2"],
+        ["RRA#5:=4"],
+        ["RRA#1:-5", "RRA#2:=6"],
+        ["DELRRA:0"],
+        ["DELRRA:1"],
+        ["DELRRA:2"],
+        ["DELRRA:5"],
+        ["DELRRA:1", "DELRRA:2", "DELRRA:3", "DELRRA:4", "DELRRA:5"],
+        ["RRA:AVERAGE:0.5:2:4"],
+        ["RRA:HWPREDICT:10:0.1:0.0035:4"],
+        ["RRA:MHWPREDICT:10:0.1:0.0035:4"],
+        ["RRA:HWPREDICT:10:0.1:0.0035:4:3"],
+        ["RRA:MHWPREDICT:8:0.5:0.5:3:smoothing-window=0.4"],
+        ["RRA:SEASONAL:4:0.2:2"],
+        ["RRA:DEVSEASONAL:4:0.2:2:smoothing-window=0.3"],
+        ["RRA:DEVPREDICT:12:4"],
+        ["RRA:FAILURES:12:2:4:4"],
+        ["DS:n:GAUGE:120:U:U", "RRA:HWPREDICT:8:0.5:0.5:4"],
+        ["DELRRA:1", "RRA:HWPREDICT:12:0.3:0.2:4"],
+        ["--step", "30"],
+        ["--step", "20"],
+        ["--step", "30", "RRA#1:+2"],
+    ]:
+        if args[0] == "--step" and len(args) == 2:
+            # TM-50: no operation word, so nothing changes; Rondi matches.
+            add("hw", *args)
+        else:
+            add("hw", *args, pending="same", gate="hw")
+    for args in [
+        ["RRA:MHWPREDICT:100:0.1:0.0035:10"],
+        ["RRA:DEVPREDICT:5:1"],
+        ["RRA:FAILURES:5:2:3:1"],
+        ["RRA:SEASONAL:4:0.2:1", "RRA:AVERAGE:0.5:1:3"],
+    ]:
+        add("base", *args, pending="same", gate="hw")
     return c
 
 
@@ -672,6 +737,20 @@ def mask_offsets(b, args):
                 out.update(range(end + 4, o + 120))
             else:
                 out.update(range(o + 64, o + 120))
+    # TM-72: SEASONAL and DEVSEASONAL archives that the words add get a
+    # random seasonal_smooth_idx (parameter 4). Added archives come last.
+    added = 0
+    for a in args:
+        if a.startswith("RRA:"):
+            f = a.split(":")
+            explicit = len(f) > 6
+            implicit = f[1] in ("HWPREDICT", "MHWPREDICT") and not explicit
+            added += 5 if implicit else 1
+    nds, nrra = word(b, 24), word(b, 32)
+    for k in range(max(0, nrra - added), nrra):
+        o = 128 + 120 * nds + 120 * k
+        if o + 120 <= len(b) and b[o:o + 20].split(b"\0")[0] in (b"SEASONAL", b"DEVSEASONAL"):
+            out.update(range(o + 72, o + 80))
     return out
 
 
@@ -702,6 +781,10 @@ def inspected(cid, args, inp):
     quarter of the cases, every step change and every case on a file with
     COMPUTE sources (whose expressions info and dump show) to bound the
     data size."""
+    if any(a.split(":")[1:2] in (["HWPREDICT"], ["MHWPREDICT"], ["SEASONAL"],
+                                 ["DEVSEASONAL"]) for a in args if a.startswith("RRA:")):
+        # TM-72: dump shows the random seasonal_smooth_idx of added archives.
+        return False
     return (int(cid[:3]) % 4 == 0 or "--step" in args or "-t" in args
             or inp.startswith("compute"))
 

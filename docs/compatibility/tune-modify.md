@@ -504,12 +504,12 @@ exist, deleting a data source that does not exist and `RRA#i:+0` or `=n`
 with the current count all still rewrite the file (TM-27 rotation and the
 other rules apply), with exit status 0.
 
-**TM-60** (black-box; should). In structure changes Rondi refuses
-Holt-Winters archives (`HWPREDICT`, `MHWPREDICT`, `SEASONAL`,
-`DEVSEASONAL`, `DEVPREDICT`, `FAILURES`), both when a word adds one and
-when the file already holds one, with its own `... not supported by Rondi`
-error, and leaves the file unchanged. The reference accepts them. This
-specification does not describe their effect. The Holt-Winters header
+**TM-60** (historical). Rondi refuses Holt-Winters archives (`HWPREDICT`,
+`MHWPREDICT`, `SEASONAL`, `DEVSEASONAL`, `DEVPREDICT`, `FAILURES`) in
+structure changes, both when a word adds one and when the file already
+holds one, with its own `... not supported by Rondi` error, and leaves the
+file unchanged. The reference accepts them; section 12 (TM-68 to TM-74)
+specifies the result, implementation pending. The Holt-Winters header
 options are implemented as [`holt-winters.md`](holt-winters.md) section 4
 describes. `COMPUTE` data sources are specified in section 11 and are not
 refused.
@@ -664,15 +664,106 @@ last update at a step boundary *T* (only `d`'s value is shown):
 - With `c = c,1,ADDNAN` (a self reference) every step stores 1, and with
   `c = a,c,+` every step stores unknown.
 
+## 12. Holt-Winters archives
+
+These rules describe structure changes on files that hold Holt-Winters
+archives and words that add one. All are black-box, observed with RRDtool
+1.11.0 on macOS arm64 and, after the masks and NaN folding of the vectors,
+identically on Linux aarch64 and x86_64. The examples use the `hw` input,
+whose archives are `AVERAGE` (0) and the implicit group `HWPREDICT`,
+`SEASONAL`, `DEVSEASONAL`, `DEVPREDICT`, `FAILURES` (1 to 5). Rondi refuses
+all of them (TM-60); the vectors record them as `unsupported` while
+`HW_PENDING` is set in the generator.
+
+**TM-68** (black-box; must, implementation pending). Holt-Winters
+archives take part in every rule above as classic archives do, except
+where this section says otherwise. In particular a kept definition is
+copied byte for byte (TM-26): no parameter is adjusted, and the
+dependency index (parameter 3, [`create.md`](create.md) CR-35) is not
+renumbered when `DELRRA` removes an earlier archive. `DELRRA:0` on the
+`hw` input therefore leaves every link one past its partner, so links
+name the wrong type or lie past the end; `DELRRA` of the prediction
+archive leaves the other four linking to whatever follows. `update` then
+behaves as [`holt-winters.md`](holt-winters.md) HW-26 and the Open
+questions there describe.
+
+**TM-69** (black-box; must, implementation pending). Rows. `RRA#i`
+resizes a Holt-Winters archive by TM-31 to TM-35 and stores it rotated
+with `cur_row` = *n − 1* (TM-27), whatever its type; the group's other
+archives keep their row counts, so a SEASONAL archive may then hold a
+different number of rows from its partner. New rows of a grown
+Holt-Winters archive, and every row of an added one, are unknown, the
+FAILURES rows included (TM-38: only AVERAGE, MIN, MAX and LAST targets
+are filled).
+
+**TM-70** (black-box; must, implementation pending). Sources. A deleted
+source's CDP records and row column go from every archive (TM-28). For a
+source added by `DS:`, each Holt-Winters archive gets the state
+`create` writes ([`holt-winters.md`](holt-winters.md) HW-1) rather than
+TM-28's: `HWPREDICT` and `MHWPREDICT` slots 2 to 5 unknown and slots 6
+and 7 the integer 1; SEASONAL and DEVSEASONAL slots 2 and 3 unknown and
+slot 6 the integer 1; DEVPREDICT slot 0 unknown; FAILURES all zero; the
+other slots zero. Unknown is the platform's NaN (TM-29). The added
+column of every row is unknown, the FAILURES rows included. The kept
+sources' slots, the season counters (HW-17, kept in the first source's
+slot) and the rows are unchanged.
+
+**TM-71** (black-box; must, implementation pending). Added definitions.
+A Holt-Winters `RRA:` word is read with the grammar of `create`
+([`create.md`](create.md) CR-32 to CR-36) and appended after the kept
+archives in word order:
+
+- A `HWPREDICT` or `MHWPREDICT` word with no sixth field creates the
+  implicit group of CR-36 right after it: SEASONAL, DEVSEASONAL,
+  DEVPREDICT and FAILURES with the default parameters of CR-36, and
+  links computed from the prediction archive's position in the result,
+  as `create` computes them from its position in the new file.
+- A sixth field makes the word explicit and is stored as its value
+  minus one, as CR-35 says, whatever it holds: `smoothing-window=0.4`
+  reads as 0 and is stored as 2^64 − 1, and no other archive is added.
+- `SEASONAL`, `DEVSEASONAL`, `DEVPREDICT` and `FAILURES` words add one
+  archive each, with the link stored as the field minus one. A SEASONAL
+  or DEVSEASONAL word without `smoothing-window` stores 0.05 (as
+  `create` does for explicit definitions); the archives of an implicit
+  group store 0.
+- The version string is not raised (TM-21), even when the result holds
+  an `MHWPREDICT` archive or a stored smoothing window.
+
+**TM-72** (black-box; must, with a mask). The `seasonal_smooth_idx`
+(parameter 4) of each SEASONAL and DEVSEASONAL archive a word adds is a
+value below its row count that varies between runs; within one command
+the observed values were the same for every added archive. Kept archives
+keep theirs. The vectors mask these 8 bytes, and do not record `info`
+and `dump` (`dump` shows the value) for cases that add such archives.
+
+**TM-73** (black-box; must, implementation pending). Consolidation state
+of an added Holt-Winters archive: TM-45 to TM-47 apply as to a classic
+archive, not HW-1. With one PDP per row the chosen candidate's newest
+row is folded once, so `value` is that row's value (or
+`unknown_datapoints` is 1), `primary_value` follows TM-46 and
+`secondary_value` TM-47; every other slot is zero, including the
+prediction state (slots 2 to 7) and the season counter. A later `update`
+therefore starts from a known intercept, slope and count of zero
+(HW-12), not from HW-12 case 1.
+
+**TM-74** (black-box; must, implementation pending). `--step`. TM-51
+multiplies the PDPs per row of Holt-Winters archives by *k* as of any
+other archive, but leaves their CDP records unchanged: their
+`unknown_datapoints` is not multiplied, so the FAILURES history bytes are
+kept. The definitions are otherwise kept, `seasonal_smooth_idx`
+included. `update` then follows HW-22 for the stretched group. An equal
+or non-dividing step fails as TM-50 says, and `--step` without an
+operation word changes nothing, as for any file (vectors `402` and `403`,
+which Rondi already matches).
+
 ## Summary by class
 
 Must reproduce exactly: TM-1 to TM-17, TM-20 to TM-35, TM-38 to TM-42,
-TM-45 to TM-54, TM-58, TM-59 and TM-61 to TM-67. Where these touch file
-bytes the vectors compare whole files, masking only TM-24's and TM-64's
-bytes and folding x86_64 NaN signs (TM-29).
+TM-45 to TM-54, TM-58, TM-59, TM-61 to TM-67 and TM-68 to TM-74. Where
+these touch file bytes the vectors compare whole files, masking only
+TM-24's, TM-64's and TM-72's bytes and folding x86_64 NaN signs (TM-29).
 
-Should reproduce: TM-43, TM-44 and TM-57 (per platform), TM-55, TM-56 and
-TM-60.
+Should reproduce: TM-43, TM-44 and TM-57 (per platform), TM-55 and TM-56.
 
 Reference defects not to copy: TM-18 (write garbage then fail, also for
 the `COMPUTE` errors of TM-65), TM-19 (misleading duplicate-name text),
@@ -696,7 +787,9 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
   content (undefined in the reference; not pinned).
 - TM-40, no archive at the grown position: RRDtool's result varies between
   runs; Rondi's is stable (not pinned).
-- TM-60: Holt-Winters additions are refused (expectation `unsupported`).
+- TM-60: structure changes on files with Holt-Winters archives, and
+  words that add one, are refused (TM-68 to TM-74 pending; 32 vectors on
+  the `hw` and `base` inputs, expectation `unsupported`).
 - TM-65 item 4: as for TM-18, Rondi reports a failing `COMPUTE` expression
   without writing the file (intentional; 22 vectors, expectation
   `refuse`).
@@ -714,7 +807,8 @@ also runs every case live against the pinned RRDtool build.
 - `crates/rondi-cli/tests/data/tune_modify/inputs/*.rrd` are input files
   created and updated by RRDtool 1.11.0 on macOS. They are frozen because
   `create` picks random initial rows. `compute.rrd` and `computewide.rrd`
-  hold computed sources (section 11).
+  hold computed sources (section 11); `hw.rrd` holds an implicit
+  Holt-Winters group (section 12).
 - `cases.tsv` lists each case: id, input, Rondi expectation (`same`,
   `refuse`, `clean-error`, `unsupported`) and the tune arguments.
 - `expected/<input>.vectors` holds, for every case on that input, the exit
@@ -730,8 +824,10 @@ also runs every case live against the pinned RRDtool build.
   environment sizes and fails if any byte outside the TM-24 and TM-64 masks
   varies. `append` keeps the committed inputs and vectors and records only
   cases added since; it also rewrites the expectations in `cases.tsv`, which
-  is how the `COMPUTE` cases were switched on (`COMPUTE_PENDING`). The
-  Rust tests mask the bytes of TM-24 and TM-64.
+  is how the `COMPUTE` cases were switched on (`COMPUTE_PENDING`);
+  `HW_PENDING` holds the Holt-Winters cases of section 12 the same way.
+  The Rust tests mask the bytes of TM-24 and TM-64; switching
+  `HW_PENDING` off also needs TM-72's mask there.
 - `crates/rondi-cli/tests/tune_compute_update_differential.rs` runs
   `update` on files whose computed sources `tune` left referring to
   themselves, to later sources and past the end, against RRDtool, and
