@@ -382,6 +382,98 @@ fn fetch_prints_more_than_ten_million_rows() {
     assert_eq!(rondi, upstream);
 }
 
+// RRDtool's graph and xport read any fetch they can allocate; Rondi keeps
+// one value per DEF row and writes the export as it goes (graph.md GR-92).
+#[test]
+fn xport_exports_more_than_ten_million_rows() {
+    if !pinned_rrdtool_available() {
+        oracle_skip!("skipping: pinned RRDtool 1.11.0 is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let alias = dir.path().join("rrdtool");
+    symlink(env!("CARGO_BIN_EXE_rondi"), &alias).unwrap();
+    let args = [
+        "xport",
+        "--start",
+        "1700000000",
+        "--end",
+        "4700000600",
+        "--step",
+        "300",
+        "--maxrows",
+        "20000000",
+        "--json",
+        "DEF:x=a.rrd:x:AVERAGE",
+        "CDEF:y=x,UN,0,x,IF",
+        "XPORT:x",
+        "XPORT:y",
+    ];
+    let upstream = streamed_summary(Path::new("rrdtool"), dir.path(), &args);
+    let rondi = streamed_summary(&alias, dir.path(), &args);
+    assert_eq!(upstream.0, Some(0), "{}", upstream.1);
+    assert!(upstream.2 > 10_000_000, "{} lines", upstream.2);
+    assert_eq!(rondi, upstream);
+}
+
+// A year at a 1 s step (31,536,000 rows), as in graph.md GR-92. About
+// 1.6 GB passes through each pipe and RRDtool peaks near 500 MB, so it
+// runs only when asked for: `cargo test -- --ignored`.
+#[test]
+#[ignore = "reads 31.5 million rows from RRDtool and Rondi"]
+fn xport_exports_a_year_at_one_second() {
+    if !pinned_rrdtool_available() {
+        oracle_skip!("skipping: pinned RRDtool 1.11.0 is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let status = Command::new("rrdtool")
+            .current_dir(dir.path())
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    run(&[
+        "create",
+        "s.rrd",
+        "--start",
+        "1700000000",
+        "--step",
+        "1",
+        "DS:x:GAUGE:10:U:U",
+        "RRA:AVERAGE:0.5:1:100000",
+    ]);
+    let updates: Vec<String> = (1..=5000)
+        .map(|second| format!("{}:{}", 1_700_000_000 + second, second % 100))
+        .collect();
+    let mut update = vec!["update", "s.rrd"];
+    update.extend(updates.iter().map(String::as_str));
+    run(&update);
+    let alias = dir.path().join("rrdtool");
+    symlink(env!("CARGO_BIN_EXE_rondi"), &alias).unwrap();
+    let args = [
+        "xport",
+        "--start",
+        "1668469000",
+        "--end",
+        "1700005000",
+        "--step",
+        "1",
+        "--maxrows",
+        "40000000",
+        "DEF:x=s.rrd:x:AVERAGE",
+        "XPORT:x",
+    ];
+    let upstream = streamed_summary(Path::new("rrdtool"), dir.path(), &args);
+    let rondi = streamed_summary(&alias, dir.path(), &args);
+    assert_eq!(upstream.0, Some(0), "{}", upstream.1);
+    assert!(upstream.2 > 31_536_000, "{} lines", upstream.2);
+    assert_eq!(rondi, upstream);
+}
+
 // RRDtool and :679.
 #[test]
 fn update_options() {

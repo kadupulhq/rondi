@@ -8,7 +8,7 @@ and error texts; the syntax and meaning of `DEF`, `CDEF`, `VDEF`, `LINE`,
 `SHIFT`, `TEXTALIGN` and `XPORT`; the time range and step; the value range
 of the y axis; the image size and legend layout that `graphv` reports; what
 is written to standard output, standard error and the output file; and the
-two resource limits Rondi adds (RD-016, RD-017). It is written so that the
+image and fetch sizes at which the reference fails (GR-91, GR-92). It is written so that the
 graph front end can be implemented from it and from the vectors without
 reading RRDtool's source or Rondi's current graph modules.
 
@@ -148,7 +148,7 @@ directory as `<dir>`.
 | `data` | `--imgformat` XML, XMLENUM, JSON, JSONTIME, CSV, TSV, SSV |
 | `xport` | `xport` options, elements and output |
 | `out` | output files, `-`, `graphv -`, `--imginfo` output, `--lazy` |
-| `limit` | image size and fetch size limits (RD-016, RD-017) |
+| `limit` | large images and long fetches (GR-91, GR-92) |
 | `order` | the order in which option values and times are checked (GR-17) |
 | `scan` | how `--font`, `--color`, `--x-grid`, `--y-grid`, `--right-axis`, `--grid-dash` and `--right-axis-range` read their values |
 | `lazy` | `--lazy` against files the previous step wrote (GR-84) |
@@ -366,7 +366,7 @@ ignored: `' 50'`, `50abc`, `+30` are accepted; `1e2` is 1, `0x20` is 0,
 `ERROR: width below 10 pixels`, a height below 10 with
 `ERROR: height below 10 pixels` (`num-001` to `-022`). Values that do not
 fit a C `long` are **undefined** (the reference crashes, `num-011`,
-`-014`); Rondi refuses them through RD-016.
+`-014`); Rondi runs them to the Cairo error of GR-91.
 
 **GR-21** (bb; compat). Floating-point options (`-u`, `-l`, `-m`, `-T`,
 `--vertical-label-angle`, `--right-axis-label-angle`, the numbers of
@@ -792,7 +792,7 @@ be shifted by a VDEF (`element-050`).
   and with `-Z` gives unknown values.
 - With `-Z`, a missing file or data source gives unknown values instead of
   an error (`def-072`); a bad CF is still an error (`def-074`), and so is
-  a fetch over the GR-92 limit. A file that cannot be read under `-Z` also
+  a fetch too long to allocate (GR-92). A file that cannot be read under `-Z` also
   clears an earlier unreachable-daemon error (GR-26); a missing data
   source does not.
 
@@ -1859,48 +1859,49 @@ the same elements; `imgformat-004` to `-006`, `out-013`, `-016` to
 output with `ERROR: RRDtool graph format <FORMAT> is unsupported`,
 exit 1.
 
-**GR-91** (bb; rondi-policy). PNG size. The reference renders any image
-whose sides are at most 32767 pixels; one pixel more on a side fails in
-Cairo with GR-85 after the size line is printed (`limit-001` to `-016`).
-It allocates per-pixel memory before that point; RD-016 records 1.64 GB
-of peak memory for `-w 20000 -h 20000` (read from
-COMPATIBILITY_DEFECTS.md, not re-measured here). Rondi policy (RD-016):
-before any data is read, a PNG graph is refused with
-`ERROR: PNG graph exceeds the 16777216 pixel safety limit`, nothing on
-standard output, when `--width` or `--height` is above 32767 or when the
-image after zoom has more than 16777216 (2^24) pixels (`limit-004`,
-`-006`, `-009`, `-012`, `-015`, `-016`, `-019`). Below those bounds Rondi
-matches the reference, including the Cairo failure of an image side
-above 32767 pixels (`limit-002`, `-003`, `-011`). Data formats are not
-limited by this rule (`limit-017`).
+**GR-91** (bb; compat). PNG size. The reference renders any image whose
+sides are at most 32767 pixels, whatever its pixel count: `-D -w 32767
+-h 32767` writes a 32767x32767 PNG and exits 0 (4.3 GB peak memory and
+22 s upstream). An image side above 32767 pixels, before or after
+`--zoom`, fails in Cairo with GR-85 after the size line is printed,
+exit 1 (`limit-001` to `-016`): `-D -w 32768 -h 10`, `-D -w 10 -h 32768`,
+`-w 100000`, `-h 2000000000`, `--zoom 100` and `-w 32686 -h 10 --zoom
+1.0001` all print
+`OOPS: Cairo has issues it can't even die: invalid value (typically too big) for the size of the input (surface, pattern, etc.)`
+and `ERROR: Could not save png to '<name>'`. A canvas above the side
+that `--zoom` brings within it renders (`-w 40000 --zoom 0.5` prints
+`40081x141` and exits 0). The graph is prepared before the surface is made, so a huge
+width still costs the reference memory per pixel column (822 MB for
+`-w 100000000`); `graphv` prints its keys. Data formats are not limited
+(`limit-017`), and SVG, PDF and EPS accept any size (EPS prints the Cairo
+warning above a 32767-pixel side but exits 0; Rondi refuses those formats,
+GR-93). An image side past 2^31 − 1 pixels wraps in the reference's
+32-bit sizes (`-h 2147483647` prints `481x-2147483608`); Rondi prints the
+unwrapped size, with the same Cairo error and exit status.
 
-**GR-92** (bb; rondi-policy). Fetch size. The reference reads any range it
-can allocate; `graph`, `graphv` and `xport` fetch the whole range of each
-DEF into memory (10 million rows of a 60 s archive need 170 MB upstream).
-Rondi policy (RD-017): a DEF whose fetch would return more than 10,000,000
-rows fails before any data is read with
-`ERROR: unsupported RRD operation: RRD fetch range exceeds the 10 million row safety limit`,
-nothing on standard output (`limit-020` to `-025`; the reference prints
-the result). The rows counted are those `rrdtool fetch` returns for the
-DEF's window: from 1000000000 to 1599999940 a 60 s archive gives exactly
-10,000,000 rows, which is within the limit, so the reference result is
-the expectation (`limit-026`, `-027`). `rrdtool fetch` streams and is not
-limited.
-
-The same limit and text apply to the series Rondi builds after the
-fetch: a DEF's unknown values under `-Z`, a reduced DEF, a CDEF's common
-window, and the grid that exported and drawn series share (GR-48). That
-grid's step is the greatest common divisor of the series' steps, so
-series of 1800 s and 1801 s share a 1 s grid, and a window of more than
-10,000,000 s is refused. The reference draws such graphs.
+**GR-92** (bb; compat). Fetch size. The reference reads any range it can
+allocate; `graph`, `graphv` and `xport` fetch the whole range of each DEF
+into memory, eight bytes per row per data source (an `xport` of
+31,536,000 rows at a 1 s step peaks at 490 MB upstream). A fetch too long
+to allocate fails with `ERROR: malloc fetch data area`, nothing on
+standard output, also with `-Z` (a window of about 10^14 s at a 1 s
+step on the macOS arm64 reference host). Where the allocator grants an
+allocation larger than memory, both programs fill it until the system
+stops them (10^12 s at a 1 s step there): Rondi does not limit this. The `limit-020` to `-027` vectors read 10,000,000 rows and more of
+a 60 s archive. Rondi keeps one value per row of the DEF's data source and
+reads the series it builds afterwards (a DEF's unknown rows under `-Z`, a
+reduced DEF, a CDEF's common window) the same way, while the grid that
+exported and drawn series share (GR-48) is never allocated: the export
+and the drawing read each grid row from the series as it is written, so
+series with coprime steps (1800 s and 1801 s share a 1 s grid) draw over
+any window. The 31,536,000-row `xport` above peaks at 245 MB in Rondi
+with the same output.
 
 ## Rondi policies
 
 | Rule | Reference | Rondi |
 |---|---|---|
 | GR-93 | writes SVG, PDF, EPS | refuses with `ERROR: RRDtool graph format <F> is unsupported` (RD-006) |
-| GR-91 | renders up to 32767 px per side | refuses a graph side above 32767 or an image above 2^24 pixels (RD-016) |
-| GR-92 | fetches any range | refuses more than 10 million rows per fetch, series or shared grid (RD-017) |
 
 The replay test requires Rondi's standard error to contain the policy
 text for each of these vectors.
@@ -1933,8 +1934,6 @@ their class; the expectation stays RRDtool's. They are summarized here.
 | Vectors | Rule | Class | Rondi today |
 |---|---|---|---|
 | `imgformat-004` to `-006`, `out-013`, `-016` to `-019` | GR-93 | policy | refuses SVG, PDF, EPS |
-| `limit-004`, `-006`, `-009`, `-012`, `-015`, `-016`, `-019` | GR-91 | policy | refuses large PNG graphs |
-| `limit-020` to `-025` | GR-92 | policy | refuses fetches over 10 million rows |
 | `grammar-055`, `-056`, `-061`, `out-008`, `order-009`, `-010`, `scan-001`, `-002`, `-009`, `-010`, `-012` to `-014`, `-016`, `-029`, `-031`, `-035`, `-038`, `-039`, `-048`, `-049`, `-057` to `-060`, `-062`, `-072`, `-073`, `-080`, `-087`, `-091`, `repeat-015` | GR-3 | defect | prints `0x0` for a graph with no elements |
 | `def-073` | GR-43 | defect | `-Z` with a missing DS gives `nan`; the reference prints another value (`-5.438596`) |
 | `grid-dash-011`, `line-044`, `-045`, `hrule-027`, `-028`, `vrule-027`, `-028` | GR-24, GR-50, GR-54 | defect | no Cairo warning for zero or negative dashes |

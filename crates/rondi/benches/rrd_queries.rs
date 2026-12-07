@@ -66,6 +66,12 @@ impl Fixture {
         image.fetch(&mut |_, _| Ok(None)).unwrap();
         image.compute().unwrap();
         let data = image.export(false).unwrap();
+        // The export reads its rows as they are written; read every one.
+        let mut sum = 0.0;
+        for row in 0..data.rows {
+            sum += data.row(&image, row).sum::<f64>();
+        }
+        std::hint::black_box(sum);
         (image, data)
     }
 }
@@ -105,7 +111,7 @@ fn main() {
         ] {
             let script = fixture.script(expression);
             let (image, data) = fixture.calculate(&script);
-            assert_eq!(data.rows.len() as u64, fixture.rows);
+            assert_eq!(data.rows as u64, fixture.rows);
             let maximum = image
                 .elements
                 .iter()

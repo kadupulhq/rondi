@@ -384,8 +384,7 @@ impl Graph {
         }
     }
 
-    /// The grid shared by the series of the elements `sources` (GR-48),
-    /// refused above 10 million rows (GR-92).
+    /// The grid shared by the series of the elements `sources` (GR-48).
     pub fn grid(&self, sources: &[usize]) -> Result<Grid, StoreError> {
         data::grid(self, sources.iter().map(|&index| &self.elements[index]))
     }

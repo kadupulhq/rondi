@@ -19,7 +19,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::Path;
 
-/// The most rows a fetch collected in memory may return (FE-11, RD-017).
+/// The most rows a fetch collected in memory may return (FE-11).
 const MAX_COLLECTED_FETCH_ROWS: usize = 10_000_000;
 
 /// Fetches from the `.rrd` file at `path` and collects the rows; see
@@ -45,7 +45,7 @@ pub fn fetch_rrd_file(
 /// Fetches from a file the caller opened, under a shared RRD lock, and
 /// collects the rows in memory. `path` names the file in errors.
 // Rondi policy: a collected result of more than 10,000,000 rows is refused
-// before anything is read (fetch.md FE-11, graph.md GR-92, RD-017).
+// before anything is read (fetch.md FE-11).
 pub fn fetch_rrd_open_file(
     file: File,
     path: &Path,
@@ -303,6 +303,122 @@ fn oldest_row(current: u64, rows: u64) -> u64 {
     current.wrapping_add(1) % rows
 }
 
+/// A fetch whose archive and rows are chosen but not yet read.
+struct Located {
+    file: RrdFileLock,
+    info: RrdInfo,
+    archive: usize,
+    span: Span,
+    stamps: Stamps,
+    /// The result rows the archive holds.
+    held: Range<usize>,
+    file_len: u64,
+}
+
+impl Located {
+    fn new(
+        file: File,
+        path: &Path,
+        consolidation: &str,
+        start: i64,
+        end: i64,
+        resolution: u64,
+        row_limit: Option<usize>,
+    ) -> Result<Self, StoreError> {
+        let mut file = RrdFileLock::shared(file)?;
+        let info = read_info(&mut file, path)?;
+        let index = choose_archive(&info, consolidation, start, end, resolution)?;
+        let archive = &info.archives[index];
+        let span = Span::of(&info, archive)?;
+        // Compatibility: a window reaching an archive of zero rows has no
+        // defined result (open.md OP-9); Rondi refuses it. A window wholly
+        // before such an archive is all unknown.
+        // Provenance: black-box compatibility test.
+        if archive.rows == 0 && span.overlap(start, end) >= 0 {
+            return Err(divides_by_zero());
+        }
+        let stamps = Stamps::of_window(start, end, span.step)?;
+        if row_limit.is_some_and(|limit| stamps.count > limit) {
+            return Err(StoreError::RrdUnsupported(
+                "RRD fetch range exceeds the 10 million row safety limit".into(),
+            ));
+        }
+        let file_len = file.metadata()?.len();
+        require_rows_in_file(&info, archive, file_len)?;
+        let held = held_rows(&stamps, &span);
+        Ok(Self {
+            file,
+            info,
+            archive: index,
+            span,
+            stamps,
+            held,
+            file_len,
+        })
+    }
+
+    /// The names of the data sources as a fetch reports them.
+    fn data_sources(&self) -> Vec<String> {
+        // Compatibility: a fetch names each source by the first 19 bytes of
+        // its name (fetch.md FE-12), as the header and DEF lookups show.
+        // Provenance: black-box; fetch.md FE-12.
+        self.info
+            .data_sources
+            .iter()
+            .map(|source| fetched_name(&source.raw_name))
+            .collect()
+    }
+
+    /// Reads the held rows, keeping every value or only those of data
+    /// source `column`, and adds them to `values`.
+    fn read_held(
+        &mut self,
+        column: Option<usize>,
+        values: &mut Vec<f64>,
+    ) -> Result<(), StoreError> {
+        let held = self.held.clone();
+        if held.is_empty() {
+            return Ok(());
+        }
+        let archive = &self.info.archives[self.archive];
+        let rows = archive.rows;
+        let first_stamp = i128::from(self.stamps.at(held.start));
+        // Age 0 is the newest row; the oldest held row is `age` rows older.
+        let age = ((self.span.newest - first_stamp) / i128::from(self.span.step)) as u64;
+        // Both terms are below `rows`, so the sum fits in 128 bits.
+        let position = ((u128::from(oldest_row(archive.current_row, rows))
+            + u128::from(rows - 1 - age))
+            % u128::from(rows)) as u64;
+        let count = held.len() as u64;
+        let before_wrap = count.min(rows - position);
+        let width = self.info.data_sources.len();
+        let row_len = width * VALUE_LEN;
+        let mut keep = |block: &[u8]| match column {
+            None => values.extend(
+                block
+                    .as_chunks::<VALUE_LEN>()
+                    .0
+                    .iter()
+                    .map(|&value| f64::from_le_bytes(value)),
+            ),
+            Some(column) => values.extend(block.chunks_exact(row_len).map(|row| {
+                let (value, _) = row[column * VALUE_LEN..]
+                    .split_first_chunk::<VALUE_LEN>()
+                    .expect("a row holds every data source");
+                f64::from_le_bytes(*value)
+            })),
+        };
+        let mut reader = RowReader {
+            file: &mut self.file,
+            data_offset: archive.data_offset,
+            row_len: row_len as u64,
+            file_len: self.file_len,
+        };
+        reader.read(position, before_wrap, &mut keep)?;
+        reader.read(0, count - before_wrap, &mut keep)
+    }
+}
+
 fn fetch(
     file: File,
     path: &Path,
@@ -312,48 +428,21 @@ fn fetch(
     resolution: u64,
     row_limit: Option<usize>,
 ) -> Result<RrdFetchRows, StoreError> {
-    let mut file = RrdFileLock::shared(file)?;
-    let info = read_info(&mut file, path)?;
-    let index = choose_archive(&info, consolidation, start, end, resolution)?;
-    let archive = &info.archives[index];
-    let span = Span::of(&info, archive)?;
-    // Compatibility: a window reaching an archive of zero rows has no
-    // defined result (open.md OP-9); Rondi refuses it. A window wholly
-    // before such an archive is all unknown.
-    // Provenance: black-box compatibility test.
-    if archive.rows == 0 && span.overlap(start, end) >= 0 {
-        return Err(divides_by_zero());
-    }
-    let stamps = Stamps::of_window(start, end, span.step)?;
-    if row_limit.is_some_and(|limit| stamps.count > limit) {
-        return Err(StoreError::RrdUnsupported(
-            "RRD fetch range exceeds the 10 million row safety limit".into(),
-        ));
-    }
-    let file_len = file.metadata()?.len();
-    require_rows_in_file(&info, archive, file_len)?;
-    let held = held_rows(&stamps, &span);
-    let values = read_held(
-        &mut file,
-        &info,
-        archive,
-        &stamps,
-        &span,
-        held.clone(),
-        file_len,
-    )?;
+    let mut located = Located::new(file, path, consolidation, start, end, resolution, row_limit)?;
+    let mut values = Vec::with_capacity(located.held.len() * located.info.data_sources.len());
+    located.read_held(None, &mut values)?;
+    let Located {
+        info,
+        span,
+        stamps,
+        held,
+        ..
+    } = &located;
     Ok(RrdFetchRows {
         start: stamps.first - stamps.step,
         end: stamps.last(),
         step: span.step.unsigned_abs(),
-        // Compatibility: a fetch names each source by the first 19 bytes of
-        // its name (fetch.md FE-12), as the header and DEF lookups show.
-        // Provenance: black-box; fetch.md FE-12.
-        data_sources: info
-            .data_sources
-            .iter()
-            .map(|source| fetched_name(&source.raw_name))
-            .collect(),
+        data_sources: located.data_sources(),
         // Compatibility: every archive's function name is checked and the
         // last unknown one is reported after the rows (cli.md, fetch).
         // Provenance: black-box compatibility test.
@@ -362,10 +451,78 @@ fn fetch(
             .iter()
             .rev()
             .find_map(|archive| cf_conv_error(&archive.raw_consolidation)),
-        stamps,
-        held,
+        stamps: *stamps,
+        held: held.clone(),
         values,
     })
+}
+
+/// One data source of a fetch with a value for every row, as `graph` and
+/// `xport` hold a DEF.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RrdFetchColumn {
+    /// One step before the first row's stamp.
+    pub(crate) start: i64,
+    /// Seconds per row of the archive read.
+    pub(crate) step: u64,
+    /// The values, unknown ones as NaN; `None` when the file has no data
+    /// source of that name.
+    pub(crate) values: Option<Vec<f64>>,
+}
+
+/// Fetches the rows of data source `data_source` from the `.rrd` file at
+/// `path`. Only that source's values are kept: eight bytes per row, read
+/// from the file in blocks.
+pub(crate) fn fetch_rrd_column(
+    path: &Path,
+    consolidation: &str,
+    start: i64,
+    end: i64,
+    resolution: u64,
+    data_source: &str,
+) -> Result<RrdFetchColumn, StoreError> {
+    let mut located = Located::new(
+        open_rrd_read(path)?,
+        path,
+        consolidation,
+        start,
+        end,
+        resolution,
+        None,
+    )?;
+    let stamps = located.stamps;
+    let step = located.span.step.unsigned_abs();
+    let result = |values| RrdFetchColumn {
+        start: stamps.first - stamps.step,
+        step,
+        values,
+    };
+    let Some(column) = located
+        .data_sources()
+        .iter()
+        .position(|name| name == data_source)
+    else {
+        return Ok(result(None));
+    };
+    let held = located.held.clone();
+    let mut values = Vec::new();
+    // Compatibility: a window too long to hold in memory fails with the
+    // fetch allocation error.
+    // Provenance: black-box compatibility test (xport and graph -Z over
+    // windows of about 10^14 seconds at a 1 s step).
+    values
+        .try_reserve_exact(stamps.count)
+        .map_err(|_| StoreError::Rrd("malloc fetch data area".into()))?;
+    values.resize(held.start, crate::rrd_binary::rrd_nan());
+    located.read_held(Some(column), &mut values)?;
+    for value in &mut values[held.start..] {
+        // Every unknown value reads as the one NaN the graph code uses.
+        if value.is_nan() {
+            *value = crate::rrd_binary::rrd_nan();
+        }
+    }
+    values.resize(stamps.count, crate::rrd_binary::rrd_nan());
+    Ok(result(Some(values)))
 }
 
 /// The result rows whose stamps the archive holds: from the oldest row,
@@ -381,70 +538,55 @@ fn held_rows(stamps: &Stamps, span: &Span) -> Range<usize> {
     clamp(oldest.saturating_sub(first) / step)..clamp((span.newest - first) / step + 1)
 }
 
-/// Reads the values of the `held` result rows, which are consecutive
-/// rows of the archive in age order, possibly wrapping around its ring.
-fn read_held(
-    file: &mut File,
-    info: &RrdInfo,
-    archive: &RrdArchiveInfo,
-    stamps: &Stamps,
-    span: &Span,
-    held: Range<usize>,
+/// Reads whole archive rows from the file in blocks.
+struct RowReader<'f> {
+    file: &'f mut File,
+    data_offset: u64,
+    row_len: u64,
     file_len: u64,
-) -> Result<Vec<f64>, StoreError> {
-    if held.is_empty() {
-        return Ok(Vec::new());
-    }
-    let rows = archive.rows;
-    let first_stamp = i128::from(stamps.at(held.start));
-    // Age 0 is the newest row; the oldest held row is `age` rows older.
-    let age = ((span.newest - first_stamp) / i128::from(span.step)) as u64;
-    // Both terms are below `rows`, so the sum fits in 128 bits.
-    let position = ((u128::from(oldest_row(archive.current_row, rows))
-        + u128::from(rows - 1 - age))
-        % u128::from(rows)) as u64;
-    let count = held.len() as u64;
-    let before_wrap = count.min(rows - position);
-    let row_len = info.data_sources.len() as u64 * VALUE_LEN as u64;
-    let mut bytes = read_rows(file, archive, row_len, position, before_wrap, file_len)?;
-    bytes.extend(read_rows(
-        file,
-        archive,
-        row_len,
-        0,
-        count - before_wrap,
-        file_len,
-    )?);
-    let (values, _) = bytes.as_chunks::<VALUE_LEN>();
-    Ok(values
-        .iter()
-        .map(|&value| f64::from_le_bytes(value))
-        .collect())
 }
 
-/// Reads `count` rows of `row_len` bytes from ring position `position`,
-/// refusing any byte outside the file.
-fn read_rows(
-    file: &mut File,
-    archive: &RrdArchiveInfo,
-    row_len: u64,
-    position: u64,
-    count: u64,
-    file_len: u64,
-) -> Result<Vec<u8>, StoreError> {
-    let outside = || StoreError::RrdFormat("RRA rows extend past the end of the file".into());
-    let offset = position
-        .checked_mul(row_len)
-        .and_then(|offset| archive.data_offset.checked_add(offset))
-        .ok_or_else(outside)?;
-    let length = count.checked_mul(row_len).ok_or_else(outside)?;
-    if offset.checked_add(length).is_none_or(|end| end > file_len) {
-        return Err(outside());
+impl RowReader<'_> {
+    /// The most bytes read at once, rounded down to whole rows.
+    const BLOCK: u64 = 1 << 20;
+
+    /// Reads `count` rows from ring position `position`, refusing any byte
+    /// outside the file, and hands them to `keep` a block at a time.
+    fn read(
+        &mut self,
+        position: u64,
+        count: u64,
+        keep: &mut impl FnMut(&[u8]),
+    ) -> Result<(), StoreError> {
+        let outside = || StoreError::RrdFormat("RRA rows extend past the end of the file".into());
+        let offset = position
+            .checked_mul(self.row_len)
+            .and_then(|offset| self.data_offset.checked_add(offset))
+            .ok_or_else(outside)?;
+        let length = count.checked_mul(self.row_len).ok_or_else(outside)?;
+        if offset
+            .checked_add(length)
+            .is_none_or(|end| end > self.file_len)
+        {
+            return Err(outside());
+        }
+        if length == 0 {
+            return Ok(());
+        }
+        let block_rows = (Self::BLOCK / self.row_len.max(1)).max(1);
+        let block_len = block_rows * self.row_len;
+        let mut buffer = vec![0; usize::try_from(block_len.min(length)).map_err(|_| outside())?];
+        self.file.seek(SeekFrom::Start(offset))?;
+        let mut left = length;
+        while left > 0 {
+            // `buffer` holds at least `left.min(block_len)` bytes.
+            let bytes = &mut buffer[..left.min(block_len) as usize];
+            self.file.read_exact(bytes)?;
+            keep(bytes);
+            left -= bytes.len() as u64;
+        }
+        Ok(())
     }
-    let mut bytes = vec![0; usize::try_from(length).map_err(|_| outside())?];
-    file.seek(SeekFrom::Start(offset))?;
-    file.read_exact(&mut bytes)?;
-    Ok(bytes)
 }
 
 /// The time of the oldest row of archive `archive_index` of the file at
