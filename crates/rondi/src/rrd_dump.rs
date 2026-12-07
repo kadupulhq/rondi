@@ -225,7 +225,10 @@ impl RrdDump {
 
         // Rondi policy: a dump that would divide by zero or list rows the
         // file does not hold fails before anything is written (open.md
-        // OP-9, DU-16 for D = 0). Rows of no data source take no space, so
+        // OP-9, DU-16 for D = 0). An archive of 0 rows, which `create`
+        // makes for a Holt-Winters period of 0, prints an empty
+        // `<database>` as RRDtool does on every build (holt-winters.md
+        // HW-28). Rows of no data source take no space, so
         // without data sources a row count above the file length is
         // refused instead of printing up to 2^64 empty rows.
         // Provenance: specification; open.md OP-9, dump.md DU-16.
@@ -237,7 +240,7 @@ impl RrdDump {
         let mut archives = Vec::with_capacity(rra);
         for archive in &info.archives {
             let row_seconds = archive.pdp_per_row.wrapping_mul(info.step);
-            if row_seconds == 0 || archive.rows == 0 {
+            if row_seconds == 0 {
                 return Err(divides_by_zero());
             }
             require_rows_in_file(&info, archive, file_len)?;
@@ -1084,10 +1087,14 @@ mod tests {
 
     #[test]
     fn checks_fail_before_any_output() {
+        // HW-28: an archive of 0 rows has an empty database, whatever its
+        // current-row word.
         let mut zero_rows = file_bytes();
         zero_rows[STAT_HEAD_LEN + DS_DEF_LEN + 24..STAT_HEAD_LEN + DS_DEF_LEN + 32]
             .copy_from_slice(&0_u64.to_le_bytes());
-        assert!(dump(&zero_rows).is_err());
+        let text = String::from_utf8(dump(&zero_rows).unwrap().0).unwrap();
+        assert!(text.contains("\t\t<database>\n\t\t</database>\n"), "{text}");
+        assert!(!text.contains("<row>"));
         let mut wrapped = file_bytes();
         // 2^63 PDPs of 10 seconds wrap to a row length of 0.
         wrapped[STAT_HEAD_LEN + DS_DEF_LEN + 32..STAT_HEAD_LEN + DS_DEF_LEN + 40]

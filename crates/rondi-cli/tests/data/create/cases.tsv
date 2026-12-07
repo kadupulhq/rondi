@@ -316,8 +316,8 @@
 314-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	undefined	varies-between-runs	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5	RRA:HWPREDICT:20:0.1:0.01:0
 315-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5	RRA:HWPREDICT:20:0.1:0.01:1m
 316-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5	RRA:HWPREDICT:5m:0.1:0.01:1m
-317-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	clean-error	CR-35	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5	RRA:HWPREDICT:20:0.1:0.01:5:9
-318-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	clean-error	CR-35	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5	RRA:HWPREDICT:20:0.1:0.01:5:0
+317-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5	RRA:HWPREDICT:20:0.1:0.01:5:9
+318-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5	RRA:HWPREDICT:20:0.1:0.01:5:0
 319-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5	RRA:SEASONAL:5:0.1:1
 320-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5	RRA:SEASONAL:5:0.1:1:smoothing-window=0.3
 321-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5	RRA:DEVSEASONAL:5:0.1:1
@@ -331,7 +331,7 @@
 329-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:HWPREDICT:20:0.1:-0.1:5
 330-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:HWPREDICT:0:0.1:0.01:5
 331-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:HWPREDICT:20:0.1:0.01
-332-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	clean-error	CR-35	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:HWPREDICT:20:0.1:0.01:5:2:3
+332-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:HWPREDICT:20:0.1:0.01:5:2:3
 333-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:SEASONAL:5:0.1
 334-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:SEASONAL:5:1.5:1
 335-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:SEASONAL:5:0.2:1:smoothing-window=2

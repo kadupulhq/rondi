@@ -354,6 +354,15 @@ pub fn resize_rrd_file(
     if action == RrdResizeAction::Shrink && rows >= layout.archives[archive].0 {
         return Err(rrd_error("This RRA is not that big"));
     }
+    // Compatibility: RRDtool does not finish growing an archive of 0 rows
+    // (a Holt-Winters period of 0); Rondi refuses it before creating the
+    // output.
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-28.
+    if layout.archives[archive].0 == 0 {
+        return Err(StoreError::RrdUnsupported(
+            "resizing an archive of 0 rows is not supported by Rondi".into(),
+        ));
+    }
     let mut input_head = vec![0_u8; info.header_size];
     source.seek(SeekFrom::Start(0))?;
     source.read_exact(&mut input_head)?;

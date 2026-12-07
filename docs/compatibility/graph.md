@@ -773,7 +773,13 @@ be shifted by a VDEF (`element-050`).
   is no CF field. A bare `DEF` is **undefined** (the reference crashes,
   `def-014`).
 - CF is `AVERAGE`, `MIN`, `MAX`, `LAST` (case sensitive); anything else
-  fails with `ERROR: bad CF: <cf>` (`def-001` to `-008`). Which archive
+  fails with `ERROR: bad CF: <cf>` (`def-001` to `-008`). Exception, not
+  covered by vectors: RRDtool 1.11.0 also accepts the Holt-Winters names
+  `HWPREDICT`, `MHWPREDICT`, `SEASONAL`, `DEVSEASONAL`, `DEVPREDICT` and
+  `FAILURES` and
+  reads the archive of that CF (black-box `xport` and `graph` on a file
+  with an implicit group); Rondi rejects them with `bad CF` (open gap,
+  `COMPATIBILITY_DEFECTS.md`). Which archive
   serves a CF the file lacks is not covered here; `f.rrd` has all four.
 - The file is opened when the graph is computed, after all elements are
   parsed: `ERROR: opening '<file>': <strerror>`,

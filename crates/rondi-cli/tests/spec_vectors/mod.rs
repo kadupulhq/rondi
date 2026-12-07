@@ -255,10 +255,15 @@ pub fn masked(bytes: &[u8]) -> Vec<u8> {
     let mut data = pointers + 8 * rra;
     for index in 0..rra {
         let rows = word(bytes, 128 + 120 * ds + 120 * index + 24);
+        // An archive of 0 rows (a Holt-Winters period of 0, create.md
+        // CR-35) holds no data; only its current-row word is masked.
+        if rows == 0 {
+            continue;
+        }
         let length = rows
             .checked_mul(ds as u64 * 8)
             .and_then(|length| usize::try_from(length).ok());
-        let Some(length) = length.filter(|length| rows > 0 && data + length <= bytes.len()) else {
+        let Some(length) = length.filter(|length| data + length <= bytes.len()) else {
             return bytes.to_vec();
         };
         let archive = &bytes[data..data + length];
