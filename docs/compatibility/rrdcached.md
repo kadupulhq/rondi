@@ -119,7 +119,7 @@ input resets it on Linux and closes it normally on macOS.
 
 ### Vector table
 
-961 cases: 855 protocol sessions and 106 daemon cases.
+1027 cases: 921 protocol sessions and 106 daemon cases.
 
 | Group | Cases | Covers | Rules |
 |---|---|---|---|
@@ -925,7 +925,7 @@ removed).
 `scripts/rrdcached-spec-vectors.py --record-rondi` assigns each case to the
 first matching entry of `DIVERGENCE_RULES` and fails on a divergence no
 entry explains; the note of each entry is stored with the case. At the time
-of writing (107 cases):
+of writing (108 cases):
 
 | Class | Cases | Rule | Difference |
 |---|---|---|---|
