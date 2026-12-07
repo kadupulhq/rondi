@@ -353,3 +353,210 @@ fn bare_host_daemon_address_uses_the_default_port() {
         assert_eq!(actual, upstream, "address={address:?}");
     }
 }
+
+/// Runs `tune` with `arguments`, where `{daemon}` stands for the address of
+/// a recording daemon that answers `tune` with `tune_reply`. Returns every
+/// request line, in order, with the exit status and output.
+fn tune_case(
+    program: &Path,
+    directory: &Path,
+    arguments: &[&str],
+    environment: bool,
+    tune_reply: &'static str,
+) -> (Vec<String>, Option<i32>, String, String) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let socket = directory.join("daemon.sock");
+    let _ = std::fs::remove_file(&socket);
+    let address = format!("unix:{}", socket.display());
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let stop = std::sync::Arc::clone(&done);
+    let server = std::thread::spawn(move || {
+        let mut lines = Vec::new();
+        while !stop.load(Ordering::SeqCst) {
+            let mut stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                }
+                Err(error) => panic!("accept failed: {error}"),
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream.set_read_timeout(Some(common::io_timeout())).unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                let reply = match line.split(' ').next().unwrap_or_default() {
+                    "flush" | "FLUSH" => "-1 No such file: x.\n",
+                    "tune" | "TUNE" => tune_reply,
+                    _ => "-1 No such file or directory\n",
+                };
+                // A client that hung up early shows in the recorded lines.
+                let _ = stream.write_all(reply.as_bytes());
+                lines.push(line);
+            }
+        }
+        lines
+    });
+    let arguments: Vec<String> = arguments
+        .iter()
+        .map(|argument| argument.replace("{daemon}", &address))
+        .collect();
+    let mut command = Command::new(program);
+    command
+        .current_dir(directory)
+        .arg("tune")
+        .args(&arguments)
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .env_remove("RRDCACHED_ADDRESS")
+        .env_remove("RRDCACHED_STRIPPATH");
+    if environment {
+        command.env("RRDCACHED_ADDRESS", &address);
+    }
+    let output = command.output().unwrap();
+    done.store(true, Ordering::SeqCst);
+    let lines = server.join().unwrap();
+    let hide = |text: String| {
+        text.replace(&address, "<daemon>")
+            .replace(&directory.display().to_string(), "<dir>")
+    };
+    (
+        lines.into_iter().map(hide).collect(),
+        output.status.code(),
+        String::from_utf8(output.stdout).unwrap(),
+        hide(String::from_utf8(output.stderr).unwrap()),
+    )
+}
+
+/// RC-93: `tune --daemon` flushes the file, sends its whole rearranged
+/// argument vector, structure words included, and forgets the file; only a
+/// failed connection or the TUNE reply's error fails the command.
+#[test]
+fn tune_sends_its_argument_vector_like_rrdtool() {
+    if !available() {
+        return;
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = std::fs::canonicalize(temporary.path()).unwrap();
+    for name in ["a.rrd", "a b.rrd"] {
+        std::fs::write(directory.join(name), b"").unwrap();
+    }
+    let alias = directory.join("rrdtool");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rondi"), &alias).unwrap();
+    let success = "0 Success\n";
+    let cases: &[(&[&str], bool, &'static str)] = &[
+        (
+            &["a.rrd", "--daemon", "{daemon}", "DS:n:GAUGE:600:U:U"],
+            false,
+            success,
+        ),
+        (
+            &[
+                "a.rrd",
+                "-hx:900",
+                "--heartbeat=y:700",
+                "--daemon={daemon}",
+                "DEL:y",
+                "RRA#0:+5",
+            ],
+            false,
+            success,
+        ),
+        (
+            &[
+                "-D",
+                "{daemon}",
+                "-h",
+                "x:9",
+                "a.rrd",
+                "RRA:AVERAGE:0.5:1:5",
+            ],
+            false,
+            success,
+        ),
+        (
+            &["a.rrd", "--daemon", "{daemon}", "--", "-h", "DELRRA:1"],
+            false,
+            success,
+        ),
+        (
+            &[
+                "a.rrd",
+                "--daemon",
+                "{daemon}",
+                "-t",
+                "60",
+                "RRA#0:=20",
+                "junk",
+            ],
+            false,
+            success,
+        ),
+        (
+            &["a b.rrd", "--daemon", "{daemon}", "x\\y", "c d", ""],
+            false,
+            success,
+        ),
+        (
+            &["a.rrd", "--daemon", "{daemon}", "--bogus", "x", "-q"],
+            false,
+            success,
+        ),
+        (
+            &["a.rrd", "--daemon", "{daemon}", "-h"],
+            false,
+            "-1 Got error boom\n",
+        ),
+        (&["a.rrd", "DEL:x"], true, success),
+        (
+            &[
+                "a.rrd",
+                "--daemon",
+                "unix:/nonexistent/daemon.sock",
+                "DEL:x",
+            ],
+            false,
+            success,
+        ),
+    ];
+    for (arguments, environment, reply) in cases {
+        let upstream = tune_case(
+            Path::new("rrdtool"),
+            &directory,
+            arguments,
+            *environment,
+            reply,
+        );
+        let actual = tune_case(&alias, &directory, arguments, *environment, reply);
+        assert_eq!(actual, upstream, "arguments={arguments:?}");
+    }
+    // A long option left without its value: the reference counts the last
+    // operand, which it does not send; Rondi counts the words it sends.
+    let arguments = [
+        "a.rrd",
+        "b.rrd",
+        "c.rrd",
+        "--daemon",
+        "{daemon}",
+        "--heartbeat",
+    ];
+    let upstream = tune_case(Path::new("rrdtool"), &directory, &arguments, false, success);
+    let actual = tune_case(&alias, &directory, &arguments, false, success);
+    let sent = "tune <dir>/a.rrd {} tune --daemon <daemon> --heartbeat a.rrd b.rrd\n";
+    assert_eq!(upstream.0[1], sent.replace("{}", "7"));
+    assert_eq!(actual.0[1], sent.replace("{}", "6"));
+    assert_eq!(
+        (&actual.0[0], &actual.0[2]),
+        (&upstream.0[0], &upstream.0[2])
+    );
+    assert_eq!(
+        (actual.1, &actual.2, &actual.3),
+        (upstream.1, &upstream.2, &upstream.3)
+    );
+}

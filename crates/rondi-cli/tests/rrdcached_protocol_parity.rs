@@ -151,8 +151,20 @@ impl Work {
 
     /// Each session on a fresh fixture and connection, upstream first.
     fn differential(&self, options: &[&str], sessions: &[&[u8]]) -> [Vec<String>; 2] {
+        self.differential_with(options, sessions, |_| {})
+    }
+
+    /// [`Work::differential`] with `prepare` run on the base directory after
+    /// each reset.
+    fn differential_with(
+        &self,
+        options: &[&str],
+        sessions: &[&[u8]],
+        prepare: impl Fn(&Path),
+    ) -> [Vec<String>; 2] {
         [false, true].map(|rondi| {
             self.reset();
+            prepare(&self.base());
             let mut daemon = self.start(rondi, options);
             let replies = sessions
                 .iter()
@@ -554,6 +566,72 @@ fn tune_holt_winters_options_like_rrdcached() {
             "{}: first difference {first:?}",
             upstream.lines().next().unwrap()
         );
+    }
+}
+
+/// RC-92: the words after the argument vector's file name change the
+/// structure as `rrdtool tune` does, after the options and with the last
+/// `--step`, and every outcome is answered `0 Success`.
+#[test]
+fn tune_structure_words_like_rrdcached() {
+    let Some(work) = Work::new() else { return };
+    // Each session works on its own copy of the fixture, named by `{f}`.
+    let sessions = [
+        "TUNE {f} 3 tune {f} DS:n:GAUGE:600:U:U\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} DS:n=x:GAUGE:600:U:U\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} DEL:y\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} DEL:zz\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} DELRRA:1\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} DELRRA:9\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} DELRRA:-1\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} RRA#0:=20\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} RRA#1:+5\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} RRA#0:-5\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} RRA#0:x5\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} RRA:AVERAGE:0.5:1:5\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} RRA:BOGUS:0.5:1:5\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} junk\nINFO {f}\n",
+        "TUNE {f} 4 tune {f} DS:n:GAUGE:600:U:U junk\nINFO {f}\n",
+        "TUNE {f} 4 tune {f} DS:x:GAUGE:600:U:U DEL:y\nINFO {f}\n",
+        "TUNE {f} 2 tune DEL:y\nINFO {f}\n",
+        "TUNE {f} 4 tune {f} DEL:x DEL:y\nINFO {f}\n",
+        "TUNE {f} 4 tune -t 150 {f}\nINFO {f}\n",
+        "TUNE {f} 5 tune -t 150 {f} RRA#0:+5\nINFO {f}\n",
+        "TUNE {f} 5 tune -t 600 {f} RRA#0:+5\nINFO {f}\n",
+        "TUNE {f} 6 tune --step=150 {f} -t 0 DEL:zz\nINFO {f}\n",
+        "TUNE {f} 4 tune --step=100 {f} DS:n:GAUGE:600:U:U\nINFO {f}\n",
+        "TUNE {f} 5 tune {f} DEL:y -h x:900\nINFO {f}\n",
+        "TUNE {f} 5 tune -h z:1 {f} DEL:y\nINFO {f}\n",
+        "TUNE {f} 4 tune -- {f} DEL:y\nINFO {f}\n",
+        "TUNE {f} 6 tune --daemon unix:x {f} DELRRA:0 RRA#0:+2\nINFO {f}\n",
+        "TUNE {f} 3 tune other.rrd DEL:x\nINFO {f}\n",
+        "UPDATE {f} 1000001200:5:500\nTUNE {f} 3 tune {f} DS:n:GAUGE:600:U:U\n\
+         PENDING {f}\nFLUSH {f}\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} DEL:y\nUPDATE {f} 1000001200:5\nFLUSH {f}\nINFO {f}\n",
+    ];
+    let sessions: Vec<Vec<u8>> = sessions
+        .iter()
+        .enumerate()
+        .map(|(index, session)| {
+            session
+                .replace("{f}", &format!("t/{index}.rrd"))
+                .into_bytes()
+        })
+        .collect();
+    let sessions: Vec<&[u8]> = sessions.iter().map(Vec::as_slice).collect();
+    let prepare = |base: &Path| {
+        std::fs::create_dir(base.join("t")).unwrap();
+        for index in 0..sessions.len() {
+            std::fs::copy(base.join("a.rrd"), base.join(format!("t/{index}.rrd"))).unwrap();
+        }
+    };
+    for options in [&["-B"][..], &[]] {
+        let observed = work.differential_with(options, &sessions, prepare);
+        assert!(observed[0][0].contains("\nds[n].index 1 2\n"));
+        assert!(observed[0][2].contains("\n0 Success\n"));
+        assert!(!observed[0][2].contains("ds[y]"));
+        assert!(!observed[0][13].contains("ds[n]"));
+        assert_same(&observed);
     }
 }
 

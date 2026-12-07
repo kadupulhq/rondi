@@ -47,13 +47,20 @@ impl<'a> PrivateDirectory<'a> {
                 Err(Errno::EXIST) => continue,
                 Err(error) => return Err(error.into()),
             }
+            // On failure, remove the entry if it is still an empty
+            // directory; REMOVEDIR never removes anything else.
+            let abandon = |error: io::Error| {
+                let _ = rustix::fs::unlinkat(parent, name.as_c_str(), AtFlags::REMOVEDIR);
+                error
+            };
             let directory = open_at(
                 parent,
                 &name,
                 OFlags::RDONLY | OFlags::DIRECTORY,
                 Mode::empty(),
-            )?;
-            let metadata = directory.metadata()?;
+            )
+            .map_err(abandon)?;
+            let metadata = directory.metadata().map_err(abandon)?;
             // A replacement directory owned by another account must never
             // become the staging area.
             if metadata.uid() != rustix::process::geteuid().as_raw() || metadata.mode() & 0o077 != 0

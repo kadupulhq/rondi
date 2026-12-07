@@ -4139,7 +4139,7 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         OptionSpec::value("daemon", Some('D'), 'D'),
     ];
     let mut first_pass = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
-    let (daemon_address, raw_settings) = tune_first_pass(&mut first_pass, LONGOPTS);
+    let daemon_address = tune_first_pass(&mut first_pass);
     let mut operands = first_pass.operands().to_vec();
     // Compatibility: a long option left without its value at the end also
     // drops the last operand before it, so `tune a.rrd --heartbeat`
@@ -4157,7 +4157,7 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
         .filter(|address| !address.is_empty())
     {
-        return tune_through_daemon(&address, &filename, raw_settings);
+        return tune_through_daemon(&address, &filename, &tune_daemon_words(&first_pass));
     }
     ensure_rrd_file_exists(std::path::Path::new(&filename))?;
     rondi::inspect_rrd_file(&filename)?;
@@ -4181,7 +4181,7 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     // anything changes (docs/compatibility/tune-modify.md, TM-8 to TM-13).
     let mut structure_ops = Vec::new();
     for argument in options.operands().get(1..).unwrap_or_default() {
-        structure_ops.push(tune_structure_op(argument)?);
+        structure_ops.push(rondi::RrdStructureOp::parse(argument)?);
     }
     if !structure_ops.is_empty() {
         rondi::modify_rrd_file(&filename, &structure_ops, state.newstep)?;
@@ -4194,51 +4194,70 @@ struct TuneState {
     newstep: libc::c_int,
 }
 
-/// Reads `--daemon` and, in long form for the daemon's TUNE command, the
-/// other settings.
-fn tune_first_pass(
-    first_pass: &mut OptionScanner<'_, char>,
-    longopts: &[OptionSpec<char>],
-) -> (Option<String>, Vec<String>) {
+/// Reads `--daemon`; the second pass reports option errors.
+fn tune_first_pass(first_pass: &mut OptionScanner<'_, char>) -> Option<String> {
     let mut daemon_address = None::<String>;
-    let mut raw_settings = Vec::new();
-    for found in first_pass.by_ref() {
-        // The second pass reports option errors.
-        let Ok(found) = found else {
-            continue;
-        };
+    for found in first_pass.by_ref().flatten() {
         if found.key == 'D' {
             daemon_address = Some(found.text().to_owned());
-        } else if let Some(spec) = longopts.iter().find(|spec| spec.key == found.key) {
-            raw_settings.push(format!("--{}", spec.long));
-            raw_settings.push(found.text().to_owned());
         }
     }
-    (daemon_address, raw_settings)
+    daemon_address
 }
 
+/// The argument vector `tune` sends after its name: the words as the first
+/// pass rearranged them, options first (RC-93).
+// Compatibility: a long option left without its value at the end goes after
+// the other options and the last operand is not sent, so the daemon reads
+// the first operand as its value. Provenance: black-box compatibility test.
+// Rondi policy (RC-93): the count covers only the words sent, where the
+// reference also counts the operand it leaves out.
+fn tune_daemon_words(first_pass: &OptionScanner<'_, char>) -> Vec<String> {
+    let mut words = first_pass.rearranged();
+    if first_pass.has_dangling_long() {
+        let operands = first_pass.operands().len();
+        let dangling = words.pop().unwrap_or_default();
+        let at = words.len() - operands;
+        words.insert(at, dangling);
+        words.pop();
+    }
+    words
+}
+
+// Compatibility: the file is flushed, the argument vector is sent as
+// `tune <file> <count> tune <words...>` and the file is forgotten; only a
+// failed connection or the TUNE reply's error fails the command, as
+// `Cannot connect to daemon` or `rrdcached@<address>: <message>` (RC-93).
+// Provenance: black-box compatibility test.
 fn tune_through_daemon(
     address: &str,
     filename: &str,
-    raw_settings: Vec<String>,
+    words: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let escaped_filename = filename.replace('\\', "\\\\").replace(' ', "\\ ");
-    send_rrdcached_command(address, &format!("FLUSH {escaped_filename}"))?;
+    let escaped_filename = escape_rrdcached_field(filename);
+    let flushed = send_rrdcached_command(address, &format!("flush {escaped_filename}"));
+    if flushed.is_err_and(|error| error.is::<RrdcachedConnectError>()) {
+        return Err("Cannot connect to daemon".into());
+    }
     let mut fields = vec![
-        "TUNE".to_owned(),
+        "tune".to_owned(),
         filename.to_owned(),
-        (raw_settings.len() + 1).to_string(),
+        (words.len() + 1).to_string(),
         "tune".to_owned(),
     ];
-    fields.extend(raw_settings);
+    fields.extend_from_slice(words);
     let command = fields
         .iter()
-        .map(|field| field.replace('\\', "\\\\").replace(' ', "\\ "))
+        .map(|field| escape_rrdcached_field(field))
         .collect::<Vec<_>>()
         .join(" ");
-    send_rrdcached_command(address, &command)?;
-    let _ = send_rrdcached_command(address, &format!("FORGET {escaped_filename}"));
-    Ok(())
+    let tuned = send_rrdcached_command(address, &command);
+    let _ = send_rrdcached_command(address, &format!("forget {escaped_filename}"));
+    match tuned {
+        Ok(_) => Ok(()),
+        Err(error) if error.is::<RrdcachedConnectError>() => Err("Cannot connect to daemon".into()),
+        Err(error) => Err(format!("rrdcached@{address}: {error}").into()),
+    }
 }
 
 /// Applies the options in order, each to the file as the earlier ones left
@@ -4314,112 +4333,6 @@ fn print_tune_data_sources(filename: &str) -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
-fn tune_structure_op(argument: &str) -> Result<rondi::RrdStructureOp, Box<dyn std::error::Error>> {
-    if let Some(name) = argument
-        .strip_prefix("DEL:")
-        .filter(|name| !name.is_empty())
-    {
-        Ok(rondi::RrdStructureOp::DeleteSource(name.to_owned()))
-    } else if let Some(spec) = argument.strip_prefix("DS:").filter(|spec| !spec.is_empty()) {
-        Ok(rondi::RrdStructureOp::AddSource(spec.to_owned()))
-    } else if let Some(spec) = argument
-        .strip_prefix("RRA#")
-        .filter(|spec| !spec.is_empty())
-    {
-        tune_resize_op(spec)
-    } else if let Some(spec) = argument
-        .strip_prefix("RRA:")
-        .filter(|spec| !spec.is_empty())
-    {
-        Ok(rondi::RrdStructureOp::AddArchive(spec.to_owned()))
-    } else if let Some(index) = argument
-        .strip_prefix("DELRRA:")
-        .filter(|index| !index.is_empty())
-    {
-        let index = cparse::atoi(index);
-        if index < 0 {
-            return Err("DELRRA requires a non-negative, integer argument".into());
-        }
-        Ok(rondi::RrdStructureOp::DeleteArchive(index as u32))
-    } else {
-        Err(format!("unparsable argument: {argument}").into())
-    }
-}
-
-fn tune_resize_op(spec: &str) -> Result<rondi::RrdStructureOp, Box<dyn std::error::Error>> {
-    let Some((index, sign, row_count)) = tune_scan_rra_op(spec) else {
-        return Err("Failed to parse RRA# command".into());
-    };
-    if !matches!(sign, b'=' | b'-' | b'+') {
-        let sign = String::from_utf8_lossy(&[sign]).into_owned();
-        return Err(format!("Failed to parse RRA# command: invalid operation: {sign}").into());
-    }
-    let change = match sign {
-        b'=' => rondi::RrdRowChange::Set(row_count),
-        b'+' => rondi::RrdRowChange::Grow(row_count),
-        _ => rondi::RrdRowChange::Shrink(row_count),
-    };
-    Ok(rondi::RrdStructureOp::ResizeArchive { index, change })
-}
-
-/// Reads the text after `RRA#`: an index, a colon, one operator byte and a
-/// row count, as `(index, operator, rows)`. `None` means the parse failed.
-///
-/// Compatibility: each number takes leading white space, an optional sign and
-/// at least one digit; other trailing text is ignored.
-/// Provenance: black-box compatibility test; tune-modify.md TM-12 and TM-13.
-fn tune_scan_rra_op(spec: &str) -> Option<(u32, u8, u32)> {
-    let (index, rest) = scan_wrapped_u32(spec.as_bytes())?;
-    let rest = rest.strip_prefix(b":")?;
-    let (&operator, rest) = rest.split_first()?;
-    let (rows, _) = scan_wrapped_u32(rest)?;
-    Some((index, operator, rows))
-}
-
-/// Reads one TM-12 number from the start of `input` and returns it with the
-/// unread remainder. The magnitude saturates at 2^64 - 1, a minus sign negates
-/// it modulo 2^64, and the result is reduced modulo 2^32.
-fn scan_wrapped_u32(input: &[u8]) -> Option<(u32, &[u8])> {
-    let start = input
-        .iter()
-        .position(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'))
-        .unwrap_or(input.len());
-    let mut rest = &input[start..];
-    let negative = match rest.first() {
-        Some(b'-') => {
-            rest = &rest[1..];
-            true
-        }
-        Some(b'+') => {
-            rest = &rest[1..];
-            false
-        }
-        _ => false,
-    };
-    let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
-    if digits == 0 {
-        return None;
-    }
-    let mut magnitude: u64 = 0;
-    let mut saturated = false;
-    for &digit in &rest[..digits] {
-        match magnitude
-            .checked_mul(10)
-            .and_then(|value| value.checked_add(u64::from(digit - b'0')))
-        {
-            Some(value) => magnitude = value,
-            None => saturated = true,
-        }
-    }
-    let wide = if saturated {
-        u64::MAX
-    } else if negative {
-        magnitude.wrapping_neg()
-    } else {
-        magnitude
-    };
-    Some((wide as u32, &rest[digits..]))
-}
 fn rrdtool_resize(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help("resize");
@@ -4630,7 +4543,7 @@ fn translate_rrdcached_file_command(
         return Ok(command.to_owned());
     };
     if !matches!(
-        verb,
+        verb.to_ascii_uppercase().as_str(),
         "CREATE" | "FETCH" | "FIRST" | "FLUSH" | "FORGET" | "INFO" | "LAST" | "TUNE"
     ) {
         return Ok(command.to_owned());
@@ -5812,75 +5725,5 @@ mod fetch_format_tests {
         let mut formatter = FetchValueFormatter::new(",".to_owned());
         assert_eq!(rust(&mut formatter, 1.5), "1,5000000000e+00");
         assert_eq!(rust(&mut formatter, -2.5e-300), "-2,5000000000e-300");
-    }
-}
-
-#[cfg(test)]
-mod tune_rra_scan_tests {
-    use super::tune_scan_rra_op;
-
-    fn scan(spec: &str) -> Option<(u32, u8, u32)> {
-        tune_scan_rra_op(spec)
-    }
-
-    #[test]
-    fn reads_index_operator_and_rows() {
-        assert_eq!(scan("00:+1"), Some((0, b'+', 1)));
-        assert_eq!(scan("1:+2junk"), Some((1, b'+', 2)));
-        assert_eq!(scan("1:-+1"), Some((1, b'-', 1)));
-        assert_eq!(scan("0:=4294967303"), Some((0, b'=', 7)));
-    }
-
-    #[test]
-    fn skips_every_kind_of_leading_white_space() {
-        for blank in [" ", "\t", "\n", "\x0b", "\x0c", "\r", " \t\n"] {
-            assert_eq!(scan(&format!("{blank}1:+{blank}2")), Some((1, b'+', 2)));
-        }
-    }
-
-    #[test]
-    fn accepts_signs() {
-        assert_eq!(scan("+0:+1"), Some((0, b'+', 1)));
-        assert_eq!(scan("-0:+1"), Some((0, b'+', 1)));
-        assert_eq!(scan("0:=-1"), Some((0, b'=', u32::MAX)));
-    }
-
-    #[test]
-    fn stops_at_the_first_non_digit() {
-        assert_eq!(scan("0x10:+1"), None);
-        assert_eq!(scan("0:=0x10"), Some((0, b'=', 0)));
-    }
-
-    #[test]
-    fn reduces_modulo_2_pow_32() {
-        assert_eq!(scan("4294967296:+1"), Some((0, b'+', 1)));
-        assert_eq!(scan("4294967297:+1"), Some((1, b'+', 1)));
-    }
-
-    #[test]
-    fn saturates_at_2_pow_64_whatever_the_sign() {
-        let max = u32::MAX;
-        assert_eq!(scan("18446744073709551616:+1"), Some((max, b'+', 1)));
-        assert_eq!(scan("0:=18446744073709551621"), Some((0, b'=', max)));
-        assert_eq!(scan("0:=-18446744073709551621"), Some((0, b'=', max)));
-        assert_eq!(scan("0:=18446744073709551615"), Some((0, b'=', max)));
-        assert_eq!(scan("0:=-18446744073709551615"), Some((0, b'=', 1)));
-        assert_eq!(scan("0:=99999999999999999999999999"), Some((0, b'=', max)));
-    }
-
-    #[test]
-    fn takes_any_single_byte_as_the_operator() {
-        assert_eq!(scan("0: +1"), Some((0, b' ', 1)));
-        assert_eq!(scan("0::1"), Some((0, b':', 1)));
-        assert_eq!(scan("0:x1"), Some((0, b'x', 1)));
-    }
-
-    #[test]
-    fn fails_when_a_part_cannot_be_read() {
-        for spec in [
-            "", "x", "0", "0:", ":+1", "0:+", "0:=", "0:x", "0:+-", "0:+ ", "0 :+1", "0:é1",
-        ] {
-            assert_eq!(scan(spec), None, "{spec:?}");
-        }
     }
 }

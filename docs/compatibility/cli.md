@@ -663,7 +663,6 @@ expectation stays RRDtool's.
 |---|---|---|
 | `cli-env-001` to `-005`, `-007`, `-009`, `-017` to `-021`, `-023` to `-025`, `cli-alias-032`, `pipe-env-001`, `pipe-env-002`, `pipe-session-132` | CLI-42, CLI-58 | does not fall back to reading the file when the daemon is unreachable |
 | `cli-env-012` | CLI-41 | `create` honours `RRDCACHED_ADDRESS` and fails |
-| `cli-env-013` | CLI-42 | `tune` reports the connection error text instead of `Cannot connect to daemon` |
 | `cli-optparse-204`, `-205` | create.md CR-56, section 12 | `create --source` requires the start time to match the source |
 | `cli-commands-160` | CLI-39 | `graph /dev/null` with no elements prints `0x0` |
 | `cli-locale-002`, `-006`, `-010` | CLI-49 | `info` ignores the numeric locale |

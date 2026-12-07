@@ -109,17 +109,16 @@ Estimated at `de820e9`: 13 to 17 engineer-weeks, of which locking, sync policy a
 - No-argument help for `create`, `last`, `flushcached`, `first` and `lastupdate` matches upstream byte for byte apart from the `Compiled` line. EXECUTED (macOS probe).
 - `--daemon` and `RRDCACHED_ADDRESS` parse as RRDtool 1.11.0 does; `RRDCACHED_STRIPPATH` follows `get_path` (#76, #96). `RRD_DEFAULT_FONT` is not read (EXECUTED: grep).
 - After a failed daemon connection, `fetch`, `first`, `last`, `info`, `lastupdate` and `dump` print only the error where RRDtool also prints a local read (RD-010). EXECUTED (macOS probe).
-- `tune --daemon` drops `DS:`/`RRA:` words and exits 0 (RD-019). EXECUTED (macOS probe, each client against its own daemon).
+- `tune --daemon` sends its command line, structure words included, as RRDtool does, and Rondi's rrdcached applies it (`rrdcached.md` RC-92, RC-93). EXECUTED (macOS probe, all four client and daemon pairings).
 - The upstream `tests/` shell suite has not been run against `main`; there is no CI job for it.
 
 ### Gaps
 
 1. Local-fallback output after "Unable to connect to rrdcached" for the commands above (decided; RD-010).
-2. `tune --daemon` with modification words (RD-019), in both the client and Rondi's rrdcached TUNE handler.
-3. The pipe-mode chroot argument (not checked).
-4. Option completeness outside graph (RD-002, RD-004) and an error text corpus beyond the tested set (RD-010).
-5. Non-UTF-8 DS names in the `fetch` header (RD-022).
-6. `rrdcgi` only if a consumer needs it.
+2. The pipe-mode chroot argument (not checked).
+3. Option completeness outside graph (RD-002, RD-004) and an error text corpus beyond the tested set (RD-010).
+4. Non-UTF-8 DS names in the `fetch` header (RD-022).
+5. `rrdcgi` only if a consumer needs it.
 7. TLS does not exist in RRDtool 1.11.0 and should not be added under the compatibility names.
 
 ### Effort
@@ -247,7 +246,7 @@ Nothing. No `crate-type` in `crates/*/Cargo.toml`; no FFI, no headers (READ-ONLY
 
 ### Gaps
 
-Daemonizing without `-g`; socket activation; `-V` log levels through syslog and the `-o` format; TUNE with DS/RRA modification words (RD-019); FLUSH/FLUSHALL worker-queue scheduling; the half-close race (RD-015, platform-dependent, kept as a documented difference); the queue-limit decision.
+Daemonizing without `-g`; socket activation; `-V` log levels through syslog and the `-o` format; FLUSH/FLUSHALL worker-queue scheduling; the half-close race (RD-015, platform-dependent, kept as a documented difference); the queue-limit decision.
 
 ### Effort
 
@@ -304,10 +303,10 @@ Status: partly done. Fuzz targets exist and CI replays their seeds; `RONDI_REQUI
 Status: in progress. Done: legacy 0001/0002 reads, `--locking`, no per-update sync, `tune` modify forms (#91), damaged-header handling (#94), COMPUTE sources in `create`, `update` and `tune`. Holt-Winters `info`, `dump` and `update` are done. Open: Holt-Winters `create` and `tune`, other layouts, resize v5, RD-021, RD-023, the `tune -s`/`-S` version bump.
 
 **M2: CLI parity (9 to 12 weeks).** Full pipe mode and tokenizer; all non-graph options; `rrdupdate`; `RRDCACHED_STRIPPATH`; local-fallback text; time parser; error corpus. Exit: every upstream `tests/` script that passes with upstream passes with Rondi (graph scripts wait for M5); a golden corpus of at least 2,000 argv cases matches; Cacti poller and maintenance flows pass unchanged in a disposable Kadupul install (closes RD-011 except graphs).
-Status: in progress. Done: pipe mode and tokenizer, `rrdupdate`, `RRDCACHED_STRIPPATH`, daemon address parsing (#96), restore error text (#98). Open: local fallback (RD-010), `tune --daemon` modification words (RD-019), RD-022, the error corpus, and the exit criteria, none of which has been run.
+Status: in progress. Done: pipe mode and tokenizer, `rrdupdate`, `RRDCACHED_STRIPPATH`, daemon address parsing (#96), restore error text (#98). Open: local fallback (RD-010), RD-022, the error corpus, and the exit criteria, none of which has been run.
 
 **M3: rrdcached (4 to 7 weeks).** TCP and multiple listeners, `-U`/`-G`, daemonizing, socket activation, upstream journal format behind `-j` only, rotation, error parity. Exit: all four client and daemon pairings pass the protocol differential over Unix and TCP; journal handover works both ways; upstream `rrdcached-*` test styles pass.
-Status: mostly done. Done: TCP and multiple listeners, `-U`/`-G`, journal format and handover, handler and signal parity (#95, #97). Open: daemonizing, socket activation, `-V` and `-o`, TUNE modification words, and the upstream test styles.
+Status: mostly done. Done: TCP and multiple listeners, `-U`/`-G`, journal format and handover, handler and signal parity (#95, #97). Open: daemonizing, socket activation, `-V` and `-o`, and the upstream test styles.
 
 **M4: librrd ABI (10 to 14 weeks, graph symbols stubbed until M5).** `rondi-ffi`, headers, `.pc`. Prerequisites, in order: (1) argv command implementations move from `rondi-cli` into the library so the CLI and `rrd_*_r` entry points share them; (2) one `rrdc` client module for rrdcached connection, path and escaping rules; (3) a `rondi-graph` crate for graph and xport; (4) RPN parsed once into an expression tree instead of re-tokenized per row; (5) lock down the public Rust API to what the shim needs. Exit: 97 symbols exported without versions; struct layout checks pass; upstream binding tests pass; pecl `rrd` and collectd suites pass against the shim; `abidiff` reports no incompatible change.
 Status: not started; the license question in the C ABI section is open.
@@ -322,7 +321,7 @@ Status: not started; no release exists.
 
 In rough order of value against effort:
 
-1. Local-fallback output after a failed daemon connection (RD-010) and `tune --daemon` modification words (RD-019). Both are small, decided, and visible to rrdcached users.
+1. Local-fallback output after a failed daemon connection (RD-010). It is small, decided, and visible to rrdcached users.
 2. The `tune -s`/`-S` version bump (RD-002), the `update` error on unknown DS types and CF names (RD-021), and the `fetch` header bytes (RD-022).
 3. Trace RD-020 and decide whether it depends on reads past RRDtool's buffers; if so, record it as an intentional difference.
 4. M0: an upstream `tests/` CI job, so the M2 exit criterion can be measured.

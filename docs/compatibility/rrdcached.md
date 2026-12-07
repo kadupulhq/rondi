@@ -595,10 +595,9 @@ message of `rrdtool tune`; a non-numeric or zero *argc* gives
 gives `-1 Too many arguments (expected <argc>)`. Settings before a failing
 option are written. Pending values are not flushed. (`tune-*`.)
 
-*Rondi difference (known defect)*: Rondi supports heartbeat, minimum,
-maximum, data source type and rename options and the Holt-Winters options
-of `holt-winters.md` section 4, and refuses `--step` and the
-`DS:`/`RRA:` modification words (RD-007, RD-019).
+Rondi implements every option: heartbeat, minimum, maximum, data source
+type and rename, the Holt-Winters options of `holt-winters.md` section 4,
+`--daemon` (ignored) and `--step` (RC-92).
 
 **RC-91** (black-box; defect-or-undefined). An *argc* larger than the
 number of words sent makes the reference stop answering on that connection
@@ -606,6 +605,69 @@ and stop responding to SIGTERM on macOS, and crash with SIGSEGV on Linux
 (`tune-036`). A replacement must answer
 `-1 Invalid argument count specified: <argc>` and keep serving. This is
 pinned as a `policy` divergence.
+
+**RC-92** (black-box; must). After the options, the argument vector's
+operands are read as `rrdtool tune` reads them: the first is its file name
+and is ignored (the request's file is the one changed), and the rest are
+the structure words of `tune-modify.md` (`DEL:`, `DS:`, `DELRRA:`,
+`RRA#` and `RRA:`, TM-8 to TM-59). Options and operands may be mixed; `--`
+ends the options. A failing option stops the request before any structure
+change. With no word after the file name nothing more happens, so `--step`
+alone changes nothing; otherwise the words change the file with the last
+`--step` value (TM-49 to TM-51), exactly as `rrdtool tune` does for the
+same words. The reply is `0 Success` whether the change is made or fails:
+an unparsable word (`junk`, `DS:`, `RRA#0:x5`, `DELRRA:-1`), an error the
+change reports (duplicate DS name, bad RRA definition, step that does not
+divide) or an operand that is not a structure word at all (`b.rrd`)
+leaves the file unchanged and still answers `0 Success`. Pending values
+are not flushed first; values queued for the old layout are written to
+the new file when flushed and fail there like any update with the wrong
+number of values. (`tune_structure_words_like_rrdcached`.)
+
+*Rondi policy*: when a `DS:` word fails to parse (`DS:bad`,
+`DS:n:BOGUS:600:U:U`), the reference writes a data source made of
+leftover memory (`tune-modify.md` TM-18); Rondi leaves the file unchanged
+and also answers `0 Success`. Rondi's own refusals are answered as
+errors rather than `0 Success`, as `rrdtool tune` reports them:
+Holt-Winters archives in the file or added by a word (TM-60) and, until
+TM-61 to TM-67 are implemented, `COMPUTE` sources, each
+`-1 Got error ... is not supported by Rondi`; a file of version 0001 or
+0002, `-1 Got error unsupported RRD operation: tune cannot change the
+structure of RRD version <version>`; and a result longer than 64 MiB and
+than the original file, `-1 Got error unsupported RRD operation: the file
+would exceed the daemon's 64 MiB limit`. The new file replaces the old one
+in its directory through the directory's descriptor (`tune-modify.md`
+TM-52), after a check that the name still leads to the file that was read
+(under `-B`, the file itself and not a symbolic link to it), and
+keeps the original's permission bits except set-user-ID, set-group-ID
+and sticky; it is staged in a private directory that is removed
+afterwards. The file must pass the same checks as any write (a regular
+file with one link; under `-B`, not a symbolic link).
+
+**RC-93** (black-box; must). `rrdtool tune <file> ... --daemon <address>`
+(or with `RRDCACHED_ADDRESS`) does not change the file itself. It sends
+`flush <file>`, then `tune <file> <count> tune <words...>` and then
+`forget <file>`, with `<file>` translated as for the other file commands
+and every field escaped (space and backslash). The words are the command
+line after `tune` as its option reader rearranges it: the options in the
+order given, each with its value word, then `--` if one was given, then
+the operands, so `tune a.rrd DS:n:GAUGE:600:U:U --daemon X -h x:9` sends
+`tune <path> 7 tune --daemon X -h x:9 a.rrd DS:n:GAUGE:600:U:U`. The
+words are sent as given (`-hx:900`, `--heartbeat=y:700` and invalid
+options included); `<count>` is their number plus one. The replies to
+`flush` and `forget` are ignored. A reply error to `tune` fails the
+command with `ERROR: rrdcached@<address>: <message>` and exit status 1,
+and a connection that cannot be made fails it with
+`ERROR: Cannot connect to daemon`. (`tune_sends_its_argument_vector_like_rrdtool`.)
+
+*Rondi policy*: when a long option at the end lacks its value
+(`tune a.rrd b.rrd --daemon X --heartbeat`), the reference moves it after
+the other options, leaves out the last operand and still counts it, so its
+count is one more than the words it sends. The reference daemon then
+reads the first operand as the option's value; Rondi's refuses the count
+(RC-91). Rondi sends the same words with a count that matches them, which
+either daemon reads the same way the reference daemon reads the
+reference's request.
 
 **RC-140** (black-box; should). In the foreground the reference prints a
 summary of the data sources to its standard output after each successful
@@ -815,6 +877,11 @@ driven into them on the fixture tree:
   line, so a replay does not drop them.
 - Journal replay reads each file in pieces and skips a line longer than
   8192 bytes and a file that is a symbolic link.
+- `TUNE` structure changes: a `DS:` word that fails to parse leaves the
+  file unchanged, Holt-Winters archives and results past 64 MiB are
+  refused as errors, and the replacement keeps no set-user-ID,
+  set-group-ID or sticky bit (RC-92). The `tune --daemon` client counts
+  only the words it sends (RC-93).
 
 ## Rules settled by black-box runs during the rewrite
 
@@ -890,5 +957,6 @@ Verification of these rules is in `rrdcached_protocol_parity.rs`
 - Everything else is black-box: field splitting, escapes, CR and NUL
   handling, line limit, every error text, the cache key, `LAST` rounding,
   the timestamp grammar, `CREATE` option handling, `TUNE`'s argument count,
+  structure words and the `tune --daemon` request (RC-92, RC-93),
   `LIST` output, `SUSPEND` closing the connection, batch error numbering
   and the `-P` list syntax.

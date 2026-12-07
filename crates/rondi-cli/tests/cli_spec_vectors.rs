@@ -140,11 +140,6 @@ const KNOWN_DIVERGENCES: &[(&str, &[&str], &str)] = &[
         "create applies RRDCACHED_ADDRESS and fails; RRDtool create ignores it",
     ),
     (
-        "cli-env-013",
-        ALL,
-        "tune reports the connection error instead of `Cannot connect to daemon`",
-    ),
-    (
         "cli-optparse-204",
         ALL,
         "create --source requires the start time to match the source last update",
