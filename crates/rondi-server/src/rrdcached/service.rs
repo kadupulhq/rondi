@@ -498,15 +498,14 @@ impl Shared {
         }
     }
 
-    // Compatibility: the index is required and must be a decimal integer
-    // that fits (RC-62). Provenance: black-box compatibility test.
+    // Compatibility: the index is required and must be a whole decimal
+    // field from 0 to 2147483647 (RC-62, RC-94). Provenance: black-box;
+    // docs/compatibility/rrdcached.md RC-94.
     fn first(&self, name: &[u8], index: &[u8]) -> Answer {
-        let parsed = std::str::from_utf8(index)
-            .ok()
-            .filter(|text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
-            .and_then(|text| text.parse::<u32>().ok());
-        let Some(index) = parsed else {
-            return Answer::failed(format!("Invalid index specified: {}", lossy(index)));
+        let Some(index) = protocol::int_field(index) else {
+            let mut text = b"Invalid index specified: ".to_vec();
+            text.extend_from_slice(index);
+            return Answer::Failed(text);
         };
         let joined = self.names.join(name);
         let target = match self.locate(&joined) {

@@ -128,8 +128,8 @@ input resets it on Linux and closes it normally on macOS.
 | `p-*` | 250 | every file command against up to 19 path forms | RC-30 |
 | `pB-*` | 250 | the same with `-B` | RC-31 |
 | `nobase` | 8 | no `-b` | RC-32 |
-| `update`, `cache`, `info`, `fetch` | 27, 16, 6, 10 | `UPDATE`, cache commands, `INFO`/`LAST`/`FIRST`, `FETCH`/`FETCHBIN` | RC-40 to RC-75 |
-| `create`, `createsrc`, `tune`, `dump`, `list` | 57, 54, 39, 8, 61 | per command | RC-80 to RC-101 |
+| `update`, `cache`, `info`, `fetch` | 27, 16, 7, 10 | `UPDATE`, cache commands, `INFO`/`LAST`/`FIRST`, `FETCH`/`FETCHBIN` | RC-40 to RC-75 |
+| `create`, `createsrc`, `tune`, `dump`, `list` | 57, 54, 40, 8, 61 | per command | RC-80 to RC-101 |
 | `suspend`, `batch`, `perm` | 14, 27, 20 | `SUSPEND`/`RESUME`, `BATCH`, `-P` | RC-110 to RC-130 |
 | `journal-001` to `journal-003`, `tcp`, `multi` | 3, 4, 2 | `STATS` with `-j`, TCP, shared state | RC-2, RC-3, RC-55 |
 | `opt`, `pid`, `signal`, `journal-004` on, `timer` | 52, 5, 19, 27, 3 | daemon behavior | rrdcached-daemon.md |
@@ -487,7 +487,7 @@ flushed first. Without a name: `-1 Usage: LAST <filename>`.
 **RC-62** (documentation, black-box; must). `FIRST <file> <index>` answers
 `0 <time>`, the time of the oldest row of archive *index*. A missing index
 gives `-1 Usage: FIRST <filename> <rra index>`; an index that is not a
-non-negative decimal integer, or does not fit, gives
+whole decimal field from 0 to 2147483647 (RC-94) gives
 `-1 Invalid index specified: <text>`; an index past the last archive gives
 `-1 RRD Error: invalid rraindex number`. The manual's "default is RRA zero"
 does not hold: the index is required (doc conflict).
@@ -637,7 +637,8 @@ startup without `-B` (rrdcached-daemon.md).
 `rrdtool tune` option parser on the given argument vector: *argc* is the
 number of words that follow, starting with an arbitrary program name
 (`tune`). It answers `0 Success`, or `-1 Got error <message>` with the
-message of `rrdtool tune`; a non-numeric or zero *argc* gives
+message of `rrdtool tune`; an *argc* that is not a whole positive
+decimal field (RC-94) gives
 `-1 Invalid argument count specified: <argc>`; more words than *argc*
 gives `-1 Too many arguments (expected <argc>)`. Settings before a failing
 option are written. Pending values are not flushed. (`tune-*`.)
@@ -716,6 +717,21 @@ reads the first operand as the option's value; Rondi's refuses the count
 (RC-91). Rondi sends the same words with a count that matches them, which
 either daemon reads the same way the reference daemon reads the
 reference's request.
+
+**RC-94** (black-box; must). The `TUNE` argument count and the `FIRST`
+index are read as a whole decimal field: optional leading white space
+(space excluded, as it separates fields: tab, VT, FF), an optional `+` or
+`-`, decimal digits, and nothing after them. Leading zeros are decimal
+(`010` is ten). The value must lie from 0 to 2147483647, and the count
+must also be at least 1. Anything else gives the command's error with the
+field as sent: `2x`, `1x`, `3.0`, `0x3`, `3<TAB>`, an empty field, `00`,
+`-0`, `-3` and `2147483648` give `-1 Invalid argument count specified:
+<field>` for `TUNE`, while `+3`, `03` and `<TAB>3` are three; for
+`FIRST`, `-0` and `+1` are valid and `1<TAB>`, `0x1`, `1.0`, `-1` and
+`2147483648` give `-1 Invalid index specified: <field>`. No other request
+takes a count: `BATCH` reads none, `CREATE` reads `-b` and `-s` as C
+`atol` does (RC-80) and `FETCH` its times as RC-71 says. (`info-007`,
+`tune-040`.)
 
 **RC-140** (black-box; should). In the foreground the reference prints a
 summary of the data sources to its standard output after each successful

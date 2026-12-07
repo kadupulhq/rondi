@@ -373,6 +373,10 @@ def build_cases() -> None:
             'FIRST a.rrd 1\n', 'FIRST a.rrd 2\n', 'FIRST a.rrd -1\n',
             'FIRST a.rrd x\n', 'FIRST a.rrd 1x\n', 'FIRST a.rrd 0 x\n',
             'FIRST s7.rrd 0\n', 'FIRST a.rrd 99999999999999999999\n')
+    session(g, 'RC-62 RC-94', 'FIRST a.rrd +1\nFIRST a.rrd \t1\nFIRST a.rrd 01\n'
+            'FIRST a.rrd -0\nFIRST a.rrd 1\t\nFIRST a.rrd 0x1\nFIRST a.rrd 1.0\n'
+            'FIRST a.rrd 2147483647\nFIRST a.rrd 2147483648\n'
+            'FIRST a.rrd 4294967296\nFIRST a.rrd -2147483648\n')
 
     # ---- FETCH and FETCHBIN
     g = 'fetch'
@@ -573,6 +577,16 @@ def build_cases() -> None:
         hangs = text.startswith('TUNE a.rrd 9 ')
         session(g, 'RC-90 RC-91' if hangs else 'RC-90', text, opts=['-B'],
                 tags=('undefined',) if hangs else ())
+    session(g, 'RC-90 RC-94', 'TUNE a.rrd 2x tune -h\nTUNE a.rrd 3x tune -h x:900\n'
+            'TUNE a.rrd 1x tune\nTUNE a.rrd 3.0 tune -h x:901\nTUNE a.rrd 0x3 tune -h x:902\n'
+            'TUNE a.rrd 3\t tune -h x:903\nTUNE a.rrd 00 tune\nTUNE a.rrd -0 tune\n'
+            'TUNE a.rrd -3 tune -h x:904\nTUNE a.rrd 4294967299 tune -h x:905\n'
+            'TUNE a.rrd 2147483651 tune -h x:906\nTUNE a.rrd  3 tune -h x:907\n'
+            'TUNE a.rrd 1 tune -h x:908\nTUNE a.rrd 3 tune -h x:909 \nINFO a.rrd\n',
+            'TUNE a.rrd +3 tune -h x:910\nTUNE a.rrd 03 tune -h x:911\n'
+            'TUNE a.rrd \t3 tune -h x:912\n'
+            'TUNE a.rrd 010 tune -h x:913 -h x:914 -h x:915 -h x:916 --\nINFO a.rrd\n',
+            opts=['-B'])
 
     # ---- DUMP
     g = 'dump'

@@ -74,6 +74,23 @@ pub(crate) fn strip_carriage_return(line: &[u8]) -> &[u8] {
     line.strip_suffix(b"\r").unwrap_or(line)
 }
 
+/// A count or index field: the whole field must be a decimal number from 0
+/// to 2147483647.
+// Compatibility: leading white space and a sign are allowed, trailing text
+// (white space included) is not, and the value must fit a C int (`TUNE`
+// counts, `FIRST` indexes; RC-62, RC-94). Provenance: black-box;
+// docs/compatibility/rrdcached.md RC-94.
+pub(crate) fn int_field(field: &[u8]) -> Option<u32> {
+    let text = std::str::from_utf8(field).ok()?;
+    let (value, end) = rondi::c_strtol(text, 10);
+    if end == 0 || end != text.len() {
+        return None;
+    }
+    u32::try_from(value)
+        .ok()
+        .filter(|&value| i32::try_from(value).is_ok())
+}
+
 /// `field` written so that [`split`] reads it back as one field.
 pub(crate) fn escape(field: &[u8]) -> Vec<u8> {
     let mut escaped = Vec::with_capacity(field.len());
@@ -139,6 +156,39 @@ mod tests {
         for field in [&b"s p.rrd"[..], b"back\\slash", b"plain", b""] {
             let line = [b"X ".as_slice(), &escape(field)].concat();
             assert_eq!(fields(&line)[1], field);
+        }
+    }
+
+    #[test]
+    fn int_fields_are_whole_decimal_numbers() {
+        for (text, value) in [
+            (&b"3"[..], 3),
+            (b"+3", 3),
+            (b"03", 3),
+            (b"010", 10),
+            (b"\t3", 3),
+            (b"\x0b\x0c2", 2),
+            (b"0", 0),
+            (b"-0", 0),
+            (b"2147483647", 2_147_483_647),
+        ] {
+            assert_eq!(int_field(text), Some(value), "{text:?}");
+        }
+        for text in [
+            &b"2x"[..],
+            b"3.0",
+            b"0x3",
+            b"3\t",
+            b"2\x0b",
+            b"",
+            b"+",
+            b"-3",
+            b"2147483648",
+            b"4294967299",
+            b"99999999999999999999",
+            b"\xe9",
+        ] {
+            assert_eq!(int_field(text), None, "{text:?}");
         }
     }
 

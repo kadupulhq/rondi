@@ -29,6 +29,16 @@ const OPTIONS: &[(u8, &str)] = &[
     (b'D', "daemon"),
 ];
 
+/// The argument count of a `TUNE` request, if it is valid.
+// Compatibility: the count is a whole decimal field from 1 to 2147483647
+// (`2x`, `3.0`, `0x3` and `0` are invalid) (RC-94). Provenance:
+// black-box; docs/compatibility/rrdcached.md RC-94.
+fn argument_count(field: &[u8]) -> Option<usize> {
+    super::protocol::int_field(field)
+        .filter(|&count| count > 0)
+        .and_then(|count| usize::try_from(count).ok())
+}
+
 // Compatibility: the argument count must be a positive number and match
 // the words sent; the file is opened read-write before the options are
 // read; options are read like getopt_long, letting other words through;
@@ -39,18 +49,20 @@ const OPTIONS: &[(u8, &str)] = &[
 // with the count error instead of reading past the request.
 pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
     let failed = |text: String| Answer::Failed(text.into_bytes());
-    let count_text = String::from_utf8_lossy(&fields[2]).into_owned();
+    let invalid_count = || {
+        let mut text = b"Invalid argument count specified: ".to_vec();
+        text.extend_from_slice(&fields[2]);
+        Answer::Failed(text)
+    };
     let words = &fields[3..];
-    let count = rondi::c_strtol(&count_text, 10);
-    let count = match count {
-        (value, end) if end > 0 && value > 0 => value as usize,
-        _ => return failed(format!("Invalid argument count specified: {count_text}")),
+    let Some(count) = argument_count(&fields[2]) else {
+        return invalid_count();
     };
     if words.len() > count {
         return failed(format!("Too many arguments (expected {count})"));
     }
     if words.len() < count {
-        return failed(format!("Invalid argument count specified: {count_text}"));
+        return invalid_count();
     }
     let joined = shared.names.join(&fields[1]);
     let target = match shared.locate(&joined) {
@@ -313,5 +325,20 @@ fn apply(letter: u8, argument: &[u8], target: &mut FileTune<'_>) -> Result<(), S
             })
         }
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::argument_count;
+
+    // RC-94: a count is a whole decimal field and at least 1.
+    #[test]
+    fn counts_are_positive_whole_fields() {
+        assert_eq!(argument_count(b"3"), Some(3));
+        assert_eq!(argument_count(b"+3"), Some(3));
+        for text in [&b"0"[..], b"-0", b"2x", b"1x", b"3\t", b"\xe9"] {
+            assert_eq!(argument_count(text), None, "{text:?}");
+        }
     }
 }
