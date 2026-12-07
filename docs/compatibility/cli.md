@@ -439,8 +439,14 @@ back to UTC ([format-strings.md](format-strings.md) FS-40).
 whose decimal separator is a comma, floating point values that `fetch`,
 `info` and `PRINT` print use a comma (`1,3333333333e+00`,
 `ds[x].value = 1,1000000000e+03`, `2,333333`). `xport`, `dump` and
-`lastupdate` keep a point. Pinned by the `cli-locale-*` and `format-locale-*`
-vectors (tag `locale`, which need `de_DE.UTF-8`).
+`lastupdate` keep a point. In `info` every floating point value has the
+comma: `min`, `max`, `value`, `xff`, `cdp_prep[n].value` and the
+Holt-Winters keys (`alpha`, `beta`, `gamma`, `intercept`, `slope`,
+`delta_pos`, `delta_neg` and the like); integers, `NaN`, `inf` and the
+quoted `last_ds` text do not change. Pipe mode (`rrdtool -`) behaves the
+same, while the `rrdinfo` alias keeps a point (checked on macOS). Pinned by the `cli-locale-*`
+and `format-locale-*` vectors (tag `locale`, which need `de_DE.UTF-8`; the
+Linux oracle images have no such locale and skip them).
 
 **CLI-50** (bb; must). `LC_TIME` changes month and day names in `strftime`
 output ([format-strings.md](format-strings.md) FS-41) and nothing else
@@ -775,7 +781,6 @@ expectation stays RRDtool's.
 
 | Vectors | Rule | Rondi today |
 |---|---|---|
-| `cli-locale-002`, `-006`, `-010` | CLI-49 | `info` ignores the numeric locale |
 | `pipe-session-144` (Linux aarch64 only) | PM-10, PM-27 | keeps the trailing byte but passes it to the command as U+FFFD |
 
 Pipe-mode and format divergences are listed in

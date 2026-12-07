@@ -29,6 +29,7 @@ follows [Semantic Versioning](VERSIONING.md).
 
 ### Fixed
 
+- `info` prints its floating point values with the numeric locale's decimal separator (`LC_ALL`, `LC_NUMERIC`, `LANG`), as RRDtool 1.11.0 does, so `de_DE.UTF-8` gives `1,1000000000e+03` (`docs/compatibility/cli.md` CLI-49).
 - `graph` and `graphv` with nothing to draw or print (no elements, or only `DEF`, `CDEF`, `VDEF`, `COMMENT`, `SHIFT` or `TEXTALIGN`) print nothing, as RRDtool 1.11.0 does, instead of a `0x0` size line (`docs/compatibility/graph.md` GR-3).
 - `update` takes a file's Holt-Winters archives in file order, as RRDtool 1.11.0 does, so a FAILURES, DEVPREDICT, DEVSEASONAL or SEASONAL archive stored before the archives it reads gets RRDtool's failure history, deviation and coefficient (`docs/compatibility/holt-winters.md` HW-25).
 - `update` handles files with several Holt-Winters groups, and groups with more than one DEVPREDICT or FAILURES archive, instead of refusing them: each group learns through its own links and the smoothing pass covers every season archive of the file (HW-24).

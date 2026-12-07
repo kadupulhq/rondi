@@ -40,21 +40,6 @@ const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 /// sections.
 const KNOWN_DIVERGENCES: &[(&str, &[&str], &str)] = &[
     (
-        "cli-locale-002",
-        ALL,
-        "info ignores a comma decimal separator in the numeric locale",
-    ),
-    (
-        "cli-locale-006",
-        ALL,
-        "info ignores a comma decimal separator in the numeric locale",
-    ),
-    (
-        "cli-locale-010",
-        ALL,
-        "info ignores a comma decimal separator in the numeric locale",
-    ),
-    (
         "pipe-session-117",
         ALL,
         "non-UTF-8 bytes in error messages are replaced by U+FFFD",
