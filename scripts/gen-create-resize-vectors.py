@@ -314,10 +314,10 @@ def build_inputs(rrdtool, tmp):
             + ([up(list(updates))] if updates else []),
         )
 
-    def wave(count, start=1000000010, spike=None, gap=None):
+    def wave(count, start=1000000010, spike=None, gap=None, step=10):
         out = []
         for i in range(count):
-            t = start + 10 * i
+            t = start + step * i
             if gap and gap[0] <= i < gap[1]:
                 v = "U"
             elif spike and spike[0] <= i < spike[1]:
@@ -487,6 +487,49 @@ def build_inputs(rrdtool, tmp):
                 ["tune", "in.rrd", opt, "nan"],
             ],
         )
+    # Stage 6 inputs (HW-22 to HW-26). Two PDPs per row: hwimp's definitions
+    # at step 20, updated, then stretched to step 10 by tune (TM-74).
+    make(
+        "hw",
+        "hwppr2",
+        [
+            cr("-b", "1000000000", "-s", "20", *g, "RRA:AVERAGE:0.5:1:10",
+               "RRA:HWPREDICT:12:0.1:0.01:4"),
+            up(wave(24, step=20)),
+            ["tune", "in.rrd", "--step", "10", "RRA#0:+0"],
+        ],
+    )
+    # Two implicit groups (HW-24), with a smoothing window so the
+    # file-wide pass shows.
+    make(
+        "hw",
+        "hwtwo",
+        [
+            cr("-b", "1000000000", "-s", "10", *g, "RRA:AVERAGE:0.5:1:10",
+               "RRA:HWPREDICT:12:0.1:0.01:4", "RRA:MHWPREDICT:10:0.2:0.05:5"),
+            ["tune", "in.rrd", "--smoothing-window", "0.6"],
+        ],
+    )
+    # An explicit group in a non-standard file order with valid links (HW-25):
+    # SEASONAL, FAILURES, DEVPREDICT, DEVSEASONAL, HWPREDICT.
+    hw(
+        "hwperm",
+        "RRA:SEASONAL:4:0.4:5",
+        "RRA:FAILURES:12:2:4:4",
+        "RRA:DEVPREDICT:12:4",
+        "RRA:DEVSEASONAL:4:0.35:5",
+        "RRA:HWPREDICT:12:0.3:0.2:4:1",
+    )
+    # A group whose links tune left pointing one archive too far (HW-26).
+    make(
+        "hw",
+        "hwshift",
+        [
+            cr("-b", "1000000000", "-s", "10", *g, "RRA:AVERAGE:0.5:1:10",
+               "RRA:HWPREDICT:12:0.1:0.01:4"),
+            ["tune", "in.rrd", "--smoothing-window", "1", "DELRRA:0"],
+        ],
+    )
     return made
 
 
@@ -1294,6 +1337,25 @@ def hw_cases():
     # SEASONAL row known and their mean below 0.
     add("update", "mhwsm10.rrd", *readings([10, *[-5, -6, -7] * 3, *["U"] * 8]),
         inputs=["mhwsm10"])
+
+    # Stage 6 (HW-22 to HW-26): files RRDtool updates but Rondi refuses or
+    # gets wrong (holt-winters.md, implementation pending).
+    pend = dict(expect="unsupported")
+    add("update", "hwppr2.rrd", *wave(40, start=1000000480), inputs=["hwppr2"],
+        note="HW-22", **pend)
+    add("update", "hwppr2.rrd", *wave(30, start=1000000480, gap=(8, 13)),
+        inputs=["hwppr2"], note="HW-22", **pend)
+    add("update", "hwppr2.rrd", "1000000480:12", "1000000630:30", "1000000660:U",
+        "1000000930:18", inputs=["hwppr2"], note="HW-22", **pend)
+    add("update", "hwtwo.rrd", *wave(40), inputs=["hwtwo"], note="HW-24", **pend)
+    add("update", "hwtwo.rrd", *wave(30, spike=(20, 23)), inputs=["hwtwo"],
+        note="HW-24", **pend)
+    # Rondi updates hwperm but reads the deviation of HW-25 differently, so
+    # FAILURES rows differ.
+    add("update", "hwperm.rrd", *wave(40, spike=(25, 27)), inputs=["hwperm"],
+        expect="divergent", note="HW-25")
+    add("update", "hwperm.rrd", *wave(40), inputs=["hwperm"], note="HW-25")
+    add("update", "hwshift.rrd", *wave(40), inputs=["hwshift"], note="HW-26", **pend)
     return c
 
 

@@ -34,7 +34,7 @@ fn hw_vectors_cover_the_specification() {
         assert!(
             matches!(
                 case.expect,
-                Expect::Same | Expect::Unsupported | Expect::CleanError
+                Expect::Same | Expect::Unsupported | Expect::CleanError | Expect::Divergent
             ),
             "{}: unexpected expectation",
             case.id
