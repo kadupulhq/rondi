@@ -75,6 +75,9 @@ fn resize_output_edge_cases() {
             .current_dir(dir.path())
             .args(["resize", "seed.rrd", "0", "GROW", "2"]);
         if limit {
+            // Under coverage the limit truncates the child's profile; keep
+            // that file out of the merged report.
+            command.env("LLVM_PROFILE_FILE", dir.path().join("limited-%p.profraw"));
             // Only the child receives this file-size limit and signal
             // disposition.
             unsafe {
@@ -168,6 +171,9 @@ fn force_restore_write_failure_keeps_an_existing_destination() {
         xml.to_str().unwrap(),
         output.to_str().unwrap(),
     ]);
+    // Under coverage the limit truncates the child's profile; keep that file
+    // out of the merged report.
+    command.env("LLVM_PROFILE_FILE", dir.path().join("limited-%p.profraw"));
     // Only the child receives this file-size limit and signal disposition.
     unsafe {
         command.pre_exec(|| {
