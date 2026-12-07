@@ -381,7 +381,17 @@ impl Model {
             let rows = get_u64(&def, RRA_ROWS_OFFSET);
             let pdp_per_row = get_u64(&def, RRA_PDP_OFFSET);
             let cur_row = u64::from_le_bytes(pointer);
-            if rows == 0 || cur_row >= rows {
+            // Compatibility: RRDtool corrupts its heap when it restructures
+            // a file holding an archive of 0 rows (a Holt-Winters period of
+            // 0); Rondi refuses such a file and leaves it unchanged.
+            // Provenance: black-box; docs/compatibility/holt-winters.md HW-28.
+            if rows == 0 {
+                return Err(StoreError::RrdUnsupported(
+                    "structure changes to a file with an archive of 0 rows are not supported by Rondi"
+                        .into(),
+                ));
+            }
+            if cur_row >= rows {
                 return Err(invalid("archive row pointer out of range"));
             }
             if pdp_per_row == 0
@@ -813,19 +823,22 @@ impl Model {
             let rows = get_u64(def, RRA_ROWS_OFFSET);
             let pdp_per_row = get_u64(def, RRA_PDP_OFFSET);
             let slot = i128::from(pdp_per_row) * i128::from(self.step);
-            if rows == 0 || slot == 0 || slot > i128::from(i64::MAX) {
+            if slot == 0 || slot > i128::from(i64::MAX) {
                 return Err(invalid("archive slot length out of range"));
             }
             let mut values = Vec::new();
             reserve(&mut values, charge(rows)?)?;
-            if width > 0 {
+            if width > 0 && rows > 0 {
                 self.backfill(cf, slot, rows, rows - 1, rows, &columns, &mut values);
             }
             archives.push(Archive {
                 def: *def,
                 cf,
                 cdp: Vec::new(),
-                cur_row: rows - 1,
+                // Compatibility: an added archive of 0 rows (a Holt-Winters
+                // period of 0) gets the current row 0 - 1, that is 2^64 - 1.
+                // Provenance: black-box; docs/compatibility/tune-modify.md TM-71.
+                cur_row: rows.wrapping_sub(1),
                 values,
             });
         }

@@ -56,10 +56,8 @@ pub(crate) enum DefinitionError {
     FailureThreshold,
     WindowLength,
     WindowShorter,
-    /// CR-35, rejected by Rondi: a link that names no archive.
-    Link(String),
-    /// CR-35, rejected by Rondi: a prediction archive's period of 0.
-    ZeroPeriod(String),
+    /// CR-35: a Holt-Winters word with a seventh field.
+    UnknownField,
     TooFewFields {
         needed: usize,
         got: usize,
@@ -101,13 +99,10 @@ impl fmt::Display for DefinitionError {
             Self::WindowShorter => {
                 f.write_str("Window length is shorter than the failure threshold")
             }
-            // Compatibility: RRDtool stores these unchecked (CR-35); Rondi
-            // rejects them with its own texts.
-            // Provenance: black-box compatibility test.
-            Self::Link(field) => write!(f, "Invalid rra-num {field}: no such archive"),
-            Self::ZeroPeriod(field) => {
-                write!(f, "Invalid seasonal period {field}: must be positive")
-            }
+            // Compatibility: a seventh field of a Holt-Winters word fails
+            // with RRDtool's generic text.
+            // Provenance: black-box; docs/compatibility/create.md CR-35.
+            Self::UnknownField => f.write_str("Unknown error"),
             Self::TooFewFields { needed, got } => {
                 write!(
                     f,
@@ -586,16 +581,12 @@ const IMPLICIT_WINDOW: u64 = 9;
 /// Largest threshold and window length (CR-33).
 const MAX_WINDOW: i32 = 28;
 
-/// A Holt-Winters archive for `create` (CR-32 to CR-36). Its parameter
-/// slots are final except an explicit link, which can only be checked
-/// once every definition has been read (CR-35).
+/// A Holt-Winters archive for `create` (CR-32 to CR-36).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct HwArchiveDef {
     cf: &'static str,
     rows: u64,
     params: [u64; PARAM_SLOTS],
-    /// The rra-num field as given, when the word has one.
-    link_field: Option<String>,
     /// Whether the word has a `smoothing-window` option (CR-37).
     smoothing_option: bool,
 }
@@ -606,26 +597,20 @@ impl HwArchiveDef {
             cf,
             rows,
             params,
-            link_field: None,
             smoothing_option: false,
         }
     }
 
     /// Stores an explicit rra-num field, which is 1-based (CR-36).
+    // Compatibility: the link is not checked against the archives: 0, a
+    // negative number or one past the last archive is stored as given
+    // minus one. The subtraction wraps in 32 bits and the result is
+    // sign-extended to 64 (`-2147483648` is stored as 2147483647).
+    // Provenance: black-box; docs/compatibility/create.md CR-35.
     fn with_link(mut self, field: &str) -> Self {
-        self.params[crate::holt_winters::param::DEPENDENT] = (i64::from(c_atoi(field)) - 1) as u64;
-        self.link_field = Some(field.to_owned());
+        self.params[crate::holt_winters::param::DEPENDENT] =
+            i64::from(c_atoi(field).wrapping_sub(1)) as u64;
         self
-    }
-
-    /// Checks an explicit link against the final number of archives.
-    pub(crate) fn check_link(&self, archive_count: usize) -> Result<(), DefinitionError> {
-        match &self.link_field {
-            Some(field) if !(1..=archive_count as i64).contains(&i64::from(c_atoi(field))) => {
-                Err(DefinitionError::Link(field.clone()))
-            }
-            _ => Ok(()),
-        }
     }
 
     /// Whether this archive needs file version 0004 (CR-37).
@@ -748,13 +733,19 @@ fn parse_holt_winters(
             reason,
         })
     };
-    let at_most = |count: usize| {
-        if fields.len() > count {
-            Err(DefinitionError::ExtraField(cf))
+    // Compatibility: every word but DEVPREDICT reads a sixth field as its
+    // rra-num, replacing the one its own position gives, and fails on a
+    // seventh with `Unknown error`, after the checks of the fields before
+    // it.
+    // Provenance: black-box; docs/compatibility/create.md CR-35.
+    let no_seventh = || {
+        if fields.len() > 6 {
+            Err(DefinitionError::UnknownField)
         } else {
             Ok(())
         }
     };
+    let link = |own: usize| fields.get(5).copied().unwrap_or(fields[own]);
     let mut params = [0_u64; PARAM_SLOTS];
     let single = |def: HwArchiveDef| Ok(vec![CreateArchive::HoltWinters(def)]);
     match cf {
@@ -766,10 +757,10 @@ fn parse_holt_winters(
             if period < 0 || period as u64 > rows {
                 return Err(DefinitionError::SeasonalCycle);
             }
-            if period == 0 {
-                return Err(DefinitionError::ZeroPeriod(fields[4].to_owned()));
-            }
-            at_most(6)?;
+            no_seventh()?;
+            // Compatibility: a period of 0 is accepted; an implicit group
+            // then has season and failure archives of 0 rows.
+            // Provenance: black-box; docs/compatibility/create.md CR-35.
             let period = period as u64;
             params[param::ALPHA] = alpha.to_bits();
             params[param::BETA] = beta.to_bits();
@@ -789,7 +780,7 @@ fn parse_holt_winters(
                 .get(4)
                 .map(|text| smoothing_option(text))
                 .transpose()?;
-            at_most(5)?;
+            no_seventh()?;
             params[param::GAMMA] = gamma.to_bits();
             params[param::SMOOTHING_WINDOW] = window
                 .flatten()
@@ -799,13 +790,15 @@ fn parse_holt_winters(
             // choice; Rondi stores 0, which is in range (HW-2).
             // Provenance: black-box compatibility test.
             params[param::SMOOTH_IDX] = 0;
-            let mut def = HwArchiveDef::new(cf, rows, params).with_link(fields[3]);
+            let mut def = HwArchiveDef::new(cf, rows, params).with_link(link(3));
             def.smoothing_option = window.is_some();
             single(def)
         }
         "DEVPREDICT" => {
             let rows = rows(fields[1])?;
-            at_most(3)?;
+            if fields.len() > 3 {
+                return Err(DefinitionError::ExtraField(cf));
+            }
             single(HwArchiveDef::new(cf, rows, params).with_link(fields[2]))
         }
         _ => {
@@ -821,12 +814,12 @@ fn parse_holt_winters(
             if window > MAX_WINDOW {
                 return Err(DefinitionError::WindowLength);
             }
-            at_most(5)?;
+            no_seventh()?;
             params[param::DELTA_POS] = DEFAULT_DELTA.to_bits();
             params[param::DELTA_NEG] = DEFAULT_DELTA.to_bits();
             params[param::WINDOW_LEN] = window as u64;
             params[param::THRESHOLD] = threshold as u64;
-            single(HwArchiveDef::new(cf, rows, params).with_link(fields[4]))
+            single(HwArchiveDef::new(cf, rows, params).with_link(link(4)))
         }
     }
 }

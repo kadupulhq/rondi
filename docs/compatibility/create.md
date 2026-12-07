@@ -341,8 +341,9 @@ any template archives. Duplicate archives are allowed.
 
 ## 8. Holt-Winters archives
 
-These rules record what RRDtool does. Rondi implements them, except the
-defects of CR-35, which it rejects.
+These rules record what RRDtool does, and Rondi implements them, including
+the unchecked definitions of CR-35. Later commands on the files CR-35
+allows follow `holt-winters.md` HW-27 and HW-28.
 
 **CR-32** (documentation, black-box; should). Argument shapes and minimum
 field counts (CF included):
@@ -409,25 +410,37 @@ without rra-num creates four more archives after it: `SEASONAL` and
 seasonal period as rows, threshold 7, window length 9 and deviation
 multipliers 2.0. Their links are given in CR-36.
 
-**CR-35** (black-box; defect). RRDtool does not validate the rra-num
-link: an index of 0, a negative one or one beyond the archive count is
-stored as given minus one (0 becomes 2^64 − 1) and the file is written.
-A seasonal period of 0 creates archives with 0 rows and an unspecified
-`seasonal_smooth_idx` (vector `314`). A `HWPREDICT` or `MHWPREDICT` word
-with a sixth field fails with `Unknown error`; extra fields after the
-fourth field of `SEASONAL`, `DEVSEASONAL` or `FAILURES` are ignored, and
-`DEVPREDICT` reports `Unexpected extra argument for consolidation function
-DEVPREDICT`. Rondi rejects these cases instead, with exit status 1, an
-`ERROR:` line and no file:
+**CR-35** (black-box; must). RRDtool does not validate Holt-Winters
+links or the prediction period, and Rondi stores the same file:
 
-- a link outside 1 to the final archive count (template and implicit
-  archives included), after every word has been read:
-  `Invalid rra-num <field>: no such archive`;
-- a `HWPREDICT` or `MHWPREDICT` seasonal period of 0:
-  `Invalid seasonal period <field>: must be positive`;
-- any field beyond those of CR-32, after the checks of CR-33:
-  `Unexpected extra argument for consolidation function <CF>` (the text
-  RRDtool gives for `DEVPREDICT`).
+- The rra-num field is read as a C `int` (leading digits, wrapping past
+  2^31; text without digits reads 0), one is subtracted in 32-bit
+  arithmetic and the result is stored sign-extended into the 64-bit
+  slot. A link of 0 is stored as 2^64 − 1, `-3` as 2^64 − 4,
+  `2147483648` as 2147483647 and `99999999999` as 1215752190. A link
+  outside the archive list is written as given (vectors `317`, `318`).
+- A `HWPREDICT` or `MHWPREDICT` seasonal period of 0 is accepted; the
+  implicit `SEASONAL`, `DEVSEASONAL` and `FAILURES` archives then have
+  0 rows and the prediction archive's seasonal-period slot holds 0
+  (vector `332`). An explicit `SEASONAL`, `DEVSEASONAL` or `FAILURES`
+  word with 0 rows still fails CR-33. RRDtool's current row for an
+  archive of 0 rows and its `seasonal_smooth_idx` vary between runs
+  (`undefined`; vector `314` stays `undefined` for that reason); Rondi
+  writes 0 for both. RRDtool built for x86_64 dies from SIGFPE (status
+  136) and leaves no file; the masked tests skip those cases there.
+- Field positions count the CF as field 0, after empty fields are
+  dropped. Field 5 is an rra-num for `HWPREDICT` and `MHWPREDICT`, and
+  also for `SEASONAL`, `DEVSEASONAL` and `FAILURES`, where it replaces
+  the link given in field 3 (field 4 for `FAILURES`) whatever that field
+  holds. A word with a field 6 or later fails with `Unknown error`, after
+  the CR-33 checks of the earlier fields; a `DEVPREDICT` word with a
+  field 3 or later fails with `Unexpected extra argument for
+  consolidation function DEVPREDICT`, after its rows check.
+
+`--template` copies such definitions as stored, and `--source` fills only
+archives that have rows (CR-55). The same words are accepted by `tune`
+(`tune-modify.md` TM-71). Provenance: black-box runs of RRDtool 1.11.0 on
+macOS arm64 and Linux arm64 and amd64.
 
 A link that names an archive of the wrong type is accepted, as RRDtool
 accepts it (`holt-winters.md` "Open questions").
@@ -1012,14 +1025,16 @@ duration suffix (CR-14) are accepted quirks that a replacement reproduces
 with such an archive is not specified here. A replacement reproduces the
 stored value.
 
-**CR-78** (black-box; defect). CR-35 (Holt-Winters links and zero periods).
+**CR-78** (black-box; undefined). The current rows of archives of 0 rows
+and the smoothing index of CR-35 (vector `314`), and RRDtool's SIGFPE on
+x86_64 for a period of 0.
 
 ## 18. Refused features
 
 **CR-80** (historical). Rondi 0.1 refused every Holt-Winters archive in
 `create` with `Holt-Winters consolidation function <CF> is not supported
 by Rondi`, including templates holding them. Rondi now implements
-section 8 and CR-52; only the CR-35 rejections remain. `tune` structure
+section 8 and CR-52, CR-35 included. `tune` structure
 changes that add a Holt-Winters archive, refused until then
 (`tune-modify.md` TM-60), are implemented as TM-68 to TM-74 specify. `COMPUTE` data sources are implemented
 (compute.md).
@@ -1058,8 +1073,8 @@ Should reproduce: CR-21, CR-32 to CR-34, CR-36, CR-46, CR-52, CR-66,
 CR-71, CR-72 and CR-96 (orders pinned by vectors but not reduced to a
 rule).
 
-Reference defects not to copy: CR-35 and CR-78 (unchecked Holt-Winters
-links, zero periods, `Unknown error`), CR-66 (non-atomic no-overwrite),
+Reference defects not to copy: CR-78 (random rows and x86_64 SIGFPE for
+a period of 0), CR-66 (non-atomic no-overwrite),
 CR-70 (allocation behavior below the pinned sizes).
 
 ## Known divergences
@@ -1071,11 +1086,9 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
 - CR-div-noclobber-dangling (CR-66): with `-O`, Rondi refuses a dangling
   symbolic link (`Cannot rename temporary file to final file!`) where
   RRDtool replaces it. Intentional (safer).
-- CR-div-hw-defects (CR-35): Rondi rejects unchecked links, a zero
-  prediction period and extra fields that RRDtool stores or ignores
-  (vectors `317`, `318` and `332`, expectation `clean-error`; `314` stays
-  `undefined` because RRDtool's file varies between runs, and the unit
-  test `cr35_defects_rejected` pins Rondi's error).
+- CR-div-zero-rows (CR-35, CR-78): for archives of 0 rows Rondi writes
+  current row 0 where RRDtool's value varies, and creates the file where
+  RRDtool on x86_64 dies from SIGFPE. Allowed (`undefined`; vector `314`).
 - CR-div-smooth-idx (HW-2): Rondi stores `seasonal_smooth_idx` 0 where
   RRDtool derives it from the file name; the masked form hides the slot.
 - CR-div-source (CR-96): Rondi applies only CR-86's one-second rule and
@@ -1093,6 +1106,10 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
 - `crates/rondi-cli/tests/create_source_differential.rs` builds random
   sources with RRDtool and compares masked `create --source` files with it
   (section 12); `RONDI_CREATE_SOURCE_CASES` sets the number of commands.
+- `crates/rondi-cli/tests/hw_unchecked_links.rs` compares the CR-35 words
+  in `create` (also with `--template` and `--source`) and `tune` with
+  RRDtool, and runs every later command on the files they make
+  (`holt-winters.md` HW-27, HW-28).
 - `crates/rondi-cli/tests/data/create/cases.tsv` lists each case: id,
   Rondi expectation (`same`, `unsupported`, `divergent`, `clean-error`,
   `undefined`), divergence note, inputs and the command words. A `divergent`

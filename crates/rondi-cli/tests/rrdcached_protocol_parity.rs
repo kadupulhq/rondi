@@ -641,6 +641,101 @@ fn tune_structure_words_like_rrdcached() {
     }
 }
 
+/// CR-35 in the daemon: `CREATE` and `TUNE` accept Holt-Winters words with
+/// unchecked links, a period of 0 and extra fields as upstream does, and
+/// files with such links read as upstream reads them. `UPDATE` of a file
+/// whose links lie outside the archive list is refused when the value is
+/// written (holt-winters.md HW-27): the daemon stays up and the file is
+/// unchanged, where upstream reads outside its archive definitions.
+#[test]
+fn unchecked_holt_winters_words_like_rrdcached() {
+    let Some(work) = Work::new() else { return };
+    const D: &str = "-b 1000000000 -s 10 DS:x:GAUGE:20:U:U RRA:AVERAGE:0.5:1:5";
+    // One crafted file for both daemons, so their random rows agree.
+    let crafted = work.root.join("crafted.rrd");
+    let created = Command::new("rrdtool")
+        .arg("create")
+        .arg(&crafted)
+        .args(D.split(' '))
+        .args(["RRA:HWPREDICT:20:0.1:0.01:5:3", "RRA:SEASONAL:5:0.1:9"])
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let mut sessions = vec![
+        "INFO t/c.rrd\n".to_owned(),
+        "FETCH t/c.rrd AVERAGE 1000000000 1000000100\n".to_owned(),
+        "TUNE t/c.rrd 3 tune t/c.rrd RRA#1:+3\nINFO t/c.rrd\n".to_owned(),
+        "TUNE t/c.rrd 3 tune -x 0.5\nINFO t/c.rrd\n".to_owned(),
+        "TUNE t/c.rrd 3 tune t/c.rrd RRA:SEASONAL:5:0.1:2:smoothing-window=0.3:9\n\
+         INFO t/c.rrd\n"
+            .to_owned(),
+        "TUNE t/c.rrd 3 tune t/c.rrd RRA:HWPREDICT:20:0.1:0.01:5:2:3\nINFO t/c.rrd\n".to_owned(),
+        format!("CREATE t/n.rrd {D} RRA:HWPREDICT:20:0.1:0.01:5:0\nINFO t/n.rrd\n"),
+        format!("CREATE t/n.rrd {D} RRA:FAILURES:20:7:9:2:-4\nINFO t/n.rrd\n"),
+        format!("CREATE t/n.rrd {D} RRA:HWPREDICT:20:0.1:0.01:5:2:3\n"),
+        format!("CREATE t/n.rrd {D} RRA:DEVPREDICT:20:2:3\n"),
+    ];
+    // Upstream on x86_64 dies from SIGFPE on a period of 0 (HW-28).
+    if !cfg!(target_arch = "x86_64") {
+        sessions.extend([
+            format!("CREATE t/n.rrd {D} RRA:HWPREDICT:20:0.1:0.01:0\nINFO t/n.rrd\n"),
+            "TUNE t/c.rrd 3 tune t/c.rrd RRA:MHWPREDICT:20:0.1:0.01:0\nINFO t/c.rrd\n".to_owned(),
+        ]);
+    }
+    let sessions: Vec<&[u8]> = sessions.iter().map(String::as_bytes).collect();
+    let prepare = |base: &Path| {
+        std::fs::create_dir(base.join("t")).unwrap();
+        std::fs::copy(&crafted, base.join("t/c.rrd")).unwrap();
+    };
+    // `create` picks random current rows (CR-46); RRDtool leaves those of
+    // archives of 0 rows unbounded. Rondi writes 0.
+    let masked = |observed: [Vec<String>; 2]| {
+        observed.map(|replies| {
+            replies
+                .iter()
+                .map(|reply| {
+                    reply
+                        .lines()
+                        .filter(|line| !(line.contains("t/n.rrd") || line.contains(".cur_row ")))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let observed = masked(work.differential_with(&["-B"], &sessions, prepare));
+    assert!(
+        observed[0][6].contains("rra[1].cf 2 HWPREDICT"),
+        "{}",
+        observed[0][6]
+    );
+    assert!(
+        observed[0][8].ends_with("-1 RRD Error: Unknown error"),
+        "{}",
+        observed[0][8]
+    );
+    assert_same(&observed);
+
+    work.reset();
+    prepare(&work.base());
+    let before = std::fs::read(work.base().join("t/c.rrd")).unwrap();
+    let mut daemon = work.start(true, &["-B"]);
+    let reply = work.talk(b"UPDATE t/c.rrd 1000000010:1\nFLUSH t/c.rrd\nPING\n");
+    let reply = String::from_utf8_lossy(&reply);
+    assert!(
+        reply.starts_with("0 errors, enqueued 1 value(s).\n"),
+        "{reply}"
+    );
+    assert!(reply.ends_with("0 PONG\n"), "{reply}");
+    assert_eq!(std::fs::read(work.base().join("t/c.rrd")).unwrap(), before);
+    // SAFETY: the child is still running and owned by this test.
+    assert_eq!(
+        unsafe { libc::kill(daemon.id() as libc::pid_t, libc::SIGTERM) },
+        0
+    );
+    daemon.wait().unwrap();
+}
+
 /// RD-015: upstream may drop requests sent just before a half-close,
 /// depending on platform and scheduling. Rondi answers them every time.
 #[test]

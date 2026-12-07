@@ -5,7 +5,9 @@ output (section 1a), `update` (sections 2 and 3) and `tune` (section 4).
 Rondi implements `create`, `info`, `dump`, `update` and `tune` for these
 archives. Section 5 (several PDPs per row, several groups, other archive
 orders, links to the wrong type) is specified; Rondi implements HW-22,
-HW-24, HW-25 and HW-26 and refuses HW-23, which is open; structure changes by `tune` are in
+HW-24, HW-25 and HW-26 and refuses HW-23, which is open; HW-27 and HW-28
+cover files with links outside the archive list or archives of 0 rows,
+where Rondi refuses what RRDtool cannot do safely; structure changes by `tune` are in
 [`tune-modify.md`](tune-modify.md) TM-68 to TM-74, which Rondi implements.
 `fetch` and `restore` of these archives are covered by the vectors and by
 the specifications of those commands, not restated here.
@@ -231,7 +233,7 @@ updated together, PDP by PDP, after the PDP's value *x* is known
 each DS independently, one PDP is processed in the order HW-11 to HW-17,
 across all six archive types at once; HW-17 records triggers, and HW-18
 runs at most once per `update` command, after its last argument. The archives are linked by `dependent_rra_idx`
-(`create.md` CR-35). Sections 2 and 3 describe one group, one archive of
+(`create.md` CR-35; links outside the archive list, HW-27). Sections 2 and 3 describe one group, one archive of
 each type with one PDP per row, in the order `create` writes them; section 5
 covers every other file. Classic archives are consolidated as `update.md`
 section 7 says, independently.
@@ -839,6 +841,64 @@ definitions; deleting an archive before the last group often leaves
 one), and, in a file with several groups, a DEVPREDICT or FAILURES
 archive that could belong to more than one. The refusal says
 "… not supported by Rondi".
+
+**HW-27** (black-box; must, with a safety divergence). Links outside the
+archive list. `create` and `tune` store any rra-num (`create.md` CR-35),
+so a link of 0 (stored 2^64 − 1), a negative one or one past the last
+archive is in the file from the start, not only after `tune DELRRA`.
+Every command that does not run the Holt-Winters update treats such a
+file as any other and Rondi matches RRDtool: `fetch`, `dump`, `info`,
+`first`, `last`, `lastupdate`, `xport` and `graph`, the `tune` options of
+section 4 and structure changes (`tune-modify.md` TM-24 and TM-27 bytes
+aside), `resize`, `restore` of the dump (its random current rows aside,
+`restore.md` RS-61), `create --template` and `--source`, and the
+daemon's `INFO`, `FETCH`, `TUNE` and `CREATE`. RRDtool's `update` reads
+the definition and CDP records the link names, outside the file's
+arrays: depending on the value it exits 0 with rows computed from
+whatever memory holds, fails with `unknown consolidation function` after
+writing part of the update, or dies from SIGSEGV or SIGBUS. Safety
+divergence: Rondi refuses the `update` and the daemon's flush of it as
+HW-26 says, before writing anything, and the daemon keeps serving
+(tests in `crates/rondi-cli/tests/hw_unchecked_links.rs` and
+`unchecked_holt_winters_words_like_rrdcached`).
+
+**HW-28** (black-box; must, with safety divergences). Archives of 0 rows.
+A `HWPREDICT` or `MHWPREDICT` word with a seasonal period of 0 creates
+SEASONAL, DEVSEASONAL and FAILURES archives of 0 rows (CR-35), from
+`create` or as a `tune` addition (TM-71). On such files (Rondi's
+refusals below print `ERROR: unsupported RRD operation: ` and the text
+given, exit with status 1 and leave the file unchanged):
+
+- `info`, `first`, `last`, `lastupdate`, `xport` and `graph` of the other
+  archives, the `tune` options of section 4, `resize` of another archive
+  and `SHRINK` of the empty one (`This RRA is not that big`) match
+  RRDtool. `dump` prints each empty archive with an empty `<database>`
+  element, as RRDtool does on every build.
+- `update`: RRDtool reads a season row outside the file (`read operation
+  failed in lookup_seasonal()` after a partial write, or SIGSEGV), and on
+  x86_64 dies from SIGFPE. Rondi refuses it before writing anything with
+  `RRD step, pdp_cnt or row_cnt is zero`.
+- `fetch` that selects an empty archive: RRDtool returns unknown rows on
+  arm64 and dies from SIGFPE on x86_64. Rondi keeps its refusal.
+- `tune` structure words (`RRA#`, `DELRRA`, `RRA:`, with or without
+  `--step`): RRDtool on macOS drops the empty archives it should keep
+  (TM-31), and on Linux aborts with heap corruption (status 134). Rondi
+  refuses with `structure changes to a file with an archive of 0 rows are
+  not supported by Rondi`; header options given with them are written
+  first, as for other structure failures.
+- `resize … GROW` of an empty archive: RRDtool does not finish. Rondi
+  refuses with `resizing an archive of 0 rows is not supported by Rondi`
+  and writes no `resize.rrd`.
+- `restore` of the dump: RRDtool on arm64 fails with `parse_tag_rra:
+  malloc failed.` and on x86_64 dies from SIGFPE; Rondi fails as
+  `restore.md` RS-63 says.
+
+The current row RRDtool stores for an empty archive varies between runs
+(CR-78); Rondi stores 0 from `create` and 2^64 − 1 from `tune` (TM-27).
+Tests: `crates/rondi-cli/tests/hw_unchecked_links.rs`, which runs every
+command above on files with each kind of link and empty archive, checks
+that Rondi's refusals change nothing, and compares the rest with
+RRDtool.
 
 ## Open questions
 

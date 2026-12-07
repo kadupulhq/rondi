@@ -136,7 +136,9 @@ replacement must not read outside the file, must not loop, and must
 finish with exit status 0 or 1. Rondi fails with an `ERROR:` line where a
 command needs a size that does not fit or a zero step, PDP count or row
 count (for example `dump`, `fetch` and `first`); `info`, `last` and
-`lastupdate` succeed on the inputs that still parse.
+`lastupdate` succeed on the inputs that still parse, and `dump` of an
+archive of 0 rows prints an empty `<database>` element as RRDtool does on
+every build (`holt-winters.md` HW-28).
 
 **OP-11** (rondi policy; must). Rondi reads the header into memory, so it
 caps the header size at 64 MiB (67108864 bytes), enough for about 215000

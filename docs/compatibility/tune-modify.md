@@ -721,6 +721,16 @@ archives in word order:
 - A sixth field makes the word explicit and is stored as its value
   minus one, as CR-35 says, whatever it holds: `smoothing-window=0.4`
   reads as 0 and is stored as 2^64 − 1, and no other archive is added.
+  Every other CR-35 rule applies too: a seventh field fails with
+  `Unknown error`, and the file is unchanged.
+- A seasonal period of 0 adds SEASONAL, DEVSEASONAL and FAILURES
+  archives of 0 rows. Their `cur_row` is 2^64 − 1, the *n − 1* of TM-27
+  for *n* = 0, and their consolidation state is that of TM-73 with no
+  row to fold (slot 0 unknown). RRDtool on x86_64 dies from SIGFPE
+  instead; the differential tests skip it there
+  ([`holt-winters.md`](holt-winters.md) HW-28). Structure changes to a
+  file that already holds an archive of 0 rows are refused by Rondi
+  (HW-28).
 - `SEASONAL`, `DEVSEASONAL`, `DEVPREDICT` and `FAILURES` words add one
   archive each, with the link stored as the field minus one. A SEASONAL
   or DEVSEASONAL word without `smoothing-window` stores 0.05 (as
@@ -795,13 +805,11 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
   content (undefined in the reference; not pinned).
 - TM-40, no archive at the grown position: RRDtool's result varies between
   runs; Rondi's is stable (not pinned).
-- TM-71: `RRA:` words for Holt-Winters archives are read by `create`'s
-  parser, so the rejections Rondi makes there instead of RRDtool's
-  results ([`create.md`](create.md) CR-35: a `HWPREDICT` or `MHWPREDICT`
-  seasonal period of 0, which RRDtool accepts, and fields beyond those of
-  CR-32, which RRDtool ignores or reports as `Unknown error`) apply here
-  too, with the file unchanged. Explicit links are not checked, as
-  TM-71 says. No vector pins these.
+- TM-71, files with an archive of 0 rows: RRDtool on macOS drops the
+  empty archives a structure change keeps (TM-31) and on Linux aborts
+  with heap corruption; Rondi refuses such changes with the file
+  unchanged ([`holt-winters.md`](holt-winters.md) HW-28; safety
+  divergence, test `crafted_files_stay_safe`).
 - TM-72: Rondi stores `seasonal_smooth_idx` 0 in added season archives,
   inside the range RRDtool picks from at random (masked).
 - TM-65 item 4: as for TM-18, Rondi reports a failing `COMPUTE` expression

@@ -102,6 +102,8 @@ None known. No context saw RRDtool C source.
   (`create.md` CR-div-hw-defects); cases 317, 318 and 332 are
   `clean-error`, and case 314, whose RRDtool result is not
   deterministic, stays `undefined` with a unit test of the rejection.
+  Superseded: Rondi now stores them as RRDtool does (see "Unchecked
+  definitions" below).
 - Vectors after the change: `create` cases with Holt-Winters archives are
   `same` except the CR-35 ones; the 100 `hw` `tune` cases are `same`
   (211 `same`, 6 `clean-error`, 0 `unsupported`, 0 `divergent`);
@@ -150,11 +152,35 @@ None known. No context saw RRDtool C source.
 - Commits: one per rule, in the order HW-25, HW-24, HW-22, HW-26.
 - Exposure: none. No context opened RRDtool C source.
 
+## Unchecked definitions (CR-35, HW-27, HW-28)
+
+- Branch: `fix/hw-create-links`, based on `origin/main`.
+- Method: black-box runs of RRDtool 1.11.0 with `TZ=UTC LC_ALL=C` on
+  macOS arm64 and in throwaway Linux arm64 and amd64 oracle containers.
+  The earlier CR-35 rejections were replaced by RRDtool's results, and
+  the spec's claim that extra fields are ignored was corrected: field 5
+  is a link for every type but `DEVPREDICT`, and field 6 gives
+  `Unknown error`. Every later command was run by both programs on files
+  with each kind of link and with archives of 0 rows; HW-27 and HW-28
+  record the results and the refusals Rondi keeps where RRDtool reads
+  outside the file, crashes or does not finish.
+- Code: `rrd_definitions.rs` (link storage, field positions),
+  `rrd_create.rs` (link check removed), `rrd_dump.rs` (empty archives),
+  `tune_modify.rs` (empty added archives, refusal for empty kept ones),
+  `rrd_resize.rs` (refusal to grow an empty archive).
+- Vectors: `create` cases 317, 318 and 332 are `same`; 314 stays
+  `undefined`. Tests: `hw_unchecked_links.rs` and
+  `unchecked_holt_winters_words_like_rrdcached`.
+- Exposure: none. No context opened RRDtool C source.
+
 ## Remaining refusals
 
 - `update` of groups whose archives differ in PDPs per row (HW-23, open)
   and of the links HW-26 lists as unmodelled, among them links past the
-  last archive.
+  last archive (HW-27).
+- On files with archives of 0 rows: `update`, `fetch` of an empty
+  archive, `tune` structure words and `resize GROW` of an empty archive
+  (HW-28).
 
 ## Verification
 

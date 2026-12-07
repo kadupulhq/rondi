@@ -22,8 +22,8 @@ use crate::rrd_binary::{
     rrd_strerror,
 };
 use crate::rrd_definitions::{
-    CreateArchive, HwArchiveDef, SourceDef, SourceLookup, source_lookup, stored_archive_shape,
-    stored_cf, stored_ds_name,
+    CreateArchive, SourceDef, SourceLookup, source_lookup, stored_archive_shape, stored_cf,
+    stored_ds_name,
 };
 use crate::storage::StoreError;
 
@@ -101,7 +101,6 @@ impl NewRrd {
             .collect();
         let mut double_counters = false;
         let mut holt_winters_v4 = false;
-        let mut linked: Vec<HwArchiveDef> = Vec::new();
         for word in words {
             if let Some(spec) = word.strip_prefix("DS:") {
                 // CP-1: an expression names sources defined before it,
@@ -132,7 +131,6 @@ impl NewRrd {
                     archives.push(def.to_bytes());
                     if let CreateArchive::HoltWinters(def) = def {
                         holt_winters_v4 |= def.needs_version_4();
-                        linked.push(def);
                     }
                 }
             } else {
@@ -148,10 +146,6 @@ impl NewRrd {
             return Err(StoreError::Rrd(
                 "you must define at least one Data Source".into(),
             ));
-        }
-        // CR-35: a link names an archive of the finished file.
-        for def in &linked {
-            def.check_link(archives.len())?;
         }
         let rrd = Self {
             // CR-37: template definitions never raise the version.
@@ -1193,54 +1187,79 @@ mod tests {
         }
     }
 
-    /// CR-35: the reference's unchecked inputs are rejected.
+    /// CR-35: links are stored unchecked, a period of 0 gives archives of
+    /// 0 rows, a sixth field is the rra-num of every word but DEVPREDICT
+    /// and a seventh fails with `Unknown error`.
     #[test]
-    fn cr35_defects_rejected() {
+    fn cr35_words_like_rrdtool() {
         let ds = "DS:x:GAUGE:20:U:U";
         let avg = "RRA:AVERAGE:0.5:1:5";
-        let cases: [(&[&str], &str); 9] = [
-            (
-                &[ds, avg, "RRA:HWPREDICT:20:0.1:0.01:5:0"],
-                "Invalid rra-num 0: no such archive",
-            ),
-            (
-                &[ds, avg, "RRA:HWPREDICT:20:0.1:0.01:5:9"],
-                "Invalid rra-num 9: no such archive",
-            ),
-            (
-                &[ds, avg, "RRA:SEASONAL:5:0.1:x"],
-                "Invalid rra-num x: no such archive",
-            ),
-            (
-                &[ds, "RRA:DEVPREDICT:20:-1", avg],
-                "Invalid rra-num -1: no such archive",
-            ),
-            (
-                &[ds, avg, "RRA:HWPREDICT:20:0.1:0.01:0"],
-                "Invalid seasonal period 0: must be positive",
-            ),
+        let link = |rrd: &NewRrd, index: usize| {
+            u64::from_le_bytes(rrd.archives[index][64..72].try_into().unwrap())
+        };
+        let rows = |rrd: &NewRrd| -> Vec<u64> {
+            rrd.archives
+                .iter()
+                .map(|record| stored_archive_shape(record).0)
+                .collect()
+        };
+        for (word, stored) in [
+            ("RRA:HWPREDICT:20:0.1:0.01:5:0", u64::MAX),
+            ("RRA:HWPREDICT:20:0.1:0.01:5:9", 8),
+            ("RRA:MHWPREDICT:20:0.1:0.01:5:-3", u64::MAX - 3),
+            ("RRA:SEASONAL:5:0.1:x", u64::MAX),
+            ("RRA:DEVPREDICT:20:-2147483648", 2_147_483_647),
+            ("RRA:DEVPREDICT:20:99999999999", 1_215_752_190),
+            // A sixth field replaces the link of the field before it.
+            ("RRA:SEASONAL:5:0.1:1:smoothing-window=0.1:3", 2),
+            ("RRA:DEVSEASONAL:5:0.1:1:smoothing-window:junk", u64::MAX),
+            ("RRA:FAILURES:20:7:9:1:4", 3),
+            ("RRA:FAILURES:20:7:9:1:smoothing-window=0.3", u64::MAX),
+        ] {
+            let rrd = build(&[ds, avg, word]).unwrap_or_else(|error| panic!("{word}: {error}"));
+            assert_eq!(link(&rrd, 1), stored, "{word}");
+        }
+        // A period of 0 makes an implicit group whose season and failure
+        // archives have no rows.
+        let rrd = build(&[ds, avg, "RRA:HWPREDICT:20:0.1:0.01:0"]).unwrap();
+        assert_eq!(rows(&rrd), [5, 20, 0, 0, 20, 0]);
+        let rrd = build(&[ds, avg, "RRA:HWPREDICT:20:0.1:0.01:0:2"]).unwrap();
+        assert_eq!(rows(&rrd), [5, 20]);
+        let cases: [(&[&str], &str); 6] = [
             (
                 &[ds, avg, "RRA:HWPREDICT:20:0.1:0.01:5:2:3"],
-                "Unexpected extra argument for consolidation function HWPREDICT",
+                "Unknown error",
             ),
             (
-                &[ds, "RRA:SEASONAL:5:0.1:1:smoothing-window=0.1:x"],
-                "Unexpected extra argument for consolidation function SEASONAL",
+                &[ds, avg, "RRA:HWPREDICT:20:0.1:0.01:0:2:3"],
+                "Unknown error",
             ),
             (
-                &[ds, "RRA:FAILURES:20:7:9:1:x"],
-                "Unexpected extra argument for consolidation function FAILURES",
+                &[ds, "RRA:SEASONAL:5:0.1:1:smoothing-window=0.1:3:4"],
+                "Unknown error",
             ),
+            (&[ds, "RRA:FAILURES:20:7:9:1:2:x"], "Unknown error"),
             (
                 &[ds, "RRA:DEVPREDICT:20:1:x"],
                 "Unexpected extra argument for consolidation function DEVPREDICT",
+            ),
+            // The checks of the earlier fields come first.
+            (
+                &[ds, "RRA:SEASONAL:5:0.1:1:junk:3:4"],
+                "Invalid option junk",
             ),
         ];
         for (list, message) in cases {
             assert_eq!(build(list).unwrap_err(), message, "{list:?}");
         }
-        // The link check counts every archive, including later ones.
-        assert!(build(&[ds, "RRA:SEASONAL:5:0.1:2", avg]).is_ok());
+        assert_eq!(
+            build(&[ds, "RRA:FAILURES:20:0:9:1:x:y"]).unwrap_err(),
+            "Failure threshold is out of range 1, 28"
+        );
+        assert_eq!(
+            build(&[ds, "RRA:HWPREDICT:20:0.1:0.01:50:2:3"]).unwrap_err(),
+            "Length of seasonal cycle exceeds length of HW prediction array"
+        );
     }
 
     /// Review Focus 1 (CR-52): a template's Holt-Winters archives keep their
