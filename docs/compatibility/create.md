@@ -557,7 +557,8 @@ definition records, parameter slots included (`seasonal_smooth_idx` and
 The rules below specify RRDtool's results completely enough to reproduce its
 files byte for byte, apart from the open questions of CR-96. Rondi
 implements them (`crates/rondi/src/create_prefill.rs`); the vectors that pin
-them (`371` to `395` and `590` to `615`) are `same`.
+them (`371` to `395`, `590` to `617` and `619` to `622`) are `same`;
+`618` pins an open pattern of CR-96 and is `divergent`.
 
 The rules were derived by black-box differential testing only. In the
 final run, an independent model of CR-81 to CR-95 was compared with
@@ -585,6 +586,11 @@ steps of 1 to 15 seconds (800), 60-second steps with Holt-Winters archives
 commands were refused by RRDtool as invalid definitions, and 12 differed.
 The 7 differing rows that were inspected all hold the one-second patterns
 that CR-96 leaves open; the other 5 differ only in computed CDP state.
+Rondi with both rules then matched RRDtool on all 3,000 commands of the
+differential test, about a third of them with 1- and 10-second sources and
+targets of 1 to 11 seconds. A 1-second source named twice is a second
+candidate in the sense of CR-96 and gave values that CR-86 does not
+predict.
 
 Terms for this section: the target has step *S* and last update *Lt*; a
 source has step *Ss* and last update *Ls* (whole seconds). A target
@@ -1071,10 +1077,9 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
   test `cr35_defects_rejected` pins Rondi's error).
 - CR-div-smooth-idx (HW-2): Rondi stores `seasonal_smooth_idx` 0 where
   RRDtool derives it from the file name; the masked form hides the slot.
-- CR-div-source (CR-86, CR-91, CR-92, CR-96): Rondi does not yet implement
-  the one-second rule of CR-86 or the 1-second step rule of CR-91, and
-  differs on the open one-second patterns of CR-96 (vectors `616` to
-  `622`, expectation `divergent`).
+- CR-div-source (CR-96): Rondi applies only CR-86's one-second rule and
+  differs where RRDtool shows the open one-second patterns of CR-96
+  (vector `618`, expectation `divergent`).
 
 ## Tests
 

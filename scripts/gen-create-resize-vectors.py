@@ -970,21 +970,19 @@ def create_cases():
             note=rule if expect == "same" else f"CR-div-source:{rule}")
 
     ds = "DS:a:GAUGE:600:U:U"
-    # Rondi does not implement these rules yet (`divergent`).
-    one("-r", "srcs1.rrd", "-s", "2", ds, "RRA:AVERAGE:0.75:1:100", rule="CR-86",
-        expect="divergent")
+    # 618 pins a one-second pattern that CR-96 leaves open (`divergent`).
+    one("-r", "srcs1.rrd", "-s", "2", ds, "RRA:AVERAGE:0.75:1:100", rule="CR-86")
     one("-r", "srcs1.rrd", "-s", "2", ds, "RRA:AVERAGE:0.1:1:100", "RRA:LAST:0.1:1:100",
-        "RRA:MAX:0.5:3:30", rule="CR-86", expect="divergent")
+        "RRA:MAX:0.5:3:30", rule="CR-86")
     one("-r", "srcs1.rrd", "-s", "5", ds, "RRA:AVERAGE:0.2:1:40", "RRA:MIN:0.5:2:20",
         rule="CR-96", expect="divergent")
     one("-r", "srcs1.rrd", "-s", "1", ds, "RRA:MAX:0.7:3:20", "RRA:AVERAGE:0.5:4:10",
-        "RRA:LAST:0.5:3:10", "RRA:MIN:0.9:10:5", rule="CR-91", expect="divergent")
+        "RRA:LAST:0.5:3:10", "RRA:MIN:0.9:10:5", rule="CR-91")
     one("-r", "srcs1.rrd", "-b", str(S1_TIMES[-1] + 40), "-s", "1", ds, "RRA:MAX:0.7:3:20",
-        "RRA:MIN:0.6:3:20", "RRA:AVERAGE:0.95:10:5", rule="CR-92", expect="divergent")
+        "RRA:MIN:0.6:3:20", "RRA:AVERAGE:0.95:10:5", rule="CR-92")
     for step in ["11", "9"]:
         one("-r", "src10.rrd", "-s", step, "DS:a:GAUGE:30:U:U", "RRA:AVERAGE:0.1:1:50",
-            "RRA:LAST:0.1:1:50", "RRA:MAX:0.5:1:50", rule="CR-86", inputs=("src10",),
-            expect="divergent")
+            "RRA:LAST:0.1:1:50", "RRA:MAX:0.5:1:50", rule="CR-86", inputs=("src10",))
     return c
 
 

@@ -543,6 +543,16 @@ impl Resampler {
             }
             self.left.clear();
             let start = candidate.start();
+            // Compatibility: when the candidate's first piece of the whole
+            // interval is known, its later pieces of exactly one second
+            // are treated as unknown and stay gaps.
+            // Provenance: black-box; docs/compatibility/create.md CR-86.
+            let first_row = (from - start) / candidate.slot;
+            let first_known = !candidate.values[first_row as usize].is_nan();
+            let piece = |row: Time| {
+                let row_start = start + row * candidate.slot;
+                Time::min(row_start + candidate.slot, to) - Time::max(row_start, from)
+            };
             // Compatibility: a known row contributes once, with all the
             // seconds it fills across the gaps, in row order.
             // Provenance: black-box; docs/compatibility/create.md CR-86.
@@ -556,7 +566,8 @@ impl Resampler {
                     let low = Time::max(row_start, gap_start);
                     let high = Time::min(row_end, gap_end);
                     let value = candidate.values[row as usize];
-                    if value.is_nan() {
+                    let dropped = first_known && row != first_row && piece(row) == 1;
+                    if value.is_nan() || dropped {
                         match self.left.last_mut() {
                             Some(last) if last.1 == low => last.1 = high,
                             _ => self.left.push((low, high)),
@@ -739,7 +750,9 @@ impl<'a> Prefill<'a> {
                 };
                 // A file matched again adds nothing: its candidates fill
                 // no gap the first time left (CR-81), and the first match
-                // decides the PDP and CDP copies.
+                // decides the PDP and CDP copies. (A repeated source with
+                // one-second pieces is a second candidate in the open
+                // patterns of CR-96; Rondi does not model those.)
                 if seen.insert(file) {
                     list.push(Match { source, file, ds });
                 }
@@ -888,16 +901,21 @@ impl<'a> Prefill<'a> {
             return;
         };
         let row_end = floor_to(last_pdp, slot);
+        // Compatibility: with a 1-second step the PDPs are taken one PDP
+        // earlier, and the primary value folds one PDP fewer while still
+        // being finished against `pdps`.
+        // Provenance: black-box; docs/compatibility/create.md CR-91.
+        let (shift, folded) = if step == 1 { (1, pdps - 1) } else { (0, pdps) };
         let mut current = Fold::new(cf);
         series.fold(
             resampler,
             &mut current,
-            row_end + step,
+            row_end + step - shift,
             ((last_pdp - row_end) / step) as u64,
         );
         let mut previous = Fold::new(cf);
-        series.fold(resampler, &mut previous, row_end - slot + step, pdps);
-        let last = series.at(resampler, row_end);
+        series.fold(resampler, &mut previous, row_end - slot + step, folded);
+        let last = series.at(resampler, row_end - shift);
         put(record, 0, stored(current.value).to_bits());
         put(record, 1, current.unknown);
         put(
@@ -1085,6 +1103,24 @@ mod tests {
         let rule = Rule::Classic(Classic::Average, 0.5);
         let value = Resampler::default().value(&list, rule, 0, 300);
         assert_eq!(value.to_bits(), 14.2046875_f64.to_bits());
+    }
+
+    /// CR-86: after a known first piece, later one-second pieces stay
+    /// gaps, which a later candidate may fill.
+    #[test]
+    fn one_second_pieces_after_a_known_first_piece_are_gaps() {
+        let seconds = [5.0, 7.0, 9.0, 11.0];
+        let fine = candidate(&seconds, 1, 4);
+        let average = |xff| Rule::Classic(Classic::Average, xff);
+        let mut resampler = Resampler::default();
+        assert_eq!(resampler.value(&[fine], average(0.1), 0, 2), 5.0);
+        assert!(resampler.value(&[fine], average(0.75), 0, 2).is_nan());
+        let unknown_first = [f64::NAN, 7.0, 9.0, 11.0];
+        let later = candidate(&unknown_first, 1, 4);
+        assert_eq!(resampler.value(&[later], average(0.1), 0, 3), 8.0);
+        let coarse = [3.0, 3.0];
+        let filled = [fine, candidate(&coarse, 2, 4)];
+        assert_eq!(resampler.value(&filled, average(0.75), 0, 2), 4.0);
     }
 
     #[test]

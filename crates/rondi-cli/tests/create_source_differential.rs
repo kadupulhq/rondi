@@ -6,7 +6,9 @@
 //! and 0005), then runs the same random `create` on both sides: several
 //! sources, repeated sources, mappings with and without an index, mixed
 //! types, `COMPUTE`, `--start` before, at and after the sources' last
-//! update, `--template`, `-O` and an output equal to a source. Created
+//! update, `--template`, `-O` and an output equal to a source. A third of
+//! the cases use 1- and 10-second sources and targets of 1 to 11 seconds
+//! (see `Mode::Fine`). Created
 //! files are compared in masked form (CR-60). The generator is seeded, so a
 //! failure reproduces; `RONDI_CREATE_SOURCE_CASES` sets the case count.
 
@@ -90,10 +92,28 @@ struct SourceFile {
     last_update: i64,
 }
 
+/// How a case is drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    /// Up to three sources of any shape, steps of 10 seconds and more.
+    Broad,
+    /// One source with a 1- or 10-second step, irregular updates and a
+    /// single 1-PDP archive, and targets with steps of 1 to 11 seconds:
+    /// the one-second rules of CR-86 and the 1-second step of CR-91 and
+    /// CR-92. One candidate per target archive keeps the cases out of the
+    /// open CR-96 patterns that need a second candidate; the
+    /// single-candidate pattern (an unknown first piece from a row that
+    /// starts before the target row) did not show in 1,000 fine cases.
+    Fine,
+}
+
 /// Creates and updates one source in `dir`, or `None` if RRDtool refuses
 /// the random definitions.
-fn make_source(rng: &mut Rng, dir: &Path, name: &str, base: i64) -> Option<SourceFile> {
-    let step = rng.pick(&[10, 20, 30, 60, 60, 90, 120, 300]);
+fn make_source(rng: &mut Rng, dir: &Path, name: &str, base: i64, mode: Mode) -> Option<SourceFile> {
+    let step = match mode {
+        Mode::Broad => rng.pick(&[10, 20, 30, 60, 60, 90, 120, 300]),
+        Mode::Fine => rng.pick(&[1, 1, 1, 10]),
+    };
     let start = base + rng.range(-3000, 3000);
     let mut names: Vec<&str> = NAMES.to_vec();
     let count = rng.range(1, 3) as usize;
@@ -118,10 +138,14 @@ fn make_source(rng: &mut Rng, dir: &Path, name: &str, base: i64) -> Option<Sourc
             step * rng.pick(&[2, 3, 10])
         ));
     }
-    if rng.chance(10) {
-        args.push(format!("DS:cp:COMPUTE:{},2,*", chosen[0]));
+    if mode == Mode::Fine {
+        args.push(format!("RRA:AVERAGE:0.5:1:{}", rng.range(40, 300)));
+    } else {
+        if rng.chance(10) {
+            args.push(format!("DS:cp:COMPUTE:{},2,*", chosen[0]));
+        }
+        args.extend(archives(rng, 30, true));
     }
-    args.extend(archives(rng, 30, true));
     if !rrdtool(dir, &args).status.success() {
         return None;
     }
@@ -129,9 +153,21 @@ fn make_source(rng: &mut Rng, dir: &Path, name: &str, base: i64) -> Option<Sourc
     let mut counters: Vec<i64> = types.iter().map(|_| rng.range(0, 1000)).collect();
     let mut time = start;
     let mut updates = vec!["update".to_owned(), name.to_owned()];
-    for _ in 0..rng.range(0, 80) {
+    let updates_wanted = match mode {
+        Mode::Broad => rng.range(0, 80),
+        Mode::Fine => rng.range(20, 200),
+    };
+    for _ in 0..updates_wanted {
         let irregular = rng.range(1, step * 4);
-        time += rng.pick(&[step, step, step, step / 2, step * 2, step * 3, irregular]);
+        time += rng.pick(&[
+            step,
+            step,
+            step,
+            (step / 2).max(1),
+            step * 2,
+            step * 3,
+            irregular,
+        ]);
         let values: Vec<String> = types
             .iter()
             .zip(&mut counters)
@@ -172,9 +208,30 @@ fn make_source(rng: &mut Rng, dir: &Path, name: &str, base: i64) -> Option<Sourc
     })
 }
 
+/// Random archives for a target of a [`Mode::Fine`] case: several PDPs per
+/// row and the xff values around (p − 1)/p where CR-91's 1-second rule
+/// turns all-unknown PDPs into the empty fold.
+fn fine_archives(rng: &mut Rng) -> Vec<String> {
+    (0..rng.range(1, 4))
+        .map(|_| {
+            format!(
+                "RRA:{}:{}:{}:{}",
+                rng.pick(&["AVERAGE", "MIN", "MAX", "LAST"]),
+                rng.pick(&[
+                    "0.1", "0.5", "0.6", "0.7", "0.74", "0.76", "0.8", "0.9", "0.95"
+                ]),
+                rng.pick(&[1, 2, 3, 4, 5, 10]),
+                rng.range(5, 60)
+            )
+        })
+        .collect()
+}
+
 /// The random `create` arguments for `sources`.
-fn command(rng: &mut Rng, sources: &[SourceFile]) -> Vec<String> {
-    let order: Vec<&SourceFile> = if rng.chance(30) {
+fn command(rng: &mut Rng, sources: &[SourceFile], mode: Mode) -> Vec<String> {
+    // A repeated 1-second source is a second candidate, which CR-96
+    // leaves open; fine cases name their source once.
+    let order: Vec<&SourceFile> = if mode == Mode::Broad && rng.chance(30) {
         (0..rng.range(1, 3))
             .map(|_| &sources[rng.below(sources.len() as u64) as usize])
             .collect()
@@ -201,16 +258,23 @@ fn command(rng: &mut Rng, sources: &[SourceFile]) -> Vec<String> {
         .unwrap();
     match rng.below(100) {
         0..15 => args.extend(["-b".to_owned(), latest.to_string()]),
-        15..45 => args.extend([
-            "-b".to_owned(),
-            (latest + rng.range(-4000, 4000)).to_string(),
-        ]),
+        // In a fine case, a start past the sources leaves the newest PDPs
+        // unknown (CR-92 with a 1-second step).
+        15..45 => {
+            let spread = if mode == Mode::Fine { 100 } else { 4000 };
+            args.extend([
+                "-b".to_owned(),
+                (latest + rng.range(-spread, spread)).to_string(),
+            ]);
+        }
         _ => {}
     }
-    let step = rng
-        .pick(&[10, 20, 30, 60, 60, 60, 90, 120, 300])
-        .to_string();
-    let template = rng.chance(8);
+    let step = match mode {
+        Mode::Broad => rng.pick(&[10, 20, 30, 60, 60, 60, 90, 120, 300]),
+        Mode::Fine => rng.pick(&[1, 1, 1, 2, 3, 5, 9, 11]),
+    }
+    .to_string();
+    let template = mode == Mode::Broad && rng.chance(8);
     if template {
         let name = sources[rng.below(sources.len() as u64) as usize]
             .name
@@ -247,7 +311,9 @@ fn command(rng: &mut Rng, sources: &[SourceFile]) -> Vec<String> {
         }
         defined.push(name);
     }
-    if !template || rng.chance(50) {
+    if mode == Mode::Fine {
+        args.extend(fine_archives(rng));
+    } else if !template || rng.chance(50) {
         args.extend(archives(rng, 40, false));
     }
     args
@@ -320,13 +386,18 @@ fn create_source_matches_rrdtool_on_random_commands() {
         let seed = work.path().join(format!("seed{case}"));
         std::fs::create_dir(&seed).unwrap();
         let base = 1_000_000_000 + rng.range(0, 1_000_000);
-        let sources: Vec<SourceFile> = (0..rng.range(1, 3))
-            .filter_map(|index| make_source(&mut rng, &seed, &format!("s{index}.rrd"), base))
+        let (mode, count) = if rng.chance(35) {
+            (Mode::Fine, 1)
+        } else {
+            (Mode::Broad, rng.range(1, 3))
+        };
+        let sources: Vec<SourceFile> = (0..count)
+            .filter_map(|index| make_source(&mut rng, &seed, &format!("s{index}.rrd"), base, mode))
             .collect();
         if sources.is_empty() {
             continue;
         }
-        let args = command(&mut rng, &sources);
+        let args = command(&mut rng, &sources, mode);
         let mut results = Vec::new();
         for (side, program) in [("up", Path::new("rrdtool")), ("ro", sides.rondi())] {
             let dir = work.path().join(format!("{side}{case}"));
