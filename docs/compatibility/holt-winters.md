@@ -638,8 +638,9 @@ UP-23) is applied to each of them as follows instead of sections 2 and 3:
   `tune` make): CDP slots 0, 1, 8 and 9 and the rows follow `update.md`
   UP-24 to UP-30. For FAILURES this overwrites the start of the history
   bytes.
-- CDP slots 2 to 7 are not changed: there is no prediction, learning,
-  prefetch or failure history.
+- CDP slots 2 to 7 are not changed, except the season counter in slot 6
+  of SEASONAL and DEVSEASONAL (last item): there is no prediction,
+  learning, prefetch or failure history.
 - SEASONAL and DEVSEASONAL write no row at all when the run completes two
   or more rows: their current row advances by the number of rows
   completed, at most their row count, and the rows keep their old values.
@@ -668,7 +669,9 @@ reading another group's state, with one exception: the HW-18 pass is
 file-wide. When any SEASONAL or DEVSEASONAL archive of the file triggers
 during a command, the pass runs after the command over every SEASONAL and
 DEVSEASONAL archive of the file. Each is smoothed with its own window and
-period and skipped when its own rows hold an unknown value, and each
+period (a window stored by `tune --smoothing-window`, HW-30, applies only
+to the archive it was written to; a window of 0 at version `0004` smooths
+nothing) and skipped when its own rows hold an unknown value, and each
 SEASONAL adds its mean to the prediction archive it links to. Vectors `220`
 and `221` (`unsupported`; Rondi refuses a file with two prediction
 archives).
@@ -702,8 +705,10 @@ wrong type. DEVPREDICT and FAILURES are covered by the Open questions
 entry. When the HW-18 pass reaches a SEASONAL archive whose link does not
 name a `HWPREDICT` or `MHWPREDICT` archive, the command fails with
 `ERROR: apply smoother: SEASONAL rra doesn't have valid dependency: <CF>`,
-where *CF* is the consolidation function of the archive the link names,
-exit status 1. The command's updates have already been written: the file
+where *CF* is the consolidation function of the archive the link names
+(observed for links naming `AVERAGE`, `SEASONAL`, `DEVSEASONAL`,
+`DEVPREDICT` and `FAILURES` archives), exit status 1. Which archive fails
+first when several have such links is not pinned. The command's updates have already been written: the file
 holds them and its last update time is the command's last one. A file
 whose smoothing window is too small to smooth (HW-18) never fails this
 way. `tune DELRRA` produces such links (TM-68; vector `224`,
@@ -826,7 +831,7 @@ it.
 Cases `217` to `224` (section 5) update four inputs the generator makes
 with RRDtool: `hwppr2` (an implicit group at step 20, updated, then
 stretched to step 10 by `tune`, so every Holt-Winters archive has two PDPs
-per row; HW-22), `hwtwo` (two implicit groups, window 0.6; HW-24),
+per row; HW-22), `hwtwo` (two implicit groups after `tune --smoothing-window 0.6`; HW-24),
 `hwperm` (an explicit group stored as SEASONAL, FAILURES, DEVPREDICT,
 DEVSEASONAL, HWPREDICT with valid links; HW-25) and `hwshift` (an implicit
 group after `tune DELRRA:0`, whose links are one off; HW-26). Rondi

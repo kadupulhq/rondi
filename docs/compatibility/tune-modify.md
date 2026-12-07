@@ -726,8 +726,11 @@ archives in word order:
   or DEVSEASONAL word without `smoothing-window` stores 0.05 (as
   `create` does for explicit definitions); the archives of an implicit
   group store 0.
-- The version string is not raised (TM-21), even when the result holds
-  an `MHWPREDICT` archive or a stored smoothing window.
+- Structure words never raise the version string (TM-21), even when the
+  result holds an `MHWPREDICT` archive or a stored smoothing window. A
+  header option given in the same command still raises it as
+  [`holt-winters.md`](holt-winters.md) HW-34 says (`--smoothing-window`
+  makes it `0004`).
 
 **TM-72** (black-box; must, with a mask). The `seasonal_smooth_idx`
 (parameter 4) of each SEASONAL and DEVSEASONAL archive a word adds is a
