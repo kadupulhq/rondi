@@ -129,7 +129,7 @@ input resets it on Linux and closes it normally on macOS.
 | `pB-*` | 250 | the same with `-B` | RC-31 |
 | `nobase` | 8 | no `-b` | RC-32 |
 | `update`, `cache`, `info`, `fetch` | 27, 16, 6, 10 | `UPDATE`, cache commands, `INFO`/`LAST`/`FIRST`, `FETCH`/`FETCHBIN` | RC-40 to RC-75 |
-| `create`, `createsrc`, `tune`, `dump`, `list` | 57, 54, 39, 8, 55 | per command | RC-80 to RC-100 |
+| `create`, `createsrc`, `tune`, `dump`, `list` | 57, 54, 39, 8, 61 | per command | RC-80 to RC-101 |
 | `suspend`, `batch`, `perm` | 14, 27, 20 | `SUSPEND`/`RESUME`, `BATCH`, `-P` | RC-110 to RC-130 |
 | `journal-001` to `journal-003`, `tcp`, `multi` | 3, 4, 2 | `STATS` with `-j`, TCP, shared state | RC-2, RC-3, RC-55 |
 | `opt`, `pid`, `signal`, `journal-004` on, `timer` | 52, 5, 19, 27, 3 | daemon behavior | rrdcached-daemon.md |
@@ -770,6 +770,29 @@ symbolic link inside the listed tree with `RECURSIVE` (`list-003`), and a
 listed path whose links lead out of the base directory lists nothing
 (`0 RRDs`).
 
+**RC-101** (black-box; must). Special files (FIFOs, Unix sockets and
+devices) are listed like `.rrd` regular files but whatever their name:
+`LIST /` gives `fifo`, `fifo.rrd`, `sock` and `sock.rrd` next to the
+directories and `.rrd` files, and `LIST RECURSIVE /` gives them at every
+level (`sub/s2`, `lnk/f2.rrd`) while still leaving out directories.
+Symbolic links to special files are not listed, with or without
+`RECURSIVE`. A listed path ending in `.rrd` (without a final `/`) that
+names a special file gives `-1 List <path>: ` and the ENXIO text, as a
+directory does; one without `.rrd` gives `Not a directory`. A listed path
+that is a symbolic link is judged by what it points to: ending in `.rrd`,
+a link to nothing gives `No such file or directory`, a link to a regular
+file lists nothing (`0 RRDs`) and a link to anything else gives ENXIO;
+without `.rrd`, a link to a directory lists that directory, a link to
+nothing gives `No such file or directory` and a link to anything else
+gives `Not a directory`. `-B` changes none of this. (`list-056` to
+`list-061`.)
+
+*Rondi policy (intentional difference)*: under `-B` a listed path that is
+a symbolic link is followed only when it leads to a directory below the
+base directory; any other link lists nothing (`0 RRDs`), so Rondi never
+reports what lies behind a link it would not follow (`list-059`,
+`list-061`).
+
 ## 13. SUSPEND and RESUME
 
 **RC-110** (documentation, black-box; must). `SUSPEND <file>` stops writes
@@ -886,6 +909,7 @@ of writing (107 cases):
 | policy | `tune-036` | RC-91 | `TUNE` with too large an argument count answered (reference hangs) |
 | policy | `fetch-009` | RC-71a | `FETCH` with start a step after end answered with the reader error (reference undefined) |
 | policy | `list-003` | RC-100 | no symbolic links followed by `LIST RECURSIVE` under `-B` |
+| policy | `list-059`, `list-061` | RC-100, RC-101 | under `-B` a listed link to anything but a directory below the base lists nothing |
 | policy | 17 `opt-*` cases, `opt-037` | RCD-3, RCD-5 | Unix sockets 0600 without `-m`/`-s`; new `-b` directories 0750 |
 | policy | `pid-005` | RCD-11 | a live socket is refused, not replaced |
 | policy | 29 `signal-*` and `journal-*` cases | RCD-30 | journal files 0600 |
@@ -989,7 +1013,8 @@ pinned by the vector or test named.
   joined to the base with one `/` (`LIST RECURSIVE sub`). A path holding
   `..` anywhere is refused with `-1 List <path>: Permission denied`; under
   `-B` one holding `../` gives `Cannot read:` first. A path ending in
-  `.rrd` that names a symbolic link answers `0 RRDs`. Names starting with
+  `.rrd` that names a symbolic link to a regular file answers `0 RRDs`
+  (other links: RC-101). Names starting with
   `.` are listed like any other.
 - **RC-112, shutdown.** A suspended entry is not written at shutdown, by
   SIGTERM or SIGUSR1 (see rrdcached-daemon.md RCD-20).

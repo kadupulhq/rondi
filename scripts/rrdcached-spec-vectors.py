@@ -599,6 +599,25 @@ def build_cases() -> None:
         for text in lists:
             session(g, 'RC-100', text, opts=opts)
     session(g, 'RC-100', 'CREATE n.rrd -b 1000000000 ' + D1 + '\nLIST /\n', opts=['-B'])
+    # FIFOs and sockets, and links to them, to a directory and to nothing.
+    specials = [make('b/fifo', 'fifo'), make('b/fifo.rrd', 'fifo'),
+                make('b/sub/f2.rrd', 'fifo'), make('b/sock', 'socket'),
+                make('b/sock.rrd', 'socket'), make('b/sub/s2', 'socket'),
+                make('b/lfifo.rrd', 'symlink', 'fifo'),
+                make('b/lsock', 'symlink', 'sock'),
+                make('b/ldir.rrd', 'symlink', 'sub'),
+                make('b/broken', 'symlink', 'nowhere'),
+                make('b/broken.rrd', 'symlink', 'nowhere.rrd')]
+    special_lists = [
+        'LIST /\nLIST RECURSIVE /\nLIST /sub\nLIST /lnk\n',
+        'LIST /fifo.rrd\nLIST /sock.rrd\nLIST /fifo\nLIST /sock\nLIST /sub/f2.rrd\n'
+        'LIST RECURSIVE /fifo.rrd\nLIST /fifo.rrd/\n',
+        'LIST /lfifo.rrd\nLIST /ldir.rrd\nLIST /broken.rrd\nLIST /link.rrd\n'
+        'LIST /lsock\nLIST /broken\nLIST /ldir.rrd/\n',
+    ]
+    for opts in ([], ['-B']):
+        for text in special_lists:
+            case(g, 'RC-101', specials + [daemon(opts), conn(text), quiet_stop()])
 
     # ---- SUSPEND and RESUME
     g = 'suspend'
@@ -960,6 +979,10 @@ DIVERGENCE_RULES: list[tuple[object, str, str]] = [
               ' lnk/', ' sub/../'), 'policy',
      'Under -B Rondi confines CREATE -r and -t names like the new file '
      '(RC-80, RC-31).'),
+    (lambda c: c['id'].startswith('list') and '-B' in _argv(c)
+     and any('make' in s for s in c['steps']), 'policy',
+     'Under -B Rondi follows a symbolic link only to a directory below the base '
+     'directory, and none when listing RECURSIVE (RC-100, RC-101).'),
     (lambda c: _has(c, 'LIST RECURSIVE /\n') and '-B' in _argv(c), 'policy',
      'Under -B Rondi does not follow symbolic links when listing (RC-100).'),
     (lambda c: '{ROOT}/new/base' in _argv(c), 'policy',
@@ -1182,6 +1205,10 @@ def run_case(program: str, item: dict) -> list:
                 os.chmod(target, 0o644)
                 results.append(None)
                 continue
+            if 'make' in step:
+                make_entry(root, step)
+                results.append(None)
+                continue
             if os.geteuid() == 0 and not procs:
                 give_to_nobody(root)
             results.append(run_step(program, step, root, ctx, procs))
@@ -1193,6 +1220,26 @@ def run_case(program: str, item: dict) -> list:
         reap_pidfile(root)
         shutil.rmtree(temp, ignore_errors=True)
     return results
+
+
+def make_entry(root: Path, step: dict) -> None:
+    """A `make` step: a FIFO, a Unix socket or a symbolic link (`to`)."""
+    target = root / step['make']
+    if step['kind'] == 'fifo':
+        os.mkfifo(target, 0o644)
+    elif step['kind'] == 'socket':
+        # The path must fit a socket address (104 bytes on macOS).
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(str(target))
+    else:
+        os.symlink(step['to'], target)
+
+
+def make(path: str, kind: str, to: str = '') -> dict:
+    step = {'make': path, 'kind': kind}
+    if to:
+        step['to'] = to
+    return step
 
 
 def reap_pidfile(root: Path) -> None:

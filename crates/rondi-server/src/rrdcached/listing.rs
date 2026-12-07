@@ -1,7 +1,7 @@
-//! `LIST [RECURSIVE] <path>` (RC-100).
+//! `LIST [RECURSIVE] <path>` (RC-100, RC-101).
 
 use super::files::{Names, file_type, open_at, stat_at};
-use rustix::fs::{Dir, FileType, Mode, OFlags, Stat};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat};
 use rustix::io::Errno;
 use std::ffi::CString;
 use std::fs::File;
@@ -20,7 +20,10 @@ pub(crate) enum Kind {
     Directory,
     File,
     Link,
-    Other,
+    /// A FIFO, socket or device.
+    Special,
+    /// An entry that vanished before its type was read.
+    Unknown,
 }
 
 fn kind_of(status: &Stat) -> Kind {
@@ -28,7 +31,7 @@ fn kind_of(status: &Stat) -> Kind {
         FileType::Directory => Kind::Directory,
         FileType::RegularFile => Kind::File,
         FileType::Symlink => Kind::Link,
-        _ => Kind::Other,
+        _ => Kind::Special,
     }
 }
 
@@ -49,7 +52,7 @@ pub(crate) fn read_names(directory: &File) -> io::Result<Vec<(Vec<u8>, Kind)>> {
             continue;
         }
         let kind = stat_at(directory, &entry.file_name().to_owned())
-            .map_or(Kind::Other, |status| kind_of(&status));
+            .map_or(Kind::Unknown, |status| kind_of(&status));
         names.push((name.to_vec(), kind));
         if names.len() > ENTRIES_MAX {
             return Err(Errno::TOOBIG.into());
@@ -62,11 +65,12 @@ pub(crate) fn read_names(directory: &File) -> io::Result<Vec<(Vec<u8>, Kind)>> {
 // Compatibility: the path must start with `/` unless RECURSIVE (upper
 // case) precedes it; a path holding `..` is refused, under -B with
 // `Cannot read:` when it holds `../`; a path ending in `.rrd` names one
-// entry (a file lists itself, a directory gives ENXIO, a symbolic link
-// nothing); other paths list a directory: its subdirectories and regular
-// `.rrd` files, or with RECURSIVE every regular `.rrd` file below it
-// relative to it (RC-100). Provenance: rrdcached(1) and black-box
-// compatibility test.
+// entry (a file lists itself, a directory or special file gives ENXIO, a
+// symbolic link nothing); other paths list a directory: its
+// subdirectories, regular `.rrd` files and special files, or with
+// RECURSIVE every regular `.rrd` file and special file below it relative
+// to it (RC-100, RC-101). Provenance: rrdcached(1) and black-box;
+// docs/compatibility/rrdcached.md RC-101.
 pub(crate) fn list(names: &Names, fields: &[Vec<u8>]) -> Result<Vec<u8>, Vec<u8>> {
     const USAGE: &[u8] = b"Usage: LIST [RECURSIVE] /[<path>]";
     let Some(base) = names.base() else {
@@ -136,7 +140,8 @@ enum Resolved {
 /// Finds the listed path. Without -B links are followed anywhere; under
 /// -B they are followed only while the result stays below the base.
 // Rondi policy (RC-100): under -B a link leading out of the base
-// directory lists nothing instead of the files it points to.
+// directory, or to anything but a directory, lists nothing instead of
+// what it points to.
 fn resolve(names: &Names, base: &[u8], path: &[u8]) -> io::Result<Resolved> {
     let parts = path
         .split(|&byte| byte == b'/')
@@ -149,17 +154,30 @@ fn resolve(names: &Names, base: &[u8], path: &[u8]) -> io::Result<Resolved> {
     };
     let mut directory = base_dir;
     for part in parents {
-        directory = enter(names, &directory, part)?;
+        directory = enter(names, &directory, part)?.ok_or(Errno::NOTDIR)?;
     }
     let name = CString::new(*last).map_err(|_| io::Error::from(Errno::INVAL))?;
     let status = stat_at(&directory, &name)?;
     let kind = kind_of(&status);
     if last.ends_with(b".rrd") && !path.ends_with(b"/") {
+        // Compatibility: a link is judged by what it points to: nothing
+        // there gives ENOENT, a regular file lists nothing and anything
+        // else gives ENXIO (RC-101). Provenance: black-box;
+        // docs/compatibility/rrdcached.md RC-101.
+        let kind = match kind {
+            Kind::Link if names.confined() => return Ok(Resolved::Nothing),
+            Kind::Link => match rustix::fs::statat(&directory, &name, AtFlags::empty()) {
+                Ok(target) if file_type(&target) == FileType::RegularFile => {
+                    return Ok(Resolved::Nothing);
+                }
+                Ok(_) => Kind::Special,
+                Err(error) => return Err(error.into()),
+            },
+            kind => kind,
+        };
         return match kind {
             Kind::File => Ok(Resolved::One(last.to_vec())),
-            Kind::Directory => Err(io::Error::from(Errno::NXIO)),
-            Kind::Link => Ok(Resolved::Nothing),
-            Kind::Other => Err(io::Error::from(Errno::NOTDIR)),
+            _ => Err(io::Error::from(Errno::NXIO)),
         };
     }
     match kind {
@@ -169,14 +187,13 @@ fn resolve(names: &Names, base: &[u8], path: &[u8]) -> io::Result<Resolved> {
             OFlags::RDONLY | OFlags::DIRECTORY,
             Mode::empty(),
         )?)),
+        // Compatibility: a link to anything but a directory, or to
+        // nothing, gives the error of opening it as a directory (RC-101).
+        // Provenance: black-box; docs/compatibility/rrdcached.md RC-101.
         Kind::Link => match enter(names, &directory, last) {
-            Ok(target) => Ok(Resolved::Directory(target)),
-            Err(error) if Errno::from_io_error(&error) == Some(Errno::NOTDIR) => {
-                Ok(Resolved::Nothing)
-            }
-            Err(error) if Errno::from_io_error(&error) == Some(Errno::NOENT) => {
-                Ok(Resolved::Nothing)
-            }
+            Ok(Some(target)) => Ok(Resolved::Directory(target)),
+            Ok(None) => Ok(Resolved::Nothing),
+            Err(_) if names.confined() => Ok(Resolved::Nothing),
             Err(error) => Err(error),
         },
         _ => Err(io::Error::from(Errno::NOTDIR)),
@@ -184,8 +201,9 @@ fn resolve(names: &Names, base: &[u8], path: &[u8]) -> io::Result<Resolved> {
 }
 
 /// Opens the directory `name` in `directory`, following a link when
-/// unconfined or when its target stays below the base.
-fn enter(names: &Names, directory: &File, name: &[u8]) -> io::Result<File> {
+/// unconfined or when its target stays below the base. `None` is a link
+/// that leads out of the base under -B.
+fn enter(names: &Names, directory: &File, name: &[u8]) -> io::Result<Option<File>> {
     let c_name = CString::new(name).map_err(|_| io::Error::from(Errno::INVAL))?;
     match open_at(
         directory,
@@ -193,7 +211,7 @@ fn enter(names: &Names, directory: &File, name: &[u8]) -> io::Result<File> {
         OFlags::RDONLY | OFlags::DIRECTORY,
         Mode::empty(),
     ) {
-        Ok(opened) => Ok(opened),
+        Ok(opened) => Ok(Some(opened)),
         Err(error) => {
             let is_link = stat_at(directory, &c_name)
                 .is_ok_and(|status| file_type(&status) == FileType::Symlink);
@@ -202,9 +220,9 @@ fn enter(names: &Names, directory: &File, name: &[u8]) -> io::Result<File> {
             }
             let target = follow(directory, &c_name)?;
             if names.confined() && !within(names, &target)? {
-                return Err(io::Error::from(Errno::NOTDIR));
+                return Ok(None);
             }
-            Ok(target)
+            Ok(Some(target))
         }
     }
 }
@@ -261,8 +279,13 @@ fn collect(
         let mut relative = prefix.to_vec();
         relative.extend_from_slice(&name);
         let is_rrd = name.ends_with(b".rrd");
+        // Compatibility: FIFOs, sockets and devices are listed whatever
+        // their name, with and without RECURSIVE; links to them are not
+        // (RC-101). Provenance: black-box; docs/compatibility/rrdcached.md
+        // RC-101.
         match kind {
             Kind::File if is_rrd => found.push(relative),
+            Kind::Special => found.push(relative),
             Kind::Directory if !recursive => found.push(relative),
             Kind::Directory | Kind::Link if recursive => {
                 // Compatibility: RECURSIVE descends into links to
