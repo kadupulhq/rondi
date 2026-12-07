@@ -1635,7 +1635,14 @@ fn prepare_data(
     im: &mut rondi::graph::Graph,
     mut daemons: DaemonFetches,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    im.fetch(&mut |request| daemons.fetch(request))?;
+    if let Err(error) = im.fetch(&mut |request| daemons.fetch(request)) {
+        // Compatibility: a daemon's reply is printed as the bytes it sent.
+        // Provenance: black-box; docs/compatibility/graph.md GR-115.
+        return Err(match daemons.raw_error.take() {
+            Some((text, raw)) if error.to_string() == text => Box::new(RawMessage(raw)),
+            _ => error.into(),
+        });
+    }
     im.compute()?;
     Ok(())
 }
@@ -1648,6 +1655,8 @@ fn prepare_data(
 struct DaemonFetches {
     #[cfg(unix)]
     open: Option<(String, std::io::BufReader<Box<dyn RrdcachedStream>>)>,
+    /// The error of the last FETCH as text and as the bytes it holds.
+    raw_error: Option<(String, Vec<u8>)>,
 }
 
 impl DaemonFetches {
@@ -1656,6 +1665,7 @@ impl DaemonFetches {
         &mut self,
         request: &rondi::graph::DaemonRequest<'_>,
     ) -> Result<rondi::graph::DaemonRead, rondi::StoreError> {
+        self.raw_error = None;
         let address = request.address;
         let connection = match &mut self.open {
             Some((open, connection)) if open == address => connection,
@@ -1698,10 +1708,19 @@ impl DaemonFetches {
             // After anything but a refusal the reply may be partly unread,
             // so the next DEF connects anew. A name that failed before
             // anything was sent keeps the connection.
-            if sent && !error.is::<RrdcachedReplyError>() {
+            if sent && !error.is::<graph_daemon::Refusal>() {
                 self.open = None;
             }
-            rondi::StoreError::Rrd(error.to_string())
+            let text = error.to_string();
+            let raw = if let Some(refusal) = error.downcast_ref::<graph_daemon::Refusal>() {
+                Some(refusal.0.clone())
+            } else {
+                error.downcast_ref::<RawMessage>().map(|raw| raw.0.clone())
+            };
+            if let Some(raw) = raw {
+                self.raw_error = Some((text.clone(), raw));
+            }
+            rondi::StoreError::Rrd(text)
         })
     }
 
@@ -4955,7 +4974,21 @@ fn read_bounded_line<R: BufRead>(
     max_bytes: usize,
 ) -> std::io::Result<usize> {
     line.clear();
-    let mut bytes = Vec::with_capacity(max_bytes.min(4096));
+    let mut bytes = Vec::new();
+    let length = read_bounded_bytes(reader, &mut bytes, max_bytes)?;
+    *line = String::from_utf8(bytes)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    Ok(length)
+}
+
+/// Reads one line, with its line end, into `bytes`; returns its length,
+/// 0 at the end of the stream.
+fn read_bounded_bytes<R: BufRead>(
+    reader: &mut R,
+    bytes: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<usize> {
+    bytes.clear();
     loop {
         let available = reader.fill_buf()?;
         if available.is_empty() {
@@ -4978,10 +5011,7 @@ fn read_bounded_line<R: BufRead>(
             break;
         }
     }
-    let length = bytes.len();
-    *line = String::from_utf8(bytes)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    Ok(length)
+    Ok(bytes.len())
 }
 
 const MAX_RRDCACHED_LINE_BYTES: usize = 1024 * 1024;

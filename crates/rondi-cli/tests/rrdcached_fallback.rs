@@ -1043,3 +1043,92 @@ fn graphs_fetch_through_the_daemon_like_rrdtool() {
     }
     assert_eq!(daemon_stat(&daemon, "FlushesReceived"), 0);
 }
+
+/// A daemon that answers every request line with `reply`, for replies a
+/// real rrdcached never sends.
+fn scripted_daemon(socket: &Path, reply: &'static [u8]) {
+    use std::io::{BufRead, BufReader};
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = Vec::new();
+            while reader
+                .read_until(b'\n', &mut line)
+                .is_ok_and(|read| read > 0)
+            {
+                if stream.write_all(reply).is_err() {
+                    break;
+                }
+                line.clear();
+            }
+        }
+    });
+}
+
+/// `graph` and `xport` read scripted FETCH replies as RRDtool does: a
+/// refusal's bytes are printed as sent, a reply without rows is refused,
+/// and a Start that is not a multiple of the step keeps PRINT's values
+/// (graph.md GR-115).
+#[test]
+fn graphs_read_scripted_replies_like_rrdtool() {
+    if !available(false) {
+        return;
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temporary.path()).unwrap();
+    let alias = rondi_alias(&root, "rrdtool");
+    let replies: [&'static [u8]; 4] = [
+        b"-1 bad \xff name\n",
+        b"7 Success\nFlush\xffVersion: 1\nStart: 1000000000\nEnd: 1000000300\nStep: 300\nDSCount: 1\nDSName: y\n1: 4\n",
+        b"6 Success\nFlushVersion: 1\nStart: 1000000000\nEnd: 1000000300\nStep: 1000\nDSCount: 1\nDSName: y\n",
+        b"11 Success\nFlushVersion: 1\nStart: 1000000000\nEnd: 1000000300\nStep: 60\nDSCount: 1\nDSName: y\n1: 1\n2: 3\n3: 5\n4: 7\n5: 9\n",
+    ];
+    for (index, reply) in replies.into_iter().enumerate() {
+        let socket = root.join(format!("{index}.sock"));
+        scripted_daemon(&socket, reply);
+        let address = format!("unix:{}", socket.display());
+        let window = ["--start", "1000000000", "--end", "1000000300"];
+        let cases: [Vec<&str>; 2] = [
+            [
+                &["xport", "--step", "60"][..],
+                &window,
+                &["DEF:v=a.rrd:y:AVERAGE", "XPORT:v"],
+            ]
+            .concat(),
+            [
+                &["graph", "/dev/null"][..],
+                &window,
+                &[
+                    "DEF:v=a.rrd:y:AVERAGE",
+                    "PRINT:v:AVERAGE:%lf",
+                    "VDEF:f=v,FIRST",
+                    "PRINT:f:%s:strftime",
+                ],
+            ]
+            .concat(),
+        ];
+        for mut args in cases {
+            args.extend(["--daemon", address.as_str()]);
+            let run = |program: &Path| {
+                Command::new(program)
+                    .current_dir(&root)
+                    .args(&args)
+                    .env("LC_ALL", "C")
+                    .env("TZ", "UTC")
+                    .env_remove("RRDCACHED_ADDRESS")
+                    .output()
+                    .unwrap()
+            };
+            let expected = run(Path::new("rrdtool"));
+            let actual = run(&alias);
+            assert_eq!(
+                (actual.status.code(), &actual.stdout, &actual.stderr),
+                (expected.status.code(), &expected.stdout, &expected.stderr),
+                "reply={:?} args={args:?}",
+                String::from_utf8_lossy(reply)
+            );
+        }
+    }
+}

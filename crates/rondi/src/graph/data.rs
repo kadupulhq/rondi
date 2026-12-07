@@ -395,31 +395,23 @@ fn unknown_series(def: &DefSpec) -> Result<Series, StoreError> {
 /// Combines rows when the archive step is finer than the wanted step
 /// (GR-47).
 // Compatibility: rows whose start is not a multiple of their step (a
-// daemon reply's Start) are placed from the multiple before it. Without
-// reduction the first row is then read twice; with reduction the
-// bucket that holds the given start is unknown.
+// daemon reply's Start) are kept as they are without reduction. With
+// reduction they are combined from the multiple before that start, the
+// bucket that holds the given start is unknown, and the buckets run to
+// the given end rounded up to the new step.
 // Provenance: black-box; docs/compatibility/graph.md GR-115.
 fn reduce(mut series: Series, wanted: u64, cf: Cf) -> Result<Series, StoreError> {
     let step = series.step.max(1);
     let archive_step = signed_step(step)?;
-    let base = round_down(series.start, archive_step)?;
     if wanted <= step {
-        if base != series.start {
-            series.start = base;
-            if let Some(&first) = series.values.first() {
-                series
-                    .values
-                    .try_reserve_exact(1)
-                    .map_err(|_| too_many_rows())?;
-                series.values.insert(0, first);
-            }
-        }
         return Ok(series);
     }
+    let base = round_down(series.start, archive_step)?;
     let factor = wanted.div_ceil(step);
     let new_step = factor.checked_mul(step).ok_or_else(too_many_rows)?;
     let span = signed_step(new_step)?;
     let first = series.start;
+    let given_end = series.end();
     series.start = base;
     let last = series.end();
     let full = last.div_euclid(span) - ceil_div(first, span);
@@ -433,7 +425,7 @@ fn reduce(mut series: Series, wanted: u64, cf: Cf) -> Result<Series, StoreError>
         )));
     }
     let start = round_down(first, span)?;
-    let end = round_up(last, span)?;
+    let end = round_up(given_end, span)?;
     let buckets = row_count(start, end, new_step)?;
     let per_bucket = usize::try_from(factor).unwrap_or(usize::MAX);
     let values = (0..buckets)
@@ -964,19 +956,20 @@ mod tests {
 
     #[test]
     fn unaligned_daemon_rows() {
-        // GR-115: without reduction the first row is read twice from the
-        // multiple of the step before the start.
+        // GR-115: without reduction the rows keep the given start.
         let rows = Series {
             start: T + 10,
             step: 60,
             values: vec![1.0, 2.0],
         };
         let kept = reduce(rows.clone(), 60, Cf::Average).unwrap();
-        assert_eq!((kept.start, kept.values), (T, vec![1.0, 1.0, 2.0]));
-        // With reduction the bucket holding the start is unknown.
+        assert_eq!((kept.start, kept.values), (T + 10, vec![1.0, 2.0]));
+        // With reduction the bucket holding the start is unknown, and the
+        // buckets run to the given end rounded up.
         let reduced = reduce(rows, 120, Cf::Average).unwrap();
         assert_eq!(reduced.start, T);
         assert!(reduced.values[0].is_nan());
+        assert_eq!(reduced.end(), T + 240);
         // Starts at the ends of the time range fail or pass without overflow.
         for start in [i64::MIN + 1, i64::MAX - 1] {
             let rows = Series {

@@ -1889,8 +1889,15 @@ character prints U+FFFD in Rondi where RRDtool prints the raw byte
 (`COMPATIBILITY_DEFECTS.md` RD-022).
 
 **GR-115** (bb; compat). The FETCH reply of GR-37 as the client reads
-it. The status line's number is the count of lines that follow; a
-negative status is the daemon's refusal (CLI-84). The lines must then be
+it. Each line is read as bytes up to its line end or its first NUL
+byte, and the bytes the reply holds are printed as the daemon sent them.
+The status line's number is the count of lines that follow. It is read
+like a C `int`: leading white space and a sign are allowed, text after
+the digits is ignored, and the value keeps its low 32 bits. A status
+line without a number fails with `request: internal error while talking
+to rrdcached`. A negative status is the daemon's refusal (CLI-84),
+printed as `rrdcached@<address>: <message>`, where the message starts
+after the spaces and tabs that follow the number. The lines must then be
 `FlushVersion`, `Start`, `End`, `Step`, `DSCount` and `DSName`, in this
 order: a header name is compared without regard to case, the space after
 its colon is optional, and a number is read from the start of the value
@@ -1902,14 +1909,16 @@ with trailing text ignored. Errors are printed as `ERROR: rrdc_fetch:
   one: ``Unexpected header line: Expected `<name>', got `<got>'``;
 - a version other than 1:
   `Don't know how to handle flush format version <n>.`;
-- `Start` after `End`:
+- `Start` not before `End`:
   `Malformed start and end times: start = <start>; end = <end>;`;
-- a step of 0: `Invalid number for Step: 0`; a negative step:
-  `No data returned or headers invalid.`;
+- a step of 0: `Invalid number for Step: 0`;
 - a data source count of 0 or less: `Invalid number for DSCount: <n>`;
-- fewer names than the count: ``Unable to parse header `DSName'``; the
-  names after the count are ignored, and of two equal names the later
-  is read;
+- fewer names than the count: ``Unable to parse header `DSName'``; names
+  are split at spaces, tabs and carriage returns only, the names after
+  the count are ignored, and of two equal names the later is read;
+- after the names, a row count (End − Start) / Step (integer division)
+  of 0 or less, which a negative step or one wider than the window gives:
+  `No data returned or headers invalid.`;
 - a status count other than 6 + (End − Start) / Step (integer division):
   `Got <count> lines, expected <expected>`;
 - a status of 0, or a reply that ends early:
@@ -1919,17 +1928,30 @@ with trailing text ignored. Errors are printed as `ERROR: rrdc_fetch:
   `1e400` are read; `U`, `0x1f` and `2e1x` are not):
   `Cannot parse value line`.
 
-The row times are not used and values past the count are ignored. Row
-*n* is the interval that ends at Start + (*n* + 1) × Step. A Start that is
-not a multiple of Step, which `rrdcached` never sends, is placed at the
-multiple before it: without reduction the first row is then read twice,
-and with reduction (GR-47) the bucket that holds the given Start is
-unknown. Provenance: black-box runs of the reference against a scripted
-daemon that sent each reply above (`graph_daemon` tests in
-`crates/rondi-cli/src/graph_daemon.rs`, `unaligned_daemon_rows` in
-`crates/rondi/src/graph/data.rs`). A reply that announces more rows than
-it sends, on a connection the daemon keeps open, makes the reference
-wait; Rondi waits too.
+The row times are not used, values are split like the names, and values
+past the count are ignored. Row *n* is the interval that ends at Start +
+(*n* + 1) × Step. A Start that is not a multiple of Step, which
+`rrdcached` never sends, is handled as follows:
+
+- Without reduction the rows keep that Start, so PRINT, VDEF and CDEF
+  see each row once at its own time. Read by time on the output grid,
+  as `xport` rows are, the rows are placed from the multiple of Step
+  before Start, and the first row fills the first two grid rows.
+- With reduction (GR-47) the rows are combined from that multiple, the
+  bucket that holds the given Start is unknown, and the buckets run to
+  Start + rows × Step rounded up to the new step.
+
+The reference reads every line the status announces before it checks
+them. A reply that announces more lines than it sends, on a connection
+the daemon keeps open, makes the reference wait. Rondi checks each line
+as it arrives and reports the first error it reaches; it waits only for
+lines it still needs. Provenance: black-box runs of the reference
+against a scripted daemon that sent each reply above (`graph_daemon`
+tests in `crates/rondi-cli/src/graph_daemon.rs`,
+`graphs_read_scripted_replies_like_rrdtool` in
+`crates/rondi-cli/tests/rrdcached_fallback.rs`, `unaligned_daemon_rows`
+in `crates/rondi/src/graph/data.rs`, `series_values_by_time` in
+`crates/rondi/src/graph/mod.rs`).
 
 ## 13. Limits
 

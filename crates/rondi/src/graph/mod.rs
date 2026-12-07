@@ -164,11 +164,21 @@ impl Series {
         // A shifted start may sit anywhere in the 64-bit range, so the
         // offset is taken in 128 bits.
         let step = i128::from(self.step.max(1));
-        let offset = i128::from(time) - i128::from(self.start);
+        let start = i128::from(self.start);
+        // Compatibility: a series whose start is not a multiple of its
+        // step (a daemon reply's Start) is read by time on the rows of the
+        // multiple before it, the first of which holds the first value
+        // too. Its values, as PRINT and VDEF see them, are unchanged.
+        // Provenance: black-box; docs/compatibility/graph.md GR-115.
+        let base = start.div_euclid(step) * step;
+        let offset = i128::from(time) - base;
         if offset <= 0 {
             return rrd_nan();
         }
-        let index = (offset + step - 1) / step - 1;
+        let mut index = (offset + step - 1) / step - 1;
+        if base != start {
+            index = (index - 1).max(0);
+        }
         usize::try_from(index)
             .ok()
             .and_then(|index| self.values.get(index).copied())
@@ -443,6 +453,18 @@ mod tests {
         assert_eq!(series.at(130), 3.0);
         assert!(series.at(131).is_nan());
         assert_eq!(series.end(), 130);
+        // GR-115: a start off the step is read by time on the rows of the
+        // multiple before it, the first value twice.
+        let unaligned = Series {
+            start: 105,
+            step: 10,
+            values: vec![1.0, 2.0],
+        };
+        assert!(unaligned.at(100).is_nan());
+        assert_eq!(unaligned.at(110), 1.0);
+        assert_eq!(unaligned.at(120), 1.0);
+        assert_eq!(unaligned.at(130), 2.0);
+        assert!(unaligned.at(131).is_nan());
     }
 
     #[test]
