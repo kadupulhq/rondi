@@ -26,6 +26,8 @@
 
 @@ 000-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 000-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 000-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 000-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -52,6 +54,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 @@ 001-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 001-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 001-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 001-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -97,6 +101,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 002-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 002-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 002-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 002-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -140,6 +146,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 @@ 003-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 003-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 003-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 003-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -185,6 +193,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 004-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 004-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 004-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 004-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -229,6 +239,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 005-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 005-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 005-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 005-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -272,6 +284,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 006-s-1000004640-e-1000004700-def-a-mh-rrd-x same:bad2.rrd 0
 
+@@ 006-s-1000004640-e-1000004700-def-a-mh-rrd-x same:bad3.rrd 0
+
 @@ 006-s-1000004640-e-1000004700-def-a-mh-rrd-x same:early.rrd 0
 
 @@ 006-s-1000004640-e-1000004700-def-a-mh-rrd-x same:ho.rrd 0
@@ -298,6 +312,8 @@ ERROR: bad CF: seasonal
 @@ 007-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 007-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 007-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 007-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -326,6 +342,8 @@ ERROR: bad CF: Seasonal
 
 @@ 008-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 008-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 008-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 008-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -352,6 +370,8 @@ ERROR: bad CF: SEASONAL
 @@ 009-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 009-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 009-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 009-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -380,6 +400,8 @@ ERROR: bad CF:  SEASONAL
 
 @@ 010-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 010-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 010-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 010-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -407,6 +429,8 @@ ERROR: bad CF: FOO
 
 @@ 011-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 011-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 011-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 011-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -433,6 +457,8 @@ ERROR: bad CF: HWPREDICT2
 @@ 012-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 012-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 012-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 012-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -478,6 +504,8 @@ ERROR: bad CF: HWPREDICT2
 
 @@ 013-s-1000004700-e-1000004800-def-vname-a-rr same:bad2.rrd 0
 
+@@ 013-s-1000004700-e-1000004800-def-vname-a-rr same:bad3.rrd 0
+
 @@ 013-s-1000004700-e-1000004800-def-vname-a-rr same:early.rrd 0
 
 @@ 013-s-1000004700-e-1000004800-def-vname-a-rr same:ho.rrd 0
@@ -504,6 +532,8 @@ ERROR: vname is not a vname nor a number
 @@ 014-s-1000004700-e-1000004800-def-vname-a-rr same:bad.rrd 0
 
 @@ 014-s-1000004700-e-1000004800-def-vname-a-rr same:bad2.rrd 0
+
+@@ 014-s-1000004700-e-1000004800-def-vname-a-rr same:bad3.rrd 0
 
 @@ 014-s-1000004700-e-1000004800-def-vname-a-rr same:early.rrd 0
 
@@ -532,6 +562,8 @@ ERROR: bad CF: failures
 
 @@ 015-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 015-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 015-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 015-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -558,6 +590,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 @@ 016-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 016-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 016-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 016-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -586,6 +620,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 017-dev-null-s-1000004700-e-1000004800-def-a same:bad2.rrd 0
 
+@@ 017-dev-null-s-1000004700-e-1000004800-def-a same:bad3.rrd 0
+
 @@ 017-dev-null-s-1000004700-e-1000004800-def-a same:early.rrd 0
 
 @@ 017-dev-null-s-1000004700-e-1000004800-def-a same:ho.rrd 0
@@ -613,6 +649,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 018-dev-null-s-1000004700-e-1000004800-def-a same:bad2.rrd 0
 
+@@ 018-dev-null-s-1000004700-e-1000004800-def-a same:bad3.rrd 0
+
 @@ 018-dev-null-s-1000004700-e-1000004800-def-a same:early.rrd 0
 
 @@ 018-dev-null-s-1000004700-e-1000004800-def-a same:ho.rrd 0
@@ -639,6 +677,8 @@ print[0] = "nan"
 @@ 019-dev-null-z-s-1000004700-e-1000004800-def same:bad.rrd 0
 
 @@ 019-dev-null-z-s-1000004700-e-1000004800-def same:bad2.rrd 0
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def same:bad3.rrd 0
 
 @@ 019-dev-null-z-s-1000004700-e-1000004800-def same:early.rrd 0
 
@@ -684,6 +724,8 @@ print[0] = "nan"
 
 @@ 020-s-1000004700-e-1000004800-def-a-mh-rrd-x same:bad2.rrd 0
 
+@@ 020-s-1000004700-e-1000004800-def-a-mh-rrd-x same:bad3.rrd 0
+
 @@ 020-s-1000004700-e-1000004800-def-a-mh-rrd-x same:early.rrd 0
 
 @@ 020-s-1000004700-e-1000004800-def-a-mh-rrd-x same:ho.rrd 0
@@ -710,6 +752,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 @@ 021-s-1000004700-e-1000004800-def-a-ho-rrd-x same:bad.rrd 0
 
 @@ 021-s-1000004700-e-1000004800-def-a-ho-rrd-x same:bad2.rrd 0
+
+@@ 021-s-1000004700-e-1000004800-def-a-ho-rrd-x same:bad3.rrd 0
 
 @@ 021-s-1000004700-e-1000004800-def-a-ho-rrd-x same:early.rrd 0
 
@@ -755,6 +799,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 022-s-1000004700-e-1000004800-def-a-ho-rrd-x same:bad2.rrd 0
 
+@@ 022-s-1000004700-e-1000004800-def-a-ho-rrd-x same:bad3.rrd 0
+
 @@ 022-s-1000004700-e-1000004800-def-a-ho-rrd-x same:early.rrd 0
 
 @@ 022-s-1000004700-e-1000004800-def-a-ho-rrd-x same:ho.rrd 0
@@ -782,6 +828,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 023-s-1000004700-e-1000004800-def-a-l9-rrd-x same:bad2.rrd 0
 
+@@ 023-s-1000004700-e-1000004800-def-a-l9-rrd-x same:bad3.rrd 0
+
 @@ 023-s-1000004700-e-1000004800-def-a-l9-rrd-x same:early.rrd 0
 
 @@ 023-s-1000004700-e-1000004800-def-a-l9-rrd-x same:ho.rrd 0
@@ -808,6 +856,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 @@ 024-s-1000004700-e-1000004800-def-a-l9-rrd-x same:bad.rrd 0
 
 @@ 024-s-1000004700-e-1000004800-def-a-l9-rrd-x same:bad2.rrd 0
+
+@@ 024-s-1000004700-e-1000004800-def-a-l9-rrd-x same:bad3.rrd 0
 
 @@ 024-s-1000004700-e-1000004800-def-a-l9-rrd-x same:early.rrd 0
 
@@ -853,6 +903,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 025-s-1000004700-e-1000004800-def-a-l9-rrd-x same:bad2.rrd 0
 
+@@ 025-s-1000004700-e-1000004800-def-a-l9-rrd-x same:bad3.rrd 0
+
 @@ 025-s-1000004700-e-1000004800-def-a-l9-rrd-x same:early.rrd 0
 
 @@ 025-s-1000004700-e-1000004800-def-a-l9-rrd-x same:ho.rrd 0
@@ -897,6 +949,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 026-s-1000004700-e-1000004800-def-a-l9-rrd-x same:bad2.rrd 0
 
+@@ 026-s-1000004700-e-1000004800-def-a-l9-rrd-x same:bad3.rrd 0
+
 @@ 026-s-1000004700-e-1000004800-def-a-l9-rrd-x same:early.rrd 0
 
 @@ 026-s-1000004700-e-1000004800-def-a-l9-rrd-x same:ho.rrd 0
@@ -928,6 +982,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 @@ 027-hw2-rrd-hwpredict-s-1000014000-e-1000014 same:bad.rrd 0
 
 @@ 027-hw2-rrd-hwpredict-s-1000014000-e-1000014 same:bad2.rrd 0
+
+@@ 027-hw2-rrd-hwpredict-s-1000014000-e-1000014 same:bad3.rrd 0
 
 @@ 027-hw2-rrd-hwpredict-s-1000014000-e-1000014 same:early.rrd 0
 
@@ -974,6 +1030,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 028-s-1000014000-e-1000014900-def-a-hw2-rrd- same:bad2.rrd 0
 
+@@ 028-s-1000014000-e-1000014900-def-a-hw2-rrd- same:bad3.rrd 0
+
 @@ 028-s-1000014000-e-1000014900-def-a-hw2-rrd- same:early.rrd 0
 
 @@ 028-s-1000014000-e-1000014900-def-a-hw2-rrd- same:ho.rrd 0
@@ -1018,6 +1076,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 @@ 029-s-1000014000-e-1000014900-step-300-def-a same:bad.rrd 0
 
 @@ 029-s-1000014000-e-1000014900-step-300-def-a same:bad2.rrd 0
+
+@@ 029-s-1000014000-e-1000014900-step-300-def-a same:bad3.rrd 0
 
 @@ 029-s-1000014000-e-1000014900-step-300-def-a same:early.rrd 0
 
@@ -1076,6 +1136,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 030-s-1000014000-e-1000014900-def-a-hw2-rrd- same:bad2.rrd 0
 
+@@ 030-s-1000014000-e-1000014900-def-a-hw2-rrd- same:bad3.rrd 0
+
 @@ 030-s-1000014000-e-1000014900-def-a-hw2-rrd- same:early.rrd 0
 
 @@ 030-s-1000014000-e-1000014900-def-a-hw2-rrd- same:ho.rrd 0
@@ -1121,6 +1183,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 031-s-1000014000-e-1000014900-def-a-hw2-rrd- same:bad2.rrd 0
 
+@@ 031-s-1000014000-e-1000014900-def-a-hw2-rrd- same:bad3.rrd 0
+
 @@ 031-s-1000014000-e-1000014900-def-a-hw2-rrd- same:early.rrd 0
 
 @@ 031-s-1000014000-e-1000014900-def-a-hw2-rrd- same:ho.rrd 0
@@ -1164,6 +1228,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 @@ 032-s-1000014000-e-1000014900-def-a-hw2-rrd- same:bad.rrd 0
 
 @@ 032-s-1000014000-e-1000014900-def-a-hw2-rrd- same:bad2.rrd 0
+
+@@ 032-s-1000014000-e-1000014900-def-a-hw2-rrd- same:bad3.rrd 0
 
 @@ 032-s-1000014000-e-1000014900-def-a-hw2-rrd- same:early.rrd 0
 
@@ -1212,6 +1278,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 
 @@ 033-s-1000006000-e-1000007200-def-a-hw2-rrd- same:bad2.rrd 0
 
+@@ 033-s-1000006000-e-1000007200-def-a-hw2-rrd- same:bad3.rrd 0
+
 @@ 033-s-1000006000-e-1000007200-def-a-hw2-rrd- same:early.rrd 0
 
 @@ 033-s-1000006000-e-1000007200-def-a-hw2-rrd- same:ho.rrd 0
@@ -1258,6 +1326,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 @@ 034-s-1000006000-e-1000007200-def-a-hw2-rrd- same:bad.rrd 0
 
 @@ 034-s-1000006000-e-1000007200-def-a-hw2-rrd- same:bad2.rrd 0
+
+@@ 034-s-1000006000-e-1000007200-def-a-hw2-rrd- same:bad3.rrd 0
 
 @@ 034-s-1000006000-e-1000007200-def-a-hw2-rrd- same:early.rrd 0
 
@@ -1315,6 +1385,8 @@ DAEMON:
 
 @@ 035-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 035-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 035-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 035-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -1370,6 +1442,8 @@ DAEMON:
 @@ 036-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 036-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 036-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 036-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -1427,6 +1501,8 @@ DAEMON:
 
 @@ 037-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 037-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 037-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 037-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -1465,6 +1541,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 @@ 038-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 038-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 038-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 038-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -1522,6 +1600,8 @@ DAEMON:
 
 @@ 039-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 039-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 039-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 039-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -1577,6 +1657,8 @@ DAEMON:
 @@ 040-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 040-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 040-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 040-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -1634,6 +1716,8 @@ DAEMON:
 
 @@ 041-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 041-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 041-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 041-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -1689,6 +1773,8 @@ DAEMON:
 @@ 042-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 042-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 042-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 042-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -1746,6 +1832,8 @@ DAEMON:
 
 @@ 043-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 043-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 043-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 043-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -1801,6 +1889,8 @@ DAEMON:
 @@ 044-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 044-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 044-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 044-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -1858,6 +1948,8 @@ DAEMON:
 
 @@ 045-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 045-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 045-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 045-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -1914,6 +2006,8 @@ DAEMON:
 
 @@ 046-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 046-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 046-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 046-s-1000004700-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -1958,6 +2052,8 @@ DAEMON:
 @@ 047-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 047-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 047-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 047-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -2004,6 +2100,8 @@ DAEMON:
 
 @@ 048-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 048-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 048-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 048-s-1000003900-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -2048,6 +2146,8 @@ DAEMON:
 @@ 049-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 049-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 049-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 049-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -2094,6 +2194,8 @@ DAEMON:
 
 @@ 050-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 050-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 050-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 050-s-1000003900-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -2138,6 +2240,8 @@ DAEMON:
 @@ 051-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 051-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 051-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 051-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -2184,6 +2288,8 @@ DAEMON:
 
 @@ 052-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 052-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 052-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 052-s-1000003900-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -2229,6 +2335,8 @@ DAEMON:
 
 @@ 053-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 053-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 053-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 053-s-1000003900-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -2273,6 +2381,8 @@ DAEMON:
 @@ 054-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 054-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 054-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 054-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -2320,6 +2430,8 @@ DAEMON:
 
 @@ 055-s-1000004000-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 055-s-1000004000-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 055-s-1000004000-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 055-s-1000004000-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -2365,6 +2477,8 @@ DAEMON:
 @@ 056-s-1000004000-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 056-s-1000004000-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 056-s-1000004000-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 056-s-1000004000-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -2412,6 +2526,8 @@ DAEMON:
 
 @@ 057-s-1000004000-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 057-s-1000004000-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 057-s-1000004000-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 057-s-1000004000-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -2457,6 +2573,8 @@ DAEMON:
 @@ 058-s-1000004000-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 058-s-1000004000-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 058-s-1000004000-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 058-s-1000004000-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -2504,6 +2622,8 @@ DAEMON:
 
 @@ 059-s-1000004000-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 059-s-1000004000-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 059-s-1000004000-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 059-s-1000004000-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -2530,6 +2650,8 @@ ERROR: bad reduce CF: seasonal
 @@ 060-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 060-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 060-s-1000004700-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 060-s-1000004700-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -2558,6 +2680,8 @@ ERROR: SANITY CHECK: 18446744073709551556 rows cannot be reduced by 60
 @@ 061-s-1000004000-e-1000004100-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 061-s-1000004000-e-1000004100-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 061-s-1000004000-e-1000004100-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 061-s-1000004000-e-1000004100-def-a-hw-rrd-x same:early.rrd 0
 
@@ -2596,6 +2720,8 @@ value_max = 1.0000000000e+00
 @@ 062-dev-null-w-40-s-1000000000-e-1000004800- same:bad.rrd 0
 
 @@ 062-dev-null-w-40-s-1000000000-e-1000004800- same:bad2.rrd 0
+
+@@ 062-dev-null-w-40-s-1000000000-e-1000004800- same:bad3.rrd 0
 
 @@ 062-dev-null-w-40-s-1000000000-e-1000004800- same:early.rrd 0
 
@@ -2642,6 +2768,8 @@ value_max = 1.0000000000e+00
 
 @@ 063-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 063-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 063-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 063-s-1000003900-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -2686,6 +2814,8 @@ value_max = 1.0000000000e+00
 @@ 064-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 064-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 064-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 064-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -2732,6 +2862,8 @@ value_max = 1.0000000000e+00
 
 @@ 065-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 065-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 065-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 065-s-1000003900-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -2776,6 +2908,8 @@ value_max = 1.0000000000e+00
 @@ 066-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 066-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 066-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 066-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -2822,6 +2956,8 @@ value_max = 1.0000000000e+00
 
 @@ 067-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 067-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 067-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 067-s-1000003900-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -2867,6 +3003,8 @@ value_max = 1.0000000000e+00
 
 @@ 068-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
 
+@@ 068-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
+
 @@ 068-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
 @@ 068-s-1000003900-e-1000004800-def-a-hw-rrd-x same:ho.rrd 0
@@ -2911,6 +3049,8 @@ value_max = 1.0000000000e+00
 @@ 069-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad.rrd 0
 
 @@ 069-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad2.rrd 0
+
+@@ 069-s-1000003900-e-1000004800-def-a-hw-rrd-x same:bad3.rrd 0
 
 @@ 069-s-1000003900-e-1000004800-def-a-hw-rrd-x same:early.rrd 0
 
@@ -2980,6 +3120,8 @@ value_max = 1.0000000000e+00
 
 @@ 070-s-999999960-e-1000001260-def-p-early-rrd same:bad2.rrd 0
 
+@@ 070-s-999999960-e-1000001260-def-p-early-rrd same:bad3.rrd 0
+
 @@ 070-s-999999960-e-1000001260-def-p-early-rrd same:early.rrd 0
 
 @@ 070-s-999999960-e-1000001260-def-p-early-rrd same:ho.rrd 0
@@ -3040,6 +3182,8 @@ value_max = 1.0000000000e+00
 
 @@ 071-json-s-999999960-e-1000001260-def-s-earl same:bad2.rrd 0
 
+@@ 071-json-s-999999960-e-1000001260-def-s-earl same:bad3.rrd 0
+
 @@ 071-json-s-999999960-e-1000001260-def-s-earl same:early.rrd 0
 
 @@ 071-json-s-999999960-e-1000001260-def-s-earl same:ho.rrd 0
@@ -3070,6 +3214,8 @@ value_max = 1.0000000000e+00
 @@ 072-early-rrd-seasonal-s-1000001000-e-100000 same:bad.rrd 0
 
 @@ 072-early-rrd-seasonal-s-1000001000-e-100000 same:bad2.rrd 0
+
+@@ 072-early-rrd-seasonal-s-1000001000-e-100000 same:bad3.rrd 0
 
 @@ 072-early-rrd-seasonal-s-1000001000-e-100000 same:early.rrd 0
 
@@ -3118,6 +3264,8 @@ coords[1] = "423,134,465,148"
 
 @@ 073-dev-null-step-420-s-1000003000-e-1000004 same:bad2.rrd 0
 
+@@ 073-dev-null-step-420-s-1000003000-e-1000004 same:bad3.rrd 0
+
 @@ 073-dev-null-step-420-s-1000003000-e-1000004 same:early.rrd 0
 
 @@ 073-dev-null-step-420-s-1000003000-e-1000004 same:ho.rrd 0
@@ -3164,6 +3312,8 @@ coords[1] = "423,134,465,148"
 @@ 074-dev-null-step-420-s-1000003000-e-1000004 same:bad.rrd 0
 
 @@ 074-dev-null-step-420-s-1000003000-e-1000004 same:bad2.rrd 0
+
+@@ 074-dev-null-step-420-s-1000003000-e-1000004 same:bad3.rrd 0
 
 @@ 074-dev-null-step-420-s-1000003000-e-1000004 same:early.rrd 0
 
@@ -3212,6 +3362,8 @@ coords[1] = "423,134,465,148"
 
 @@ 075-dev-null-step-420-s-1000003000-e-1000004 same:bad2.rrd 0
 
+@@ 075-dev-null-step-420-s-1000003000-e-1000004 same:bad3.rrd 0
+
 @@ 075-dev-null-step-420-s-1000003000-e-1000004 same:early.rrd 0
 
 @@ 075-dev-null-step-420-s-1000003000-e-1000004 same:ho.rrd 0
@@ -3258,6 +3410,8 @@ coords[1] = "423,134,465,148"
 @@ 076-dev-null-step-420-s-1000003000-e-1000004 same:bad.rrd 0
 
 @@ 076-dev-null-step-420-s-1000003000-e-1000004 same:bad2.rrd 0
+
+@@ 076-dev-null-step-420-s-1000003000-e-1000004 same:bad3.rrd 0
 
 @@ 076-dev-null-step-420-s-1000003000-e-1000004 same:early.rrd 0
 
@@ -3306,6 +3460,8 @@ coords[1] = "423,134,465,148"
 
 @@ 077-s-1000004640-e-1000004800-def-p-hw-rrd-x same:bad2.rrd 0
 
+@@ 077-s-1000004640-e-1000004800-def-p-hw-rrd-x same:bad3.rrd 0
+
 @@ 077-s-1000004640-e-1000004800-def-p-hw-rrd-x same:early.rrd 0
 
 @@ 077-s-1000004640-e-1000004800-def-p-hw-rrd-x same:ho.rrd 0
@@ -3334,6 +3490,8 @@ coords[1] = "423,134,465,148"
 @@ 078-imgformat-csv-s-1000004700-e-1000004800- same:bad.rrd 0
 
 @@ 078-imgformat-csv-s-1000004700-e-1000004800- same:bad2.rrd 0
+
+@@ 078-imgformat-csv-s-1000004700-e-1000004800- same:bad3.rrd 0
 
 @@ 078-imgformat-csv-s-1000004700-e-1000004800- same:early.rrd 0
 
@@ -3380,6 +3538,8 @@ ERROR: unknown consolidation function 'FOO'
 
 @@ 079-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad2.rrd 0
 
+@@ 079-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad3.rrd 0
+
 @@ 079-s-1000004700-e-1000004800-def-a-bad-rrd- same:early.rrd 0
 
 @@ 079-s-1000004700-e-1000004800-def-a-bad-rrd- same:ho.rrd 0
@@ -3425,6 +3585,8 @@ ERROR: unknown consolidation function 'FOO'
 
 @@ 080-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad2.rrd 0
 
+@@ 080-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad3.rrd 0
+
 @@ 080-s-1000004700-e-1000004800-def-a-bad-rrd- same:early.rrd 0
 
 @@ 080-s-1000004700-e-1000004800-def-a-bad-rrd- same:ho.rrd 0
@@ -3451,6 +3613,8 @@ ERROR: the RRD does not contain an RRA matching the chosen CF
 @@ 081-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad.rrd 0
 
 @@ 081-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad2.rrd 0
+
+@@ 081-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad3.rrd 0
 
 @@ 081-s-1000004700-e-1000004800-def-a-bad-rrd- same:early.rrd 0
 
@@ -3497,6 +3661,8 @@ ERROR: unknown consolidation function 'FOO'
 
 @@ 082-s-1000004700-e-1000004800-def-a-bad2-rrd same:bad2.rrd 0
 
+@@ 082-s-1000004700-e-1000004800-def-a-bad2-rrd same:bad3.rrd 0
+
 @@ 082-s-1000004700-e-1000004800-def-a-bad2-rrd same:early.rrd 0
 
 @@ 082-s-1000004700-e-1000004800-def-a-bad2-rrd same:ho.rrd 0
@@ -3513,9 +3679,87 @@ ERROR: unknown consolidation function 'FOO'
 
 @@ 082-s-1000004700-e-1000004800-def-a-bad2-rrd same:z0.rrd 0
 
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad status 1
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd status 1
 1
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad stdout 219
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd stdout 335
+<?xml version="1.0" encoding="ISO-8859-1"?>
+
+<xport>
+  <meta>
+    <start>1000004760</start>
+    <end>1000004820</end>
+    <step>60</step>
+    <rows>2</rows>
+    <columns>1</columns>
+    <legend>
+      <entry></entry>
+    </legend>
+  </meta>
+  <data>
+    <row><v>-9.9496654154e+00</v></row>
+    <row><v>NaN</v></row>
+  </data>
+</xport>
+
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd stderr 44
+ERROR: unknown consolidation function 'ÿAþ'
+
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd same:bad.rrd 0
+
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd same:bad2.rrd 0
+
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd same:bad3.rrd 0
+
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd same:early.rrd 0
+
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd same:ho.rrd 0
+
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd same:hw.rrd 0
+
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd same:hw2.rrd 0
+
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd same:l9.rrd 0
+
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd same:mh.rrd 0
+
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd same:pB.rrd 0
+
+@@ 083-s-1000004700-e-1000004800-def-a-bad3-rrd same:z0.rrd 0
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a status 1
+1
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a stdout 14
+0x0
+-9.949665
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a stderr 44
+ERROR: unknown consolidation function 'ÿAþ'
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a same:bad.rrd 0
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a same:bad2.rrd 0
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a same:bad3.rrd 0
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a same:early.rrd 0
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a same:ho.rrd 0
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a same:hw.rrd 0
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a same:hw2.rrd 0
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a same:l9.rrd 0
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a same:mh.rrd 0
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a same:pB.rrd 0
+
+@@ 084-dev-null-s-1000004700-e-1000004800-def-a same:z0.rrd 0
+
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad status 1
+1
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad stdout 219
 { "about": "RRDtool graph JSON output",
   "meta": {
     "start": 1000004760,
@@ -3531,32 +3775,34 @@ ERROR: unknown consolidation function 'FOO'
   ]
 }
 
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad stderr 44
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad stderr 44
 ERROR: unknown consolidation function 'FOO'
 
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad same:bad.rrd 0
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad same:bad.rrd 0
 
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad same:bad2.rrd 0
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad same:bad2.rrd 0
 
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad same:early.rrd 0
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad same:bad3.rrd 0
 
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad same:ho.rrd 0
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad same:early.rrd 0
 
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad same:hw.rrd 0
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad same:ho.rrd 0
 
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad same:hw2.rrd 0
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad same:hw.rrd 0
 
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad same:l9.rrd 0
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad same:hw2.rrd 0
 
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad same:mh.rrd 0
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad same:l9.rrd 0
 
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad same:pB.rrd 0
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad same:mh.rrd 0
 
-@@ 083-json-s-1000004700-e-1000004800-def-a-bad same:z0.rrd 0
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad same:pB.rrd 0
 
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a status 1
+@@ 085-json-s-1000004700-e-1000004800-def-a-bad same:z0.rrd 0
+
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a status 1
 1
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a stdout 235
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a stdout 235
 print[0] = "39.936799"
 graph_left = 51
 graph_top = 15
@@ -3569,205 +3815,123 @@ graph_end = 1000004800
 value_min = -9.0000000000e+01
 value_max = 4.0000000000e+01
 
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a stderr 44
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a stderr 44
 ERROR: unknown consolidation function 'FOO'
 
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a same:bad.rrd 0
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a same:bad.rrd 0
 
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a same:bad2.rrd 0
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a same:bad2.rrd 0
 
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a same:early.rrd 0
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a same:bad3.rrd 0
 
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a same:ho.rrd 0
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a same:early.rrd 0
 
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a same:hw.rrd 0
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a same:ho.rrd 0
 
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a same:hw2.rrd 0
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a same:hw.rrd 0
 
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a same:l9.rrd 0
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a same:hw2.rrd 0
 
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a same:mh.rrd 0
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a same:l9.rrd 0
 
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a same:pB.rrd 0
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a same:mh.rrd 0
 
-@@ 084-dev-null-s-1000004400-e-1000004800-def-a same:z0.rrd 0
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a same:pB.rrd 0
 
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a status 1
+@@ 086-dev-null-s-1000004400-e-1000004800-def-a same:z0.rrd 0
+
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a status 1
 1
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a stdout 8
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a stdout 8
 481x141
 
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a stderr 44
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a stderr 44
 ERROR: unknown consolidation function 'FOO'
 
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a same:bad.rrd 0
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a same:bad.rrd 0
 
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a same:bad2.rrd 0
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a same:bad2.rrd 0
 
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a same:early.rrd 0
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a same:bad3.rrd 0
 
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a same:ho.rrd 0
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a same:early.rrd 0
 
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a same:hw.rrd 0
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a same:ho.rrd 0
 
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a same:hw2.rrd 0
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a same:hw.rrd 0
 
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a same:l9.rrd 0
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a same:hw2.rrd 0
 
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a same:mh.rrd 0
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a same:l9.rrd 0
 
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a same:pB.rrd 0
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a same:mh.rrd 0
 
-@@ 085-dev-null-s-1000004700-e-1000004800-def-a same:z0.rrd 0
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a same:pB.rrd 0
 
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a status 1
+@@ 087-dev-null-s-1000004700-e-1000004800-def-a same:z0.rrd 0
+
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a status 1
 1
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a stdout 14
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a stdout 14
 0x0
 -9.949665
 
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a stderr 44
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a stderr 44
 ERROR: unknown consolidation function 'FOO'
 
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a same:bad.rrd 0
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a same:bad.rrd 0
 
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a same:bad2.rrd 0
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a same:bad2.rrd 0
 
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a same:early.rrd 0
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a same:bad3.rrd 0
 
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a same:ho.rrd 0
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a same:early.rrd 0
 
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a same:hw.rrd 0
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a same:ho.rrd 0
 
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a same:hw2.rrd 0
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a same:hw.rrd 0
 
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a same:l9.rrd 0
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a same:hw2.rrd 0
 
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a same:mh.rrd 0
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a same:l9.rrd 0
 
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a same:pB.rrd 0
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a same:mh.rrd 0
 
-@@ 086-dev-null-s-1000004700-e-1000004800-def-a same:z0.rrd 0
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a same:pB.rrd 0
 
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- status 1
+@@ 088-dev-null-s-1000004700-e-1000004800-def-a same:z0.rrd 0
+
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- status 1
 1
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- stdout 61
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- stdout 61
 "time",""
 1000004760,"-9.9496654154e+00"
 1000004820,"NaN"
 
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- stderr 44
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- stderr 44
 ERROR: unknown consolidation function 'FOO'
 
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- same:bad.rrd 0
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- same:bad.rrd 0
 
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- same:bad2.rrd 0
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- same:bad2.rrd 0
 
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- same:early.rrd 0
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- same:bad3.rrd 0
 
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- same:ho.rrd 0
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- same:early.rrd 0
 
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- same:hw.rrd 0
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- same:ho.rrd 0
 
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- same:hw2.rrd 0
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- same:hw.rrd 0
 
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- same:l9.rrd 0
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- same:hw2.rrd 0
 
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- same:mh.rrd 0
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- same:l9.rrd 0
 
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- same:pB.rrd 0
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- same:mh.rrd 0
 
-@@ 087-imgformat-csv-s-1000004700-e-1000004800- same:z0.rrd 0
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- same:pB.rrd 0
 
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- status 1
-1
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- stdout 335
-<?xml version="1.0" encoding="ISO-8859-1"?>
-
-<xport>
-  <meta>
-    <start>1000004760</start>
-    <end>1000004820</end>
-    <step>60</step>
-    <rows>2</rows>
-    <columns>1</columns>
-    <legend>
-      <entry></entry>
-    </legend>
-  </meta>
-  <data>
-    <row><v>-9.9496654154e+00</v></row>
-    <row><v>NaN</v></row>
-  </data>
-</xport>
-
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- stderr 44
-ERROR: unknown consolidation function 'FOO'
-
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad.rrd 0
-
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad2.rrd 0
-
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- same:early.rrd 0
-
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- same:ho.rrd 0
-
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- same:hw.rrd 0
-
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- same:hw2.rrd 0
-
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- same:l9.rrd 0
-
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- same:mh.rrd 0
-
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- same:pB.rrd 0
-
-@@ 088-s-1000004700-e-1000004800-def-a-bad-rrd- same:z0.rrd 0
-
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x status 1
-1
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x stdout 335
-<?xml version="1.0" encoding="ISO-8859-1"?>
-
-<xport>
-  <meta>
-    <start>1000004760</start>
-    <end>1000004820</end>
-    <step>60</step>
-    <rows>2</rows>
-    <columns>1</columns>
-    <legend>
-      <entry></entry>
-    </legend>
-  </meta>
-  <data>
-    <row><v>-9.9496654154e+00</v></row>
-    <row><v>NaN</v></row>
-  </data>
-</xport>
-
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x stderr 44
-ERROR: unknown consolidation function 'FOO'
-
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x same:bad.rrd 0
-
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x same:bad2.rrd 0
-
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x same:early.rrd 0
-
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x same:ho.rrd 0
-
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x same:hw.rrd 0
-
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x same:hw2.rrd 0
-
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x same:l9.rrd 0
-
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x same:mh.rrd 0
-
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x same:pB.rrd 0
-
-@@ 089-s-1000004700-e-1000004800-def-b-hw-rrd-x same:z0.rrd 0
+@@ 089-imgformat-csv-s-1000004700-e-1000004800- same:z0.rrd 0
 
 @@ 090-s-1000004700-e-1000004800-def-a-bad-rrd- status 1
 1
@@ -3798,6 +3962,8 @@ ERROR: unknown consolidation function 'FOO'
 
 @@ 090-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad2.rrd 0
 
+@@ 090-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad3.rrd 0
+
 @@ 090-s-1000004700-e-1000004800-def-a-bad-rrd- same:early.rrd 0
 
 @@ 090-s-1000004700-e-1000004800-def-a-bad-rrd- same:ho.rrd 0
@@ -3814,99 +3980,141 @@ ERROR: unknown consolidation function 'FOO'
 
 @@ 090-s-1000004700-e-1000004800-def-a-bad-rrd- same:z0.rrd 0
 
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- status 1
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x status 1
 1
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- stdout 0
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x stdout 335
+<?xml version="1.0" encoding="ISO-8859-1"?>
 
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- stderr 62
-ERROR: the RRD does not contain an RRA matching the chosen CF
+<xport>
+  <meta>
+    <start>1000004760</start>
+    <end>1000004820</end>
+    <step>60</step>
+    <rows>2</rows>
+    <columns>1</columns>
+    <legend>
+      <entry></entry>
+    </legend>
+  </meta>
+  <data>
+    <row><v>-9.9496654154e+00</v></row>
+    <row><v>NaN</v></row>
+  </data>
+</xport>
 
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad.rrd 0
-
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad2.rrd 0
-
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- same:early.rrd 0
-
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- same:ho.rrd 0
-
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- same:hw.rrd 0
-
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- same:hw2.rrd 0
-
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- same:l9.rrd 0
-
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- same:mh.rrd 0
-
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- same:pB.rrd 0
-
-@@ 091-s-1000004700-e-1000004800-def-a-bad-rrd- same:z0.rrd 0
-
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def status 1
-0
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def stdout 23
-print[0] = "-9.949665"
-
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def stderr 0
-
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def same:bad.rrd 0
-
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def same:bad2.rrd 0
-
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def same:early.rrd 0
-
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def same:ho.rrd 0
-
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def same:hw.rrd 0
-
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def same:hw2.rrd 0
-
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def same:l9.rrd 0
-
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def same:mh.rrd 0
-
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def same:pB.rrd 0
-
-@@ 092-dev-null-z-s-1000004700-e-1000004800-def same:z0.rrd 0
-
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def status 1
-1
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def stdout 23
-print[0] = "-9.949665"
-
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def stderr 44
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x stderr 44
 ERROR: unknown consolidation function 'FOO'
 
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def same:bad.rrd 0
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x same:bad.rrd 0
 
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def same:bad2.rrd 0
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x same:bad2.rrd 0
 
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def same:early.rrd 0
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x same:bad3.rrd 0
 
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def same:ho.rrd 0
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x same:early.rrd 0
 
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def same:hw.rrd 0
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x same:ho.rrd 0
 
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def same:hw2.rrd 0
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x same:hw.rrd 0
 
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def same:l9.rrd 0
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x same:hw2.rrd 0
 
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def same:mh.rrd 0
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x same:l9.rrd 0
 
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def same:pB.rrd 0
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x same:mh.rrd 0
 
-@@ 093-dev-null-z-s-1000004700-e-1000004800-def same:z0.rrd 0
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x same:pB.rrd 0
+
+@@ 091-s-1000004700-e-1000004800-def-b-hw-rrd-x same:z0.rrd 0
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- status 1
+1
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- stdout 335
+<?xml version="1.0" encoding="ISO-8859-1"?>
+
+<xport>
+  <meta>
+    <start>1000004760</start>
+    <end>1000004820</end>
+    <step>60</step>
+    <rows>2</rows>
+    <columns>1</columns>
+    <legend>
+      <entry></entry>
+    </legend>
+  </meta>
+  <data>
+    <row><v>-9.9496654154e+00</v></row>
+    <row><v>NaN</v></row>
+  </data>
+</xport>
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- stderr 44
+ERROR: unknown consolidation function 'FOO'
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad.rrd 0
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad2.rrd 0
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad3.rrd 0
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- same:early.rrd 0
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- same:ho.rrd 0
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- same:hw.rrd 0
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- same:hw2.rrd 0
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- same:l9.rrd 0
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- same:mh.rrd 0
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- same:pB.rrd 0
+
+@@ 092-s-1000004700-e-1000004800-def-a-bad-rrd- same:z0.rrd 0
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- status 1
+1
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- stdout 0
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- stderr 62
+ERROR: the RRD does not contain an RRA matching the chosen CF
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad.rrd 0
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad2.rrd 0
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- same:bad3.rrd 0
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- same:early.rrd 0
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- same:ho.rrd 0
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- same:hw.rrd 0
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- same:hw2.rrd 0
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- same:l9.rrd 0
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- same:mh.rrd 0
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- same:pB.rrd 0
+
+@@ 093-s-1000004700-e-1000004800-def-a-bad-rrd- same:z0.rrd 0
 
 @@ 094-dev-null-z-s-1000004700-e-1000004800-def status 1
-1
+0
 @@ 094-dev-null-z-s-1000004700-e-1000004800-def stdout 23
 print[0] = "-9.949665"
 
-@@ 094-dev-null-z-s-1000004700-e-1000004800-def stderr 44
-ERROR: unknown consolidation function 'FOO'
+@@ 094-dev-null-z-s-1000004700-e-1000004800-def stderr 0
 
 @@ 094-dev-null-z-s-1000004700-e-1000004800-def same:bad.rrd 0
 
 @@ 094-dev-null-z-s-1000004700-e-1000004800-def same:bad2.rrd 0
+
+@@ 094-dev-null-z-s-1000004700-e-1000004800-def same:bad3.rrd 0
 
 @@ 094-dev-null-z-s-1000004700-e-1000004800-def same:early.rrd 0
 
@@ -3925,15 +4133,18 @@ ERROR: unknown consolidation function 'FOO'
 @@ 094-dev-null-z-s-1000004700-e-1000004800-def same:z0.rrd 0
 
 @@ 095-dev-null-z-s-1000004700-e-1000004800-def status 1
-0
+1
 @@ 095-dev-null-z-s-1000004700-e-1000004800-def stdout 23
 print[0] = "-9.949665"
 
-@@ 095-dev-null-z-s-1000004700-e-1000004800-def stderr 0
+@@ 095-dev-null-z-s-1000004700-e-1000004800-def stderr 44
+ERROR: unknown consolidation function 'FOO'
 
 @@ 095-dev-null-z-s-1000004700-e-1000004800-def same:bad.rrd 0
 
 @@ 095-dev-null-z-s-1000004700-e-1000004800-def same:bad2.rrd 0
+
+@@ 095-dev-null-z-s-1000004700-e-1000004800-def same:bad3.rrd 0
 
 @@ 095-dev-null-z-s-1000004700-e-1000004800-def same:early.rrd 0
 
@@ -3952,15 +4163,18 @@ print[0] = "-9.949665"
 @@ 095-dev-null-z-s-1000004700-e-1000004800-def same:z0.rrd 0
 
 @@ 096-dev-null-z-s-1000004700-e-1000004800-def status 1
-0
-@@ 096-dev-null-z-s-1000004700-e-1000004800-def stdout 17
-print[0] = "nan"
+1
+@@ 096-dev-null-z-s-1000004700-e-1000004800-def stdout 23
+print[0] = "-9.949665"
 
-@@ 096-dev-null-z-s-1000004700-e-1000004800-def stderr 0
+@@ 096-dev-null-z-s-1000004700-e-1000004800-def stderr 44
+ERROR: unknown consolidation function 'FOO'
 
 @@ 096-dev-null-z-s-1000004700-e-1000004800-def same:bad.rrd 0
 
 @@ 096-dev-null-z-s-1000004700-e-1000004800-def same:bad2.rrd 0
+
+@@ 096-dev-null-z-s-1000004700-e-1000004800-def same:bad3.rrd 0
 
 @@ 096-dev-null-z-s-1000004700-e-1000004800-def same:early.rrd 0
 
@@ -3989,6 +4203,8 @@ print[0] = "-9.949665"
 
 @@ 097-dev-null-z-s-1000004700-e-1000004800-def same:bad2.rrd 0
 
+@@ 097-dev-null-z-s-1000004700-e-1000004800-def same:bad3.rrd 0
+
 @@ 097-dev-null-z-s-1000004700-e-1000004800-def same:early.rrd 0
 
 @@ 097-dev-null-z-s-1000004700-e-1000004800-def same:ho.rrd 0
@@ -4006,16 +4222,17 @@ print[0] = "-9.949665"
 @@ 097-dev-null-z-s-1000004700-e-1000004800-def same:z0.rrd 0
 
 @@ 098-dev-null-z-s-1000004700-e-1000004800-def status 1
-1
-@@ 098-dev-null-z-s-1000004700-e-1000004800-def stdout 23
-print[0] = "-9.949665"
+0
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def stdout 17
+print[0] = "nan"
 
-@@ 098-dev-null-z-s-1000004700-e-1000004800-def stderr 44
-ERROR: unknown consolidation function 'FOO'
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def stderr 0
 
 @@ 098-dev-null-z-s-1000004700-e-1000004800-def same:bad.rrd 0
 
 @@ 098-dev-null-z-s-1000004700-e-1000004800-def same:bad2.rrd 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def same:bad3.rrd 0
 
 @@ 098-dev-null-z-s-1000004700-e-1000004800-def same:early.rrd 0
 
@@ -4033,72 +4250,77 @@ ERROR: unknown consolidation function 'FOO'
 
 @@ 098-dev-null-z-s-1000004700-e-1000004800-def same:z0.rrd 0
 
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a status 1
-1
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a stdout 0
-
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a stderr 37
-ERROR: No DS called 'y' in 'bad.rrd'
-
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a same:bad.rrd 0
-
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a same:bad2.rrd 0
-
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a same:early.rrd 0
-
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a same:ho.rrd 0
-
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a same:hw.rrd 0
-
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a same:hw2.rrd 0
-
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a same:l9.rrd 0
-
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a same:mh.rrd 0
-
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a same:pB.rrd 0
-
-@@ 099-dev-null-s-1000004700-e-1000004800-def-a same:z0.rrd 0
-
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s status 1
-1
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s stdout 23
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def status 1
+0
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def stdout 23
 print[0] = "-9.949665"
 
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s stderr 44
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def stderr 0
+
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def same:bad.rrd 0
+
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def same:bad2.rrd 0
+
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def same:bad3.rrd 0
+
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def same:early.rrd 0
+
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def same:ho.rrd 0
+
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def same:hw.rrd 0
+
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def same:hw2.rrd 0
+
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def same:l9.rrd 0
+
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def same:mh.rrd 0
+
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def same:pB.rrd 0
+
+@@ 099-dev-null-z-s-1000004700-e-1000004800-def same:z0.rrd 0
+
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def status 1
+1
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def stdout 23
+print[0] = "-9.949665"
+
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def stderr 44
 ERROR: unknown consolidation function 'FOO'
 
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s same:bad.rrd 0
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def same:bad.rrd 0
 
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s same:bad2.rrd 0
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def same:bad2.rrd 0
 
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s same:early.rrd 0
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def same:bad3.rrd 0
 
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s same:ho.rrd 0
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def same:early.rrd 0
 
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s same:hw.rrd 0
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def same:ho.rrd 0
 
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s same:hw2.rrd 0
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def same:hw.rrd 0
 
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s same:l9.rrd 0
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def same:hw2.rrd 0
 
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s same:mh.rrd 0
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def same:l9.rrd 0
 
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s same:pB.rrd 0
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def same:mh.rrd 0
 
-@@ 100-dev-null-daemon-unix-nonexistent-rondi-s same:z0.rrd 0
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def same:pB.rrd 0
+
+@@ 100-dev-null-z-s-1000004700-e-1000004800-def same:z0.rrd 0
 
 @@ 101-dev-null-s-1000004700-e-1000004800-def-a status 1
 1
-@@ 101-dev-null-s-1000004700-e-1000004800-def-a stdout 23
-print[0] = "-9.949665"
+@@ 101-dev-null-s-1000004700-e-1000004800-def-a stdout 0
 
-@@ 101-dev-null-s-1000004700-e-1000004800-def-a stderr 65
-ERROR: Unable to connect to rrdcached: No such file or directory
+@@ 101-dev-null-s-1000004700-e-1000004800-def-a stderr 37
+ERROR: No DS called 'y' in 'bad.rrd'
 
 @@ 101-dev-null-s-1000004700-e-1000004800-def-a same:bad.rrd 0
 
 @@ 101-dev-null-s-1000004700-e-1000004800-def-a same:bad2.rrd 0
+
+@@ 101-dev-null-s-1000004700-e-1000004800-def-a same:bad3.rrd 0
 
 @@ 101-dev-null-s-1000004700-e-1000004800-def-a same:early.rrd 0
 
@@ -4116,37 +4338,99 @@ ERROR: Unable to connect to rrdcached: No such file or directory
 
 @@ 101-dev-null-s-1000004700-e-1000004800-def-a same:z0.rrd 0
 
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b status 1
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s status 1
 1
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b stdout 23
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s stdout 23
 print[0] = "-9.949665"
 
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b stderr 44
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s stderr 44
 ERROR: unknown consolidation function 'FOO'
 
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b same:bad.rrd 0
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s same:bad.rrd 0
 
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b same:bad2.rrd 0
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s same:bad2.rrd 0
 
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b same:early.rrd 0
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s same:bad3.rrd 0
 
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b same:ho.rrd 0
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s same:early.rrd 0
 
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b same:hw.rrd 0
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s same:ho.rrd 0
 
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b same:hw2.rrd 0
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s same:hw.rrd 0
 
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b same:l9.rrd 0
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s same:hw2.rrd 0
 
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b same:mh.rrd 0
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s same:l9.rrd 0
 
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b same:pB.rrd 0
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s same:mh.rrd 0
 
-@@ 102-dev-null-s-1000004700-e-1000004800-def-b same:z0.rrd 0
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s same:pB.rrd 0
 
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s status 1
+@@ 102-dev-null-daemon-unix-nonexistent-rondi-s same:z0.rrd 0
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a status 1
+1
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a stdout 23
+print[0] = "-9.949665"
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a stderr 65
+ERROR: Unable to connect to rrdcached: No such file or directory
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a same:bad.rrd 0
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a same:bad2.rrd 0
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a same:bad3.rrd 0
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a same:early.rrd 0
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a same:ho.rrd 0
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a same:hw.rrd 0
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a same:hw2.rrd 0
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a same:l9.rrd 0
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a same:mh.rrd 0
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a same:pB.rrd 0
+
+@@ 103-dev-null-s-1000004700-e-1000004800-def-a same:z0.rrd 0
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b status 1
+1
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b stdout 23
+print[0] = "-9.949665"
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b stderr 44
+ERROR: unknown consolidation function 'FOO'
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b same:bad.rrd 0
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b same:bad2.rrd 0
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b same:bad3.rrd 0
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b same:early.rrd 0
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b same:ho.rrd 0
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b same:hw.rrd 0
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b same:hw2.rrd 0
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b same:l9.rrd 0
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b same:mh.rrd 0
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b same:pB.rrd 0
+
+@@ 104-dev-null-s-1000004700-e-1000004800-def-b same:z0.rrd 0
+
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s status 1
 0
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s stdout 4559
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s stdout 4559
 <?xml version="1.0" encoding="ISO-8859-1"?>
 
 <xport>
@@ -4329,31 +4613,33 @@ ERROR: unknown consolidation function 'FOO'
   </data>
 </xport>
 
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s stderr 0
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s stderr 0
 
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s same:bad.rrd 0
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s same:bad.rrd 0
 
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s same:bad2.rrd 0
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s same:bad2.rrd 0
 
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s same:early.rrd 0
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s same:bad3.rrd 0
 
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s same:ho.rrd 0
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s same:early.rrd 0
 
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s same:hw.rrd 0
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s same:ho.rrd 0
 
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s same:hw2.rrd 0
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s same:hw.rrd 0
 
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s same:l9.rrd 0
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s same:hw2.rrd 0
 
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s same:mh.rrd 0
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s same:l9.rrd 0
 
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s same:pB.rrd 0
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s same:mh.rrd 0
 
-@@ 103-s-999990000-e-999999900-def-a-z0-rrd-x-s same:z0.rrd 0
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s same:pB.rrd 0
 
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x status 1
+@@ 105-s-999990000-e-999999900-def-a-z0-rrd-x-s same:z0.rrd 0
+
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x status 1
 0
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x stdout 373
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x stdout 373
 <?xml version="1.0" encoding="ISO-8859-1"?>
 
 <xport>
@@ -4375,31 +4661,33 @@ ERROR: unknown consolidation function 'FOO'
   </data>
 </xport>
 
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x stderr 0
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x stderr 0
 
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad.rrd 0
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad.rrd 0
 
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad2.rrd 0
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad2.rrd 0
 
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x same:early.rrd 0
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad3.rrd 0
 
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x same:ho.rrd 0
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x same:early.rrd 0
 
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x same:hw.rrd 0
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x same:ho.rrd 0
 
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x same:hw2.rrd 0
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x same:hw.rrd 0
 
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x same:l9.rrd 0
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x same:hw2.rrd 0
 
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x same:mh.rrd 0
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x same:l9.rrd 0
 
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x same:pB.rrd 0
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x same:mh.rrd 0
 
-@@ 104-s-1000000100-e-1000000300-def-a-z0-rrd-x same:z0.rrd 0
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x same:pB.rrd 0
 
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- status 1
+@@ 106-s-1000000100-e-1000000300-def-a-z0-rrd-x same:z0.rrd 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- status 1
 0
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- stdout 841
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- stdout 841
 <?xml version="1.0" encoding="ISO-8859-1"?>
 
 <xport>
@@ -4439,31 +4727,33 @@ ERROR: unknown consolidation function 'FOO'
   </data>
 </xport>
 
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- stderr 0
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- stderr 0
 
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad.rrd 0
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad.rrd 0
 
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad2.rrd 0
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad2.rrd 0
 
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- same:early.rrd 0
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad3.rrd 0
 
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- same:ho.rrd 0
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:early.rrd 0
 
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw.rrd 0
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:ho.rrd 0
 
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw2.rrd 0
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw.rrd 0
 
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- same:l9.rrd 0
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw2.rrd 0
 
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- same:mh.rrd 0
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:l9.rrd 0
 
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- same:pB.rrd 0
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:mh.rrd 0
 
-@@ 105-s-999999000-e-1000000300-def-a-z0-rrd-x- same:z0.rrd 0
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:pB.rrd 0
 
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d status 1
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:z0.rrd 0
+
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d status 1
 0
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d stdout 4559
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d stdout 4559
 <?xml version="1.0" encoding="ISO-8859-1"?>
 
 <xport>
@@ -4646,31 +4936,33 @@ ERROR: unknown consolidation function 'FOO'
   </data>
 </xport>
 
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d stderr 0
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d stderr 0
 
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d same:bad.rrd 0
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d same:bad.rrd 0
 
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d same:bad2.rrd 0
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d same:bad2.rrd 0
 
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d same:early.rrd 0
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d same:bad3.rrd 0
 
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d same:ho.rrd 0
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d same:early.rrd 0
 
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d same:hw.rrd 0
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d same:ho.rrd 0
 
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d same:hw2.rrd 0
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d same:hw.rrd 0
 
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d same:l9.rrd 0
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d same:hw2.rrd 0
 
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d same:mh.rrd 0
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d same:l9.rrd 0
 
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d same:pB.rrd 0
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d same:mh.rrd 0
 
-@@ 106-s-999990000-e-999999900-def-a-z0-rrd-x-d same:z0.rrd 0
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d same:pB.rrd 0
 
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x status 1
+@@ 108-s-999990000-e-999999900-def-a-z0-rrd-x-d same:z0.rrd 0
+
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x status 1
 0
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x stdout 373
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x stdout 373
 <?xml version="1.0" encoding="ISO-8859-1"?>
 
 <xport>
@@ -4692,31 +4984,33 @@ ERROR: unknown consolidation function 'FOO'
   </data>
 </xport>
 
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x stderr 0
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x stderr 0
 
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad.rrd 0
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad.rrd 0
 
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad2.rrd 0
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad2.rrd 0
 
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x same:early.rrd 0
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad3.rrd 0
 
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x same:ho.rrd 0
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x same:early.rrd 0
 
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x same:hw.rrd 0
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x same:ho.rrd 0
 
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x same:hw2.rrd 0
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x same:hw.rrd 0
 
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x same:l9.rrd 0
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x same:hw2.rrd 0
 
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x same:mh.rrd 0
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x same:l9.rrd 0
 
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x same:pB.rrd 0
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x same:mh.rrd 0
 
-@@ 107-s-1000000100-e-1000000300-def-a-z0-rrd-x same:z0.rrd 0
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x same:pB.rrd 0
 
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- status 1
+@@ 109-s-1000000100-e-1000000300-def-a-z0-rrd-x same:z0.rrd 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- status 1
 0
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- stdout 841
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- stdout 841
 <?xml version="1.0" encoding="ISO-8859-1"?>
 
 <xport>
@@ -4756,31 +5050,33 @@ ERROR: unknown consolidation function 'FOO'
   </data>
 </xport>
 
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- stderr 0
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- stderr 0
 
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad.rrd 0
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad.rrd 0
 
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad2.rrd 0
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad2.rrd 0
 
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- same:early.rrd 0
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad3.rrd 0
 
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- same:ho.rrd 0
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:early.rrd 0
 
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw.rrd 0
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:ho.rrd 0
 
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw2.rrd 0
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw.rrd 0
 
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- same:l9.rrd 0
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw2.rrd 0
 
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- same:mh.rrd 0
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:l9.rrd 0
 
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- same:pB.rrd 0
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:mh.rrd 0
 
-@@ 108-s-999999000-e-1000000300-def-a-z0-rrd-x- same:z0.rrd 0
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:pB.rrd 0
 
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f status 1
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:z0.rrd 0
+
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f status 1
 0
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f stdout 4559
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f stdout 4559
 <?xml version="1.0" encoding="ISO-8859-1"?>
 
 <xport>
@@ -4963,31 +5259,33 @@ ERROR: unknown consolidation function 'FOO'
   </data>
 </xport>
 
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f stderr 0
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f stderr 0
 
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f same:bad.rrd 0
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f same:bad.rrd 0
 
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f same:bad2.rrd 0
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f same:bad2.rrd 0
 
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f same:early.rrd 0
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f same:bad3.rrd 0
 
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f same:ho.rrd 0
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f same:early.rrd 0
 
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f same:hw.rrd 0
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f same:ho.rrd 0
 
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f same:hw2.rrd 0
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f same:hw.rrd 0
 
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f same:l9.rrd 0
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f same:hw2.rrd 0
 
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f same:mh.rrd 0
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f same:l9.rrd 0
 
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f same:pB.rrd 0
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f same:mh.rrd 0
 
-@@ 109-s-999990000-e-999999900-def-a-z0-rrd-x-f same:z0.rrd 0
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f same:pB.rrd 0
 
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x status 1
+@@ 111-s-999990000-e-999999900-def-a-z0-rrd-x-f same:z0.rrd 0
+
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x status 1
 0
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x stdout 373
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x stdout 373
 <?xml version="1.0" encoding="ISO-8859-1"?>
 
 <xport>
@@ -5009,118 +5307,29 @@ ERROR: unknown consolidation function 'FOO'
   </data>
 </xport>
 
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x stderr 0
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x stderr 0
 
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad.rrd 0
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad.rrd 0
 
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad2.rrd 0
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad2.rrd 0
 
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x same:early.rrd 0
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x same:bad3.rrd 0
 
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x same:ho.rrd 0
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x same:early.rrd 0
 
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x same:hw.rrd 0
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x same:ho.rrd 0
 
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x same:hw2.rrd 0
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x same:hw.rrd 0
 
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x same:l9.rrd 0
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x same:hw2.rrd 0
 
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x same:mh.rrd 0
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x same:l9.rrd 0
 
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x same:pB.rrd 0
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x same:mh.rrd 0
 
-@@ 110-s-1000000100-e-1000000300-def-a-z0-rrd-x same:z0.rrd 0
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x same:pB.rrd 0
 
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- status 1
-0
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- stdout 841
-<?xml version="1.0" encoding="ISO-8859-1"?>
-
-<xport>
-  <meta>
-    <start>999999060</start>
-    <end>1000000320</end>
-    <step>60</step>
-    <rows>22</rows>
-    <columns>1</columns>
-    <legend>
-      <entry></entry>
-    </legend>
-  </meta>
-  <data>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-    <row><v>NaN</v></row>
-  </data>
-</xport>
-
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- stderr 0
-
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad.rrd 0
-
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad2.rrd 0
-
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- same:early.rrd 0
-
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- same:ho.rrd 0
-
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw.rrd 0
-
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw2.rrd 0
-
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- same:l9.rrd 0
-
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- same:mh.rrd 0
-
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- same:pB.rrd 0
-
-@@ 111-s-999999000-e-1000000300-def-a-z0-rrd-x- same:z0.rrd 0
-
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- status 1
-0
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- stdout 17
-print[0] = "nan"
-
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- stderr 0
-
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- same:bad.rrd 0
-
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- same:bad2.rrd 0
-
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- same:early.rrd 0
-
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- same:ho.rrd 0
-
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- same:hw.rrd 0
-
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- same:hw2.rrd 0
-
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- same:l9.rrd 0
-
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- same:mh.rrd 0
-
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- same:pB.rrd 0
-
-@@ 112-dev-null-z-s-999999000-e-1000000300-def- same:z0.rrd 0
+@@ 112-s-1000000100-e-1000000300-def-a-z0-rrd-x same:z0.rrd 0
 
 @@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- status 1
 0
@@ -5170,6 +5379,8 @@ print[0] = "nan"
 
 @@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad2.rrd 0
 
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad3.rrd 0
+
 @@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:early.rrd 0
 
 @@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:ho.rrd 0
@@ -5185,4 +5396,99 @@ print[0] = "nan"
 @@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:pB.rrd 0
 
 @@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:z0.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- status 1
+0
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- stdout 17
+print[0] = "nan"
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- stderr 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:bad.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:bad2.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:bad3.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:early.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:ho.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:hw.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:hw2.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:l9.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:mh.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:pB.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:z0.rrd 0
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- status 1
+0
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- stdout 841
+<?xml version="1.0" encoding="ISO-8859-1"?>
+
+<xport>
+  <meta>
+    <start>999999060</start>
+    <end>1000000320</end>
+    <step>60</step>
+    <rows>22</rows>
+    <columns>1</columns>
+    <legend>
+      <entry></entry>
+    </legend>
+  </meta>
+  <data>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+    <row><v>NaN</v></row>
+  </data>
+</xport>
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- stderr 0
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad.rrd 0
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad2.rrd 0
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad3.rrd 0
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- same:early.rrd 0
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- same:ho.rrd 0
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw.rrd 0
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw2.rrd 0
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- same:l9.rrd 0
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- same:mh.rrd 0
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- same:pB.rrd 0
+
+@@ 115-s-999999000-e-1000000300-def-a-z0-rrd-x- same:z0.rrd 0
 

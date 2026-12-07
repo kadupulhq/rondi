@@ -686,7 +686,8 @@ value that is not an integer fails with `ERROR: Bad debug value: <value>`
 before the element's other fields are checked. A DEF with a value of 1,
 once its fields passed their checks, writes this block to standard
 error: a line of 33 `=`, then `DEF   : <element>`, `VNAME : <name>`,
-`RRD   : <file>`, `DS    : <ds>`, `CF    : <n>` (codes: GR-118), `START : (<start>)`, `STEP  : (<step= or the image step>)`,
+`RRD   : <file>`, `DS    : <ds>`, `CF    : <n>` (codes: GR-118),
+`START : (<start>)`, `STEP  : (<step= or the image step>)`,
 `END   : (<end>)`, `REDUCE: (<n of reduce=, else 0>)`,
 `DAEMON: <address>`, and the line of `=` again. Other values and other
 elements: Unsettled questions.
@@ -1016,9 +1017,10 @@ prints it (`1.5143195313e+01` in xport, `1.5143195312e+01` in fetch for
   exit status 1. It stays set across later DEFs, is set again by a DEF
   that reuses the fetch (GR-98) or whose data source is missing, is
   replaced by a later unreachable-daemon error (GR-26) and by a later
-  error of the same kind, and is cleared by a later DEF whose file cannot
-  be read under `-Z` (a missing file or a CF the file lacks), as GR-43's
-  daemon error is. If no archive serves the CF, the "does not contain an
+  error of the same kind, and is cleared by a later DEF that its daemon
+  answers or whose file cannot be read under `-Z` (a missing file, a CF
+  the file lacks or a daemon refusal), as GR-26's unreachable-daemon
+  error is. If no archive serves the CF, the "does not contain an
   RRA" error replaces it. Read through a daemon, the file gives its rows
   and no error. This holds for classic CFs too.
 - An archive of 0 rows (an HW period of 0, create.md CR-35). On macOS

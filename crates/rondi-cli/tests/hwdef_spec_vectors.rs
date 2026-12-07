@@ -150,7 +150,7 @@ impl Side {
         let dir = root.join(name);
         std::fs::create_dir(&dir).unwrap();
         let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hwdef/inputs");
-        for file in ["hw", "hw2", "bad", "z0"] {
+        for file in ["hw", "hw2", "bad", "bad3", "z0"] {
             std::fs::copy(
                 inputs.join(format!("{file}.rrd")),
                 dir.join(format!("{file}.rrd")),
@@ -163,13 +163,24 @@ impl Side {
     }
 
     /// Runs `client` with `args`, `@` standing for this side's directory,
-    /// through this side's daemon; returns (status, stdout, stderr) with
-    /// the directory and the address masked.
+    /// through this side's daemon: with `--daemon`, or, when an argument
+    /// holds `{daemon}`, only in the DEFs whose `daemon=` names it; returns
+    /// (status, stdout, stderr) with the directory and the address masked.
     fn run(&self, client: &Path, args: &[&str]) -> (Option<i32>, String, String) {
         let dir = self.dir.display().to_string();
+        let escaped = self.daemon.address.replace(':', "\\:");
+        let per_def = args.iter().any(|arg| arg.contains("{daemon}"));
+        let global = if per_def {
+            Vec::new()
+        } else {
+            vec!["--daemon", self.daemon.address.as_str()]
+        };
         let output = Command::new(client)
-            .args(args.iter().map(|arg| arg.replace('@', &dir)))
-            .args(["--daemon", &self.daemon.address])
+            .args(
+                args.iter()
+                    .map(|arg| arg.replace('@', &dir).replace("{daemon}", &escaped)),
+            )
+            .args(global)
             .current_dir(&self.dir)
             .env("TZ", "UTC")
             .env("LC_ALL", "C")
@@ -336,6 +347,49 @@ fn hw_defs_through_rrdcached_match_rrdtool() {
             w[3],
             "DEF:a=@/bad.rrd:x:SEASONAL",
             "XPORT:a",
+        ],
+        vec![
+            "xport",
+            w[0],
+            w[1],
+            w[2],
+            w[3],
+            "DEF:a=@/bad3.rrd:x:SEASONAL",
+            "XPORT:a",
+        ],
+        // A DEF its daemon answers, or under -Z one the daemon refuses,
+        // clears the error a local read of a crafted file left set.
+        vec![
+            "xport",
+            w[0],
+            w[1],
+            w[2],
+            w[3],
+            "DEF:a=@/bad.rrd:x:SEASONAL",
+            "DEF:b=@/hw.rrd:x:SEASONAL:daemon={daemon}",
+            "XPORT:a",
+        ],
+        vec![
+            "xport",
+            w[0],
+            w[1],
+            w[2],
+            w[3],
+            "DEF:b=@/hw.rrd:x:SEASONAL:daemon={daemon}",
+            "DEF:a=@/bad.rrd:x:SEASONAL",
+            "XPORT:a",
+        ],
+        vec![
+            "graphv",
+            "/dev/null",
+            "-Z",
+            w[0],
+            w[1],
+            w[2],
+            w[3],
+            "DEF:a=@/bad.rrd:x:SEASONAL",
+            "DEF:b=@/hw.rrd:x:MHWPREDICT:daemon={daemon}",
+            "PRINT:a:AVERAGE:%lf",
         ],
         // A 0-row archive outside the window.
         vec![

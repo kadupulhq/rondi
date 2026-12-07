@@ -890,8 +890,9 @@ given and exit with status 1; except for `update`, which keeps earlier
 arguments, they leave the file unchanged):
 
 - `info`, `first`, `last`, `lastupdate`, and `xport` and `graph` with
-  `DEF`s whose window does not reach an empty archive (a `DEF`, like
-  `fetch`, that reaches one is refused, `graph.md` GR-123), the `tune`
+  `DEF`s that select no empty archive over a window holding the last
+  update (such a `DEF`, like such a `fetch`, is refused, `graph.md`
+  GR-123), the `tune`
   options of section 4, `resize` of another archive
   and `SHRINK` of the empty one (`This RRA is not that big`) match
   RRDtool. `dump` prints each empty archive with an empty `<database>`

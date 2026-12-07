@@ -189,11 +189,13 @@ def patch_word(b, rra, offset, value):
 
 
 def patch_cf(b, names):
-    """Renames archives: {index: name}, NUL padded to 20 bytes."""
+    """Renames archives: {index: name (str or bytes)}, NUL padded to 20
+    bytes."""
     out = bytearray(b)
     for rra, name in names.items():
         record = 128 + 120 * word(b, 24) + 120 * rra
-        out[record:record + 20] = name.encode().ljust(20, b"\0")
+        raw = name if isinstance(name, bytes) else name.encode()
+        out[record:record + 20] = raw.ljust(20, b"\0")
     return bytes(out)
 
 
@@ -621,6 +623,7 @@ def build_inputs(rrdtool, tmp):
                                         7: "MAX"})
     made["hwdef"]["bad"] = patch_cf(hw, {7: "FOO"})
     made["hwdef"]["bad2"] = patch_cf(hw, {6: "BAR", 7: "FOO"})
+    made["hwdef"]["bad3"] = patch_cf(hw, {7: b"\xffA\xfe"})
     return made
 
 
@@ -1699,7 +1702,7 @@ def hwdef_cases():
     """DEFs on Holt-Winters archives in xport, graph and graphv (graph.md
     GR-116 to GR-123). Images go to /dev/null: PNG bytes are not compared."""
     c = []
-    files = ("hw", "hw2", "mh", "ho", "early", "l9", "z0", "pB", "bad", "bad2")
+    files = ("hw", "hw2", "mh", "ho", "early", "l9", "z0", "pB", "bad", "bad2", "bad3")
 
     def add(*args, expect="same", note="-"):
         c.append((expect, note, list(files), list(args)))
@@ -1783,6 +1786,8 @@ def hwdef_cases():
     add("xport", *w, "DEF:a=bad.rrd:x:AVERAGE", "XPORT:a")
     add("xport", *w, "DEF:a=bad.rrd:x:FAILURES", "XPORT:a")
     add("xport", *w, "DEF:a=bad2.rrd:x:SEASONAL", "XPORT:a")
+    add("xport", *w, "DEF:a=bad3.rrd:x:SEASONAL", "XPORT:a")
+    add("graph", "/dev/null", *w, "DEF:a=bad3.rrd:x:SEASONAL", "PRINT:a:AVERAGE:%lf")
     add("xport", "--json", *w, "DEF:a=bad.rrd:x:SEASONAL", "XPORT:a")
     add(*gv, "-s", "1000004400", "-e", "1000004800", "DEF:a=bad.rrd:x:SEASONAL", "VDEF:m=a,MAXIMUM",
         "PRINT:m:%lf", "LINE1:a#ff0000")
@@ -1810,10 +1815,12 @@ def hwdef_cases():
         "DEF:b=hw.rrd:x:SEASONAL:daemon=/nonexistent/rondi.sock", "PRINT:a:AVERAGE:%lf")
     add(*gv, *w, "DEF:b=hw.rrd:x:SEASONAL:daemon=/nonexistent/rondi.sock",
         "DEF:a=bad.rrd:x:SEASONAL", "PRINT:a:AVERAGE:%lf")
-    # GR-123: archives of 0 rows have no defined result (open.md OP-9): the
-    # x86_64 reference dies from SIGFPE on every DEF that selects one. A
-    # window before or after the last update is all unknown on the other
-    # platforms and in Rondi; one that holds it Rondi refuses (ID-006).
+    # GR-123: archives of 0 rows have no defined result (open.md OP-9). The
+    # reference is deterministic on each platform, but the x86_64 one dies
+    # from SIGFPE on every DEF that selects such an archive, so a window
+    # before or after the last update, all unknown on the other platforms
+    # and in Rondi, is `undefined`: only a clean exit is required. A window
+    # that holds the last update Rondi refuses (ID-006).
     for cf in ("SEASONAL", "DEVSEASONAL", "FAILURES"):
         for window in (["999990000", "999999900"], ["1000000100", "1000000300"]):
             add("xport", "-s", window[0], "-e", window[1], f"DEF:a=z0.rrd:x:{cf}", "XPORT:a",
