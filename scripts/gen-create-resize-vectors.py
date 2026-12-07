@@ -1383,9 +1383,9 @@ def hw_cases():
         inputs=["hwppr2"], note="HW-22", **pend)
     add("update", "hwppr2.rrd", "1000000480:12", "1000000630:30", "1000000660:U",
         "1000000930:18", inputs=["hwppr2"], note="HW-22", **pend)
-    add("update", "hwtwo.rrd", *wave(40), inputs=["hwtwo"], note="HW-24", **pend)
+    add("update", "hwtwo.rrd", *wave(40), inputs=["hwtwo"], note="HW-24")
     add("update", "hwtwo.rrd", *wave(30, spike=(20, 23)), inputs=["hwtwo"],
-        note="HW-24", **pend)
+        note="HW-24")
     # FAILURES reads the deviation in file order (HW-25), which the spikes
     # show.
     add("update", "hwperm.rrd", *wave(40, spike=(25, 27)), inputs=["hwperm"],

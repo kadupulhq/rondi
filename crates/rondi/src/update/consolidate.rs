@@ -500,7 +500,7 @@ fn write_group_rows(
 /// Consolidates one run into every archive, in archive order (UP-28). This
 /// is the only entry point the update loop uses.
 ///
-/// `hw` carries the file's Holt-Winters archives, their season rows and
+/// `hw` carries the file's Holt-Winters groups, their season rows and
 /// whether a season counter triggered. The group's state changes for the
 /// whole run before any row is written, as every classic archive's does;
 /// each Holt-Winters row is then written at its archive's place in archive
@@ -515,7 +515,7 @@ pub(crate) fn consolidate_all(
     rows_in_file: &[u64],
     rows_out: &mut RowQueue,
     mut summaries: Option<&mut Vec<RrdUpdateSummary>>,
-    hw: Option<(&Group, &mut Seasons, &mut bool)>,
+    hw: Option<(&[Group], &mut Seasons, &mut bool)>,
 ) -> Result<(), RowPastEnd> {
     // Provenance: specification (docs/compatibility/update.md UP-38). Every
     // archive's CDP state changes for the run, but rows are written archive
@@ -535,9 +535,10 @@ pub(crate) fn consolidate_all(
         Vec::new()
     };
     let mut group_rows = match hw {
-        Some((group, seasons, triggered)) => {
-            consolidate_group(group, archives, seasons, run, triggered)
-        }
+        Some((groups, seasons, triggered)) => groups
+            .iter()
+            .flat_map(|group| consolidate_group(group, archives, seasons, run, triggered))
+            .collect(),
         None => Vec::new(),
     };
     let mut stopped = None;

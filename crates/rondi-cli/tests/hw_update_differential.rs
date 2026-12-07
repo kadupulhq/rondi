@@ -1,6 +1,7 @@
 #![cfg(unix)]
 //! Random `update` commands on files with Holt-Winters archives in other
-//! archive orders (docs/compatibility/holt-winters.md HW-25), compared
+//! archive orders and in several groups (docs/compatibility/holt-winters.md
+//! HW-24, HW-25), compared
 //! with RRDtool 1.11.0. RRDtool creates each file, Rondi and RRDtool update
 //! byte-identical copies, and the exit status, error text and file bytes
 //! must match after every command. The files are not masked: both sides
@@ -38,17 +39,39 @@ impl Rng {
     }
 }
 
-/// One archive definition of a group, with the role of the archive its
-/// rra-num names.
-struct Member {
-    role: char,
-    text: String,
-    link: Option<char>,
+/// What the rra-num of an archive definition names.
+#[derive(Clone, Copy)]
+enum Link {
+    /// The archive of this role in the same group.
+    Role(char),
+    /// Any archive of the file, picked once the order is known.
+    Any,
 }
 
-/// An explicit group: prediction `P`, `S`easonal, `D`evseasonal and
-/// optionally de`V`predict and `F`ailures, with random parameters.
-fn group(rng: &mut Rng) -> Vec<Member> {
+/// One archive definition of an explicit group, `{link}` standing for its
+/// rra-num until the archive order is known.
+struct Member {
+    group: usize,
+    role: char,
+    text: String,
+    link: Link,
+}
+
+/// What a file of [`definitions`] holds.
+#[derive(Clone, Copy)]
+struct Shape {
+    /// Explicit or implicit groups.
+    groups: usize,
+    /// Whether a group may have a second DEVPREDICT and FAILURES archive.
+    extra_leaves: bool,
+    /// Whether DEVPREDICT and FAILURES may link to any archive.
+    wild_leaves: bool,
+}
+
+/// An explicit group numbered `group`: prediction `P`, `S`easonal,
+/// `D`evseasonal and usually de`V`predict and `F`ailures, with random
+/// parameters.
+fn group(rng: &mut Rng, group: usize, shape: Shape) -> Vec<Member> {
     let period = rng.pick(&[3, 4, 5, 7, 10, 12]);
     let weight = |rng: &mut Rng| rng.pick(&["0.1", "0.3", "0.5", "0.7", "0.9"]);
     let window = |rng: &mut Rng| {
@@ -60,75 +83,108 @@ fn group(rng: &mut Rng) -> Vec<Member> {
     };
     let cf = rng.pick(&["HWPREDICT", "MHWPREDICT"]);
     let rows = rng.pick(&[period, 2 * period, 3 * period + 1]);
-    // `{link}` stands for the rra-num, filled in once the order is known.
+    let member = |role, text, link| Member {
+        group,
+        role,
+        text,
+        link,
+    };
     let mut members = vec![
-        Member {
-            role: 'P',
-            text: format!(
+        member(
+            'P',
+            format!(
                 "RRA:{cf}:{rows}:{}:{}:{period}{{link}}",
                 weight(rng),
                 weight(rng)
             ),
-            link: Some('S'),
-        },
-        Member {
-            role: 'S',
-            text: format!(
+            Link::Role('S'),
+        ),
+        member(
+            'S',
+            format!(
                 "RRA:SEASONAL:{period}:{}{{link}}{}",
                 weight(rng),
                 window(rng)
             ),
-            link: Some('P'),
-        },
-        Member {
-            role: 'D',
-            text: format!(
+            Link::Role('P'),
+        ),
+        member(
+            'D',
+            format!(
                 "RRA:DEVSEASONAL:{period}:{}{{link}}{}",
                 weight(rng),
                 window(rng)
             ),
-            link: Some('P'),
-        },
+            Link::Role('P'),
+        ),
     ];
-    if rng.chance(85) {
-        members.push(Member {
-            role: 'V',
-            text: format!("RRA:DEVPREDICT:{}{{link}}", rng.pick(&[5, 12, 30])),
-            link: Some('D'),
-        });
-    }
-    if rng.chance(85) {
-        let window = 1 + rng.below(28);
-        let threshold = 1 + rng.below(window);
-        members.push(Member {
-            role: 'F',
-            text: format!(
-                "RRA:FAILURES:{}:{threshold}:{window}{{link}}",
-                rng.pick(&[5, 12, 30])
-            ),
-            link: Some('D'),
-        });
+    let leaves = if shape.extra_leaves && rng.chance(30) {
+        2
+    } else {
+        1
+    };
+    for _ in 0..leaves {
+        let link = |rng: &mut Rng| {
+            if shape.wild_leaves && rng.chance(30) {
+                Link::Any
+            } else {
+                Link::Role(rng.pick(&['D', 'D', 'D', 'S', 'P']))
+            }
+        };
+        if rng.chance(85) {
+            let text = format!("RRA:DEVPREDICT:{}{{link}}", rng.pick(&[5, 12, 30]));
+            let link = link(rng);
+            members.push(member('V', text, link));
+        }
+        if rng.chance(85) {
+            let window = 1 + rng.below(28);
+            let threshold = 1 + rng.below(window);
+            let rows = rng.pick(&[5, 12, 30]);
+            let text = format!("RRA:FAILURES:{rows}:{threshold}:{window}{{link}}");
+            let link = link(rng);
+            members.push(member('F', text, link));
+        }
     }
     members
 }
 
-/// The `create` definitions of one explicit group in a random archive
-/// order, with a classic archive somewhere among them.
-fn shuffled_group(rng: &mut Rng) -> Vec<String> {
-    let mut archives: Vec<Option<Member>> = group(rng).into_iter().map(Some).collect();
+/// The `create` definitions of `shape.groups` groups, the explicit ones
+/// in a random archive order with a classic archive somewhere among them
+/// and implicit ones (five archives each) after them.
+fn definitions(rng: &mut Rng, shape: Shape) -> Vec<String> {
+    let mut archives: Vec<Option<Member>> = Vec::new();
+    let mut implicit = Vec::new();
+    for number in 0..shape.groups {
+        if shape.groups > 1 && rng.chance(30) {
+            let period = rng.pick(&[3, 4, 5, 10]);
+            implicit.push(format!(
+                "RRA:{}:{}:{}:{}:{period}",
+                rng.pick(&["HWPREDICT", "MHWPREDICT"]),
+                rng.pick(&[period, 12, 30]),
+                rng.pick(&["0.1", "0.5"]),
+                rng.pick(&["0.1", "0.5"]),
+            ));
+        } else {
+            archives.extend(group(rng, number, shape).into_iter().map(Some));
+        }
+    }
     if rng.chance(70) {
         archives.push(None);
     }
     for i in (1..archives.len()).rev() {
         archives.swap(i, rng.below(i + 1));
     }
-    let position = |role: char, archives: &[Option<Member>]| {
+    let position = |group: usize, role: char| {
         archives
             .iter()
-            .position(|member| member.as_ref().is_some_and(|member| member.role == role))
+            .position(|member| {
+                member
+                    .as_ref()
+                    .is_some_and(|member| (member.group, member.role) == (group, role))
+            })
             .unwrap()
     };
-    archives
+    let mut out: Vec<String> = archives
         .iter()
         .map(|member| match member {
             None => format!(
@@ -137,15 +193,17 @@ fn shuffled_group(rng: &mut Rng) -> Vec<String> {
                 rng.pick(&[1, 3])
             ),
             Some(member) => {
+                let target = match member.link {
+                    Link::Role(role) => position(member.group, role),
+                    Link::Any => rng.below(archives.len()),
+                };
                 // rra-num counts from 1 (create.md CR-35).
-                let link = member
-                    .link
-                    .map(|role| format!(":{}", position(role, &archives) + 1))
-                    .unwrap_or_default();
-                member.text.replace("{link}", &link)
+                member.text.replace("{link}", &format!(":{}", target + 1))
             }
         })
-        .collect()
+        .collect();
+    out.extend(implicit);
+    out
 }
 
 /// A reading near a seasonal wave, sometimes unknown or far off.
@@ -289,11 +347,36 @@ fn report(failures: &[String]) {
     );
 }
 
-/// HW-25: one explicit group in a random archive order.
+/// HW-25: one explicit group in a random archive order, whose DEVPREDICT
+/// and FAILURES archives may link to any archive.
 #[test]
 fn reordered_groups_update_like_rrdtool() {
     if !oracle_available() {
         return;
     }
-    report(&differ(0x5eed_4425_0000_0001, 40, shuffled_group));
+    let shape = Shape {
+        groups: 1,
+        extra_leaves: false,
+        wild_leaves: true,
+    };
+    report(&differ(0x5eed_4425_0000_0001, 40, |rng| {
+        definitions(rng, shape)
+    }));
+}
+
+/// HW-24: two or three groups, explicit in a random order or implicit,
+/// some with a second DEVPREDICT or FAILURES archive.
+#[test]
+fn several_groups_update_like_rrdtool() {
+    if !oracle_available() {
+        return;
+    }
+    report(&differ(0x5eed_4424_0000_0001, 40, |rng| {
+        let shape = Shape {
+            groups: 2 + rng.below(2),
+            extra_leaves: true,
+            wild_leaves: false,
+        };
+        definitions(rng, shape)
+    }));
 }

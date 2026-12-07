@@ -4,8 +4,8 @@ Status: complete for create-time state (section 1), `info` and `dump`
 output (section 1a), `update` (sections 2 and 3) and `tune` (section 4).
 Rondi implements `create`, `info`, `dump`, `update` and `tune` for these
 archives. Section 5 (several PDPs per row, several groups, other archive
-orders, links to the wrong type) is specified; Rondi implements HW-25,
-and HW-22, HW-24 and HW-26 are implementation pending; structure changes by `tune` are in
+orders, links to the wrong type) is specified; Rondi implements HW-24
+and HW-25, and HW-22 and HW-26 are implementation pending; structure changes by `tune` are in
 [`tune-modify.md`](tune-modify.md) TM-68 to TM-74, which Rondi implements.
 `fetch` and `restore` of these archives are covered by the vectors and by
 the specifications of those commands, not restated here.
@@ -664,7 +664,7 @@ group and `restore` by editing. Treating every archive as `LAST` once any
 of them has *p* > 1 does not reproduce RRDtool (0 of 40 crafted series),
 and no other rule was found. Rondi refuses such a file.
 
-**HW-24** (black-box; must, implementation pending). Several groups. Two
+**HW-24** (black-box; must). Several groups. Two
 prediction words in `create` (each implicit one creates its own group,
 CR-36) or `tune` additions give a file several groups. Each group is
 updated by sections 2 and 3 (or HW-22) through its own links, without
@@ -676,8 +676,22 @@ period (a window stored by `tune --smoothing-window`, HW-30, applies only
 to the archive it was written to; a window of 0 at version `0004` smooths
 nothing) and skipped when its own rows hold an unknown value, and each
 SEASONAL adds its mean to the prediction archive it links to. Vectors `220`
-and `221` (`unsupported`; Rondi refuses a file with two prediction
-archives).
+and `221`.
+
+A group is a prediction archive, the SEASONAL archive its link names
+(which links back to it), the DEVSEASONAL archive that links to it, and
+the DEVPREDICT and FAILURES archives whose links name one of those three.
+A group may hold several DEVPREDICT and FAILURES archives (a `tune`
+addition or an explicit definition gives a second one); each is updated
+on its own by the rules of sections 2 and 3 and HW-25, as one archive of
+its type would be. Random files of two and three groups, explicit in a
+random order and implicit, some with a second DEVPREDICT or FAILURES
+archive linked to the DEVSEASONAL, SEASONAL or prediction archive,
+matched RRDtool byte for byte (test `several_groups_update_like_rrdtool`
+and the one-off runs under Vectors). In a file with several groups, a
+DEVPREDICT or FAILURES archive whose link names no archive of a group
+belongs to no group; RRDtool's update of such a file is not pinned, and
+Rondi refuses it before writing anything.
 
 **HW-25** (black-box; must). Archive
 order. For each PDP the Holt-Winters archives are processed one at a time
@@ -690,14 +704,14 @@ this PDP, a later one has not. The words read (RS-53 slots) are:
 | prediction | *s*: word 3 of its SEASONAL when that precedes it, else word 2 |
 | SEASONAL | when its prediction archive precedes it, the new level from that archive's word 2 instead of computing it (HW-12); when it follows, the intercept as word 2 holds it before the PDP (below) |
 | DEVSEASONAL | *I*, *T*, *n* of HW-12 from its prediction archive's words 3, 5 and 7 when that precedes it, else words 2, 4 and 6; *s* as the prediction archive reads it |
-| DEVPREDICT | word 3 of the archive it links to when that precedes it, else word 2 |
+| DEVPREDICT | word 3 of the archive it links to when that precedes it (or is the DEVPREDICT itself), else word 2 as it stood before the PDP |
 | FAILURES | the deviation *d* of HW-14: word 3 of its DEVSEASONAL when the SEASONAL archive (the one the prediction archive links to) precedes the FAILURES archive, else word 2; *p̂* from the prediction archive's words by DEVSEASONAL's rule, applied at the FAILURES archive's own turn |
 
 DEVSEASONAL and FAILURES compute *p̂* = (*I* + *n*·*T*) ⊗ *s* (an fma,
 HW-19) from the three words they read, and there is no *p̂* when any of
 *I*, *T* and *s* is unknown (HW-13, HW-14). In the order of sections 2 and
 3 this is the *p̂* of HW-12: after case 1 the words 3, 5 and 7 hold *x*, 0
-and 1. These choices differ from sections 2 and 3 in three ways:
+and 1. These choices differ from sections 2 and 3 in four ways:
 
 - FAILURES' deviation: when exactly one of SEASONAL and DEVSEASONAL
   precedes FAILURES, *d* is the previous PDP's deviation (DEVSEASONAL after
@@ -711,6 +725,10 @@ and 1. These choices differ from sections 2 and 3 in three ways:
   new coefficient *s'* is 0 (`HWPREDICT`) or 1 (`MHWPREDICT`), not blended
   with a known *s* and not subject to HW-12a, so a first value of 0 or
   below still gives 1. An unknown *x* keeps *s'* = *s* as in case 1.
+- A DEVPREDICT linked to a prediction archive that follows it writes that
+  archive's intercept before the PDP (word 2), not the `last_intercept`
+  of the Open questions entry; linked to a later classic archive, its
+  word 2. For SEASONAL and DEVSEASONAL the two words give the same value.
 
 Checked for runs of one and two PDPs (HW-20); in runs of three or more
 FAILURES writes 0 in any order (HW-21). Vectors `222` (spikes) and `223`
@@ -747,10 +765,12 @@ update with such links is open.
     the PDP's prediction and season updates: the deviation used for
     DEVSEASONAL, the coefficient used for SEASONAL, `last_intercept` for
     the prediction archive, and whatever word 3 holds for a classic
-    archive, itself or FAILURES.
+    archive, itself or FAILURES. This is for a linked archive that
+    precedes the DEVPREDICT, as in these files; HW-25 gives the other
+    case.
   - FAILURES checks values only when the archive its link names itself
     links back to the prediction archive, with that archive's word 3 as
-    the deviation. Linked anywhere else, it stores the PDP value, sets
+    the deviation (in these files' order; HW-25 gives the others). Linked anywhere else, it stores the PDP value, sets
     *primary_value* to it and keeps its history.
   - In runs of three or more PDPs (HW-21) DEVPREDICT writes unknown and
     FAILURES writes 0 whatever the link.
@@ -762,9 +782,8 @@ update with such links is open.
 - Holt-Winters archives with more than one PDP per row are specified when
   the whole group shares them (HW-22) and open when it does not (HW-23).
   Rondi refuses an `update` on either (test
-  `hw_archive_with_several_pdps_per_row_is_refused_untouched`), and on a
-  file with several groups (HW-24); each refusal says "… not supported by
-  Rondi" and leaves the file unchanged.
+  `hw_archive_with_several_pdps_per_row_is_refused_untouched`); the
+  refusal says "… not supported by Rondi" and leaves the file unchanged.
 
 - Whether a gap of many PDPs ever resets the model: none observed for gaps
   of single unknown PDPs up to 7 with *P* = 5, nor for runs of 43 PDPs
@@ -823,8 +842,8 @@ correctly rounded parse in the last bit). Every `tune` case's
 status, error text and changed fields were checked against section 4,
 and the probes behind it were run on all three builds. Rondi implements `info`, `dump`, `update` and `tune` for these archives;
 `fetch` reads their stored rows as it does any classic archive's, and its
-six cases match. 213 cases are `same`, 6 are `clean-error` (`info`, `dump` and `update` on the
-crafted files with window lengths above 28, HW-5) and 6 are `unsupported`
+six cases match. 215 cases are `same`, 6 are `clean-error` (`info`, `dump` and `update` on the
+crafted files with window lengths above 28, HW-5) and 4 are `unsupported`
 (section 5, below). rrdcached's `TUNE` is
 compared with upstream rrdcached by `tune_holt_winters_options_like_rrdcached`.
 
@@ -854,8 +873,9 @@ per row; HW-22), `hwtwo` (two implicit groups after `tune --smoothing-window 0.6
 `hwperm` (an explicit group stored as SEASONAL, FAILURES, DEVPREDICT,
 DEVSEASONAL, HWPREDICT with valid links; HW-25) and `hwshift` (an implicit
 group after `tune DELRRA:0`, whose links are one off; HW-26). Rondi
-refuses all but `hwperm` (`unsupported`, with the rule as the note) and
-matches both `hwperm` cases (`222` with spikes, `223` without). The
+refuses `hwppr2` and `hwshift` (`unsupported`, with the rule as the note)
+and matches the `hwtwo` and `hwperm` cases (`222` with spikes, `223`
+without). The
 model reproduces `217`, `218` and `220` to `223` byte for byte from the
 CDP records on, on macOS arm64 and with the x86_64 overrides. Before the
 vectors, it matched RRDtool on 260 random series on stretched files (one
