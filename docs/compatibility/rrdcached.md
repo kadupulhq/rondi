@@ -119,11 +119,11 @@ input resets it on Linux and closes it normally on macOS.
 
 ### Vector table
 
-1027 cases: 921 protocol sessions and 106 daemon cases.
+1028 cases: 922 protocol sessions and 106 daemon cases.
 
 | Group | Cases | Covers | Rules |
 |---|---|---|---|
-| `frame` | 35 | framing, field splitting, escapes, limits, bytes that are not UTF-8 | RC-1 to RC-18 |
+| `frame` | 36 | framing, field splitting, escapes, limits, bytes that are not UTF-8 | RC-1 to RC-18 |
 | `help` | 28 | `HELP` for every command | RC-20 to RC-22 |
 | `p-*` | 250 | every file command against up to 19 path forms | RC-30 |
 | `pB-*` | 250 | the same with `-B` | RC-31 |
@@ -265,7 +265,12 @@ these names like any other. Where a `TUNE` option reads a data source
 name, the name ends at the first byte that cannot be part of one
 (`-b z\xe9` gives `unknown data source name 'z'`, and `-r x:a\xe9b`
 renames `x` to `a`); a structure word holding such bytes is invalid and
-leaves the file unchanged. (`frame-024`, `frame-033` to `frame-035`.)
+leaves the file unchanged. A `CREATE` DS definition holding a byte of
+0x80 or above fails with `invalid DS format`, checked in the order of the
+definitions; an RRA definition keeps such bytes, so its errors quote them
+(`Invalid row count 5\xe9: value has trailing garbage`), and a CF name
+ends before them (`Unrecognized consolidation function AV`).
+(`frame-024`, `frame-033` to `frame-036`.)
 
 **RC-17** (black-box; must). There is no per-connection request count limit
 and replies are not batched or delayed: 100 requests in one write produce
@@ -939,7 +944,7 @@ of writing (108 cases):
 | policy | `tune-036` | RC-91 | `TUNE` with too large an argument count answered (reference hangs) |
 | policy | `fetch-009` | RC-71a | `FETCH` with start a step after end answered with the reader error (reference undefined) |
 | policy | `list-003` | RC-100 | no symbolic links followed by `LIST RECURSIVE` under `-B` |
-| policy | `list-059`, `list-061` | RC-100, RC-101 | under `-B` a listed link to anything but a directory below the base lists nothing |
+| policy | `list-059`, `list-061` | RC-100, RC-101 | under `-B` a listed `.rrd` link, and any other link to anything but a directory below the base, lists nothing |
 | policy | 17 `opt-*` cases, `opt-037` | RCD-3, RCD-5 | Unix sockets 0600 without `-m`/`-s`; new `-b` directories 0750 |
 | policy | `pid-005` | RCD-11 | a live socket is refused, not replaced |
 | policy | 29 `signal-*` and `journal-*` cases | RCD-30 | journal files 0600 |

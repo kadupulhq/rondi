@@ -49,9 +49,7 @@ fn parse(words: &[Vec<u8>]) -> Option<Options> {
     let mut words = words.iter();
     while let Some(word) = words.next() {
         if word.starts_with(b"DS:") || word.starts_with(b"RRA:") {
-            options
-                .definitions
-                .push(String::from_utf8_lossy(word).into_owned());
+            options.definitions.push(definition(word));
             continue;
         }
         let letter = match word.as_slice() {
@@ -73,6 +71,47 @@ fn parse(words: &[Vec<u8>]) -> Option<Options> {
         }
     }
     Some(options)
+}
+
+/// The first of the private-use characters that stand for the bytes
+/// 0x80 to 0xFF of a definition that is not UTF-8.
+const RAW_BYTE_BASE: u32 = 0xF700;
+
+/// A definition word as text for the reader.
+// Compatibility: a DS definition holding a byte of 0x80 or above fails
+// as `invalid DS format`, and an RRA definition that is not UTF-8 is read
+// with those bytes kept, so an error quotes them as sent.
+// Provenance: black-box; docs/compatibility/rrdcached.md RC-16.
+fn definition(word: &[u8]) -> String {
+    if word.starts_with(b"DS:") && !word.is_ascii() {
+        // `DS:` alone is refused with that text, in the same order.
+        return "DS:".to_owned();
+    }
+    match std::str::from_utf8(word) {
+        Ok(text) => text.to_owned(),
+        Err(_) => word
+            .iter()
+            .map(|&byte| match byte {
+                0x80.. => char::from_u32(RAW_BYTE_BASE + u32::from(byte)).unwrap_or('?'),
+                _ => char::from(byte),
+            })
+            .collect(),
+    }
+}
+
+/// `text` with the characters of [`definition`] turned back into bytes.
+fn raw_bytes(text: &[u8]) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(text) else {
+        return text.to_vec();
+    };
+    let mut out = Vec::with_capacity(text.len());
+    for character in text.chars() {
+        match u32::from(character).checked_sub(RAW_BYTE_BASE) {
+            Some(byte @ 0x80..=0xFF) => out.push(byte as u8),
+            _ => out.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    out
 }
 
 pub(crate) fn create(shared: &Shared, name: &[u8], words: &[Vec<u8>]) -> Answer {
@@ -155,7 +194,9 @@ pub(crate) fn create(shared: &Shared, name: &[u8], words: &[Vec<u8>]) -> Answer 
         Err(rondi::StoreError::Io(error)) if Errno::from_io_error(&error) == Some(Errno::ILSEQ) => {
             Answer::Failed(b"RRD Error: Cannot create temporary file".to_vec())
         }
-        Err(error) => Answer::Failed(inputs.restore(&format!("RRD Error: {error}"))),
+        Err(error) => {
+            Answer::Failed(inputs.restore(&raw_bytes(format!("RRD Error: {error}").as_bytes())))
+        }
     }
 }
 
@@ -191,8 +232,8 @@ impl InputNames {
             .map_or(name.as_bytes(), Vec::as_slice)
     }
 
-    fn restore(&self, text: &str) -> Vec<u8> {
-        let mut text = text.as_bytes().to_vec();
+    fn restore(&self, text: &[u8]) -> Vec<u8> {
+        let mut text = text.to_vec();
         for (index, raw) in self.raw.iter().enumerate() {
             let token = Self::token(index);
             let mut out = Vec::with_capacity(text.len());
@@ -363,7 +404,7 @@ mod tests {
         assert_eq!(inputs.raw(&second), b"\xe8.rrd");
         assert_eq!(inputs.raw("\x007\x00"), b"\x007\x00");
         assert_eq!(
-            inputs.restore(&format!("Cannot open source RRD {second} or {first}")),
+            inputs.restore(format!("Cannot open source RRD {second} or {first}").as_bytes()),
             b"Cannot open source RRD \xe8.rrd or \xe9.rrd"
         );
     }
@@ -375,6 +416,12 @@ mod tests {
         assert_eq!(parsed.step, 60);
         assert!(parsed.no_overwrite);
         assert_eq!(parsed.definitions, ["DS:a", "RRA:b"]);
+        let parsed = parse(&[b"DS:x\xe9".to_vec(), b"RRA:A:0.5:1:5\xe9".to_vec()]).unwrap();
+        assert_eq!(parsed.definitions[0], "DS:");
+        assert_eq!(
+            raw_bytes(parsed.definitions[1].as_bytes()),
+            b"RRA:A:0.5:1:5\xe9"
+        );
         let late = parse(&words("DS:a -b 100 RRA:b")).unwrap();
         assert_eq!(late.start, Some(100));
         assert_eq!(parse(&words("-s x DS:a")).unwrap().step, 0);

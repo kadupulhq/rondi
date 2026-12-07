@@ -242,6 +242,14 @@ def build_cases() -> None:
                 'LAST {ROOT}/\xe9.rrd\nBATCH\nNOPE\xe9\nUPDATE \xe8.rrd 1:1\n.\n'
                 'SUSPEND \xe9.rrd\nRESUME \xe9.rrd\nSUSPEND \xe8.rrd\n', opts=opts,
                 end='none')
+    # A DS definition holding such bytes is invalid; an RRA definition's
+    # error quotes them.
+    session(g, 'RC-16', 'CREATE n1.rrd DS:x:GAUGE:1\xe92:U:U RRA:AVERAGE:0.5:1:5\n'
+            'CREATE n2.rrd DS:x:GAUGE:120:U:U RRA:AVERAGE:0.5:1:5\xe9\n'
+            'CREATE n3.rrd DS:x:GAUGE:120:U:U RRA:AV\xe9:0.5:1:5\n'
+            'CREATE n4.rrd DS:x:GAUGE:120:U:U DS:y:COMPUTE:x,1,+\xe9 RRA:MAX:0.5:1:5\n'
+            'CREATE n5.rrd RRA:MAX:0.5:1:5 DS:\xe9 RRA:MAX:0.5\xe9:1:5\n'
+            'CREATE n6.rrd DS:x:GAUGE:120:U:U RRA:MAX:0.5\xe9:1:5\n')
 
     # ---- HELP
     g = 'help'
