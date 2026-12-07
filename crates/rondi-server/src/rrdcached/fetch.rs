@@ -92,7 +92,7 @@ fn parse_time(text: &[u8], now: i64) -> Option<i64> {
 
 /// Answers `FETCH`/`FETCHBIN <file> <CF> [<start> [<end>] [<column>...]]`.
 pub(crate) fn fetch(shared: &Shared, fields: &[Vec<u8>], binary: bool) -> Answer {
-    let failed = |text: String| Answer::Failed(text.into_bytes());
+    let failed = |text: Vec<u8>| Answer::Failed(text);
     let joined = shared.names.join(&fields[1]);
     let target = match shared.locate(&joined) {
         Ok(target) => target,
@@ -105,10 +105,7 @@ pub(crate) fn fetch(shared: &Shared, fields: &[Vec<u8>], binary: bool) -> Answer
         match parse_time(text, now) {
             Some(time) => start = time,
             None => {
-                return failed(format!(
-                    "Cannot parse start time `{}': Only simple integers are allowed.",
-                    String::from_utf8_lossy(text)
-                ));
+                return failed(cannot_parse(b"start", text));
             }
         }
     }
@@ -116,36 +113,34 @@ pub(crate) fn fetch(shared: &Shared, fields: &[Vec<u8>], binary: bool) -> Answer
         match parse_time(text, now) {
             Some(time) => end = time,
             None => {
-                return failed(format!(
-                    "Cannot parse end time `{}': Only simple integers are allowed.",
-                    String::from_utf8_lossy(text)
-                ));
+                return failed(cannot_parse(b"end", text));
             }
         }
     }
     // Compatibility: pending values are written first (RC-73).
     // Provenance: black-box compatibility test.
     shared.write_entry(&joined);
-    let failed_fetch = |text: String| failed(format!("rrd_fetch_r failed: {text}"));
+    let failed_fetch = |text: &[u8]| failed([b"rrd_fetch_r failed: ".as_slice(), text].concat());
     let cf = &fields[2];
     if let Some(error) = rondi::cf_conv_error(cf) {
-        return failed_fetch(String::from_utf8_lossy(&error).into_owned());
+        return failed_fetch(&error);
     }
     let file = match target.open(Access::Read) {
         Ok(file) => file,
-        Err(error) => return failed_fetch(super::service::opening(&joined, &error)),
+        Err(error) => return failed_fetch(&super::service::opening(&joined, &error)),
     };
+    // cf_conv_error accepted the name, so it is ASCII.
     let cf = String::from_utf8_lossy(cf);
     let path = Path::new(OsStr::from_bytes(&joined));
     let rows = match rondi::fetch_rrd_open_rows(file, path, &cf, start, end, 1) {
         Ok(rows) => rows,
-        Err(error) => return failed_fetch(error.to_string()),
+        Err(error) => return failed_fetch(&super::service::naming(error, &joined)),
     };
     // Rondi policy (RCD-60): a reply is bounded like a collected fetch.
     if rows.len() > ROWS_MAX {
-        return failed_fetch(format!(
-            "RRD fetch output exceeds the {ROWS_MAX} row safety limit"
-        ));
+        return failed_fetch(
+            format!("RRD fetch output exceeds the {ROWS_MAX} row safety limit").as_bytes(),
+        );
     }
     let columns = match select_columns(&rows.data_sources, &fields[5.min(fields.len())..], &joined)
     {
@@ -159,6 +154,18 @@ pub(crate) fn fetch(shared: &Shared, fields: &[Vec<u8>], binary: bool) -> Answer
     }))
 }
 
+/// `Cannot parse <which> time `<text>': ...` (RC-71).
+fn cannot_parse(which: &[u8], text: &[u8]) -> Vec<u8> {
+    [
+        b"Cannot parse ".as_slice(),
+        which,
+        b" time `",
+        text,
+        b"': Only simple integers are allowed.",
+    ]
+    .concat()
+}
+
 /// The data sources a request selects (RC-72).
 // Compatibility: more names than data sources is refused before anything
 // else; an empty name is skipped; no name selects every data source.
@@ -167,24 +174,20 @@ fn select_columns(
     sources: &[String],
     names: &[Vec<u8>],
     joined: &[u8],
-) -> Result<Vec<usize>, String> {
+) -> Result<Vec<usize>, Vec<u8>> {
     if names.len() > sources.len() {
-        return Err("too many fields given - duplicates!".to_owned());
+        return Err(b"too many fields given - duplicates!".to_vec());
     }
     let mut columns = Vec::new();
     for name in names.iter().filter(|name| !name.is_empty()) {
-        let shown = String::from_utf8_lossy(name);
         let Some(index) = sources
             .iter()
             .position(|source| source.as_bytes() == name.as_slice())
         else {
-            return Err(format!(
-                "field {shown} not found in {}",
-                String::from_utf8_lossy(joined)
-            ));
+            return Err([b"field ".as_slice(), name, b" not found in ", joined].concat());
         };
         if columns.contains(&index) {
-            return Err(format!("field {shown} already used"));
+            return Err([b"field ".as_slice(), name, b" already used"].concat());
         }
         columns.push(index);
     }
@@ -350,15 +353,15 @@ mod tests {
         );
         assert_eq!(
             select_columns(&sources, &names(&["x", "x"]), b"f").unwrap_err(),
-            "field x already used"
+            b"field x already used"
         );
         assert_eq!(
             select_columns(&sources, &names(&["x", "y", ""]), b"f").unwrap_err(),
-            "too many fields given - duplicates!"
+            b"too many fields given - duplicates!"
         );
         assert_eq!(
             select_columns(&sources, &names(&["z"]), b"/b/a.rrd").unwrap_err(),
-            "field z not found in /b/a.rrd"
+            b"field z not found in /b/a.rrd"
         );
     }
 }

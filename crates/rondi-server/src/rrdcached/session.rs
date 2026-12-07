@@ -146,10 +146,6 @@ async fn handle<W: AsyncWrite + Unpin>(
     line: &[u8],
     writer: &mut W,
 ) -> std::io::Result<Next> {
-    // Rondi policy (RC-16): a line that is not UTF-8 closes the connection.
-    if std::str::from_utf8(line).is_err() {
-        return Ok(Next::Close);
-    }
     let line = protocol::strip_carriage_return(line);
     let request = protocol::split(line);
     // Compatibility: a command word that runs into an escaped line end

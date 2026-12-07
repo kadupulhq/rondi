@@ -80,18 +80,42 @@ fn as_path(bytes: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(bytes))
 }
 
-fn lossy(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
+/// Text after `-1 ` for an RRD error: `RRD Error: <message>`.
+fn rrd_error(message: impl AsRef<[u8]>) -> Answer {
+    Answer::Failed([b"RRD Error: ".as_slice(), message.as_ref()].concat())
 }
 
-/// Text after `-1 ` for an RRD error: `RRD Error: <message>`.
-fn rrd_error(message: impl std::fmt::Display) -> Answer {
-    Answer::failed(format!("RRD Error: {message}"))
+/// A reader's error text for the file `joined`, with the name as sent.
+// Compatibility: names are bytes and replies echo them unchanged, also
+// where they are not UTF-8 (RC-16). The reader spells a path that is not
+// UTF-8 with replacement characters, which are put back here.
+// Provenance: black-box; docs/compatibility/rrdcached.md RC-16.
+pub(crate) fn naming(message: impl std::fmt::Display, joined: &[u8]) -> Vec<u8> {
+    let text = message.to_string();
+    if std::str::from_utf8(joined).is_ok() {
+        return text.into_bytes();
+    }
+    let shown = String::from_utf8_lossy(joined);
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(shown.as_ref()) {
+        out.extend_from_slice(&rest.as_bytes()[..at]);
+        out.extend_from_slice(joined);
+        rest = &rest[at + shown.len()..];
+    }
+    out.extend_from_slice(rest.as_bytes());
+    out
 }
 
 /// `opening '<path>': <reason>`, the reader's text for a failed open.
-pub(crate) fn opening(joined: &[u8], error: &std::io::Error) -> String {
-    format!("opening '{}': {}", lossy(joined), super::error_text(error))
+pub(crate) fn opening(joined: &[u8], error: &std::io::Error) -> Vec<u8> {
+    [
+        b"opening '".as_slice(),
+        joined,
+        b"': ",
+        super::error_text(error).as_bytes(),
+    ]
+    .concat()
 }
 
 /// The outcome of writing an entry's values.
@@ -216,11 +240,15 @@ impl Shared {
     }
 
     /// Reads a file's header, with the reader's error text on failure.
-    pub(crate) fn inspect(&self, target: &Target, joined: &[u8]) -> Result<rondi::RrdInfo, String> {
+    pub(crate) fn inspect(
+        &self,
+        target: &Target,
+        joined: &[u8],
+    ) -> Result<rondi::RrdInfo, Vec<u8>> {
         let file = target
             .open(Access::Read)
             .map_err(|error| opening(joined, &error))?;
-        rondi::inspect_rrd_open_file(file, as_path(joined)).map_err(|error| error.to_string())
+        rondi::inspect_rrd_open_file(file, as_path(joined)).map_err(|error| naming(error, joined))
     }
 
     /// Queues the values of an `UPDATE` request or journal line.
@@ -248,15 +276,12 @@ impl Shared {
             Ok(target) => target,
             Err(answer) => return Ok(answer),
         };
-        let values = request.fields[2..]
-            .iter()
-            .map(|value| lossy(value))
-            .collect::<Vec<_>>();
+        let values = &request.fields[2..];
         // Rondi policy (RCD-60): values beyond the memory bound are
         // refused before they are journaled or acknowledged.
         let cost = values
             .iter()
-            .map(|value| cache::value_cost(value.as_bytes()))
+            .map(|value| cache::value_cost(value))
             .sum::<usize>();
         let fits = |state: &State, extra: usize| {
             state.held + cost + extra <= self.settings.max_pending_bytes
@@ -293,7 +318,7 @@ impl Shared {
             state.journal(&line);
         }
         let now = now();
-        let (count, refused) = state.add_values(&joined, values.iter().map(String::as_str), now);
+        let (count, refused) = state.add_values(&joined, values.iter().map(Vec::as_slice), now);
         if state
             .entries
             .get(&joined)
@@ -312,10 +337,9 @@ impl Shared {
 
     /// The last update time of a file about to get a cache entry.
     fn last_update(&self, target: &Target, joined: &[u8]) -> Result<f64, Answer> {
-        let shown = lossy(joined);
         match target.status() {
             Err(error) if Errno::from_io_error(&error) == Some(Errno::NOENT) => {
-                return Err(Answer::failed(format!("No such file: {shown}")));
+                return Err(Answer::Failed([b"No such file: ", joined].concat()));
             }
             Err(error) => {
                 return Err(Answer::failed(format!(
@@ -324,7 +348,7 @@ impl Shared {
                 )));
             }
             Ok(status) if file_type(&status) != FileType::RegularFile => {
-                return Err(Answer::failed(format!("Not a regular file: {shown}")));
+                return Err(Answer::Failed([b"Not a regular file: ", joined].concat()));
             }
             Ok(_) => {}
         }
@@ -341,7 +365,7 @@ impl Shared {
             .map_or(&[][..], |entry| entry.values.as_slice());
         let mut reply = format!("{} updates pending\n", values.len()).into_bytes();
         for value in values {
-            reply.extend_from_slice(value.as_bytes());
+            reply.extend_from_slice(value);
             reply.push(b'\n');
         }
         reply
@@ -373,15 +397,14 @@ impl Shared {
             Ok(target) => target,
             Err(answer) => return answer,
         };
-        let shown = lossy(&joined);
         if self.write_entry(&joined) != Written::Absent {
-            return Answer::Done(format!("0 Successfully flushed {shown}.\n").into_bytes());
+            return Answer::Done([b"0 Successfully flushed ", &joined[..], b".\n"].concat());
         }
         match target.status() {
             Ok(status) if file_type(&status) == FileType::RegularFile => {
-                Answer::Done(format!("0 Nothing to flush: {shown}.\n").into_bytes())
+                Answer::Done([b"0 Nothing to flush: ", &joined[..], b".\n"].concat())
             }
-            _ => Answer::failed(format!("No such file: {shown}.")),
+            _ => Answer::Failed([b"No such file: ", &joined[..], b"."].concat()),
         }
     }
 
@@ -416,26 +439,26 @@ impl Shared {
     // Provenance: rrdcached(1) and black-box compatibility test.
     fn suspend(&self, name: &[u8], suspend: bool) -> Answer {
         let joined = self.names.join(name);
-        let shown = lossy(&joined);
         let mut state = self.state();
         let Some(entry) = state.entries.get_mut(&joined) else {
             return Answer::FailedThenClose(
-                format!("{shown} - No such file or directory").into_bytes(),
+                [&joined[..], b" - No such file or directory"].concat(),
             );
         };
-        let text = match (suspend, entry.suspended) {
-            (true, true) => format!("0 {shown} already suspended\n"),
-            (false, false) => format!("0 {shown} not suspended\n"),
-            (true, false) => format!("0 {shown} suspended\n"),
-            (false, true) => format!("0 {shown} resumed\n"),
+        let outcome: &[u8] = match (suspend, entry.suspended) {
+            (true, true) => b" already suspended\n",
+            (false, false) => b" not suspended\n",
+            (true, false) => b" suspended\n",
+            (false, true) => b" resumed\n",
         };
+        let text = [b"0 ", &joined[..], outcome].concat();
         let dequeue = suspend && entry.queued;
         entry.queued &= !suspend;
         entry.suspended = suspend;
         if dequeue {
             state.queue.retain(|queued| queued != &joined);
         }
-        Answer::Done(text.into_bytes())
+        Answer::Done(text)
     }
 
     fn suspend_all(&self, suspend: bool) -> Vec<u8> {
@@ -518,7 +541,7 @@ impl Shared {
         };
         match rondi::first_rrd_time_from_info(&info, index as usize) {
             Ok(first) => Answer::Done(format!("0 {first}\n").into_bytes()),
-            Err(error) => rrd_error(error),
+            Err(error) => rrd_error(naming(error, &joined)),
         }
     }
 
@@ -607,7 +630,7 @@ impl Shared {
                 line.extend_from_slice(&protocol::escape(name));
                 for value in &entry.values {
                     line.push(b' ');
-                    line.extend_from_slice(&protocol::escape(value.as_bytes()));
+                    line.extend_from_slice(&protocol::escape(value));
                 }
                 again = Some(line);
             }
@@ -620,7 +643,7 @@ impl Shared {
         Written::Done
     }
 
-    fn apply(&self, name: &[u8], values: &[String]) {
+    fn apply(&self, name: &[u8], values: &[Vec<u8>]) {
         let path = as_path(name);
         let file = match self.names.locate(name) {
             Ok(target) => target.open(Access::Write),
@@ -628,11 +651,18 @@ impl Shared {
         };
         let result = match file {
             Ok(file) => {
-                let values = values.iter().map(String::as_str).collect::<Vec<_>>();
+                // A value that is not UTF-8 holds a byte no number or
+                // timestamp can contain, so the replacement character
+                // fails it just as the bytes would.
+                let values = values
+                    .iter()
+                    .map(|value| String::from_utf8_lossy(value))
+                    .collect::<Vec<_>>();
+                let values = values.iter().map(AsRef::as_ref).collect::<Vec<&str>>();
                 rondi::update_rrd_text_file_quiet(file, path, None, &values, false)
                     .map_err(|error| error.to_string())
             }
-            Err(error) => Err(opening(name, &error)),
+            Err(error) => Err(String::from_utf8_lossy(&opening(name, &error)).into_owned()),
         };
         if let Err(error) = result {
             tracing::warn!(path = %path.display(), error, "rrdcached_write_failed");
@@ -917,7 +947,11 @@ mod tests {
             .entries
             .iter()
             .filter(|(_, entry)| !entry.values.is_empty())
-            .map(|(name, entry)| (name.clone(), entry.values.clone()))
+            .map(|(name, entry)| {
+                let values = entry.values.iter();
+                let values = values.map(|value| String::from_utf8(value.clone()).unwrap());
+                (name.clone(), values.collect())
+            })
             .collect()
     }
 
@@ -1102,6 +1136,22 @@ mod tests {
 
         let replayed = open(&base, &journal);
         assert_eq!(pending(&replayed), before);
+    }
+
+    // RC-16: a reader's text names a file that is not UTF-8 as sent.
+    #[test]
+    fn errors_name_files_as_sent() {
+        let joined = b"/b/\xe9.rrd";
+        let shown = String::from_utf8_lossy(joined);
+        assert_eq!(
+            naming(format!("'{shown}' is not an RRD file: {shown}"), joined),
+            b"'/b/\xe9.rrd' is not an RRD file: /b/\xe9.rrd"
+        );
+        assert_eq!(naming("plain /b/a.rrd", b"/b/a.rrd"), b"plain /b/a.rrd");
+        assert_eq!(
+            opening(joined, &std::io::Error::from(Errno::NOENT)),
+            b"opening '/b/\xe9.rrd': No such file or directory"
+        );
     }
 
     // Rondi policy (RCD-60): a request past the memory bound is refused

@@ -123,7 +123,7 @@ input resets it on Linux and closes it normally on macOS.
 
 | Group | Cases | Covers | Rules |
 |---|---|---|---|
-| `frame` | 32 | framing, field splitting, escapes, limits | RC-1 to RC-18 |
+| `frame` | 35 | framing, field splitting, escapes, limits, bytes that are not UTF-8 | RC-1 to RC-18 |
 | `help` | 28 | `HELP` for every command | RC-20 to RC-22 |
 | `p-*` | 250 | every file command against up to 19 path forms | RC-30 |
 | `pB-*` | 250 | the same with `-B` | RC-31 |
@@ -245,12 +245,27 @@ one write or on one connection (500 `PING` lines in one write are all
 answered). (`frame-019` to `frame-023`, `frame-026` to `frame-028`.)
 
 **RC-16** (black-box; must). Request bytes are not required to be UTF-8.
-Bytes 0x80 to 0xFF are ordinary characters, echoed unchanged in error
-replies (`-1 Unknown command: PING\xff`) and used unchanged in file names.
-(`frame-024`.)
-*Rondi policy (intentional difference)*: Rondi closes a connection whose
-request line is not valid UTF-8, without a reply. This is listed in
-`docs/COMPATIBILITY_DEFECTS.md` under RD-007 and pinned by `frame-024`.
+Bytes 0x80 to 0xFF are ordinary characters in every field: a request
+holding them is answered like any other and the connection stays open.
+They are echoed unchanged wherever a reply repeats request text: the
+command word (`-1 Unknown command: PING\xff`), a file name in every
+command's replies and errors (`No such file: <base>/\xe9.rrd`,
+`opening '<base>/\xe9.rrd': ...`, `<base>/\xe9.rrd - No such file or
+directory`, the `LIST` path), the `FIRST` index and `TUNE` count
+(`Invalid index specified: \xe9`), `FETCH` times and consolidation
+function, an `UPDATE` value (`Cannot find timestamp in '\xe9'!`), a value
+queued and shown by `PENDING`, a `TUNE` option (`invalid option --
+'heart\xe9beat=x:1'`), the `CREATE -r` and `-t` names (`Cannot open source
+RRD \xe9.rrd`) and the batch error lines. File names are used as bytes, so
+on a file system that accepts them (Linux) `CREATE \xe9.rrd` makes that
+file and every command then works on it; macOS refuses names that are
+not UTF-8, so there `CREATE` answers `-1 RRD Error: Cannot create
+temporary file` and the other commands find no such file. `-B` confines
+these names like any other. Where a `TUNE` option reads a data source
+name, the name ends at the first byte that cannot be part of one
+(`-b z\xe9` gives `unknown data source name 'z'`, and `-r x:a\xe9b`
+renames `x` to `a`); a structure word holding such bytes is invalid and
+leaves the file unchanged. (`frame-024`, `frame-033` to `frame-035`.)
 
 **RC-17** (black-box; must). There is no per-connection request count limit
 and replies are not batched or delayed: 100 requests in one write produce
@@ -918,7 +933,6 @@ of writing (107 cases):
 | policy | `pB-dump-007`, `pB-dump-008`, `pB-dump-014` | RC-31, RC-95 | `-B` applies to `DUMP` |
 | policy | `p-create-003`, `pB-create-003` | RC-31 | `CREATE` does not replace a directory, link or special file |
 | policy | `p-create-019`, `pB-create-019` | RC-31 | `CREATE` with an empty name refused |
-| policy | `frame-024` | RC-16 | a request line that is not UTF-8 closes the connection |
 | policy | `frame-022` | RC-49 | `UPDATE` longer than 4095 bytes refused |
 | policy | `frame-029` | RC-18 | replies longer than 4095 bytes sent whole (reference undefined) |
 | policy | `frame-030` | RC-12a | trailing backslash answered deterministically (reference undefined) |

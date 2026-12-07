@@ -20,9 +20,9 @@ struct Options {
     step: i64,
     no_overwrite: bool,
     /// `-r`, in request order.
-    sources: Vec<String>,
+    sources: Vec<Vec<u8>>,
     /// The last `-t`.
-    template: Option<String>,
+    template: Option<Vec<u8>>,
     definitions: Vec<String>,
 }
 
@@ -65,10 +65,8 @@ fn parse(words: &[Vec<u8>]) -> Option<Options> {
                 match letter {
                     b'b' => options.start = Some(atol(argument)),
                     b's' => options.step = atol(argument),
-                    b'r' => options
-                        .sources
-                        .push(String::from_utf8_lossy(argument).into_owned()),
-                    _ => options.template = Some(String::from_utf8_lossy(argument).into_owned()),
+                    b'r' => options.sources.push(argument.clone()),
+                    _ => options.template = Some(argument.clone()),
                 }
             }
             _ => return None,
@@ -113,12 +111,19 @@ pub(crate) fn create(shared: &Shared, name: &[u8], words: &[Vec<u8>]) -> Answer 
         Ok(directory) => directory,
         Err(answer) => return answer,
     };
+    let mut inputs = InputNames::default();
+    let sources = options
+        .sources
+        .iter()
+        .map(|name| inputs.spell(name))
+        .collect::<Vec<_>>();
+    let template = options.template.as_deref().map(|name| inputs.spell(name));
     let create = rondi::CreateOptions {
         step,
         start,
         no_overwrite: options.no_overwrite || shared.settings.no_overwrite,
-        template: options.template.as_deref(),
-        sources: &options.sources,
+        template: template.as_deref(),
+        sources: &sources,
     };
     let mut refused = None;
     let created = rondi::create_rrd_at_with(
@@ -126,7 +131,7 @@ pub(crate) fn create(shared: &Shared, name: &[u8], words: &[Vec<u8>]) -> Answer 
         OsStr::from_bytes(last),
         &create,
         &options.definitions,
-        &mut |name| open_input(shared, name, &mut refused),
+        &mut |name| open_input(shared, inputs.raw(name), &mut refused),
     );
     if let Some(Denied(text)) = refused {
         return Answer::Failed(text);
@@ -135,14 +140,75 @@ pub(crate) fn create(shared: &Shared, name: &[u8], words: &[Vec<u8>]) -> Answer 
         Ok(()) => Answer::Done(b"0 RRD created OK\n".to_vec()),
         Err(rondi::StoreError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             Answer::Failed(
-                format!(
-                    "RRD Error: creating '{}': File exists",
-                    String::from_utf8_lossy(&joined)
-                )
-                .into_bytes(),
+                [
+                    b"RRD Error: creating '".as_slice(),
+                    &joined,
+                    b"': File exists",
+                ]
+                .concat(),
             )
         }
-        Err(error) => Answer::Failed(format!("RRD Error: {error}").into_bytes()),
+        // Compatibility: a name the file system cannot hold (macOS refuses
+        // bytes that are not UTF-8) fails where the reference makes its
+        // temporary file beside the new one (RC-16). Provenance:
+        // black-box; docs/compatibility/rrdcached.md RC-16.
+        Err(rondi::StoreError::Io(error)) if Errno::from_io_error(&error) == Some(Errno::ILSEQ) => {
+            Answer::Failed(b"RRD Error: Cannot create temporary file".to_vec())
+        }
+        Err(error) => Answer::Failed(inputs.restore(&format!("RRD Error: {error}"))),
+    }
+}
+
+/// The `-r` and `-t` names as text for the reader. A name that is
+/// not UTF-8 is replaced by a token holding NUL bytes, which no request
+/// field can hold, and is mapped back when the file is opened and in error
+/// texts, so the reply names it as sent (RC-16).
+#[derive(Default)]
+struct InputNames {
+    raw: Vec<Vec<u8>>,
+}
+
+impl InputNames {
+    fn token(index: usize) -> String {
+        format!("\0{index}\0")
+    }
+
+    fn spell(&mut self, name: &[u8]) -> String {
+        match std::str::from_utf8(name) {
+            Ok(text) => text.to_owned(),
+            Err(_) => {
+                self.raw.push(name.to_vec());
+                Self::token(self.raw.len() - 1)
+            }
+        }
+    }
+
+    fn raw<'a>(&'a self, name: &'a str) -> &'a [u8] {
+        name.strip_prefix('\0')
+            .and_then(|rest| rest.strip_suffix('\0'))
+            .and_then(|index| index.parse::<usize>().ok())
+            .and_then(|index| self.raw.get(index))
+            .map_or(name.as_bytes(), Vec::as_slice)
+    }
+
+    fn restore(&self, text: &str) -> Vec<u8> {
+        let mut text = text.as_bytes().to_vec();
+        for (index, raw) in self.raw.iter().enumerate() {
+            let token = Self::token(index);
+            let mut out = Vec::with_capacity(text.len());
+            let mut rest = text.as_slice();
+            while let Some(at) = rest
+                .windows(token.len())
+                .position(|window| window == token.as_bytes())
+            {
+                out.extend_from_slice(&rest[..at]);
+                out.extend_from_slice(raw);
+                rest = &rest[at + token.len()..];
+            }
+            out.extend_from_slice(rest);
+            text = out;
+        }
+        text
     }
 }
 
@@ -170,8 +236,8 @@ pub(crate) fn reads_inputs(words: &[Vec<u8>]) -> bool {
 // Rondi policy (RC-80): under -B the name is confined like the new file's
 // (RC-31), and a file that is not a regular file is refused without
 // blocking, where the reference waits on a FIFO.
-fn open_input(shared: &Shared, name: &str, refused: &mut Option<Denied>) -> std::io::Result<File> {
-    let joined = shared.names.join(name.as_bytes());
+fn open_input(shared: &Shared, name: &[u8], refused: &mut Option<Denied>) -> std::io::Result<File> {
+    let joined = shared.names.join(name);
     let target = shared.names.locate(&joined).map_err(|denial| {
         *refused = Some(denial);
         std::io::Error::from(Errno::ACCESS)
@@ -227,7 +293,11 @@ fn open_parent(shared: &Shared, joined: &[u8], parent: &[u8]) -> Result<std::fs:
     };
     let failed = |error: std::io::Error| {
         Answer::Failed(
-            format!("RRD Error: {}", super::service::opening(parent, &error)).into_bytes(),
+            [
+                b"RRD Error: ".as_slice(),
+                &super::service::opening(parent, &error),
+            ]
+            .concat(),
         )
     };
     let recursive = shared.settings.recursive_create;
@@ -279,6 +349,25 @@ mod tests {
             .collect()
     }
 
+    // RC-16: input names that are not UTF-8 reach the opener and the
+    // error text as sent; UTF-8 names pass unchanged.
+    #[test]
+    fn input_names_keep_their_bytes() {
+        let mut inputs = InputNames::default();
+        let plain = inputs.spell(b"a.rrd");
+        let first = inputs.spell(b"\xe9.rrd");
+        let second = inputs.spell(b"\xe8.rrd");
+        assert_eq!(plain, "a.rrd");
+        assert_eq!(inputs.raw(&plain), b"a.rrd");
+        assert_eq!(inputs.raw(&first), b"\xe9.rrd");
+        assert_eq!(inputs.raw(&second), b"\xe8.rrd");
+        assert_eq!(inputs.raw("\x007\x00"), b"\x007\x00");
+        assert_eq!(
+            inputs.restore(&format!("Cannot open source RRD {second} or {first}")),
+            b"Cannot open source RRD \xe8.rrd or \xe9.rrd"
+        );
+    }
+
     #[test]
     fn options_read_like_the_reference() {
         let parsed = parse(&words("-bogus 1000000007x -step 60 -Ox DS:a RRA:b")).unwrap();
@@ -290,8 +379,8 @@ mod tests {
         assert_eq!(late.start, Some(100));
         assert_eq!(parse(&words("-s x DS:a")).unwrap().step, 0);
         let inputs = parse(&words("-r a.rrd -t t.rrd -r b.rrd -t u.rrd DS:a")).unwrap();
-        assert_eq!(inputs.sources, ["a.rrd", "b.rrd"]);
-        assert_eq!(inputs.template.as_deref(), Some("u.rrd"));
+        assert_eq!(inputs.sources, [b"a.rrd", b"b.rrd"]);
+        assert_eq!(inputs.template.as_deref(), Some(&b"u.rrd"[..]));
         assert!(reads_inputs(&words("-b 1 -tx DS:a")));
         assert!(!reads_inputs(&words("-b 1 -s 2 -O DS:a RRA:b")));
         for refused in [

@@ -24,7 +24,7 @@ pub(crate) struct Stats {
 #[derive(Debug)]
 pub(crate) struct Entry {
     /// Accepted values, as received, oldest first.
-    pub(crate) values: Vec<String>,
+    pub(crate) values: Vec<Vec<u8>>,
     /// The timestamp a new value must exceed.
     pub(crate) last: f64,
     /// When the oldest value still held arrived (seconds).
@@ -62,18 +62,21 @@ pub(crate) fn entry_cost(name: &[u8]) -> usize {
 /// Why a value was not queued.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Refused {
-    NoTimestamp(String),
+    NoTimestamp(Vec<u8>),
     TooOld { time: f64, last: f64 },
 }
 
 impl Refused {
-    pub(crate) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> Vec<u8> {
         match self {
-            Self::NoTimestamp(value) => format!("Cannot find timestamp in '{value}'!"),
+            Self::NoTimestamp(value) => {
+                [b"Cannot find timestamp in '".as_slice(), value, b"'!"].concat()
+            }
             Self::TooOld { time, last } => format!(
                 "illegal attempt to update using time {time:.6} when last update time is \
                  {last:.6} (minimum one second step)"
-            ),
+            )
+            .into_bytes(),
         }
     }
 }
@@ -85,8 +88,8 @@ impl Refused {
 // RRDtool converts decimals, so 1000000300.123456789 and
 // 1000000300.1234567891 differ (RC-42, RC-43). Provenance: black-box
 // compatibility test.
-pub(crate) fn timestamp(value: &str) -> Option<f64> {
-    let bytes = value.as_bytes();
+pub(crate) fn timestamp(value: &[u8]) -> Option<f64> {
+    let bytes = value;
     let mut at = bytes
         .iter()
         .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'))
@@ -124,7 +127,8 @@ pub(crate) fn timestamp(value: &str) -> Option<f64> {
     if bytes.get(at) != Some(&b':') {
         return None;
     }
-    rondi::parse_rrd_number(&value[start..at])
+    // The bytes from `start` to `at` are ASCII.
+    rondi::parse_rrd_number(std::str::from_utf8(&value[start..at]).ok()?)
 }
 
 impl State {
@@ -172,7 +176,7 @@ impl State {
                 + entry
                     .values
                     .iter()
-                    .map(|value| value_cost(value.as_bytes()))
+                    .map(|value| value_cost(value))
                     .sum::<usize>(),
         );
         Some(entry)
@@ -183,7 +187,7 @@ impl State {
     pub(crate) fn add_values<'a>(
         &mut self,
         name: &[u8],
-        values: impl IntoIterator<Item = &'a str>,
+        values: impl IntoIterator<Item = &'a [u8]>,
         now: i64,
     ) -> (usize, Option<Refused>) {
         let Some(entry) = self.entries.get_mut(name) else {
@@ -192,7 +196,7 @@ impl State {
         let mut count = 0;
         for value in values {
             let Some(time) = timestamp(value) else {
-                return (count, Some(Refused::NoTimestamp(value.to_owned())));
+                return (count, Some(Refused::NoTimestamp(value.to_vec())));
             };
             // Compatibility: each value must be later than the previous
             // one (RC-44). Provenance: black-box compatibility test.
@@ -204,9 +208,9 @@ impl State {
                 entry.first_at = now;
             }
             entry.last = time;
-            entry.values.push(value.to_owned());
+            entry.values.push(value.to_vec());
             entry.touched = now;
-            self.held += value_cost(value.as_bytes());
+            self.held += value_cost(value);
             count += 1;
         }
         (count, None)
@@ -258,7 +262,7 @@ impl State {
     }
 
     /// Takes an entry's values for writing and marks it as being written.
-    pub(crate) fn take_values(&mut self, name: &[u8]) -> Vec<String> {
+    pub(crate) fn take_values(&mut self, name: &[u8]) -> Vec<Vec<u8>> {
         let Some(entry) = self.entries.get_mut(name) else {
             return Vec::new();
         };
@@ -268,12 +272,9 @@ impl State {
             entry.queued = false;
             self.queue.retain(|queued| queued != name);
         }
-        self.held = self.held.saturating_sub(
-            values
-                .iter()
-                .map(|value| value_cost(value.as_bytes()))
-                .sum::<usize>(),
-        );
+        self.held = self
+            .held
+            .saturating_sub(values.iter().map(|value| value_cost(value)).sum::<usize>());
         values
     }
 
@@ -310,40 +311,42 @@ mod tests {
 
     #[test]
     fn timestamps_need_a_number_and_a_colon() {
-        assert_eq!(timestamp("1000000300:1:2"), Some(1_000_000_300.0));
-        assert_eq!(timestamp("1000000300:"), Some(1_000_000_300.0));
-        assert_eq!(timestamp("+1000000300.5:x"), Some(1_000_000_300.5));
-        assert_eq!(timestamp(".5e9:1"), Some(5e8));
-        assert_eq!(timestamp("1000000300.:1"), Some(1_000_000_300.0));
-        assert_eq!(timestamp("\t1000000300:1"), Some(1_000_000_300.0));
-        assert_eq!(timestamp("1e:1"), None);
-        assert_eq!(timestamp("1e9:1"), Some(1e9));
-        assert_eq!(timestamp("1e400:1"), Some(f64::INFINITY));
-        assert_eq!(timestamp("-0:1").map(f64::is_sign_negative), Some(true));
+        assert_eq!(timestamp(b"1000000300:1:2"), Some(1_000_000_300.0));
+        assert_eq!(timestamp(b"1000000300:"), Some(1_000_000_300.0));
+        assert_eq!(timestamp(b"+1000000300.5:x"), Some(1_000_000_300.5));
+        assert_eq!(timestamp(b".5e9:1"), Some(5e8));
+        assert_eq!(timestamp(b"1000000300.:1"), Some(1_000_000_300.0));
+        assert_eq!(timestamp(b"\t1000000300:1"), Some(1_000_000_300.0));
+        assert_eq!(timestamp(b"1e:1"), None);
+        assert_eq!(timestamp(b"1e9:1"), Some(1e9));
+        assert_eq!(timestamp(b"1e400:1"), Some(f64::INFINITY));
+        assert_eq!(timestamp(b"-0:1").map(f64::is_sign_negative), Some(true));
         for refused in [
-            "N:1",
-            "n:1",
-            "1000000300@1",
-            "x",
-            ":1",
-            "1000000300",
-            "0x3B9ACB2C:1",
-            "inf:1",
-            "nan:1",
-            "1000000300x:1",
-            "",
-            ".:1",
-            "+:1",
+            &b"N:1"[..],
+            b"n:1",
+            b"1000000300@1",
+            b"x",
+            b":1",
+            b"1000000300",
+            b"0x3B9ACB2C:1",
+            b"inf:1",
+            b"nan:1",
+            b"1000000300x:1",
+            b"",
+            b".:1",
+            b"+:1",
+            b"\xe9:1",
+            b"1000000300\xe9:1",
         ] {
-            assert_eq!(timestamp(refused), None, "{refused}");
+            assert_eq!(timestamp(refused), None, "{refused:?}");
         }
         assert_ne!(
-            timestamp("1000000300.123456789:1"),
-            timestamp("1000000300.1234567891:1")
+            timestamp(b"1000000300.123456789:1"),
+            timestamp(b"1000000300.1234567891:1")
         );
         assert_eq!(
-            timestamp("1000000300.1234567891:1"),
-            timestamp("1000000300.1234567892:1")
+            timestamp(b"1000000300.1234567891:1"),
+            timestamp(b"1000000300.1234567892:1")
         );
     }
 
@@ -353,26 +356,26 @@ mod tests {
         state.insert(b"/b/a.rrd", 1_000_000_000.0, 10);
         let (count, refused) = state.add_values(
             b"/b/a.rrd",
-            ["1000000300:1", "1000000200:2", "1000000600:3"],
+            [&b"1000000300:1"[..], b"1000000200:2", b"1000000600:3"],
             11,
         );
         assert_eq!(count, 1);
         assert_eq!(
             refused.unwrap().text(),
-            "illegal attempt to update using time 1000000200.000000 when last update time is \
+            b"illegal attempt to update using time 1000000200.000000 when last update time is \
              1000000300.000000 (minimum one second step)"
         );
         assert_eq!(
-            Refused::NoTimestamp(String::new()).text(),
-            "Cannot find timestamp in ''!"
+            Refused::NoTimestamp(b"\xe9".to_vec()).text(),
+            b"Cannot find timestamp in '\xe9'!"
         );
         assert_eq!(
             state.entries[&b"/b/a.rrd".to_vec()].values,
-            ["1000000300:1"]
+            [b"1000000300:1"]
         );
         assert!(state.enqueue(b"/b/a.rrd"));
         assert!(!state.enqueue(b"/b/a.rrd"));
-        assert_eq!(state.take_values(b"/b/a.rrd"), ["1000000300:1"]);
+        assert_eq!(state.take_values(b"/b/a.rrd"), [b"1000000300:1"]);
         assert!(state.queue.is_empty());
         assert_eq!(state.held, entry_cost(b"/b/a.rrd"));
         state
@@ -392,9 +395,9 @@ mod tests {
         for name in [&b"a"[..], b"b", b"c"] {
             state.insert(name, 0.0, 0);
         }
-        state.add_values(b"a", ["1:1"], 0);
-        state.add_values(b"b", ["1:1"], 5);
-        state.add_values(b"c", ["1:1"], 0);
+        state.add_values(b"a", [&b"1:1"[..]], 0);
+        state.add_values(b"b", [&b"1:1"[..]], 5);
+        state.add_values(b"c", [&b"1:1"[..]], 0);
         state.entries.get_mut(b"c".as_slice()).unwrap().suspended = true;
         assert_eq!(state.enqueue_older_than(10, 10), 1);
         assert_eq!(state.queue, [b"a".to_vec()]);

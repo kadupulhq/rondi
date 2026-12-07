@@ -218,6 +218,30 @@ def build_cases() -> None:
     session(g, 'RC-8', 'PING\r\r\n', 'PI\rNG\n', 'PING\rx\n', 'HELP PING\r\n',
             '\r\n', 'LAST a.rrd \r\n')
     session(g, 'RC-13', 'PING\nPING\\', end='linger')
+    # Bytes that are not UTF-8 in every place a request can hold them. macOS
+    # refuses such file names, so creating one fails there and works on
+    # Linux (recorded per platform).
+    session(g, 'RC-16', 'LAST \xe9.rrd\nINFO \xe9.rrd\nFIRST \xe9.rrd 0\nFIRST a.rrd \xe9\n'
+            'FLUSH \xe9.rrd\nFORGET \xe9.rrd\nPENDING \xe9.rrd\n'
+            'UPDATE \xe9.rrd 1000000300:1:2\nUPDATE a.rrd 1000000300:\xe9:1\n'
+            'UPDATE a.rrd \xe9\nPENDING a.rrd\nFETCH \xe9.rrd AVERAGE\nFETCH a.rrd \xe9\n'
+            'FETCH a.rrd AVERAGE \xe9\nFETCH a.rrd AVERAGE 1000000000 \xe9\n'
+            'FETCHBIN a.rrd \xe9\nDUMP \xe9.rrd\nHELP \xe9\nHELP PING\xe9\nLIST /\xe9\n'
+            'LIST /\xe9.rrd\nWROTE \xe9\n',
+            'TUNE \xe9.rrd 3 tune -h x:900\nTUNE a.rrd \xe9 tune\nTUNE a.rrd 3 tune -b z\xe9\n'
+            'TUNE a.rrd 2 tune --heart\xe9beat=x:1\nTUNE a.rrd 2 tune -\xe9\n'
+            'TUNE a.rrd 3 tune -r x:a\xe9b\nTUNE a.rrd 2 tune DS:q\xe9:GAUGE:600:U:U\n'
+            'INFO a.rrd\n')
+    for opts in ([], ['-B']):
+        session(g, 'RC-16', 'CREATE n.rrd -r \xe9.rrd ' + D1 + '\nCREATE n.rrd -t \xe9.rrd\n'
+                'CREATE \xe9.rrd -b 1000000000 ' + D1 + '\nLAST \xe9.rrd\n'
+                'UPDATE \xe9.rrd 1000000300:1\nPENDING \xe9.rrd\nFLUSH \xe9.rrd\n'
+                'FETCH \xe9.rrd AVERAGE 1000000000 1000000600\nLIST /\n'
+                'CREATE m.rrd -r \xe9.rrd -b 1000000000 ' + D1 + '\nLAST m.rrd\n'
+                'CREATE \xe9.rrd -O -b 1000000000 ' + D1 + '\nLAST ../\xe9.rrd\n'
+                'LAST {ROOT}/\xe9.rrd\nBATCH\nNOPE\xe9\nUPDATE \xe8.rrd 1:1\n.\n'
+                'SUSPEND \xe9.rrd\nRESUME \xe9.rrd\nSUSPEND \xe8.rrd\n', opts=opts,
+                end='none')
 
     # ---- HELP
     g = 'help'
@@ -975,8 +999,6 @@ DIVERGENCE_RULES: list[tuple[object, str, str]] = [
     (lambda c: 'undefined' in c['tags'], 'policy',
      'The reference sends uninitialized memory in replies longer than 4095 '
      'bytes (RC-18); Rondi sends the whole reply.'),
-    (lambda c: c['id'].startswith('frame') and _has(c, '\xff', '\xe9'), 'policy',
-     'Rondi closes a connection whose request line is not UTF-8 (RC-16).'),
     (lambda c: c['id'].startswith('frame') and len(_sends(c)) > 4096, 'policy',
      'Rondi refuses an UPDATE longer than 4095 bytes after the command word '
      '(RC-49).'),
