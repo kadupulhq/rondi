@@ -90,9 +90,10 @@ pub mod cli {
     pub fn fuzz_xport(args: &[String]) -> Result<String, String> {
         let mut argv = vec![String::from("xport")];
         argv.extend_from_slice(args);
-        match render_xport(&argv) {
-            Ok((output, None)) => Ok(String::from_utf8_lossy(&output).into_owned()),
-            Ok((_, Some(error))) => Err(error),
+        let mut output = Vec::new();
+        match write_xport(&argv, &mut output) {
+            Ok(None) => Ok(String::from_utf8_lossy(&output).into_owned()),
+            Ok(Some(error)) => Err(error),
             Err(error) => Err(error.to_string()),
         }
     }
