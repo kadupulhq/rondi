@@ -363,7 +363,8 @@ newlines in total).
 a file name, and the other commands with no arguments print help
 (CLI-3); `graph /dev/null` with no graph elements succeeds with empty
 output and no `0x0` line ([graph.md](graph.md) GR-3). A graph that has
-elements prints `<width>x<height>` first, then one line per `PRINT` ([format-strings.md](format-strings.md));
+elements prints `<width>x<height>` first, then one line per `PRINT`
+([format-strings.md](format-strings.md));
 `graph /dev/null` with `PRINT` only and no graph elements prints `0x0`.
 
 **CLI-40** (bb; must). The exit status of a command is 0 or 1. Help, usage

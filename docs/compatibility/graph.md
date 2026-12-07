@@ -1243,27 +1243,27 @@ The font sizes default to 9 (title), 7 (axis), 8 (unit), 8 (legend) and
 
 **GR-114** (bb; platform-specific). `RRD_DEFAULT_FONT`, when set, replaces
 the default font name of all five texts (title, axis, unit, legend,
-watermark); it never changes a size. The value is a font description
-handed to the host's font matching, not a file: a comma list takes the
-first family the host has (`Monospace,Sans` stays monospace,
-`Sans,Monospace` is proportional), a trailing style word applies (`Sans Bold` is wider than
-`Sans`), a trailing size is ignored (`Sans 30` measures like `Sans`), and
-a path such as `/usr/share/fonts/.../DejaVuSansMono.ttf` or an unknown
-name is not loaded but matched like any unknown family, which gives a
-proportional face of the host. An empty value is a name too. A font name in `--font` wins over the variable:
-`--font LEGEND:0:Monospace` changes the legend only, `--font DEFAULT:0:<name>`
-changes all five, and the `--font` options apply in order as for sizes
-(GR-23), so `LEGEND:0:Sans DEFAULT:0:Monospace` leaves the legend monospace.
-`--font TAG:<size>` and `--font TAG:<size>:` without a name keep the name
-the text had. Which face a name selects, and so every metric of GR-60,
-depends on the installed fonts: on the Debian oracle, which has only the
-DejaVu families, `Courier`, `Monospace` and `DejaVu Sans Mono` keep the
-GR-60 metrics, while the legend `legend text here` at size 8, 126 px wide
-by default, is 101 px with `Sans`, a path or an unknown name and 102 px
-with `Times` or the empty value; on macOS without DejaVu, `Monospace`
+watermark); it never changes a size. The value is a font description handed
+to the host's font matching, not a file: a comma list takes the first family
+the host has (`Monospace,Sans` stays monospace, `Sans,Monospace` is
+proportional), a trailing style word applies (`Sans Bold` is wider than
+`Sans`), a trailing size is ignored (`Sans 30` measures like `Sans`), and a
+path such as `/usr/share/fonts/.../DejaVuSansMono.ttf` or an unknown name is
+not loaded but matched like any unknown family, which gives a proportional
+face of the host. An empty value is a name too. A font name in `--font` wins
+over the variable: `--font LEGEND:0:Monospace` changes the legend only,
+`--font DEFAULT:0:<name>` changes all five, and the `--font` options apply
+in order as for sizes (GR-23), so `LEGEND:0:Sans DEFAULT:0:Monospace` leaves
+the legend monospace. `--font TAG:<size>` and `--font TAG:<size>:` without a
+name keep the name the text had. Which face a name selects, and so every
+metric of GR-60, depends on the installed fonts: on the Debian oracle, which
+has only the DejaVu families, `Courier`, `Monospace` and `DejaVu Sans Mono`
+keep the GR-60 metrics, while the legend `legend text here` at size 8, 126
+px wide by default, is 101 px with `Sans`, a path or an unknown name and 102
+px with `Times` or the empty value; on macOS without DejaVu, `Monospace`
 keeps the GR-60 metrics and the other names, `DejaVu Sans Mono` included,
-give 84 px (80 px for the empty value). No vectors: the variable is cleared by the
-harness (section "Compatibility tests").
+give 84 px (80 px for the empty value). No vectors: the variable is cleared
+by the harness (section "Compatibility tests").
 
 **GR-61** (bb; compat). With a south legend, for a graph of width W and
 height H, and with *t*, *a*, *u*, *g* and *w* the title, axis, unit,
