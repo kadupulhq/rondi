@@ -8,6 +8,7 @@ The behavior they pin is described in docs/compatibility/create.md and
 docs/compatibility/resize.md.
 
     scripts/gen-create-resize-vectors.py write [--rrdtool PATH] [--rondi PATH] [--keep-inputs]
+        [--suite NAME ...]
         Build the input files with the reference rrdtool (or, with
         --keep-inputs, reuse the committed ones), run every case twice and
         replace the vectors. With --rondi, also run every case
@@ -15,6 +16,7 @@ docs/compatibility/resize.md.
         in a way the case table does not already declare.
 
     scripts/gen-create-resize-vectors.py overrides --platform linux [--rrdtool PATH]
+        [--suite NAME ...]
         Replay the committed cases with the reference rrdtool on another
         platform and write expected/<suite>.<platform>.vectors holding the
         cases whose outcome differs there. Run it inside a Linux container
@@ -178,6 +180,23 @@ def patch_cdp(b, rra, ds_index, slot, value):
     return bytes(out)
 
 
+def patch_word(b, rra, offset, value):
+    """Sets the 64-bit word at `offset` in the definition of archive `rra`
+    (32 is the PDPs per row)."""
+    out = bytearray(b)
+    struct.pack_into("<Q", out, 128 + 120 * word(b, 24) + 120 * rra + offset, value)
+    return bytes(out)
+
+
+def patch_cf(b, names):
+    """Renames archives: {index: name}, NUL padded to 20 bytes."""
+    out = bytearray(b)
+    for rra, name in names.items():
+        record = 128 + 120 * word(b, 24) + 120 * rra
+        out[record:record + 20] = name.encode().ljust(20, b"\0")
+    return bytes(out)
+
+
 def legacy_v1(b):
     """Version 0001 layout: the live header is a 4-byte-padded time_t
     without microseconds."""
@@ -193,7 +212,7 @@ S1_TIMES = [1000000000 + i + sum(1 for k in range(1, i + 1) if k % 5 in (1, 3))
 
 def build_inputs(rrdtool, tmp):
     """Returns {suite: {name: bytes}}."""
-    made = {"create": {}, "resize": {}, "compute": {}, "hw": {}, "numbers": {}}
+    made = {"create": {}, "resize": {}, "compute": {}, "hw": {}, "numbers": {}, "hwdef": {}}
 
     def make(suite, name, steps, post=None):
         d = os.path.join(tmp, f"{suite}-{name}")
@@ -553,6 +572,55 @@ def build_inputs(rrdtool, tmp):
             ["tune", "in.rrd", "--smoothing-window", "1", "DELRRA:0"],
         ],
     )
+
+    # Holt-Winters DEF inputs (graph.md GR-116 to GR-123): a 60 s step and
+    # a wave with a gap and a spike, so that the predictions, deviations
+    # and failures all have values.
+    def hw_wave(count):
+        out = []
+        for i in range(count):
+            v = 10 + 2 * (i % 12) + (500 if 60 <= i <= 63 else 0)
+            out.append(f"{1000000020 + 60 * i}:{'U' if i in (30, 31) else v}")
+        return out
+
+    base = ["-b", "999999960", "-s", "60", "DS:x:GAUGE:120:U:U"]
+    classic = ["RRA:AVERAGE:0.5:1:200", "RRA:AVERAGE:0.5:5:100", "RRA:MAX:0.5:5:100"]
+    implicit = "RRA:HWPREDICT:150:0.5:0.1:12"
+    make("hwdef", "hw", [cr(*base, *classic, implicit), up(hw_wave(80))])
+    make("hwdef", "mh", [cr(*base, "RRA:AVERAGE:0.5:1:200", "RRA:MHWPREDICT:150:0.5:0.1:12"),
+                         up(hw_wave(80))])
+    make("hwdef", "ho", [cr(*base, "RRA:MAX:0.5:5:100", implicit), up(hw_wave(80))])
+    early = []
+    for i in range(20):
+        v = 10 + 5 * (i % 4) + (100 if 13 <= i <= 15 else 0)
+        early.append(f"{1000000020 + 60 * i}:{'U' if i == 9 else v}")
+    make("hwdef", "early", [
+        cr(*base, "RRA:AVERAGE:0.5:1:100", "RRA:HWPREDICT:100:0.5:0.1:4:3",
+           "RRA:SEASONAL:4:0.5:2", "RRA:DEVSEASONAL:4:0.5:2", "RRA:DEVPREDICT:100:4",
+           "RRA:FAILURES:100:2:3:4"),
+        up(early)])
+    # Out-of-range links (create.md CR-35) and a seasonal period of 0,
+    # which gives SEASONAL, DEVSEASONAL and FAILURES archives of 0 rows.
+    make("hwdef", "l9", [cr(*base, "RRA:AVERAGE:0.5:1:100", "RRA:HWPREDICT:5:0.1:0.0035:3:9")])
+    make("hwdef", "z0", [cr(*base, "RRA:AVERAGE:0.5:1:100", "RRA:HWPREDICT:5:0.1:0.0035:0")])
+    # Two groups whose prediction archives hold 1 and 5 PDPs per row: the
+    # second group's PDPs per row are set before any update.
+    d = os.path.join(tmp, "hwdef-hw2")
+    os.makedirs(d)
+    run_checked(rrdtool, cr(*base, *classic, implicit, "RRA:HWPREDICT:40:0.5:0.1:6"), d)
+    created = read_bytes(os.path.join(d, "in.rrd"))
+    for rra in range(8, 13):
+        created = patch_word(created, rra, 32, 5)
+    write_bytes(os.path.join(d, "in.rrd"), created)
+    run_checked(rrdtool, up(hw_wave(300)), d)
+    made["hwdef"]["hw2"] = read_bytes(os.path.join(d, "in.rrd"))
+    # Crafted archive function names: renamed so that MAX is served only by
+    # the FAILURES archive, and unknown names.
+    hw = made["hwdef"]["hw"]
+    made["hwdef"]["pB"] = patch_cf(hw, {0: "MHWPREDICT", 1: "MHWPREDICT", 2: "MHWPREDICT",
+                                        7: "MAX"})
+    made["hwdef"]["bad"] = patch_cf(hw, {7: "FOO"})
+    made["hwdef"]["bad2"] = patch_cf(hw, {6: "BAR", 7: "FOO"})
     return made
 
 
@@ -1627,12 +1695,144 @@ def numbers_cases():
     return c
 
 
+def hwdef_cases():
+    """DEFs on Holt-Winters archives in xport, graph and graphv (graph.md
+    GR-116 to GR-123). Images go to /dev/null: PNG bytes are not compared."""
+    c = []
+    files = ("hw", "hw2", "mh", "ho", "early", "l9", "z0", "pB", "bad", "bad2")
+
+    def add(*args, expect="same", note="-"):
+        c.append((expect, note, list(files), list(args)))
+
+    hw_cfs = ("HWPREDICT", "MHWPREDICT", "SEASONAL", "DEVSEASONAL", "DEVPREDICT", "FAILURES")
+    w = ["-s", "1000004700", "-e", "1000004800"]
+    gv = ["graphv", "/dev/null"]
+    # GR-116: names, positional and named, exact case only.
+    for cf in hw_cfs:
+        add("xport", *w, f"DEF:a=hw.rrd:x:{cf}", f"XPORT:a:{cf}")
+    add("xport", "-s", "1000004640", "-e", "1000004700", "DEF:a=mh.rrd:x:MHWPREDICT", "XPORT:a")
+    for cf in ("seasonal", "Seasonal", "SEASONAL ", " SEASONAL", "FOO", "HWPREDICT2"):
+        add("xport", *w, f"DEF:a=hw.rrd:x:{cf}", "XPORT:a")
+    add("xport", *w, "DEF:vname=a:rrd=hw.rrd:ds=x:cf=DEVPREDICT", "XPORT:a")
+    add("xport", *w, "DEF:vname=a:rrd=hw.rrd:ds=x:cf=DEVPREDICT", "XPORT:vname")
+    add("xport", *w, "DEF:a=hw.rrd:x:cf=failures", "XPORT:a")
+    # GR-119: archive choice and the missing-CF error.
+    add("xport", *w, "DEF:a=hw.rrd:x:MHWPREDICT", "XPORT:a")
+    add(*gv, *w, "DEF:a=hw.rrd:x:MHWPREDICT", "LINE1:a#ff0000")
+    add("graph", "/dev/null", *w, "DEF:a=hw.rrd:x:MHWPREDICT", "LINE1:a#ff0000")
+    add(*gv, "-Z", *w, "DEF:a=hw.rrd:x:MHWPREDICT", "VDEF:m=a,AVERAGE", "PRINT:m:%lf")
+    add("xport", *w, "DEF:a=mh.rrd:x:MAX", "XPORT:a")
+    add("xport", *w, "DEF:a=ho.rrd:x:AVERAGE", "XPORT:a")
+    add("xport", *w, "DEF:a=ho.rrd:x:HWPREDICT", "XPORT:a")
+    for cf in ("SEASONAL", "DEVPREDICT", "HWPREDICT", "AVERAGE"):
+        add("xport", *w, f"DEF:a=l9.rrd:x:{cf}", "XPORT:a")
+    add("fetch", "hw2.rrd", "HWPREDICT", "-s", "1000014000", "-e", "1000014900", "-r", "300")
+    for extra in (["DEF:a=hw2.rrd:x:HWPREDICT:step=300"], ["--step", "300", "DEF:a=hw2.rrd:x:HWPREDICT"],
+                  ["DEF:a=hw2.rrd:x:HWPREDICT:step=60"], ["DEF:a=hw2.rrd:x:FAILURES:step=300"],
+                  ["DEF:a=hw2.rrd:x:SEASONAL:step=600"]):
+        add("xport", "-s", "1000014000", "-e", "1000014900", *extra, "XPORT:a")
+    add("xport", "-s", "1000006000", "-e", "1000007200", "DEF:a=hw2.rrd:x:HWPREDICT", "XPORT:a")
+    add("xport", "-s", "1000006000", "-e", "1000007200", "DEF:a=hw2.rrd:x:DEVPREDICT", "XPORT:a")
+    # GR-118: debug codes, CF and REDUCE.
+    for cf in hw_cfs:
+        add("xport", *w, f"DEF:a=hw.rrd:x:SEASONAL:reduce={cf}:debug=1", "XPORT:a")
+        add("xport", *w, f"DEF:a=hw.rrd:x:{cf}:debug=1", "XPORT:a")
+    # GR-117, GR-120: reduction.
+    for rd in ("", ":reduce=AVERAGE", ":reduce=MIN", ":reduce=MAX", ":reduce=LAST",
+               ":reduce=SEASONAL", ":reduce=FAILURES", ":reduce=MHWPREDICT"):
+        add("xport", "-s", "1000003900", "-e", "1000004800", f"DEF:a=hw.rrd:x:FAILURES:step=420{rd}",
+            "XPORT:a")
+    for rd in ("", ":reduce=MAX", ":reduce=FAILURES", ":reduce=HWPREDICT", ":reduce=LAST"):
+        add("xport", "-s", "1000004000", "-e", "1000004800", f"DEF:a=hw.rrd:x:SEASONAL:step=300{rd}",
+            "XPORT:a")
+    add("xport", *w, "DEF:a=hw.rrd:x:SEASONAL:reduce=seasonal", "XPORT:a")
+    add("xport", "-s", "1000004000", "-e", "1000004100", "DEF:a=hw.rrd:x:FAILURES:step=3600",
+        "XPORT:a")
+    add(*gv, "-w", "40", "-s", "1000000000", "-e", "1000004800", "DEF:a=hw.rrd:x:FAILURES",
+        "VDEF:m=a,MAXIMUM", "VDEF:n=a,AVERAGE", "PRINT:m:%lf", "PRINT:n:%lf", "LINE1:a#ff0000")
+    # GR-121: fetch reuse keyed on the reduce= name as written.
+    f420 = "DEF:{}=hw.rrd:x:FAILURES:step=420{}"
+    for first, second in (("", ":reduce=AVERAGE"), (":reduce=AVERAGE", ""), (":reduce=MAX", ":reduce=AVERAGE"),
+                          (":reduce=MAX", ""), (":reduce=FAILURES", ""), ("", ":reduce=FAILURES"),
+                          (":reduce=FAILURES", ":reduce=MAX")):
+        add("xport", "-s", "1000003900", "-e", "1000004800", f420.format("a", first),
+            f420.format("b", second), "XPORT:b")
+    # V8: early history of an explicit group.
+    add("xport", "-s", "999999960", "-e", "1000001260", "DEF:p=early.rrd:x:HWPREDICT",
+        "DEF:s=early.rrd:x:SEASONAL", "DEF:dv=early.rrd:x:DEVSEASONAL", "DEF:dp=early.rrd:x:DEVPREDICT",
+        "DEF:f=early.rrd:x:FAILURES", "XPORT:p:pred", "XPORT:s:seas", "XPORT:dv:devseas",
+        "XPORT:dp:devpred", "XPORT:f:fail")
+    add("xport", "--json", "-s", "999999960", "-e", "1000001260", "DEF:s=early.rrd:x:SEASONAL",
+        "XPORT:s:seas")
+    add("fetch", "early.rrd", "SEASONAL", "-s", "1000001000", "-e", "1000001100")
+    # GR-122: downstream elements.
+    for d in ("hw.rrd:x:FAILURES", "pB.rrd:x:MAX", "hw.rrd:x:FAILURES:reduce=AVERAGE",
+              "hw.rrd:x:DEVPREDICT"):
+        add(*gv, "--step", "420", "-s", "1000003000", "-e", "1000004800", f"DEF:d={d}",
+            "VDEF:m=d,AVERAGE", "VDEF:t=d,TOTAL", "VDEF:x=d,MAXIMUM", "VDEF:s=d,STDEV",
+            "VDEF:p=d,95,PERCENT", "VDEF:f=d,FIRST", "PRINT:m:%.6lf",
+            "PRINT:t:%.6lf", "PRINT:x:%Y%m%d%H%M%S:strftime", "PRINT:s:%.6lf",
+            "PRINT:p:%.6lf", "PRINT:f:%.6lf", "PRINT:d:FAILURES:%.6lf", "GPRINT:m:avg %.3lf",
+            "LINE1:d#ff0000:fail", "TICK:d#0000ff:0.5", "AREA:d#00ff0040")
+    add("xport", "-s", "1000004640", "-e", "1000004800", "DEF:p=hw.rrd:x:HWPREDICT",
+        "DEF:d=hw.rrd:x:DEVPREDICT", "CDEF:u=p,d,2,*,+", "CDEF:l=p,d,2,*,-", "XPORT:p:pred",
+        "XPORT:u:upper", "XPORT:l:lower")
+    add("graph", "-", "--imgformat", "CSV", *w, "DEF:a=hw.rrd:x:SEASONAL", "LINE1:a#ff0000:s")
+    # GR-123: unknown stored function names.
+    add("xport", *w, "DEF:a=bad.rrd:x:SEASONAL", "XPORT:a:lab")
+    add("xport", *w, "DEF:a=bad.rrd:x:AVERAGE", "XPORT:a")
+    add("xport", *w, "DEF:a=bad.rrd:x:FAILURES", "XPORT:a")
+    add("xport", *w, "DEF:a=bad2.rrd:x:SEASONAL", "XPORT:a")
+    add("xport", "--json", *w, "DEF:a=bad.rrd:x:SEASONAL", "XPORT:a")
+    add(*gv, "-s", "1000004400", "-e", "1000004800", "DEF:a=bad.rrd:x:SEASONAL", "VDEF:m=a,MAXIMUM",
+        "PRINT:m:%lf", "LINE1:a#ff0000")
+    add("graph", "/dev/null", *w, "DEF:a=bad.rrd:x:SEASONAL", "LINE1:a#ff0000")
+    add("graph", "/dev/null", *w, "DEF:a=bad.rrd:x:SEASONAL", "PRINT:a:AVERAGE:%lf")
+    add("graph", "-", "--imgformat", "CSV", *w, "DEF:a=bad.rrd:x:SEASONAL", "LINE1:a#ff0000")
+    for defs in (["DEF:a=bad.rrd:x:SEASONAL", "DEF:b=hw.rrd:x:SEASONAL"],
+                 ["DEF:b=hw.rrd:x:SEASONAL", "DEF:a=bad.rrd:x:SEASONAL"],
+                 ["DEF:a=bad.rrd:x:SEASONAL", "DEF:b=bad.rrd:x:SEASONAL:step=120"],
+                 ["DEF:a=bad.rrd:x:SEASONAL", "DEF:b=bad.rrd:x:FAILURES"]):
+        add("xport", *w, *defs, "XPORT:a")
+    for defs in (["DEF:a=bad.rrd:x:SEASONAL", "DEF:b=nofile.rrd:x:SEASONAL"],
+                 ["DEF:a=bad.rrd:x:SEASONAL", "DEF:b=hw.rrd:y:SEASONAL"],
+                 ["DEF:b=nofile.rrd:x:SEASONAL", "DEF:a=bad.rrd:x:SEASONAL"],
+                 ["DEF:a=bad.rrd:x:SEASONAL", "DEF:b=hw.rrd:x:MHWPREDICT"],
+                 ["DEF:a=bad.rrd:x:FAILURES"],
+                 ["DEF:a=bad.rrd:x:SEASONAL", "DEF:b=bad.rrd:x:FAILURES"],
+                 ["DEF:a=bad.rrd:x:SEASONAL", "DEF:c=nofile.rrd:x:SEASONAL",
+                  "DEF:b=bad.rrd:x:SEASONAL"]):
+        add(*gv, "-Z", *w, *defs, "PRINT:a:AVERAGE:%lf")
+    add(*gv, *w, "DEF:a=bad.rrd:y:SEASONAL", "PRINT:a:AVERAGE:%lf")
+    add(*gv, "--daemon", "unix:/nonexistent/rondi.sock", *w, "DEF:a=bad.rrd:x:SEASONAL",
+        "PRINT:a:AVERAGE:%lf")
+    add(*gv, *w, "DEF:a=bad.rrd:x:SEASONAL",
+        "DEF:b=hw.rrd:x:SEASONAL:daemon=/nonexistent/rondi.sock", "PRINT:a:AVERAGE:%lf")
+    add(*gv, *w, "DEF:b=hw.rrd:x:SEASONAL:daemon=/nonexistent/rondi.sock",
+        "DEF:a=bad.rrd:x:SEASONAL", "PRINT:a:AVERAGE:%lf")
+    # GR-123: archives of 0 rows have no defined result (open.md OP-9): the
+    # x86_64 reference dies from SIGFPE on every DEF that selects one. A
+    # window before or after the last update is all unknown on the other
+    # platforms and in Rondi; one that holds it Rondi refuses (ID-006).
+    for cf in ("SEASONAL", "DEVSEASONAL", "FAILURES"):
+        for window in (["999990000", "999999900"], ["1000000100", "1000000300"]):
+            add("xport", "-s", window[0], "-e", window[1], f"DEF:a=z0.rrd:x:{cf}", "XPORT:a",
+                expect="undefined", note="OP-9")
+        add("xport", "-s", "999999000", "-e", "1000000300", f"DEF:a=z0.rrd:x:{cf}", "XPORT:a",
+            expect="clean-error", note="ID-006")
+    add(*gv, "-Z", "-s", "999999000", "-e", "1000000300", "DEF:a=z0.rrd:x:FAILURES",
+        "VDEF:m=a,AVERAGE", "PRINT:m:%lf", expect="clean-error", note="ID-006")
+    add("xport", "-s", "999999000", "-e", "1000000300", "DEF:a=z0.rrd:x:HWPREDICT", "XPORT:a")
+    return c
+
+
 SUITES = {
     "create": create_cases,
     "resize": resize_cases,
     "compute": compute_cases,
     "hw": hw_cases,
     "numbers": numbers_cases,
+    "hwdef": hwdef_cases,
 }
 
 
@@ -1761,11 +1961,13 @@ def rondi_check(rondi, suite, case, stored, tmp, want):
     return clean and untouched
 
 
-def write(rrdtool, rondi, keep_inputs):
+def write(rrdtool, rondi, keep_inputs, suites):
     failures = []
     with tempfile.TemporaryDirectory() as tmp:
         made = build_inputs(rrdtool, tmp)
         for suite, build in SUITES.items():
+            if suite not in suites:
+                continue
             base = suite_dir(suite)
             if keep_inputs:
                 # Committed inputs carry their own random rows; keep them so
@@ -1832,10 +2034,10 @@ def load_cases(suite):
     return out
 
 
-def overrides(rrdtool, platform):
+def overrides(rrdtool, platform, suites):
     differing = []
     with tempfile.TemporaryDirectory() as tmp:
-        for suite in SUITES:
+        for suite in suites:
             base = suite_dir(suite)
             expected = os.path.join(base, "expected")
             stored = {name[:-4]: read_bytes(os.path.join(base, "inputs", name))
@@ -1867,13 +2069,16 @@ def main():
     parser.add_argument("--keep-inputs", action="store_true",
                         help="reuse the committed input files instead of new ones")
     parser.add_argument("--platform", default="linux")
+    parser.add_argument("--suite", action="append", choices=list(SUITES),
+                        help="only this suite (repeatable); default all")
     opts = parser.parse_args()
+    suites = opts.suite or list(SUITES)
     version = run(opts.rrdtool, ["--version"], None)[1].decode()
     if not version.startswith("RRDtool 1.11.0 "):
         sys.exit(f"expected RRDtool 1.11.0, found: {version.splitlines()[:1]}")
     if opts.mode == "write":
-        return write(opts.rrdtool, opts.rondi, opts.keep_inputs)
-    return overrides(opts.rrdtool, opts.platform)
+        return write(opts.rrdtool, opts.rondi, opts.keep_inputs, suites)
+    return overrides(opts.rrdtool, opts.platform, suites)
 
 
 if __name__ == "__main__":
