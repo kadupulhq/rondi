@@ -453,7 +453,7 @@ output ([format-strings.md](format-strings.md) FS-41) and nothing else
 the front end prints.
 
 **CLI-51** (doc; should). `RRD_DEFAULT_FONT` and other graph rendering
-variables are outside this document.
+variables are outside this document ([graph.md](graph.md) GR-114).
 
 ## 6. Alias executables
 

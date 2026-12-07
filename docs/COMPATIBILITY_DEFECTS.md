@@ -41,6 +41,7 @@ The audits behind #86 to #98 left these differences open. Each is tracked in the
 | `dump` with `cur_row` far past `row_cnt` | RD-023 | Reported, not reproduced |
 | Legend height and position with runs of empty `\u` lines | RD-024 | Checked |
 | PNG bytes and fonts differ; SVG, PDF and EPS are refused | RD-006 | Checked |
+| `RRD_DEFAULT_FONT` is not read, and no font name changes text metrics (`graph.md` GR-114); needs the font discovery of `docs/plans/graph-rendering.md` phase 4 | RD-006 | Checked |
 | Legend `coords` under `--zoom` on Linux | RD-006 | Reported |
 | rrdcached `FETCH` stops at 10 million rows | RD-017 | Read from code |
 | `graph`, `graphv` and `xport` with `--daemon` send `FLUSH` per file, where RRDtool sends one `FETCH` per DEF | RD-025 | Checked against GR-37 (no vectors) |
