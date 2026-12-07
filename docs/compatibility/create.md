@@ -576,6 +576,15 @@ with full-precision values confirmed that order of terms. A final run of
 2,500 commands, whose sources often held several archives of one CF, gave
 2,475 identical outcomes; the 16 masked files that differed all had
 candidates tied in the sense of CR-96, and 9 commands were not generated.
+An independent review then found two mismatches with 1-second sources and
+targets. Black-box runs established the one-second rule of CR-86 and the
+1-second step rule of CR-91. With them, the model was compared with
+RRDtool on macOS arm64 on 1,050 random commands: sources and targets with
+steps of 1 to 15 seconds (800), 60-second steps with Holt-Winters archives
+(150) and several sources (100). 1,035 masked files were identical, 3
+commands were refused by RRDtool as invalid definitions, and 12 differed.
+The 7 differing rows that were inspected all hold the one-second patterns
+that CR-96 leaves open; the other 5 differ only in computed CDP state.
 
 Terms for this section: the target has step *S* and last update *Lt*; a
 source has step *Ss* and last update *Ls* (whole seconds). A target
@@ -694,6 +703,24 @@ known seconds:
 
 Vectors `590` and `593` pin mixed CFs and xff values.
 
+One-second pieces. A candidate's *pieces* are its rows' overlaps with the
+whole target row *(a, b]*, in time order, before any gap is considered.
+The rule looks at the candidate's first piece within the target row (not
+at its first row in the file, nor at the first piece within a gap). If
+that piece is known, each of the candidate's later pieces that is
+exactly one second long is not used: that row counts as unknown for this
+target row, so its overlap stays a gap that a later candidate may fill.
+A first piece that is unknown, or one-second pieces in a candidate whose
+first piece is unknown, are not affected (but see CR-96). For a source
+with a 1-second step, every piece is one second long, so a candidate
+whose first second is known contributes only that second. For example,
+with a 1-second source and `-s 2 ... RRA:AVERAGE:0.75:1:100`, a target row
+whose first second is known has *K* = 1 and is unknown (vector `616`);
+with xff 0.1 it takes that second's value (vector `617`). With a
+10-second source and `-s 11` or `-s 9`, the one-second piece at the start
+or end of some target rows is affected in the same way (vectors `621`,
+`622`).
+
 **CR-87** (black-box; must). Row values of a Holt-Winters target archive
 (any of the six CFs): as CR-86 with the candidates of CR-83, but the value
 is *acc* itself (unknown seconds count as zero, no division by *K*), the
@@ -754,12 +781,26 @@ candidates every *P(t)* is unknown.
 - Finish, with count *u*: unknown if *u > xff·p*; `AVERAGE` gives
   *sum/(p − u)*; `LAST` is unknown when *P(R)* is unknown; `MIN` and
   `MAX` give the folded value.
+- With *S* = 1 and *p* > 1 the series is shifted by one PDP and the
+  primary value folds one PDP fewer. The value and count fold *P(R)*,
+  ..., *P(Lp − 1)*; the primary value is the finish of the fold of the
+  *p − 1* PDPs *P(R − T + 1)*, ..., *P(R − 1)*, still finished with *p*
+  (unknown if *u > xff·p*, `AVERAGE` *sum/(p − u)*); the secondary value
+  and `LAST`'s test use *P(R − 1)*. So when every PDP is unknown, *u* is
+  *p − 1* and, for xff ≥ (*p* − 1)/*p*, the primary value is the empty
+  fold: −∞ for `MAX`, +∞ for `MIN`, 0.0 for `AVERAGE` (vectors `619`,
+  `620`). Observed: unknown at xff 0.6 and the empty fold at 0.7 for
+  *p* = 3, unknown at 0.74 and empty at 0.76 for *p* = 4, unknown at 0.8
+  and empty at 0.9 for *p* = 10. *p* = 1 and steps above 1
+  second are not affected (150 random 1-second targets with *p* from 2
+  to 6 and all four CFs matched this rule).
 
 **CR-92** (black-box; must). A target data source with no match (vector
 `602`) gets unknown rows, the fresh PDP record and, as CR-90 and CR-91
 say, computed CDP state in which every PDP is unknown: for *p* > 1 the
 unknown-PDP count is the number of folded PDPs and the primary and
-secondary values are unknown.
+secondary values are unknown, except that with *S* = 1 the primary value
+can be the empty fold (CR-91, vector `620`).
 
 **CR-93** (black-box; must). Computed CDP state of a Holt-Winters archive:
 the primary value (offset 64) is *P(Lp)*; every other word keeps what
@@ -778,9 +819,10 @@ records keep the source's bytes.
 last update, not the template's; definitions come from the template and
 the command line as in section 11.
 
-**CR-96** (black-box; should). Open questions. These orders are
-deterministic and the same on every platform tested, but were not reduced
-to a rule:
+**CR-96** (black-box; should). Open questions. These behaviors are
+deterministic, but were not reduced to a rule (the orders were the same on
+every platform tested; the one-second patterns were observed on macOS
+arm64 only):
 
 - several exact candidates (CR-83 step 1) in one source. Observed orders,
   as indices into the exact candidates sorted by rows ascending, for *k*
@@ -798,6 +840,18 @@ to a rule:
   `608` to `610` pin the table's common cases.
 - two non-exact candidates of one source with the same CF class, *Tc* and
   row count: the order observed was not always later-first.
+- one-second pieces beyond CR-86's rule. With a single candidate whose
+  first piece is an unknown one-second part of a row that starts before
+  *a*, and whose second piece is known, the next known piece after the
+  second that is a whole row is credited one extra second (*K* grows by
+  1): pieces of 1, 2 and 2 seconds with the first unknown give weights 0,
+  2 and 3 (*K* = 5), and 1, 3 and 3 seconds give 0, 3 and 4. A final
+  one-second piece was then sometimes left out. With a 1-second source
+  and a second candidate, a later candidate's piece was observed to count
+  for more than its overlap with the gaps (2 seconds for a 1-second gap),
+  and a gap left by CR-86's rule was not filled by a later candidate whose
+  own piece there is one second long. These cases were not reduced to a
+  rule; vector `618` pins one of them.
 
 The order only matters when the tied candidates hold different values for
 the same interval. Rondi uses the table (equal row counts in file
@@ -1017,6 +1071,10 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
   test `cr35_defects_rejected` pins Rondi's error).
 - CR-div-smooth-idx (HW-2): Rondi stores `seasonal_smooth_idx` 0 where
   RRDtool derives it from the file name; the masked form hides the slot.
+- CR-div-source (CR-86, CR-91, CR-92, CR-96): Rondi does not yet implement
+  the one-second rule of CR-86 or the 1-second step rule of CR-91, and
+  differs on the open one-second patterns of CR-96 (vectors `616` to
+  `622`, expectation `divergent`).
 
 ## Tests
 
