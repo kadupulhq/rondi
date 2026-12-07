@@ -121,7 +121,7 @@ Image bytes are never compared (see GR-90). Before comparison:
 | Normalization | Reason |
 |---|---|
 | A PNG image in standard output or in an inspected file becomes `<PNG WxH>` with the width and height of its IHDR chunk | pixels depend on the font stack and renderer |
-| An SVG, PDF or EPS image becomes `<SVG>`, `<PDF>` or `<EPS>` | the same; Rondi does not write them (RD-006) |
+| An SVG, PDF or EPS image becomes `<SVG>`, `<PDF>` or `<EPS>` | the same; Rondi writes SVG and refuses PDF and EPS (RD-006) |
 | The number after `image = BLOB_SIZE:` becomes `*` | the image size in bytes |
 | The work directory becomes `{CWD}` | absolute paths in errors |
 | Text after `Compiled ` is dropped | the build stamp in the help banner |
@@ -1972,8 +1972,9 @@ compared is the PNG width and height, the size line, the print lines, the
 PDF and EPS for `--imgformat SVG|PDF|EPS`, with the same size line and
 `graphv` keys as PNG (481x155 for `LINE1:x#ff0000:x` in every format;
 `imgformat-001` to `-006`, `out-013`, `-016` to `-019`). The documents
-themselves are specified in [graph-svg.md](graph-svg.md). Rondi policy
-(RD-006): these formats are refused before any output with
+themselves are specified in [graph-svg.md](graph-svg.md). Rondi writes
+SVG (graph-svg.md lists the cases it does not match yet). Rondi policy
+(RD-006): PDF and EPS are refused before any output with
 `ERROR: RRDtool graph format <FORMAT> is unsupported`, exit 1.
 
 **GR-91** (bb; compat). PNG size. The reference renders any image whose
@@ -1991,8 +1992,8 @@ that `--zoom` brings within it renders (`-w 40000 --zoom 0.5` prints
 width still costs the reference memory per pixel column (822 MB for
 `-w 100000000`); `graphv` prints its keys. Data formats are not limited
 (`limit-017`), and SVG, PDF and EPS accept any size (EPS prints the Cairo
-warning above a 32767-pixel side but exits 0; Rondi refuses those formats,
-GR-93). An image side past 2^31 − 1 pixels wraps in the reference's
+warning above a 32767-pixel side but exits 0; Rondi writes SVG of any size
+and refuses PDF and EPS, GR-93). An image side past 2^31 − 1 pixels wraps in the reference's
 32-bit sizes (`-h 2147483647` prints `481x-2147483608`); Rondi prints the
 unwrapped size, with the same Cairo error and exit status.
 
@@ -2018,7 +2019,7 @@ with the same output.
 
 | Rule | Reference | Rondi |
 |---|---|---|
-| GR-93 | writes SVG, PDF, EPS | refuses with `ERROR: RRDtool graph format <F> is unsupported` (RD-006) |
+| GR-93 | writes PDF, EPS | refuses with `ERROR: RRDtool graph format <F> is unsupported` (RD-006) |
 
 The replay test requires Rondi's standard error to contain the policy
 text for each of these vectors.
@@ -2050,7 +2051,7 @@ their class; the expectation stays RRDtool's. They are summarized here.
 
 | Vectors | Rule | Class | Rondi today |
 |---|---|---|---|
-| `imgformat-004` to `-006`, `out-013`, `-016` to `-019` | GR-93 | policy | refuses SVG, PDF, EPS |
+| `imgformat-005`, `-006`, `out-017`, `-018` | GR-93 | policy | refuses PDF, EPS |
 | `def-073` | GR-43 | defect | `-Z` with a missing DS gives `nan`; the reference prints another value (`-5.438596`) |
 | `grid-dash-011`, `line-044`, `-045`, `hrule-027`, `-028`, `vrule-027`, `-028` | GR-24, GR-50, GR-54 | defect | no Cairo warning for zero or negative dashes |
 | `font-003`, `layout-049` (macOS); `font-019` (Linux) | GR-60 | defect | one font's metrics for every family |

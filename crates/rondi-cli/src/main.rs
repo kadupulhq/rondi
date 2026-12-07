@@ -16,9 +16,17 @@ mod graph_args;
 /// The rrdcached reads of `graph`, `graphv` and `xport`, written from
 /// docs/compatibility/graph.md.
 mod graph_daemon;
+/// Glyph outlines of SVG text, from the built-in bitmap face.
+mod graph_glyphs;
+/// The automatic grid of time graphs, from docs/compatibility/graph-svg.md.
+mod graph_grid;
 /// What `graph` and `graphv` print once a graph is done, written from
 /// docs/compatibility/graph.md.
 mod graph_report;
+/// The drawing of an SVG graph, built from the shared layout.
+mod graph_scene;
+/// The SVG writer, from docs/compatibility/graph-svg.md.
+mod graph_svg;
 /// Pure-Rust message localization for the CLI front ends.
 mod i18n;
 /// Text of graph PRINT and GPRINT items, written from
@@ -858,7 +866,9 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
         .as_secs() as i64;
     let options = graph_args::parse_graph(args, now)?;
     let filename = options.output.as_str();
-    if let graph_args::ImageFormat::Vector(name) = options.format {
+    if let graph_args::ImageFormat::Vector(name) = options.format
+        && name != "SVG"
+    {
         return Err(format!("RRDtool graph format {name} is unsupported").into());
     }
     let mut im = prepare_graph_image(GraphImageRequest {
@@ -1027,9 +1037,10 @@ fn graph_image_output(
     ] {
         output.report.integer(key, value);
     }
+    let svg = options.format == graph_args::ImageFormat::Vector("SVG");
     let kept = options.lazy
         && !output.to_memory
-        && lazy_output_is_current(output.filename, im.end - im.start, options.width, now);
+        && lazy_output_is_current(output.filename, im.end - im.start, options.width, now, !svg);
     if kept {
         return Ok(ControlFlow::Continue(()));
     }
@@ -1046,7 +1057,12 @@ fn graph_image_output(
     }
     output.duration_error = options.unusable_duration_format();
     let legends = graph_legends(&frame, &mut output.report);
-    paint_graph_png(im, options, &frame, &range, &legends, output)?;
+    if svg {
+        let scene = graph_scene::build(im, options, &layout_options(options), &frame, &range);
+        save_graph_svg(graph_svg::write_document(&scene), output);
+    } else {
+        paint_graph_png(im, options, &frame, &range, &legends, output)?;
+    }
     Ok(ControlFlow::Continue(()))
 }
 
@@ -1142,6 +1158,18 @@ fn paint_graph_png(
         save_graph_png(png, save_failed, output)?;
     }
     Ok(())
+}
+
+/// Stores or writes an SVG document. A file that cannot be written is
+/// reported on standard error and is not an error.
+fn save_graph_svg(document: Vec<u8>, output: &mut GraphOutput) {
+    if output.to_memory {
+        output.image = Some(document);
+    } else if write_output_file(output.filename, &document).is_err() {
+        // Compatibility: the size line is printed and the exit status is 0.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-72.
+        eprintln!("OOPS: Cairo has issues it can't even die: error while writing to output stream");
+    }
 }
 
 fn save_graph_png(
@@ -1265,7 +1293,13 @@ fn write_export_output(
 /// when it was modified within the time one pixel covers and starts with
 /// a readable PNG header; otherwise the libpng text is printed and the
 /// graph is drawn again.
-fn lazy_output_is_current(filename: &str, range: i64, width: i64, now: i64) -> bool {
+fn lazy_output_is_current(
+    filename: &str,
+    range: i64,
+    width: i64,
+    now: i64,
+    check_png: bool,
+) -> bool {
     let Ok(metadata) = std::fs::metadata(filename) else {
         return false;
     };
@@ -1279,6 +1313,11 @@ fn lazy_output_is_current(filename: &str, range: i64, width: i64, now: i64) -> b
     let pixel = range / width.max(1);
     if now.saturating_sub(modified) > pixel {
         return false;
+    }
+    // Compatibility: an SVG graph keeps any fresh file, whatever it holds.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-73.
+    if !check_png {
+        return true;
     }
     match png_header_status(filename) {
         Ok(()) => true,

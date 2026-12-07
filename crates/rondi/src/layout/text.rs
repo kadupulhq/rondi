@@ -30,8 +30,18 @@ pub fn advance(size: f64) -> f64 {
 
 /// Height of one line of text at `size` points.
 pub fn line_height(size: f64) -> f64 {
-    let em = pixels_per_em(size);
-    (em * ASCENT_UNITS / EM_UNITS).ceil() + (em * DESCENT_UNITS / EM_UNITS).ceil()
+    ascent(size) + descent(size)
+}
+
+/// Pixels from the top of a line of text to its baseline at `size` points.
+pub fn ascent(size: f64) -> f64 {
+    (pixels_per_em(size) * ASCENT_UNITS / EM_UNITS).ceil()
+}
+
+/// Pixels from the baseline to the bottom of a line of text at `size`
+/// points.
+pub fn descent(size: f64) -> f64 {
+    (pixels_per_em(size) * DESCENT_UNITS / EM_UNITS).ceil()
 }
 
 /// Width of `text` at `size` points. A tab advances to the next multiple of

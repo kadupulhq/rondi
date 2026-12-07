@@ -75,6 +75,11 @@ enum Opt {
     AddJsonTime,
     Utc,
     NoRrdtoolTag,
+    /// Flags the SVG renderer draws (graph-svg.md SV-24, SV-26, SV-32).
+    SlopeMode,
+    NoMinor,
+    DynamicLabels,
+    AltYGrid,
     /// Flags that only change pixels: accepted and otherwise ignored.
     Cosmetic,
     /// A value that only changes pixels and is never checked.
@@ -119,7 +124,7 @@ const GRAPH_TABLE: &[OptionSpec<Opt>] = &[
     value("y-grid", Some('y'), Opt::YGrid),
     value("left-axis-formatter", None, Opt::LeftFormatter),
     value("left-axis-format", None, Opt::LeftFormat),
-    flag("alt-y-grid", Some('Y'), Opt::Cosmetic),
+    flag("alt-y-grid", Some('Y'), Opt::AltYGrid),
     flag("logarithmic", Some('o'), Opt::Logarithmic),
     value("units-exponent", Some('X'), Opt::UnitsExponent),
     value("units-length", Some('L'), Opt::UnitsLength),
@@ -140,14 +145,14 @@ const GRAPH_TABLE: &[OptionSpec<Opt>] = &[
     value("color", Some('c'), Opt::Color),
     value("grid-dash", None, Opt::GridDash),
     value("border", None, Opt::Border),
-    flag("dynamic-labels", None, Opt::Cosmetic),
+    flag("dynamic-labels", None, Opt::DynamicLabels),
     value("zoom", Some('m'), Opt::Zoom),
     value("font", Some('n'), Opt::Font),
     value("font-render-mode", Some('R'), Opt::FontRenderMode),
     value("font-smoothing-threshold", Some('B'), Opt::FontSmoothing),
     flag("pango-markup", Some('P'), Opt::PangoMarkup),
     value("graph-render-mode", Some('G'), Opt::GraphRenderMode),
-    flag("slope-mode", Some('E'), Opt::Cosmetic),
+    flag("slope-mode", Some('E'), Opt::SlopeMode),
     value("imgformat", Some('a'), Opt::ImgFormat),
     flag("interlaced", Some('i'), Opt::Cosmetic),
     value("tabwidth", Some('T'), Opt::TabWidth),
@@ -158,7 +163,7 @@ const GRAPH_TABLE: &[OptionSpec<Opt>] = &[
     flag("utc", None, Opt::Utc),
     flag("disable-rrdtool-tag", None, Opt::NoRrdtoolTag),
     flag("alt-y-mrtg", None, Opt::Cosmetic),
-    flag("no-minor", None, Opt::Cosmetic),
+    flag("no-minor", None, Opt::NoMinor),
     value("graph-type", None, Opt::GraphType),
     // Compatibility: a short flag without a long form or visible effect.
     // Provenance: black-box compatibility test (repeat-014).
@@ -181,8 +186,8 @@ const XPORT_TABLE: &[OptionSpec<Opt>] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ImageFormat {
     Png,
-    /// SVG, EPS or PDF, which Rondi refuses (GR-93); the name is kept for
-    /// the message.
+    /// SVG, EPS or PDF. Rondi writes SVG and refuses EPS and PDF (GR-93);
+    /// the name is kept for the message.
     Vector(&'static str),
     Data(DataFormat),
 }
@@ -356,6 +361,10 @@ pub(crate) struct GraphArgs {
     pub(crate) xy_graph: bool,
     /// `--pango-markup`: legend text is measured without its markup.
     pub(crate) pango_markup: bool,
+    pub(crate) slope_mode: bool,
+    pub(crate) no_minor: bool,
+    pub(crate) dynamic_labels: bool,
+    pub(crate) alt_y_grid: bool,
 }
 
 /// `--y-grid`: hidden, or a grid step and label factor.
@@ -419,6 +428,10 @@ impl Default for GraphArgs {
             tab_width: None,
             xy_graph: false,
             pango_markup: false,
+            slope_mode: false,
+            no_minor: false,
+            dynamic_labels: false,
+            alt_y_grid: false,
         }
     }
 }
@@ -718,6 +731,10 @@ fn apply_graph_option(
             };
         }
         Opt::PangoMarkup => parsed.pango_markup = true,
+        Opt::SlopeMode => parsed.slope_mode = true,
+        Opt::NoMinor => parsed.no_minor = true,
+        Opt::DynamicLabels => parsed.dynamic_labels = true,
+        Opt::AltYGrid => parsed.alt_y_grid = true,
         Opt::FontSmoothing | Opt::Cosmetic | Opt::CosmeticValue => {}
         Opt::MaxRows | Opt::Json | Opt::ShowTime | Opt::EnumDs => {
             unreachable!("xport option in the graph table")
