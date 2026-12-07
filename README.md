@@ -91,7 +91,7 @@ For systemd deployments, `packaging/systemd/rondi-rrdcached.service` is the pack
 
 The unauthenticated `rrdcached` adapter refuses to serve as root unless `-B` with `-b` confines its paths. A Unix socket defaults to `0600`; use `-m` or `-s` to explicitly configure broader access.
 
-Graph, export, dump, and restore outputs are opened as RRDtool opens them: new files get mode `0666` less the umask, and symbolic links, hard links, FIFOs and devices are written through. `dump` refuses an output that is its own input, and `resize` creates `resize.rrd` exclusively instead of rewriting an existing file or following a link there. A failed forced restore preserves a pre-existing destination, although an I/O failure can leave partially written contents. XML restore is limited to 4096 data sources, 4096 archives, and one million rows and values; oversized dumps fail before destination creation. These are deliberate safety differences from RRDtool.
+Graph, export, dump, and restore outputs are opened as RRDtool opens them: new files get mode `0666` less the umask, and symbolic links, hard links, FIFOs and devices are written through. `resize` opens `resize.rrd` the same way, except that a FIFO or device there fails as in RRDtool. `dump` and `resize` refuse an output that is their own input. A failed forced restore preserves a pre-existing destination, although an I/O failure can leave partially written contents. XML restore is limited to 4096 data sources, 4096 archives, and one million rows and values; oversized dumps fail before destination creation. These are deliberate safety differences from RRDtool.
 
 The current `rrdtool` alias supports tested fetch and update paths against version 0003-0005 `.rrd` layouts on 64-bit little-endian targets. Time parsing includes tested RRDtool absolute, relative, and calendar forms. It also accepts RRDtool's stdin command mode (`rrdtool -`), used by Kadupul's poller, with tested `update --template` handling. For example:
 
@@ -112,7 +112,7 @@ For supported basic data sources, `tune` also accepts `--maximum`, `--data-sourc
 rrdtool tune /tmp/sample.rrd DS:errors:COUNTER:600:0:U RRA#0:+100
 ```
 
-`resize` supports tested v3/v4 archives and follows RRDtool's fixed output filename. Run it from the directory where `resize.rrd` should be created; the destination must not already exist:
+`resize` supports tested v3/v4 archives and follows RRDtool's fixed output filename. Run it from the directory where `resize.rrd` should be written; an existing `resize.rrd` is rewritten in place and a symbolic link there is followed:
 
 ```sh
 cd /tmp

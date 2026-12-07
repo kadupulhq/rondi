@@ -116,30 +116,39 @@ its rows and current row changed by RZ-5 or RZ-6, and everything else
 other archives) copied byte for byte. The output length is the input's
 layout length plus or minus *k* times the data source count times 8.
 
-**RZ-12** (black-box; should). The output is opened for writing with
-create-and-truncate semantics, not written to a temporary file:
+**RZ-12** (black-box; must). The output is opened for reading and writing
+with create-and-truncate semantics, not written to a temporary file:
 
 - A new `resize.rrd` gets mode 0666 minus the umask.
 - An existing regular file is truncated and rewritten in place: it keeps its
   inode, its permission bits and every hard link to it.
-- A symbolic link named `resize.rrd` is followed and its target rewritten.
+- A symbolic link named `resize.rrd` is followed and its target rewritten;
+  a dangling link creates its target.
 - If it cannot be opened, the command fails with
   `Can't create 'resize.rrd': <system error text>`, for example
-  `Permission denied` for a read-only file and `Is a directory`.
+  `Permission denied` for a read-only or a write-only file (it is opened for
+  reading too) and `Is a directory`. The name is always the literal
+  `resize.rrd`.
+- The opened file is then sized to the output length. When that fails the
+  command fails with the same `Can't create 'resize.rrd'` prefix and leaves
+  the file as the open left it (an existing file or link target is empty):
+  `File too large` past the file size limit when the size-limit signal
+  (`SIGXFSZ`) is ignored; otherwise the signal ends the process. A FIFO (whose open does not
+  wait, as it is opened for reading too) fails with
+  `Operation not supported`, and a link to a device such as `/dev/null` or
+  `/dev/zero` with `Operation not supported by device` (observed on macOS
+  arm64; the texts on Linux are not pinned).
 
-A replacement should reproduce the mode rule and the in-place rewrite of an
-existing regular file. Following a symbolic link is a defect (a fixed name
-in the working directory followed through a link can overwrite any file the
-user can write); a replacement may refuse it. Rondi diverges from all of
-RZ-12 except the mode rule (RZ-div-existing-output).
+Rondi reproduces all of this except RZ-13.
 
 **RZ-13** (black-box; defect). Because of RZ-12, an input named
-`./resize.rrd` (or any other spelling of the output's path) is truncated
-by the output open before it is read: RRDtool then fails with
+`./resize.rrd` (or any other spelling of the output's path: an absolute
+path, or a symbolic or hard link that `resize.rrd` is to the input) is
+truncated by the output open before it is read: RRDtool then fails with
 `Do not know how to handle RRD version ` and leaves a damaged 1728-byte
-`resize.rrd` (vector `007`). The original data is lost. A replacement must
-not destroy its input; refusing the command (as Rondi does) is the expected
-behavior.
+`resize.rrd` (vector `007`). The original data is lost. A
+replacement must not destroy its input; Rondi refuses the command
+(RZ-div-own-input).
 
 ## 4. Inputs that do not match their header
 
@@ -185,8 +194,11 @@ current row), the command fails with the error above, after printing any
 warnings for trailing bytes.
 
 **RZ-18** (black-box; defect). RZ-14 and RZ-17 leave a partial or invalid
-`resize.rrd` behind on failure. A replacement should not leave a partial
-output; reproducing it is accepted while byte compatibility is the goal.
+`resize.rrd` behind on failure, and so does a failed sizing (RZ-12). A
+replacement should not leave a partial output; reproducing it is accepted
+while byte compatibility is the goal. Rondi also leaves the output, never
+removing the path, when a later write fails (not observed in RRDtool, whose
+writes cannot fail once the file is sized under these conditions).
 
 ## 5. Sizes
 
@@ -195,6 +207,11 @@ output; reproducing it is accepted while byte compatibility is the goal.
 or the disk fills; it ran for minutes without finishing. This is not
 pinned. A replacement should refuse a result it cannot write, with an
 `ERROR:` line, before creating `resize.rrd`.
+Rondi measures the free space of the file system that holds an existing
+`resize.rrd` (or its link target), or else the working directory, counts
+an existing output's length as free since it is rewritten in place, and
+fails with `Can't create 'resize.rrd': No space left on device` before
+opening anything.
 
 **RZ-20** (black-box; should). When a declared row count is so large that
 the file's implied length overflows (for example 2^61 + 10 rows), Rondi
@@ -212,27 +229,27 @@ argument text only, so `./resize.rrd`, an absolute path or a link to
 
 ## Summary by class
 
-Must reproduce exactly: RZ-1 to RZ-11, RZ-14 to RZ-17.
+Must reproduce exactly: RZ-1 to RZ-12, RZ-14 to RZ-17.
 
-Should reproduce: RZ-12 (except following links), RZ-20.
+Should reproduce: RZ-20.
 
-Reference defects not to copy: RZ-12's symbolic link following, RZ-13,
-RZ-18 (partial outputs, currently reproduced), RZ-19, RZ-21.
+Reference defects not to copy: RZ-13, RZ-18 (partial outputs, currently
+reproduced), RZ-19, RZ-21.
 
 ## Known divergences
 
 Current Rondi against RRDtool 1.11.0, as of this specification:
 
-- RZ-div-existing-output (RZ-12, RZ-13): Rondi creates `resize.rrd`
-  exclusively. When the name already exists (regular file,
-  symbolic link or directory) it fails with
-  `Can't create '<absolute path>': File exists` and changes nothing, where
-  RRDtool rewrites the file in place, follows the link, or reports
-  `Can't create 'resize.rrd': Is a directory`. This is intentional (safer);
-  the absolute path in the message is not pinned by vectors. A new file
-  gets 0666 minus the umask, as in RRDtool.
+- RZ-div-own-input (RZ-13): when the opened `resize.rrd` is the input
+  file itself (the same device and inode, whether named `./resize.rrd`, by
+  an absolute path, or through a symbolic or hard link), Rondi fails with
+  `refusing to write resize.rrd over its input` before truncating anything,
+  and the input and every name for it are unchanged. RRDtool truncates the
+  input and fails (vector `007`). Without Unix file identity (device and
+  inode), Rondi cannot tell and refuses every resize. This is intentional
+  ([COMPATIBILITY_DEFECTS.md](../COMPATIBILITY_DEFECTS.md) ID-005).
 
-No other difference was found: Rondi matches the other 87 vectors on macOS
+No other difference was found: Rondi matches the other 91 vectors on macOS
 arm64.
 
 ## Tests

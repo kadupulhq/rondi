@@ -575,13 +575,10 @@ fn d12_restore_over_a_longer_file_truncates_it() {
     assert!(common::masked_rrd(&ro) == common::masked_rrd(&up[..ro.len()]));
 }
 
-// A restore target and a dump output file are written through a symbolic
-// or hard link, as RRDtool does (cli.md CLI-80). resize.rrd stays a
-// deliberate safety deviation: RRDtool follows a link there, Rondi creates
-// the file exclusively and leaves the link's target untouched
-// (resize.md RZ-div-existing-output).
+// A restore target, a dump output file and resize.rrd are written through
+// a symbolic or hard link, as RRDtool does (cli.md CLI-80, resize.md RZ-12).
 #[test]
-fn outputs_follow_links_except_resize() {
+fn outputs_follow_links() {
     let Some(sides) = common::Sides::new(SOURCE, &[]) else {
         return;
     };
@@ -599,23 +596,55 @@ fn outputs_follow_links_except_resize() {
         &["restore", "-f", "s.xml", "link.rrd"],
         &["restore", "-f", "s.xml", "hard.rrd"],
         &["dump", "s.rrd", "link.xml"],
+        &["resize", "s.rrd", "0", "GROW", "1"],
     ] {
         sides.assert_same(args);
     }
     assert_same_restored(&sides, "v1");
     assert_same_restored(&sides, "v3");
     sides.assert_same_file("v2");
-    let output = std::process::Command::new(sides.rondi())
-        .args(["resize", "s.rrd", "0", "GROW", "1"])
-        .current_dir(&sides.ro)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert_eq!(std::fs::read(sides.ro.join("v4")).unwrap(), b"keep");
+    sides.assert_same_file("v4");
     assert!(
         std::fs::symlink_metadata(sides.ro.join("resize.rrd"))
             .unwrap()
             .file_type()
             .is_symlink()
     );
+}
+
+// Rondi policy, not RRDtool behavior: resize.rrd naming the input through
+// a symbolic or hard link is refused before anything is truncated, where
+// RRDtool destroys the input (resize.md RZ-13, COMPATIBILITY_DEFECTS.md
+// ID-005).
+#[test]
+fn resize_refuses_to_overwrite_its_input() {
+    let Some(sides) = common::Sides::new(SOURCE, &[]) else {
+        return;
+    };
+    let original = std::fs::read(sides.ro.join("s.rrd")).unwrap();
+    for link in ["symbolic", "hard"] {
+        let output = sides.ro.join("resize.rrd");
+        if link == "symbolic" {
+            std::os::unix::fs::symlink("s.rrd", &output).unwrap();
+        } else {
+            std::fs::hard_link(sides.ro.join("s.rrd"), &output).unwrap();
+        }
+        let result = std::process::Command::new(sides.rondi())
+            .args(["resize", "s.rrd", "0", "GROW", "1"])
+            .current_dir(&sides.ro)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1), "{link}: {result:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&result.stderr),
+            "ERROR: refusing to write resize.rrd over its input\n",
+            "{link}"
+        );
+        assert_eq!(
+            std::fs::read(sides.ro.join("s.rrd")).unwrap(),
+            original,
+            "{link}"
+        );
+        std::fs::remove_file(&output).unwrap();
+    }
 }
