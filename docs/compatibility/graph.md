@@ -686,8 +686,7 @@ value that is not an integer fails with `ERROR: Bad debug value: <value>`
 before the element's other fields are checked. A DEF with a value of 1,
 once its fields passed their checks, writes this block to standard
 error: a line of 33 `=`, then `DEF   : <element>`, `VNAME : <name>`,
-`RRD   : <file>`, `DS    : <ds>`, `CF    : <n>` (0 AVERAGE, 1 MIN, 2 MAX,
-3 LAST), `START : (<start>)`, `STEP  : (<step= or the image step>)`,
+`RRD   : <file>`, `DS    : <ds>`, `CF    : <n>` (codes: GR-118), `START : (<start>)`, `STEP  : (<step= or the image step>)`,
 `END   : (<end>)`, `REDUCE: (<n of reduce=, else 0>)`,
 `DAEMON: <address>`, and the line of `=` again. Other values and other
 elements: Unsettled questions.
@@ -772,15 +771,9 @@ be shifted by a VDEF (`element-050`).
   when there is no `:` after the file, `... of CF in <element>` when there
   is no CF field. A bare `DEF` is **undefined** (the reference crashes,
   `def-014`).
-- CF is `AVERAGE`, `MIN`, `MAX`, `LAST` (case sensitive); anything else
-  fails with `ERROR: bad CF: <cf>` (`def-001` to `-008`). Exception, not
-  covered by vectors: RRDtool 1.11.0 also accepts the Holt-Winters names
-  `HWPREDICT`, `MHWPREDICT`, `SEASONAL`, `DEVSEASONAL`, `DEVPREDICT` and
-  `FAILURES` and
-  reads the archive of that CF (black-box `xport` and `graph` on a file
-  with an implicit group); Rondi rejects them with `bad CF` (open gap,
-  `COMPATIBILITY_DEFECTS.md`). Which archive
-  serves a CF the file lacks is not covered here; `f.rrd` has all four.
+- CF is one of the names of GR-116; anything else fails with
+  `ERROR: bad CF: <cf>` (`def-001` to `-008`). The archive a CF reads is
+  GR-119.
 - The file is opened when the graph is computed, after all elements are
   parsed: `ERROR: opening '<file>': <strerror>`,
   `ERROR: reached EOF while loading header rrd->stat_head` for a short
@@ -823,7 +816,8 @@ steps works on their common window (`def-070`, `-071`, GR-48).
 
 **GR-98** (bb; compat). Fetch reuse. A DEF takes the data an earlier DEF
 read, instead of reading its file, when both have the same file name as
-written, the same CF, the same `reduce=` CF (AVERAGE when not given),
+written, the same CF, the same `reduce=` CF (AVERAGE when not given; for
+`FAILURES` see GR-121),
 the same window start and end compared in their low 32 bits, and the
 same daemon address, and the later DEF's `step=` (or the image step)
 equals the earlier DEF's step after reduction. The data source is not
@@ -930,6 +924,111 @@ values and times over that window (`prep-060` to `-062`, `-095`). `SHIFT`
 (GR-55) moves the series by its offset truncated toward zero to whole
 steps of that series: with a 300 s step, 150 and -150 do not move it and
 450 moves it by 300 (`prep-063` to `-079`).
+
+### Holt-Winters consolidation functions
+
+Terms. *HW CF*: `HWPREDICT`, `MHWPREDICT`, `SEASONAL`, `DEVSEASONAL`,
+`DEVPREDICT`, `FAILURES`. *Classic CF*: `AVERAGE`, `MIN`, `MAX`, `LAST`.
+The rules below were settled by black-box runs of RRDtool 1.11.0 on macOS
+arm64, Linux aarch64 and Linux x86_64; the vectors are the `hwdef` suite
+(`crates/rondi-cli/tests/hwdef_spec_vectors.rs`).
+
+**GR-116** (bb; compat). DEF CF names. The CF field of a DEF, positional
+or `cf=`, accepts the four classic names and the six HW names, matched
+exactly and case sensitively. Anything else, including lower or mixed
+case and a name with surrounding spaces, fails when the element is parsed
+with `ERROR: bad CF: <field>` (the field as written, spaces kept), before
+any file is opened.
+
+**GR-117** (bb; compat). `reduce=` accepts the same ten names with the
+same matching; anything else fails with `ERROR: bad reduce CF: <field>`
+(GR-43). An HW name used as a reduce CF combines a bucket as `AVERAGE`
+does, except `FAILURES`, which combines as `MAX` (the mapping of GR-97).
+
+**GR-118** (bb; compat). `debug=1` codes (GR-96). The `CF` and `REDUCE`
+lines print `AVERAGE` 0, `MIN` 1, `MAX` 2, `LAST` 3, `HWPREDICT` 4,
+`SEASONAL` 5, `DEVPREDICT` 6, `DEVSEASONAL` 7, `FAILURES` 8,
+`MHWPREDICT` 9. `REDUCE` prints the code of the `reduce=` name as given
+(0 when absent), not of the function it combines as. The block is written
+at parse time, so a CF the file lacks still prints it.
+
+**GR-119** (bb; compat). Archive choice. A DEF on any CF reads the
+archive, rows and row stamps that `rrdtool fetch <file> <CF> -s <start>
+-e <end> -r <r>` reads, where *r* is the DEF's `step=` or, without one,
+the image step (GR-47), and the window is the DEF's (fetch.md FE-2 to
+FE-5):
+
+- An HW CF is served only by archives with that exact CF. A one-PDP
+  classic archive never serves it, and a one-PDP HW archive never serves
+  a classic CF.
+- Several archives of one HW CF compete by coverage, then by nearness of
+  the row length to *r*, then by file order.
+- With no archive of the CF, the DEF fails with
+  `ERROR: the RRD does not contain an RRA matching the chosen CF` in
+  `xport`, `graph` and `graphv`. With `-Z` (graph and graphv) the DEF gives
+  unknown values over its window, as for a missing file (GR-43).
+- Archive links that are out of range (create.md CR-35) do not affect the
+  choice; a CF the file does not hold fails as above.
+
+**GR-120** (bb; compat). Default reduction. When the wanted step is
+coarser than the archive step (GR-47) and no `reduce=` is given, a DEF on
+`HWPREDICT`, `MHWPREDICT`, `SEASONAL`, `DEVSEASONAL` or `DEVPREDICT`
+combines each bucket as `AVERAGE`, and a DEF on `FAILURES` as `MAX`, so a
+coarse `FAILURES` bucket is 1 when any of its rows is a violation.
+Buckets, edge buckets and the SANITY CHECK error are those of GR-47. The
+same holds in `graph` and `graphv` when the width or `--step` makes the
+image step coarse.
+
+**GR-121** (bb; compat). Fetch reuse with HW CFs. GR-98 compares the
+`reduce=` name as given, an absent `reduce=` counting as `AVERAGE`, not
+the function GR-120 applies. So, for the same file, window and step,
+`DEF:a=f:x:FAILURES` followed by `DEF:b=f:x:FAILURES:reduce=AVERAGE`
+gives `b` the `MAX` buckets of `a`, and in the opposite order the DEF
+without `reduce=` gets the `AVERAGE` buckets. `reduce=MAX` and
+`reduce=FAILURES` are different names and do not share a fetch with each
+other or with an absent `reduce=`, although all three combine as `MAX`.
+For the other HW CFs sharing a fetch never changes a value.
+
+**GR-122** (bb; compat). After reading, an HW series is an ordinary
+series: CDEF, VDEF, PRINT and GPRINT (both forms), `:strftime`, drawing
+elements, legends, xport columns, autoscaling and the image treat it as a
+classic series with the same values. Its values are those `fetch`
+returns (holt-winters.md HW-10 to HW-26), and xport and PRINT format them
+as for any series (format-strings.md FS-52), so a value just below a
+decimal tie can print one unit higher in the last digit than `fetch`
+prints it (`1.5143195313e+01` in xport, `1.5143195312e+01` in fetch for
+15.14319531249999962).
+
+**GR-123** (bb; compat, partly undefined). rrdcached and crafted files.
+
+- Through a daemon (GR-37) a DEF on an HW CF sends its CF name unchanged.
+  The daemon chooses the archive as `fetch` does with *r* the file step,
+  so the DEF gets the finest covering archive of that CF whatever its
+  `step=`, and then reduces it by GR-120 or its `reduce=`. A CF the file
+  lacks fails with `ERROR: rrdcached@<address>: rrd_fetch_r failed: the
+  RRD does not contain an RRA matching the chosen CF`, or with `-Z` gives
+  unknown values.
+- An archive whose stored CF name is unknown (crafted bytes). A local
+  read of such a file still serves any CF another archive holds; the
+  error for the last unknown name, `ERROR: unknown consolidation function
+  '<name>'`, stays set and is reported after the complete output (the
+  xport document, the `graphv` keys, the image or the data export) with
+  exit status 1. It stays set across later DEFs, is set again by a DEF
+  that reuses the fetch (GR-98) or whose data source is missing, is
+  replaced by a later unreachable-daemon error (GR-26) and by a later
+  error of the same kind, and is cleared by a later DEF whose file cannot
+  be read under `-Z` (a missing file or a CF the file lacks), as GR-43's
+  daemon error is. If no archive serves the CF, the "does not contain an
+  RRA" error replaces it. Read through a daemon, the file gives its rows
+  and no error. This holds for classic CFs too.
+- An archive of 0 rows (an HW period of 0, create.md CR-35). On macOS
+  and Linux aarch64 a DEF on it gives unknown rows; on Linux x86_64 the
+  reference dies from SIGFPE. **Undefined** (open.md OP-9). Rondi refuses
+  a DEF that selects such an archive and whose window holds the file's
+  last update with `ERROR: unsupported RRD operation: RRD step, pdp_cnt or
+  row_cnt is zero` and exit status 1, also under `-Z`, as its `fetch`
+  does (`COMPATIBILITY_DEFECTS.md` ID-006); a window wholly before or
+  after the last update gives unknown rows, as in the reference.
 
 ## 6. CDEF and VDEF
 
@@ -1207,7 +1306,8 @@ bytes is cut to 200 (format-strings.md FS-7).
 
 **GR-97** (bb; compat). The CF form also accepts the archive functions of
 Holt-Winters data: `HWPREDICT`, `MHWPREDICT`, `SEASONAL`, `DEVPREDICT`
-and `DEVSEASONAL` read as `AVERAGE`, `FAILURES` as `MAX`. The CF form
+and `DEVSEASONAL` read as `AVERAGE`, `FAILURES` as `MAX`; the same
+mapping reduces Holt-Winters DEFs (GR-117, GR-120). The CF form
 skips infinite rows as well as unknown ones. Provenance: black-box
 compatibility test (`graph_data_differential` print formatters,
 `alias_modes` CDEF and VDEF scalars) and probes of each name.
