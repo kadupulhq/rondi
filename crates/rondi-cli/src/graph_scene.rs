@@ -452,11 +452,29 @@ impl Builder<'_> {
         let element = &self.im.elements[index];
         let Some(color) = element.color else { return };
         let plot = self.plot;
-        let zero = plot.y(0.0).clamp(plot.top, plot.bottom);
+        // The base is 0 kept within the graph; a scale that cannot place a
+        // value (0 on a logarithmic one) puts it at the bottom.
+        let at = |value: f64| {
+            let y = plot.y(value);
+            if y.is_nan() {
+                plot.bottom
+            } else {
+                y.clamp(plot.top, plot.bottom)
+            }
+        };
+        let zero = at(0.0);
         let heights = self.heights(values);
         let base_heights: Vec<f64> = bases
             .iter()
-            .map(|base| base.map_or(zero, |value| plot.y(value)))
+            .map(|base| {
+                base.map_or(zero, |value| {
+                    if plot.y(value).is_nan() {
+                        plot.bottom
+                    } else {
+                        plot.y(value)
+                    }
+                })
+            })
             .collect();
         if let Some(second) = element.color2 {
             // SV-34: the quadrilaterals stand on the graph bottom.

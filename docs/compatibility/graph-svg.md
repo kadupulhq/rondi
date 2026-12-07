@@ -710,7 +710,8 @@ the automatic x grid, gradient areas under `--slope-mode`, Pango markup
 weights, fonts named by `--font` or `RRD_DEFAULT_FONT` (SV-83), the
 per-host metrics of zoomed text (SV-80) and the extra y labels of SV-81
 and SV-102. Data under `--logarithmic` are placed on the logarithmic
-scale but the grid stays linear. The grid follows the local time offset
+scale but the grid stays linear; values of 0 or below leave a gap and an
+AREA stands on the graph bottom (neither probed against RRDtool). The grid follows the local time offset
 at the start of the graph through the whole range, so lines after a
 daylight saving change move by the change. The gradient areas of SV-34
 stand on the graph bottom also for `STACK`, which no vector covers. A `--y-grid` of more than 65535 lines is not drawn.
