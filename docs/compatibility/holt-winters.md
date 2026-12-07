@@ -3,7 +3,10 @@
 Status: complete for create-time state (section 1), `info` and `dump`
 output (section 1a), `update` (sections 2 and 3) and `tune` (section 4).
 Rondi implements `create`, `info`, `dump`, `update` and `tune` for these
-archives.
+archives. Section 5 (several PDPs per row, several groups, other archive
+orders, links to the wrong type) is specified but implementation pending,
+except where its rules say otherwise; structure changes by `tune` are in
+[`tune-modify.md`](tune-modify.md) TM-68 to TM-74.
 `fetch` and `restore` of these archives are covered by the vectors and by
 the specifications of those commands, not restated here.
 
@@ -48,7 +51,8 @@ the inode, but it does depend on the output file name (`s.rrd`, `h3.rrd`,
 not specified here. A replacement may choose any value in range;
 comparisons of created files mask this slot as they mask the current rows
 (CR-46): the `create` suite's masked form zeroes parameter slot 4 of every
-`SEASONAL` and `DEVSEASONAL` archive. Rondi stores 0 for an archive
+`SEASONAL` and `DEVSEASONAL` archive. Archives that `tune` adds get a
+value that varies between runs instead (`tune-modify.md` TM-72). Rondi stores 0 for an archive
 defined on the command line (a template's stored value is copied,
 `create.md` CR-52). See "Open questions".
 
@@ -227,8 +231,10 @@ updated together, PDP by PDP, after the PDP's value *x* is known
 each DS independently, one PDP is processed in the order HW-11 to HW-17,
 across all six archive types at once; HW-17 records triggers, and HW-18
 runs at most once per `update` command, after its last argument. The archives are linked by `dependent_rra_idx`
-(`create.md` CR-35); a file has at most one archive of each type. Classic
-archives are consolidated as `update.md` section 7 says, independently.
+(`create.md` CR-35). Sections 2 and 3 describe one group, one archive of
+each type with one PDP per row, in the order `create` writes them; section 5
+covers every other file. Classic archives are consolidated as `update.md`
+section 7 says, independently.
 
 Let *I*, *I'*, *T*, *T'*, *n*, *n'* be the prediction archive's CDP
 `intercept`, `last_intercept`, `slope`, `last_slope`, `nan_count` and
@@ -612,6 +618,103 @@ archive they tune, with `--<long option> is not supported by Rondi`.
 Rondi now implements HW-30 to HW-35 in the CLI and in rrdcached's `TUNE`,
 which reads its options the same way (`rrdcached.md` RC-90).
 
+## 5. Other files
+
+These rules cover files that `create` with several prediction words,
+`tune` (TM-68 to TM-74), `restore` or editing produce. They were observed
+on macOS arm64 and reproduced by the model of the Vectors section; vectors
+`217` to `224` hold the same results on Linux aarch64, and on Linux x86_64
+except for `220` to `223`, whose rounding differs as HW-19 says (the model
+reproduces those overrides too).
+
+**HW-22** (black-box; must, implementation pending). More than one PDP per
+row. `tune --step` multiplies the PDPs per row of Holt-Winters archives as
+of any other (TM-74), and `restore` keeps any `<pdp_per_row>`. When every
+archive of a group has *p* > 1 PDPs per row, a run of *m* PDPs (`update.md`
+UP-23) is applied to each of them as follows instead of sections 2 and 3:
+
+- The archive is consolidated as a classic `LAST` archive with its own *p*
+  and with its stored `xff` (parameter slot 0, 0 in files `create` and
+  `tune` make): CDP slots 0, 1, 8 and 9 and the rows follow `update.md`
+  UP-24 to UP-30. For FAILURES this overwrites the start of the history
+  bytes.
+- CDP slots 2 to 7 are not changed, except the season counter in slot 6
+  of SEASONAL and DEVSEASONAL (last item): there is no prediction,
+  learning, prefetch or failure history.
+- SEASONAL and DEVSEASONAL write no row at all when the run completes two
+  or more rows: their current row advances by the number of rows
+  completed, at most their row count, and the rows keep their old values.
+  A run that completes one row writes it as `LAST` does.
+- The season counter of HW-17 is stepped once per PDP of the run, at most
+  as many times as the archive has rows, with the positions *r₀* + 1,
+  *r₀* + 2, ... (mod the row count) in place of the current row, where
+  *r₀* is the current row before the run. Triggers lead to the HW-18 pass
+  as usual, which smooths the stored `LAST` rows.
+
+Rondi refuses such a file (vectors `217` to `219`, `unsupported`). A group
+whose archives differ in *p*, some 1 and some more, is open (Open
+questions).
+
+**HW-23** (open). A group whose archives differ in PDPs per row, some 1
+and some more, which `tune` can make by adding an archive to a stretched
+group and `restore` by editing. Treating every archive as `LAST` once any
+of them has *p* > 1 does not reproduce RRDtool (0 of 40 crafted series),
+and no other rule was found. Rondi refuses such a file.
+
+**HW-24** (black-box; must, implementation pending). Several groups. Two
+prediction words in `create` (each implicit one creates its own group,
+CR-36) or `tune` additions give a file several groups. Each group is
+updated by sections 2 and 3 (or HW-22) through its own links, without
+reading another group's state, with one exception: the HW-18 pass is
+file-wide. When any SEASONAL or DEVSEASONAL archive of the file triggers
+during a command, the pass runs after the command over every SEASONAL and
+DEVSEASONAL archive of the file. Each is smoothed with its own window and
+period (a window stored by `tune --smoothing-window`, HW-30, applies only
+to the archive it was written to; a window of 0 at version `0004` smooths
+nothing) and skipped when its own rows hold an unknown value, and each
+SEASONAL adds its mean to the prediction archive it links to. Vectors `220`
+and `221` (`unsupported`; Rondi refuses a file with two prediction
+archives).
+
+**HW-25** (black-box; must, implementation pending for FAILURES). Archive
+order. For each PDP the Holt-Winters archives are processed one at a time
+in file order. Each reads another archive's CDP words as they stand at its
+own turn: an archive earlier in the file has already been updated for
+this PDP, a later one has not. The words read (RS-53 slots) are:
+
+| Archive | Reads |
+|---|---|
+| prediction | *s*: word 3 of its SEASONAL when that precedes it, else word 2 |
+| SEASONAL | when its prediction archive precedes it, the new level from that archive's word 2 instead of computing it (HW-12) |
+| DEVSEASONAL | *I*, *T*, *n* of HW-12 from its prediction archive's words 3, 5 and 7 when that precedes it, else words 2, 4 and 6; *s* as the prediction archive reads it |
+| DEVPREDICT | word 3 of the archive it links to when that precedes it, else word 2 |
+| FAILURES | the deviation *d* of HW-14: word 3 of its DEVSEASONAL when the SEASONAL archive (the one the prediction archive links to) precedes the FAILURES archive, else word 2; *p̂* as DEVSEASONAL reads it |
+
+Every choice but the last reads the value sections 2 and 3 use, so only
+FAILURES depends on the order: when exactly one of SEASONAL and DEVSEASONAL
+precedes FAILURES, *d* is the previous PDP's deviation (DEVSEASONAL after
+FAILURES) or the coefficient prefetched for the next position (DEVSEASONAL
+before, SEASONAL after). Checked for runs of one and two PDPs (HW-20); in
+runs of three or more FAILURES writes 0 in any order (HW-21). Rondi
+updates such files but reads the deviation in the order-independent way, so
+its FAILURES history differs (vector `222`, `divergent`; `223` without
+spikes matches).
+
+**HW-26** (black-box; must, implementation pending). Links that name the
+wrong type. DEVPREDICT and FAILURES are covered by the Open questions
+entry. When the HW-18 pass reaches a SEASONAL archive whose link does not
+name a `HWPREDICT` or `MHWPREDICT` archive, the command fails with
+`ERROR: apply smoother: SEASONAL rra doesn't have valid dependency: <CF>`,
+where *CF* is the consolidation function of the archive the link names
+(observed for links naming `AVERAGE`, `SEASONAL`, `DEVSEASONAL`,
+`DEVPREDICT` and `FAILURES` archives), exit status 1. Which archive fails
+first when several have such links is not pinned. The command's updates have already been written: the file
+holds them and its last update time is the command's last one. A file
+whose smoothing window is too small to smooth (HW-18) never fails this
+way. `tune DELRRA` produces such links (TM-68; vector `224`,
+`unsupported`). How the prediction, SEASONAL and DEVSEASONAL archives
+update with such links is open.
+
 ## Open questions
 
 - Dependency indexes that name an archive of the wrong type (for example
@@ -632,20 +735,17 @@ which reads its options the same way (`rrdcached.md` RC-90).
     *primary_value* to it and keeps its history.
   - In runs of three or more PDPs (HW-21) DEVPREDICT writes unknown and
     FAILURES writes 0 whatever the link.
-  Still open: a wrong-type link on the prediction, SEASONAL or
-  DEVSEASONAL archive also changes RRDtool's results. No vector pins
-  these, and Rondi refuses an `update` on such a file before writing
-  anything.
+  Still open: how a wrong-type link on the prediction, SEASONAL or
+  DEVSEASONAL archive changes their updates (HW-26 gives the one pinned
+  outcome, the smoother error). No vector pins the rest, and Rondi
+  refuses an `update` on such a file before writing anything.
 
-- Holt-Winters archives with more than one PDP per row. `create` gives
-  every Holt-Winters archive one PDP per row, but `restore` stores the
-  `<pdp_per_row>` of an edited dump. No vector pins how RRDtool updates
-  such a file; Rondi writes one row per PDP, so it refuses an `update`
-  on such a file before writing anything (test
-  `hw_archive_with_several_pdps_per_row_is_refused_untouched`). The
-  same holds for a group without exactly one prediction archive and at
-  most one archive of each other type. Each of these refusals says
-  "… not supported by Rondi" and leaves the file unchanged.
+- Holt-Winters archives with more than one PDP per row are specified when
+  the whole group shares them (HW-22) and open when it does not (HW-23).
+  Rondi refuses an `update` on either (test
+  `hw_archive_with_several_pdps_per_row_is_refused_untouched`), and on a
+  file with several groups (HW-24); each refusal says "… not supported by
+  Rondi" and leaves the file unchanged.
 
 - Whether a gap of many PDPs ever resets the model: none observed for gaps
   of single unknown PDPs up to 7 with *P* = 5, nor for runs of 43 PDPs
@@ -680,7 +780,8 @@ NaN parameters (HW-4), failure windows of 1 and 28, and crafted windows
 of 29 and 40 (HW-5, expectation `clean-error`). Cases `205` to `210`
 update `hwnan` and two copies of `hwimp` given `tune --alpha nan` and
 `tune --beta nan` (`hwimpna`, `hwimpnb`; HW-12), and `211` to `216` give
-multiplicative groups values and levels at or below 0 (HW-12a).
+multiplicative groups values and levels at or below 0 (HW-12a). Cases
+`217` to `224` cover section 5 (see below).
 
 Sections 2 and 3 were checked with a black-box model, a script outside the
 repository written from these rules and `update.md` UP-10 and UP-19 to
@@ -703,8 +804,9 @@ correctly rounded parse in the last bit). Every `tune` case's
 status, error text and changed fields were checked against section 4,
 and the probes behind it were run on all three builds. Rondi implements `info`, `dump`, `update` and `tune` for these archives;
 `fetch` reads their stored rows as it does any classic archive's, and its
-six cases match. 211 cases are `same`, 6 are `clean-error` (`info`, `dump` and `update` on the
-crafted files with window lengths above 28, HW-5) and none is `divergent`. rrdcached's `TUNE` is
+six cases match. 212 cases are `same`, 6 are `clean-error` (`info`, `dump` and `update` on the
+crafted files with window lengths above 28, HW-5), 6 are `unsupported`
+and one is `divergent` (section 5, below). rrdcached's `TUNE` is
 compared with upstream rrdcached by `tune_holt_winters_options_like_rrdcached`.
 
 Black-box evidence for the dependency links: the probes
@@ -726,6 +828,28 @@ damaged file whose season row lies past the end does not fail there; this
 is unpinned, because RRDtool rejects the truncated files that would show
 it.
 
+Cases `217` to `224` (section 5) update four inputs the generator makes
+with RRDtool: `hwppr2` (an implicit group at step 20, updated, then
+stretched to step 10 by `tune`, so every Holt-Winters archive has two PDPs
+per row; HW-22), `hwtwo` (two implicit groups after `tune --smoothing-window 0.6`; HW-24),
+`hwperm` (an explicit group stored as SEASONAL, FAILURES, DEVPREDICT,
+DEVSEASONAL, HWPREDICT with valid links; HW-25) and `hwshift` (an implicit
+group after `tune DELRRA:0`, whose links are one off; HW-26). Rondi
+refuses all but `hwperm` (`unsupported`, with the rule as the note); on
+`hwperm` it differs in the FAILURES history when spikes make the
+deviation matter (`222`, `divergent`) and matches otherwise (`223`). The
+model reproduces `217`, `218` and `220` to `223` byte for byte from the
+CDP records on, on macOS arm64 and with the x86_64 overrides. Before the
+vectors, it matched RRDtool on 260 random series on stretched files (one
+and two sources, runs, gaps) and on a probe with `xff` patched to 0.6, on
+80 series on files with two or three groups, and on 360 random archive
+orders of an explicit group in random early states; it reproduces mixed
+PDPs per row (HW-23) in none of 40.
+
 The `hw.linux-x86_64` overrides for cases `205` to `216` were recorded in
 the `rondi-oracle:x86_64` image; `205`, `211`, `214` and `215` differ from
-arm64; `205` differs by HW-18a.
+arm64; `205` differs by HW-18a. The overrides for `220` to `223` were
+recorded with RRDtool 1.11.0 built from the pinned release in a Debian
+x86_64 image; that image reproduces every
+earlier override byte for byte, and on Linux aarch64 no case of `217` to
+`224` differs from macOS arm64.
