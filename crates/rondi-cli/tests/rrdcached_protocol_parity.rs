@@ -608,6 +608,11 @@ fn tune_structure_words_like_rrdcached() {
         "UPDATE {f} 1000001200:5:500\nTUNE {f} 3 tune {f} DS:n:GAUGE:600:U:U\n\
          PENDING {f}\nFLUSH {f}\nINFO {f}\n",
         "TUNE {f} 3 tune {f} DEL:y\nUPDATE {f} 1000001200:5\nFLUSH {f}\nINFO {f}\n",
+        // Holt-Winters archives are added as `rrdtool tune` adds them
+        // (TM-68 to TM-74); INFO does not show the random
+        // seasonal_smooth_idx (TM-72).
+        "TUNE {f} 3 tune {f} RRA:HWPREDICT:10:0.1:0.2:4\nINFO {f}\n",
+        "TUNE {f} 5 tune {f} DS:n:GAUGE:600:U:U RRA:FAILURES:5:2:3:1 DELRRA:0\nINFO {f}\n",
     ];
     let sessions: Vec<Vec<u8>> = sessions
         .iter()
@@ -631,6 +636,7 @@ fn tune_structure_words_like_rrdcached() {
         assert!(observed[0][2].contains("\n0 Success\n"));
         assert!(!observed[0][2].contains("ds[y]"));
         assert!(!observed[0][13].contains("ds[n]"));
+        assert!(observed[0][30].contains("rra[2].cf 2 HWPREDICT\n"));
         assert_same(&observed);
     }
 }

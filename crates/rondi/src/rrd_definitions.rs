@@ -48,7 +48,6 @@ pub(crate) enum DefinitionError {
     /// A `COMPUTE` expression that does not compile (CP-1 to CP-4).
     Compute(CompileError),
     UnknownCf(String),
-    HoltWintersRefused(String),
     /// CR-33: a Holt-Winters parameter outside its range.
     HwParameter(&'static str),
     SeasonalCycle,
@@ -88,13 +87,6 @@ impl fmt::Display for DefinitionError {
             Self::DsBound(message) => f.write_str(message),
             Self::Compute(error) => error.fmt(f),
             Self::UnknownCf(run) => write!(f, "Unrecognized consolidation function {run}"),
-            // Compatibility: RRDtool accepts Holt-Winters definitions; Rondi
-            // refuses Holt-Winters archives (CR-80, TM-60).
-            // Provenance: black-box; docs/compatibility/tune-modify.md TM-60.
-            Self::HoltWintersRefused(cf) => write!(
-                f,
-                "Holt-Winters consolidation function {cf} is not supported by Rondi"
-            ),
             Self::HwParameter(name) => write!(f, "Invalid {name}: must be between 0 and 1"),
             Self::SeasonalCycle => {
                 f.write_str("Length of seasonal cycle exceeds length of HW prediction array")
@@ -461,7 +453,8 @@ const HOLT_WINTERS: [&str; 6] = [
     "FAILURES",
 ];
 
-/// A parsed `RRA:` word.
+/// A parsed classic `RRA:` word; Holt-Winters words go through
+/// [`CreateArchive::parse`].
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ArchiveDef {
     pub(crate) consolidation: Consolidation,
@@ -472,7 +465,7 @@ pub(crate) struct ArchiveDef {
 
 impl ArchiveDef {
     /// Parses the text after `RRA:`, reading durations against `step`.
-    pub(crate) fn parse(spec: &str, step: u64) -> Result<Self, DefinitionError> {
+    fn parse(spec: &str, step: u64) -> Result<Self, DefinitionError> {
         let fields = rra_fields(spec);
         let Some(run) = fields.first().map(|field| cf_run(field)) else {
             return Err(DefinitionError::TooFewFields { needed: 4, got: 0 });
@@ -482,9 +475,6 @@ impl ArchiveDef {
             "MIN" => Consolidation::Minimum,
             "MAX" => Consolidation::Maximum,
             "LAST" => Consolidation::Last,
-            _ if HOLT_WINTERS.contains(&run) => {
-                return Err(DefinitionError::HoltWintersRefused(run.to_owned()));
-            }
             _ => return Err(DefinitionError::UnknownCf(run.to_owned())),
         };
         // CR-28: the count is checked before the xff.
@@ -1099,10 +1089,6 @@ mod tests {
             (
                 "AVERAGE:0.5:1m:65s",
                 "Invalid row count 65s: value would truncate when scaled",
-            ),
-            (
-                "HWPREDICT:20:0:0.01:5",
-                "Holt-Winters consolidation function HWPREDICT is not supported by Rondi",
             ),
         ];
         for (spec, message) in cases {

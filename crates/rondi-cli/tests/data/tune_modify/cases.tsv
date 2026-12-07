@@ -280,7 +280,7 @@
 278-base-ds-x-gauge-600-u-u-ds-bad	base	clean-error	DS:x:GAUGE:600:U:U	DS:bad
 279-base-rra-0-4294967295	base	clean-error	RRA#0:+4294967295
 280-base-ds-y-compute-g-2	base	same	DS:y:COMPUTE:g,2,*
-281-base-rra-hwpredict-100-0-1-0-0035-10	base	unsupported	RRA:HWPREDICT:100:0.1:0.0035:10
+281-base-rra-hwpredict-100-0-1-0-0035-10	base	same	RRA:HWPREDICT:100:0.1:0.0035:10
 282-base-rra-0-1	base	same	RRA#0:+1
 283-base-rra-1-1	base	same	RRA#1:+1
 284-base-rra-0-2	base	same	RRA#0:+2
@@ -375,36 +375,36 @@
 373-compute-ds-bad-ds-f-compute-a-1-5	compute	refuse	DS:bad	DS:f:COMPUTE:a,1.5,+
 374-computewide-del-g0-del-g1-del-g2-del-g3-del-g4	computewide	same	DEL:g0	DEL:g1	DEL:g2	DEL:g3	DEL:g4
 375-computewide-del-g0-del-g1-del-g2-del-g3-del-g4-del-g5-del-g6	computewide	same	DEL:g0	DEL:g1	DEL:g2	DEL:g3	DEL:g4	DEL:g5	DEL:g6
-376-hw-ds-n-gauge-120-u-u	hw	unsupported	DS:n:GAUGE:120:U:U
-377-hw-del-b	hw	unsupported	DEL:b
-378-hw-del-a-ds-c-counter-120-0-u	hw	unsupported	DEL:a	DS:c:COUNTER:120:0:U
-379-hw-rra-0-2	hw	unsupported	RRA#0:+2
-380-hw-rra-1-3	hw	unsupported	RRA#1:+3
-381-hw-rra-2-2	hw	unsupported	RRA#2:+2
-382-hw-rra-3-1	hw	unsupported	RRA#3:-1
-383-hw-rra-4-2	hw	unsupported	RRA#4:+2
-384-hw-rra-5-4	hw	unsupported	RRA#5:=4
-385-hw-rra-1-5-rra-2-6	hw	unsupported	RRA#1:-5	RRA#2:=6
-386-hw-delrra-0	hw	unsupported	DELRRA:0
-387-hw-delrra-1	hw	unsupported	DELRRA:1
-388-hw-delrra-2	hw	unsupported	DELRRA:2
-389-hw-delrra-5	hw	unsupported	DELRRA:5
-390-hw-delrra-1-delrra-2-delrra-3-delrra-4-delrra-5	hw	unsupported	DELRRA:1	DELRRA:2	DELRRA:3	DELRRA:4	DELRRA:5
-391-hw-rra-average-0-5-2-4	hw	unsupported	RRA:AVERAGE:0.5:2:4
-392-hw-rra-hwpredict-10-0-1-0-0035-4	hw	unsupported	RRA:HWPREDICT:10:0.1:0.0035:4
-393-hw-rra-mhwpredict-10-0-1-0-0035-4	hw	unsupported	RRA:MHWPREDICT:10:0.1:0.0035:4
-394-hw-rra-hwpredict-10-0-1-0-0035-4-3	hw	unsupported	RRA:HWPREDICT:10:0.1:0.0035:4:3
-395-hw-rra-mhwpredict-8-0-5-0-5-3-smoothing-window-0-4	hw	unsupported	RRA:MHWPREDICT:8:0.5:0.5:3:smoothing-window=0.4
-396-hw-rra-seasonal-4-0-2-2	hw	unsupported	RRA:SEASONAL:4:0.2:2
-397-hw-rra-devseasonal-4-0-2-2-smoothing-window-0-3	hw	unsupported	RRA:DEVSEASONAL:4:0.2:2:smoothing-window=0.3
-398-hw-rra-devpredict-12-4	hw	unsupported	RRA:DEVPREDICT:12:4
-399-hw-rra-failures-12-2-4-4	hw	unsupported	RRA:FAILURES:12:2:4:4
-400-hw-ds-n-gauge-120-u-u-rra-hwpredict-8-0-5-0-5-4	hw	unsupported	DS:n:GAUGE:120:U:U	RRA:HWPREDICT:8:0.5:0.5:4
-401-hw-delrra-1-rra-hwpredict-12-0-3-0-2-4	hw	unsupported	DELRRA:1	RRA:HWPREDICT:12:0.3:0.2:4
+376-hw-ds-n-gauge-120-u-u	hw	same	DS:n:GAUGE:120:U:U
+377-hw-del-b	hw	same	DEL:b
+378-hw-del-a-ds-c-counter-120-0-u	hw	same	DEL:a	DS:c:COUNTER:120:0:U
+379-hw-rra-0-2	hw	same	RRA#0:+2
+380-hw-rra-1-3	hw	same	RRA#1:+3
+381-hw-rra-2-2	hw	same	RRA#2:+2
+382-hw-rra-3-1	hw	same	RRA#3:-1
+383-hw-rra-4-2	hw	same	RRA#4:+2
+384-hw-rra-5-4	hw	same	RRA#5:=4
+385-hw-rra-1-5-rra-2-6	hw	same	RRA#1:-5	RRA#2:=6
+386-hw-delrra-0	hw	same	DELRRA:0
+387-hw-delrra-1	hw	same	DELRRA:1
+388-hw-delrra-2	hw	same	DELRRA:2
+389-hw-delrra-5	hw	same	DELRRA:5
+390-hw-delrra-1-delrra-2-delrra-3-delrra-4-delrra-5	hw	same	DELRRA:1	DELRRA:2	DELRRA:3	DELRRA:4	DELRRA:5
+391-hw-rra-average-0-5-2-4	hw	same	RRA:AVERAGE:0.5:2:4
+392-hw-rra-hwpredict-10-0-1-0-0035-4	hw	same	RRA:HWPREDICT:10:0.1:0.0035:4
+393-hw-rra-mhwpredict-10-0-1-0-0035-4	hw	same	RRA:MHWPREDICT:10:0.1:0.0035:4
+394-hw-rra-hwpredict-10-0-1-0-0035-4-3	hw	same	RRA:HWPREDICT:10:0.1:0.0035:4:3
+395-hw-rra-mhwpredict-8-0-5-0-5-3-smoothing-window-0-4	hw	same	RRA:MHWPREDICT:8:0.5:0.5:3:smoothing-window=0.4
+396-hw-rra-seasonal-4-0-2-2	hw	same	RRA:SEASONAL:4:0.2:2
+397-hw-rra-devseasonal-4-0-2-2-smoothing-window-0-3	hw	same	RRA:DEVSEASONAL:4:0.2:2:smoothing-window=0.3
+398-hw-rra-devpredict-12-4	hw	same	RRA:DEVPREDICT:12:4
+399-hw-rra-failures-12-2-4-4	hw	same	RRA:FAILURES:12:2:4:4
+400-hw-ds-n-gauge-120-u-u-rra-hwpredict-8-0-5-0-5-4	hw	same	DS:n:GAUGE:120:U:U	RRA:HWPREDICT:8:0.5:0.5:4
+401-hw-delrra-1-rra-hwpredict-12-0-3-0-2-4	hw	same	DELRRA:1	RRA:HWPREDICT:12:0.3:0.2:4
 402-hw-step-30	hw	same	--step	30
 403-hw-step-20	hw	same	--step	20
-404-hw-step-30-rra-1-2	hw	unsupported	--step	30	RRA#1:+2
-405-base-rra-mhwpredict-100-0-1-0-0035-10	base	unsupported	RRA:MHWPREDICT:100:0.1:0.0035:10
-406-base-rra-devpredict-5-1	base	unsupported	RRA:DEVPREDICT:5:1
-407-base-rra-failures-5-2-3-1	base	unsupported	RRA:FAILURES:5:2:3:1
-408-base-rra-seasonal-4-0-2-1-rra-average-0-5-1-3	base	unsupported	RRA:SEASONAL:4:0.2:1	RRA:AVERAGE:0.5:1:3
+404-hw-step-30-rra-1-2	hw	same	--step	30	RRA#1:+2
+405-base-rra-mhwpredict-100-0-1-0-0035-10	base	same	RRA:MHWPREDICT:100:0.1:0.0035:10
+406-base-rra-devpredict-5-1	base	same	RRA:DEVPREDICT:5:1
+407-base-rra-failures-5-2-3-1	base	same	RRA:FAILURES:5:2:3:1
+408-base-rra-seasonal-4-0-2-1-rra-average-0-5-1-3	base	same	RRA:SEASONAL:4:0.2:1	RRA:AVERAGE:0.5:1:3

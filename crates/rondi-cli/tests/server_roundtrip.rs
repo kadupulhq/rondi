@@ -4328,10 +4328,6 @@ fn rrdcached_tune_structure_changes_keep_rondi_policies() {
             "0 Success\n",
         ),
         (
-            "TUNE a.rrd 3 tune a.rrd RRA:HWPREDICT:20:0.1:0.01:5\n",
-            "-1 Got error Holt-Winters consolidation function HWPREDICT is not supported by Rondi\n",
-        ),
-        (
             "TUNE a.rrd 3 tune a.rrd RRA#0:+20000000\n",
             "-1 Got error unsupported RRD operation: the file would exceed the daemon's 64 MiB limit\n",
         ),

@@ -937,8 +937,8 @@ stored value.
 `create` with `Holt-Winters consolidation function <CF> is not supported
 by Rondi`, including templates holding them. Rondi now implements
 section 8 and CR-52; only the CR-35 rejections remain. `tune` structure
-changes that add a Holt-Winters archive are still refused
-(`tune-modify.md` TM-60). `COMPUTE` data sources are implemented
+changes that add a Holt-Winters archive, refused until then
+(`tune-modify.md` TM-60), are implemented as TM-68 to TM-74 specify. `COMPUTE` data sources are implemented
 (compute.md).
 
 ## 19. Behavior other commands depend on

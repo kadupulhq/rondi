@@ -167,15 +167,78 @@ fn added_names(args: &[String]) -> Vec<&str> {
         .collect()
 }
 
+/// How many archives the `RRA:` words of `args` add: five for an implicit
+/// `HWPREDICT` or `MHWPREDICT` group (no link field), one for any other.
+fn added_archive_count(args: &[String]) -> usize {
+    args.iter()
+        .filter_map(|arg| arg.strip_prefix("RRA:"))
+        .map(|spec| {
+            let fields: Vec<&str> = spec.split(':').filter(|f| !f.is_empty()).collect();
+            let prediction = matches!(fields.first(), Some(&("HWPREDICT" | "MHWPREDICT")));
+            if prediction && fields.len() < 6 { 5 } else { 1 }
+        })
+        .sum()
+}
+
+/// TM-72: zeroes the `seasonal_smooth_idx` (parameter 4, bytes 72..80 of the
+/// definition) of every SEASONAL and DEVSEASONAL archive the words add,
+/// which the reference picks at random. Added archives come last.
+fn mask_added_seasons(out: &mut [u8], args: &[String]) {
+    let (sources, archives) = (word(out, 24), word(out, 32));
+    for index in archives.saturating_sub(added_archive_count(args))..archives {
+        let offset = 128 + 120 * (sources + index);
+        if offset + 120 > out.len() {
+            break;
+        }
+        let field = &out[offset..offset + 20];
+        let cf = &field[..field.iter().position(|b| *b == 0).unwrap_or(20)];
+        if cf == b"SEASONAL" || cf == b"DEVSEASONAL" {
+            out[offset + 72..offset + 80].fill(0);
+        }
+    }
+}
+
+/// The comparison form of `dump` output: the `seasonal_smooth_idx` of the
+/// season archives the words add, which `dump` shows, is blanked (TM-72).
+/// Added archives are the last `<rra>` elements.
+fn comparable_dump(text: &[u8], args: &[String]) -> Vec<u8> {
+    const OPEN: &[u8] = b"<seasonal_smooth_idx>";
+    let added = added_archive_count(args);
+    let starts: Vec<usize> = text
+        .windows(5)
+        .enumerate()
+        .filter(|(_, window)| *window == b"<rra>")
+        .map(|(at, _)| at)
+        .collect();
+    let first_added = starts
+        .len()
+        .checked_sub(added)
+        .and_then(|index| starts.get(index))
+        .copied()
+        .unwrap_or(text.len());
+    let mut out = text[..first_added].to_vec();
+    let mut rest = &text[first_added..];
+    while let Some(at) = rest.windows(OPEN.len()).position(|window| window == OPEN) {
+        out.extend_from_slice(&rest[..at + OPEN.len()]);
+        rest = &rest[at + OPEN.len()..];
+        let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+        rest = &rest[digits..];
+    }
+    out.extend_from_slice(rest);
+    out
+}
+
 /// The comparison form of a file: the unspecified bytes of every added data
 /// source definition are zeroed (byte 39, the last byte of the type field,
 /// then bytes 64..120, the parameters the type does not use (TM-24), or for
-/// a computed source every byte after its end node (TM-64)), and on x86_64
+/// a computed source every byte after its end node (TM-64)), as is the
+/// `seasonal_smooth_idx` of added season archives (TM-72), and on x86_64
 /// the negative quiet NaN the reference writes for new unknowns is folded
 /// into the positive one the recording platform writes.
 fn comparable(bytes: &[u8], args: &[String]) -> Vec<u8> {
     let mut out = bytes.to_vec();
     if out.len() >= 128 {
+        mask_added_seasons(&mut out, args);
         let added = added_names(args);
         for index in 0..word(bytes, 24) {
             let offset = 128 + 120 * index;
@@ -521,7 +584,11 @@ fn rrdtool_reproduces_vectors_and_rondi_matches_it() {
                 first_difference(&rondi.info.stdout, &upstream.info.stdout)
             ));
         }
-        if upstream.dump.status == Some(0) && rondi.dump != upstream.dump {
+        let dump_differs = rondi.dump.status != upstream.dump.status
+            || rondi.dump.stderr != upstream.dump.stderr
+            || comparable_dump(&rondi.dump.stdout, &case.args)
+                != comparable_dump(&upstream.dump.stdout, &case.args);
+        if upstream.dump.status == Some(0) && dump_differs {
             fail(format!(
                 "dump differs: {}",
                 first_difference(&rondi.dump.stdout, &upstream.dump.stdout)

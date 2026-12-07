@@ -6,7 +6,8 @@ Rondi implements `create`, `info`, `dump`, `update` and `tune` for these
 archives. Section 5 (several PDPs per row, several groups, other archive
 orders, links to the wrong type) is specified but implementation pending,
 except where its rules say otherwise; structure changes by `tune` are in
-[`tune-modify.md`](tune-modify.md) TM-68 to TM-74.
+[`tune-modify.md`](tune-modify.md) TM-68 to TM-74, which Rondi implements
+(it can produce the files of section 5, whose `update` it still refuses).
 `fetch` and `restore` of these archives are covered by the vectors and by
 the specifications of those commands, not restated here.
 
@@ -526,7 +527,10 @@ the sense of `tune-modify.md` TM-4: they run in argument order, before any
 structure change, and an option that fails stops the command with exit
 status 1 after the options before it have been written (`cli.md` CLI-31
 covers a missing argument). Error texts below are the message after
-`ERROR: `.
+`ERROR: `. Structure changes (`DEL:`, `DS:`, `DELRRA:`, `RRA#`, `RRA:`
+and `--step`) on files with these archives, and words that add them, are
+[`tune-modify.md`](tune-modify.md) TM-68 to TM-74, implemented in the CLI
+and in rrdcached's `TUNE` (`rrdcached.md` RC-92).
 
 **HW-30** (black-box; must). Each option writes one parameter
 (`restore.md` RS-53 numbering) of the first archive of its type, and

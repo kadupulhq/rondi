@@ -627,9 +627,11 @@ number of values. (`tune_structure_words_like_rrdcached`.)
 *Rondi policy*: when a `DS:` word fails to parse (`DS:bad`,
 `DS:n:BOGUS:600:U:U`), the reference writes a data source made of
 leftover memory (`tune-modify.md` TM-18); Rondi leaves the file unchanged
-and also answers `0 Success`. Rondi's own refusals are answered as
-errors rather than `0 Success`, as `rrdtool tune` reports them:
-Holt-Winters archives in the file or added by a word (TM-60),
+and also answers `0 Success`. Holt-Winters archives in the file or
+added by a word are changed as `rrdtool tune` changes them
+(`tune-modify.md` TM-68 to TM-74). Rondi's own refusals are answered as
+errors rather than `0 Success`, as `rrdtool tune` reports them: an
+archive whose consolidation function Rondi does not know,
 `-1 Got error ... is not supported by Rondi`; a file of version 0001 or
 0002, `-1 Got error unsupported RRD operation: tune cannot change the
 structure of RRD version <version>`; and a result longer than 64 MiB and
