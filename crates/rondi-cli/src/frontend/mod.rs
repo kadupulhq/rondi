@@ -49,6 +49,21 @@ impl std::fmt::Display for RawMessage {
 
 impl Error for RawMessage {}
 
+/// An error reported after the command printed its result: the daemon could
+/// not be reached and the command used the file itself
+/// (docs/compatibility/cli.md CLI-81). `first` and `last` print no `-1`
+/// before it.
+#[derive(Debug)]
+pub(crate) struct AfterOutput(pub(crate) String);
+
+impl std::fmt::Display for AfterOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Error for AfterOutput {}
+
 // The usage pages share their pieces; `concat!` needs literals, so the
 // pieces are macros.
 #[cfg(test)]
@@ -274,7 +289,7 @@ fn execute(command: &Command, args: &[String], locale: rondi::Locale) -> Result<
     let Err(error) = result else {
         return Ok(());
     };
-    if command.minus_one_on_error {
+    if command.minus_one_on_error && !error.is::<AfterOutput>() {
         write_stdout(b"-1\n");
     }
     let message = message_bytes_for(error.as_ref(), locale);

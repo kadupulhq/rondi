@@ -67,6 +67,13 @@ contract and the conflict is noted.
   (none do), `--only GROUP` prints one group, `--check PATH` diffs another
   binary against the table, and `--record-platform KEY` /
   `--merge-platform KEY FILE` record and merge Linux results.
+- `crates/rondi-cli/tests/rrdcached_fallback.rs` runs RRDtool and Rondi
+  side by side for section 9: every command against unreachable daemon
+  addresses, from `--daemon` and from `RRDCACHED_ADDRESS`, in pipe mode
+  and through the alias programs, and against a live upstream `rrdcached`
+  that answers errors (also one started with `-P PING`). It compares exit
+  status, both output streams and every file left behind, and skips when
+  `rrdtool` or `rrdcached` is missing.
 
 The default environment of a step is `TZ=UTC`, `LC_ALL=C`, with
 `RRDCACHED_ADDRESS`, `RRD_LOCKING`, `LANG` and every other `LC_*` variable
@@ -301,7 +308,9 @@ their value to the at-style parser; its errors carry the prefix
 `start time: ` or `end time: ` ([time-spec.md](time-spec.md) TS-2).
 
 **CLI-30** (bb; must). `--daemon` with an empty value (`--daemon ''`) means
-no daemon and also overrides `RRDCACHED_ADDRESS` (CLI-46).
+no daemon and also overrides `RRDCACHED_ADDRESS` (CLI-46). `list` is the
+exception: with `--daemon ''` it lists nothing, writes `Error connecting to
+rrdcached` and a newline to standard error, and exits 0.
 
 **CLI-31** (bb; must). `tune` reports a long option without its argument
 as `missing file name` and accepts some short options without arguments
@@ -379,17 +388,20 @@ included (`creating '<name>': File exists`). `create` has its own mode rule
 
 **CLI-41** (doc, bb; must). `RRDCACHED_ADDRESS` names a caching daemon for
 `last`, `first`, `lastupdate`, `info`, `fetch`, `update`, `dump`,
-`flushcached`, `list`, `xport`, `graph` and `tune` when no `--daemon` is
-given. An empty value means no daemon. `create`, `resize` and `restore`
-ignore it.
+`flushcached`, `list`, `xport`, `graph`, `graphv`, `tune` and `create`
+when no `--daemon` is given. An empty value means no daemon. `updatev`,
+`resize` and `restore` ignore it (they have no `--daemon` option either;
+`updatev` refuses only an empty value). A `create` whose daemon cannot be
+reached creates the file itself without a word (CLI-81).
 
 **CLI-42** (bb; defect). When the daemon cannot be reached, the reading
-commands `last`, `first`, `lastupdate`, `info`, `fetch`, `dump`, `list` and
-`graph` still read the file directly and print the full result on standard
-output, then write `ERROR: Unable to connect to rrdcached: <reason>` to
-standard error and exit 1. `update`, `xport` and `flushcached` print only
-the error. `tune` reports `Cannot connect to daemon`. Pinned by
-`cli-env-001` to `-025`.
+commands `last`, `first`, `lastupdate`, `info`, `fetch`, `dump`, `list`
+(with the address from `RRDCACHED_ADDRESS`) and `graph` still read the
+file directly and print the full result on standard output, then write
+`ERROR: Unable to connect to rrdcached: <reason>` to standard error and
+exit 1. `update`, `xport` and `flushcached` print only the error. `tune`
+reports `Cannot connect to daemon`. Section 9 gives the full rules. Pinned
+by `cli-env-001` to `-025`.
 
 **CLI-43** (bb; should). The `<reason>` is the system error text for the
 failed connection (`No such file or directory` for a missing socket path,
@@ -476,8 +488,10 @@ usage error of CLI-62.
 `x`.
 
 **CLI-58** (bb; defect). `rrdinfo --daemon <unreachable>` prints the full
-listing on standard output and exits 1 without the banner or an error
-line (compare CLI-42).
+listing on standard output, then the banner, its usage and
+`ERROR: Unable to connect to rrdcached: <reason>` as in CLI-54, and exits 1
+(compare CLI-42). `rrdupdate` reports the connection error as in CLI-54;
+`rrdcreate` creates the file and exits 0 (CLI-81).
 
 **CLI-59** (bb; should). A single binary that provides these programs
 selects the front end from the final path component of `argv[0]`; the
@@ -653,6 +667,106 @@ A replacement must fail cleanly with exit status 1 and an `ERROR:` line
 messages are cut as in CLI-35. A replacement must not crash on arguments
 of any length the operating system can pass.
 
+## 9. Cache daemon client
+
+These rules cover what the commands of CLI-41 do with the daemon address,
+beyond the address syntax (CLI-43, CLI-44) and the file names sent
+(`rrdcached.md` RC-30, RC-93). They were settled by black-box runs of
+RRDtool 1.11.0 on macOS arm64 against `/opt/homebrew/bin/rrdcached`, a
+daemon started with `-P PING`, and a scripted daemon that logs requests
+and gives chosen replies.
+
+**CLI-81** (bb; must). A daemon address that cannot be used for a
+connection makes the command work on the file itself, as if no daemon had
+been named, and the connection error is reported afterwards. This covers a
+missing or refused socket, `unix:` with an empty path, a refused TCP port,
+a name that does not resolve, and a malformed address (`[::1`,
+`localhost:1x`), from `--daemon` and from `RRDCACHED_ADDRESS` alike. What
+follows per command:
+
+- `last`, `first`, `lastupdate`, `info`, `fetch` and `dump` print the
+  file's result (`dump` to its output file when one is named), then
+  `ERROR: Unable to connect to rrdcached: <reason>`, and exit 1. `last`
+  and `first` print no `-1` in this case.
+- `list` does the same when the address came from `RRDCACHED_ADDRESS`.
+  With `--daemon` it lists nothing, writes `Error connecting to rrdcached:
+  Unable to connect to rrdcached: <reason>` and a newline to standard
+  error, and then fails with the connection error.
+- `graph`, `graphv` and a DEF's `daemon=` read the file and report the
+  error after the output (graph.md GR-26). `xport` with `--daemon`,
+  `update` and `flushcached` fail with the error and touch nothing; `tune`
+  fails with `Cannot connect to daemon` (RC-93).
+- `create` creates the file itself and reports only its own errors
+  (create.md CR-73).
+
+In pipe mode the error is the command's `ERROR:` line, with no `OK` line
+(PM-15). `rrdinfo` and `rrdupdate` report it as in CLI-58.
+
+**CLI-82** (bb; must). When the command's own work on the file fails, its
+error replaces the connection error: `last missing.rrd --daemon
+unix:/nonexistent` prints `-1` and `ERROR: opening 'missing.rrd': No such
+file or directory`, and `first a.rrd --rraindex 5` reports `invalid
+rraindex number`. Option errors are found before the daemon is
+contacted and are reported alone.
+
+**CLI-83** (bb; must). A reachable daemon serves these requests, with
+`<path>` the name of RC-30 and every field escaped (space and backslash):
+`last` sends `last <path>` and `first` sends `first <path> <index>`; the
+reply's message is read as a decimal number, trailing text ignored and 0
+without digits, and printed. `info` sends `flush <path>` (not with
+`--noflush`) and `info <path>` and prints the INFO reply's lines
+`<key> <type> <value>` as `<key> = <value>`: type 0 read as a C double
+(hexadecimal accepted) and printed like `%0.10e` or `NaN`, type 1 read as
+an unsigned long (a negative number wraps) and type 2 quoted; any other
+type fails with `rrdc_info: Unsupported info type <type>`. So `filename`
+is the daemon's full path, not the name given. `fetch` sends
+`FETCH <path> <CF> <start> <end>` and prints its rows. `lastupdate` sends
+`flush <path>` and then reads the file. `dump` sends `flush <path>` and
+`dump <path> <header>`, where the header word is `dtd`, `xsd` or `none`
+(`--no-header` and an unknown `--header` value give `none`; rrdcached
+ignores the word and always sends the DTD form, RC-95), and writes
+everything the daemon sends until it closes the connection to standard
+output or to the output file. A dump reply that starts with a status line
+(`-1 <path>: failed to stat: ...`) fails with
+`rrdc_dump: failed to dump: <that line>`; on standard output the line is
+printed first, and an output file is not created. `update` sends
+`update <path> <values>`.
+
+**CLI-84** (bb; must). An error the daemon answers (a reply whose status
+is negative) is not followed by a fallback: the command fails with
+`ERROR: rrdcached@<address>: <message>`, where *address* is the address as
+given and *message* the reply after its status. `last` and `first` print
+`-1` first. This holds for every command of CLI-83 and for `create`,
+`list`, `graph`, `graphv` and `xport`; `flushcached` and `tune` wrap the
+same text (RD-014, RC-93). A path the client cannot translate (a missing
+parent directory for a Unix-socket daemon, an absolute name for a remote
+daemon without `RRDCACHED_STRIPPATH`) fails without the prefix.
+
+**CLI-85** (bb; must). `list` sends `flushall` (not with `--noflush`) and
+then `list <directory>` or `list RECURSIVE <directory>` with the directory
+exactly as given, so `list sub --daemon <address>` gets the daemon's
+`Usage: LIST [RECURSIVE] /[<path>]` error while `list /sub` and
+`list -r sub` are listed (RC-100). The reply's names are printed one per
+line.
+
+**CLI-86** (bb; must). `create` with a reachable daemon checks only its
+options before sending (the start time, the step, the file name and the
+existence of each `--source`; `template already set`), then sends
+`create <path>`, `-b <start>` only when `--start` was given, `-s <step>`
+with the given step or `0` for the daemon's default, `-O` for
+`--no-overwrite`, `-r <source>` for each source and `-t <template>` as
+written, and the remaining words unchanged. The definitions, the template
+and the sources are checked by the daemon, whose errors follow CLI-84
+(`rrdcached@<address>: RRD Error: you must define at least one Round Robin
+Archive`). The request words of this section are spelled as shown;
+the daemon reads them in any case (RC-5).
+
+Not covered by these rules: replies whose status is positive or not a
+number for single-line requests (RRDtool reports, for example,
+`rrdc_flush (<file>) failed: <strerror(status)>` or `request: internal
+error while talking to rrdcached`; Rondi reports the reply text), and
+INFO lines without a type. A conforming daemon sends neither.
+
 ## Known divergences
 
 These vectors fail against Rondi at the time of writing and are listed in
@@ -661,8 +775,6 @@ expectation stays RRDtool's.
 
 | Vectors | Rule | Rondi today |
 |---|---|---|
-| `cli-env-001` to `-005`, `-007`, `-009`, `-017` to `-021`, `-023` to `-025`, `cli-alias-032`, `pipe-env-001`, `pipe-env-002`, `pipe-session-132` | CLI-42, CLI-58 | does not fall back to reading the file when the daemon is unreachable |
-| `cli-env-012` | CLI-41 | `create` honours `RRDCACHED_ADDRESS` and fails |
 | `cli-commands-160` | CLI-39 | `graph /dev/null` with no elements prints `0x0` |
 | `cli-locale-002`, `-006`, `-010` | CLI-49 | `info` ignores the numeric locale |
 | `pipe-session-144` (Linux aarch64 only) | PM-10, PM-27 | keeps the trailing byte but passes it to the command as U+FFFD |

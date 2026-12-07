@@ -20,7 +20,7 @@ use std::path::Path;
 use crate::holt_winters::Role;
 use crate::rrd_binary::{
     CDP_PREP_LEN, DS_DEF_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RrdFileLock, STAT_HEAD_LEN, VALUE_LEN,
-    open_rrd_read, read_info_and_header, require_rows_in_file, rrd_mul_add, rrd_nan,
+    read_info_and_header, require_rows_in_file, rrd_mul_add, rrd_nan,
 };
 use crate::rrd_definitions::{
     SourceLookup, stored_archive_shape, stored_cf, stored_ds_kind, stored_xff,
@@ -64,6 +64,8 @@ pub(crate) struct Source {
     /// Per consolidation function and PDPs per row, the archive whose CDP
     /// records are copied (CR-89).
     copied_state: HashMap<(Vec<u8>, u64), usize>,
+    /// The file's length when it was read, which bounds what was loaded.
+    file_len: u64,
 }
 
 struct SourceDataSource {
@@ -106,11 +108,21 @@ impl<'a> Wanted<'a> {
 }
 
 impl Source {
-    /// Reads one source. Any failure is reported by the caller as
+    /// Reads one source, already open and locked, refusing one longer
+    /// than `max_len`. Any failure is reported by the caller as
     /// `Cannot open source RRD <name>` (CR-56).
-    pub(crate) fn read(path: &Path, wanted: &Wanted<'_>) -> Result<Self, StoreError> {
-        let mut file = RrdFileLock::shared(open_rrd_read(path)?)?;
+    pub(crate) fn read(
+        mut file: RrdFileLock,
+        path: &Path,
+        wanted: &Wanted<'_>,
+        max_len: Option<u64>,
+    ) -> Result<Self, StoreError> {
         let (info, header, file_len) = read_info_and_header(&file, path)?;
+        // Checked on the length every later read is bounded by, so a file
+        // that grows after it was opened cannot exceed the bound.
+        if max_len.is_some_and(|max_len| file_len > max_len) {
+            return Err(StoreError::Rrd("input file too large".into()));
+        }
         if info.step == 0 {
             // A source without a step has no row grid; RRDtool's result for
             // one is not specified.
@@ -225,6 +237,7 @@ impl Source {
             archives,
             feeds,
             copied_state,
+            file_len,
         })
     }
 
@@ -234,6 +247,10 @@ impl Source {
 
     pub(crate) fn last_update(&self) -> i64 {
         self.last_update
+    }
+
+    pub(crate) fn file_len(&self) -> u64 {
+        self.file_len
     }
 
     /// The archive `index` as a candidate for data source `ds`, when its

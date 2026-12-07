@@ -126,7 +126,7 @@ input resets it on Linux and closes it normally on macOS.
 | `pB-*` | 250 | the same with `-B` | RC-31 |
 | `nobase` | 8 | no `-b` | RC-32 |
 | `update`, `cache`, `info`, `fetch` | 27, 16, 6, 9 | `UPDATE`, cache commands, `INFO`/`LAST`/`FIRST`, `FETCH`/`FETCHBIN` | RC-40 to RC-74 |
-| `create`, `tune`, `dump`, `list` | 57, 39, 8, 55 | per command | RC-80 to RC-100 |
+| `create`, `createsrc`, `tune`, `dump`, `list` | 57, 54, 39, 8, 55 | per command | RC-80 to RC-100 |
 | `suspend`, `batch`, `perm` | 14, 27, 20 | `SUSPEND`/`RESUME`, `BATCH`, `-P` | RC-110 to RC-130 |
 | `journal-001` to `journal-003`, `tcp`, `multi` | 3, 4, 2 | `STATS` with `-j`, TCP, shared state | RC-2, RC-3, RC-55 |
 | `opt`, `pid`, `signal`, `journal-004` on, `timer` | 52, 5, 19, 27, 3 | daemon behavior | rrdcached-daemon.md |
@@ -562,8 +562,42 @@ existing file is replaced unless `-O` is given or the daemon runs with
 file has mode 0644 (umask 022). Pending values of a replaced file are kept
 (`create-047`). (`create-*`.)
 
-*Rondi difference (known defect)*: Rondi refuses `-r` and `-t`
-(`-1 unsupported CREATE option: -r`; `create-043`, `create-044`).
+`-r` and `-t` (black-box; must) fill the new file from source files and
+take definitions from a template exactly as `rrdtool create --source` and
+`--template` do (create.md sections 11 and 12): `-r` may be repeated,
+the last `-t` counts, and the template's definitions come before the
+request's. A missing `-b` or `-b -1` takes the start from the latest
+source, then the template, then now minus 10 seconds; `-s 0` or a missing
+`-s` takes the template's step, then 300. A relative source or template
+name is opened below the base directory and an absolute one as sent, with
+or without `-B`; symbolic links are followed. A missing, unreadable or
+invalid file gives `-1 RRD Error: Cannot open template RRD <name>` or
+`-1 RRD Error: Cannot open source RRD <name>`, with *name* as sent; the
+template is opened before the definitions are checked and the sources
+after them, so a bad template is reported before a bad source whatever
+their order. Values pending for a source or template are not flushed
+first (`PENDING` still lists them). With `-O` an existing target is
+reported before the inputs are opened. (`createsrc-*`,
+`create_inputs_through_rrdcached_match_rrdtool`.)
+
+*Rondi policy (intentional difference)*: under `-B`, source and template
+names are confined like the new file (RC-31): a name outside
+`<base>/`, a `..` component or a symbolic link anywhere below the base is
+refused with `-1 <joined name>: Permission denied`, where the reference
+reads `../outside.rrd`, an absolute path outside the base or a link out of
+it. A source or template that is not a regular file is refused at once
+with the `Cannot open` error; the reference blocks the request on a FIFO.
+A source or template larger than 256 MiB, or a source that would take the
+sources of one request past 256 MiB together, is refused the same way,
+since what is read from them is held in memory while the file is written.
+At most two `CREATE` requests with `-r` or `-t` (any word after the file
+name starting `-r` or `-t`) run at once across all connections; another waits, with no
+time limit, until one finishes, so the daemon holds at most two requests'
+input data in memory. A waiting request holds no worker thread, so other
+commands and writes go on; a request whose input read blocks (for example
+on a lock held elsewhere under `RRD_LOCKING=block`) keeps its slot until
+the read ends, and two such requests hold up every other `CREATE` with
+inputs. At shutdown, waiting requests are dropped with their connections.
 COMPUTE data sources and Holt-Winters archives are created as by
 `rrdtool create` (`create-045`, `create-046`; see compute.md and
 create.md section 8).
@@ -824,7 +858,7 @@ removed).
 `scripts/rrdcached-spec-vectors.py --record-rondi` assigns each case to the
 first matching entry of `DIVERGENCE_RULES` and fails on a divergence no
 entry explains; the note of each entry is stored with the case. At the time
-of writing (104 cases):
+of writing (107 cases):
 
 | Class | Cases | Rule | Difference |
 |---|---|---|---|
@@ -842,7 +876,7 @@ of writing (104 cases):
 | policy | 17 `opt-*` cases, `opt-037` | RCD-3, RCD-5 | Unix sockets 0600 without `-m`/`-s`; new `-b` directories 0750 |
 | policy | `pid-005` | RCD-11 | a live socket is refused, not replaced |
 | policy | 29 `signal-*` and `journal-*` cases | RCD-30 | journal files 0600 |
-| defect | `create-043`, `create-044` | RC-80 | `CREATE -r` and `-t` refused |
+| policy | `createsrc-021` to `createsrc-027` | RC-80, RC-31 | under `-B`, `-r` and `-t` names confined like the new file |
 | defect | `update-015`, `fetch-002`, `fetch-005`, `fetch-006`, `fetch-008` (x86_64 only) | RC-70 | stored NaN sign not kept |
 
 Some entries also carry per-platform variants of Rondi's result

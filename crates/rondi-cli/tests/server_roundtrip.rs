@@ -31,6 +31,18 @@ fn canonical_tempdir() -> tempfile::TempDir {
     tempfile::tempdir_in(std::fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap()
 }
 
+/// A daemon running in the foreground, stopped with SIGTERM and reaped when
+/// the guard is dropped.
+struct StopOnDrop(Child);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        // SAFETY: kill(2) on the child's own process id has no memory effects.
+        unsafe { libc::kill(self.0.id() as libc::pid_t, libc::SIGTERM) };
+        let _ = self.0.wait();
+    }
+}
+
 fn wait_for_socket(child: &mut Child, socket: &std::path::Path) {
     let deadline = Instant::now() + common::io_timeout();
     while Instant::now() < deadline {
@@ -1422,17 +1434,21 @@ fn rrdcached_dash_p_restricts_command_permissions() {
         } else {
             std::ffi::OsStr::new("rrdcached")
         };
-        let mut child = Command::new(executable)
-            .args(["-B", "-b", root.to_str().unwrap(), "-P", "PING", "-l"])
-            .arg(format!("unix:{}", socket.display()))
-            .arg("-p")
-            .arg(run_dir.join("rrdcached.pid"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        wait_for_socket(&mut child, &socket);
+        // In the foreground, so that the guard stops the daemon itself on
+        // every path, a failed assertion included.
+        let mut child = StopOnDrop(
+            Command::new(executable)
+                .args(["-g", "-B", "-b", root.to_str().unwrap(), "-P", "PING", "-l"])
+                .arg(format!("unix:{}", socket.display()))
+                .arg("-p")
+                .arg(run_dir.join("rrdcached.pid"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        wait_for_socket(&mut child.0, &socket);
         let mut stream = UnixStream::connect(&socket).unwrap();
         stream.set_read_timeout(Some(common::io_timeout())).unwrap();
         let mut reader = BufReader::new(&mut stream);
@@ -1442,8 +1458,7 @@ fn rrdcached_dash_p_restricts_command_permissions() {
         responses.push((ping, denied, help));
         drop(reader);
         drop(stream);
-        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
-        child.wait().unwrap();
+        drop(child);
     }
     assert_eq!(responses[0], responses[1]);
     assert_eq!(responses[0].0, "0 PONG\n");

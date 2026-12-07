@@ -490,6 +490,46 @@ def build_cases() -> None:
                 f'CREATE sub/new/n.rrd -b 1000000000 {D1}\n', opts=opts,
                 observe=['b/x', 'b/x/y', 'b/x/y/n.rrd', 'b/sub/new/n.rrd'])
 
+    # CREATE -r and -t: name resolution, errors, order and no flush.
+    g = 'createsrc'
+    DX = 'DS:x:GAUGE:600:U:U RRA:AVERAGE:0.5:1:5'
+    fetch = 'FIRST n.rrd\nFIRST n.rrd 0\n'
+    inputs = [
+        f'CREATE n.rrd -r a.rrd {DX}\nLAST n.rrd\n' + fetch,
+        f'CREATE n.rrd -r a.rrd -r sub/d.rrd -r a.rrd {DX}\nLAST n.rrd\n',
+        f'CREATE n.rrd -b 1000000600 -s 60 -r a.rrd {DX}\n'
+        + 'FETCH n.rrd AVERAGE 1000000000 1000000600\n',
+        f'CREATE n.rrd -b -1 -r s7.rrd {DX}\nLAST n.rrd\n',
+        'CREATE n.rrd -t a.rrd DS:z:GAUGE:600:U:U\n' + fetch,
+        'CREATE n.rrd -t a.rrd -t s7.rrd\nLAST n.rrd\n',
+        'CREATE n.rrd -s 0 -b -1 -t s7.rrd\nLAST n.rrd\n',
+        f'CREATE n.rrd -r {{ROOT}}/b/a.rrd {DX}\nLAST n.rrd\n',
+        f'CREATE n.rrd -r missing.rrd {DX}\n',
+        f'CREATE n.rrd -r text.rrd {DX}\nCREATE n.rrd -r empty.rrd {DX}\n',
+        f'CREATE n.rrd -r dir.rrd {DX}\nCREATE n.rrd -t notes.txt {DX}\n',
+        f'CREATE n.rrd -t missing.rrd {DX}\n',
+        f'CREATE n.rrd -r missing.rrd -t missing2.rrd {DX}\n',
+        f'CREATE n.rrd -t a.rrd -r missing.rrd {DX}\n',
+        f'CREATE n.rrd -r missing.rrd DS:x:BOGUS RRA:AVERAGE:0.5:1:5\n',
+        f'CREATE s7.rrd -O -r missing.rrd {DX}\n',
+        f'CREATE a.rrd -r a.rrd {DX}\nLAST a.rrd\n',
+        f'UPDATE a.rrd 1000000300:5:1\nCREATE n.rrd -r a.rrd {DX}\n'
+        + 'PENDING a.rrd\nLAST n.rrd\n',
+        'UPDATE a.rrd 1000000300:5:1\nCREATE n.rrd -t a.rrd\nPENDING a.rrd\n'
+        + 'LAST n.rrd\n',
+        f'CREATE n.rrd -r outside.rrd {DX}\n',
+        f'CREATE n.rrd -r ../outside.rrd {DX}\nLAST n.rrd\n',
+        f'CREATE n.rrd -r {{ROOT}}/outside.rrd {DX}\nLAST n.rrd\n',
+        f'CREATE n.rrd -r escape.rrd {DX}\nLAST n.rrd\n',
+        'CREATE n.rrd -t link.rrd\nLAST n.rrd\n',
+        'CREATE n.rrd -t lnk/d.rrd\nLAST n.rrd\n',
+        'CREATE n.rrd -t sub/../a.rrd\nLAST n.rrd\n',
+        f'CREATE n.rrd -r {{ROOT}}/outside.txt {DX}\n',
+    ]
+    for opts in (['-B'], []):
+        for text in inputs:
+            session(g, 'RC-80', text, opts=opts)
+
     # ---- TUNE
     g = 'tune'
     tunes = [
@@ -907,8 +947,11 @@ DIVERGENCE_RULES: list[tuple[object, str, str]] = [
      'CREATE refuses to replace a directory, link or special file (RC-31).'),
     (lambda c: _has(c, 'CREATE  -b'), 'policy',
      'CREATE refuses an empty file name (RC-31).'),
-    (lambda c: _has(c, ' -r a.rrd', ' -t a.rrd'), 'defect',
-     'Rondi refuses CREATE -r and -t (RC-80).'),
+    (lambda c: c['id'].startswith('createsrc') and '-B' in _argv(c)
+     and _has(c, ' ../outside', ' {ROOT}/outside', ' escape.rrd', ' link.rrd',
+              ' lnk/', ' sub/../'), 'policy',
+     'Under -B Rondi confines CREATE -r and -t names like the new file '
+     '(RC-80, RC-31).'),
     (lambda c: _has(c, 'LIST RECURSIVE /\n') and '-B' in _argv(c), 'policy',
      'Under -B Rondi does not follow symbolic links when listing (RC-100).'),
     (lambda c: '{ROOT}/new/base' in _argv(c), 'policy',

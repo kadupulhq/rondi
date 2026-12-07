@@ -18,7 +18,7 @@ use crate::create_prefill::{Prefill, Source, Wanted};
 use crate::holt_winters::Role;
 use crate::rrd_binary::{
     CDP_PREP_LEN, DS_DEF_LEN, FLOAT_COOKIE, LIVE_HEAD_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RRA_PTR_LEN,
-    STAT_HEAD_LEN, TemplateDefinitions, VALUE_LEN, read_template_definitions, rrd_nan,
+    RrdFileLock, STAT_HEAD_LEN, TemplateDefinitions, VALUE_LEN, read_template_definitions, rrd_nan,
     rrd_strerror,
 };
 use crate::rrd_definitions::{
@@ -37,6 +37,11 @@ const FILL_VALUES: usize = 8192;
 /// limit with no RRDtool counterpart: a network client must not be able to
 /// make the daemon fill its disk. Local `create` has no such limit (CR-71).
 pub const DAEMON_CREATE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// Most bytes of template or source files the cache daemon's `CREATE`
+/// reads: each file, and all sources of one request together. A Rondi
+/// hardening limit like [`DAEMON_CREATE_MAX_BYTES`]: what is read from the
+/// sources is held in memory while the new file is written.
+pub const DAEMON_CREATE_MAX_INPUT_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The options of `create` other than its definition words.
 #[derive(Debug, Clone, Copy, Default)]
@@ -330,26 +335,96 @@ fn now_seconds() -> i64 {
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
+/// Opens a `--template` or `--source` file by the name given for it.
+pub type OpenInput<'a> = dyn FnMut(&str) -> io::Result<File> + 'a;
+
+/// The bounds the cache daemon's `CREATE` applies; local `create` has
+/// none (CR-71).
+#[derive(Clone, Copy)]
+struct Limits {
+    /// The largest file written.
+    output: u64,
+    /// The most bytes of template or source files one request reads: each
+    /// template or source file must fit, and the sources together.
+    input: u64,
+}
+
+/// Opens and locks one input file, refusing one longer than `max_len`.
+fn open_input(
+    name: &str,
+    open: &mut OpenInput<'_>,
+    max_len: Option<u64>,
+) -> Result<RrdFileLock, StoreError> {
+    let file = RrdFileLock::shared(open(name)?)?;
+    // Checked on the locked descriptor: closing an unlocked one could drop
+    // a lock another thread holds on the same file.
+    if let Some(max_len) = max_len
+        && file.metadata()?.len() > max_len
+    {
+        return Err(StoreError::Rrd("input file too large".into()));
+    }
+    Ok(file)
+}
+
 /// Reads `--template` (CR-48). Its definitions are copied as stored,
 /// `COMPUTE` data sources and Holt-Winters parameters included (CR-52).
-fn open_template(name: &str) -> Result<TemplateDefinitions, StoreError> {
-    read_template_definitions(Path::new(name))
+fn open_template(
+    name: &str,
+    open: &mut OpenInput<'_>,
+    limits: Option<Limits>,
+) -> Result<TemplateDefinitions, StoreError> {
+    // The header read is bounded by its own layout checks (64 MiB).
+    open_input(name, open, limits.map(|limits| limits.input))
+        .and_then(|file| read_template_definitions(file, Path::new(name)))
         .map_err(|_| StoreError::Rrd(format!("Cannot open template RRD {name}")))
 }
 
-/// Creates the RRD `path` from `words` (`DS:` and `RRA:` definitions). The
-/// name `-` writes the file to standard output.
-pub fn create_rrd(
-    path: &str,
+/// A new file with its sources read, ready to be written.
+struct Prepared {
+    rrd: NewRrd,
+    sources: Vec<Source>,
+    /// For each `--source`, the index in `sources` of the file read for it.
+    occurrences: Vec<usize>,
+}
+
+impl Prepared {
+    fn prefill(&self) -> Option<Prefill<'_>> {
+        (!self.sources.is_empty()).then(|| {
+            Prefill::new(
+                self.rrd.step,
+                self.rrd.last_update,
+                &self.rrd.sources,
+                &self.rrd.lookups,
+                &self.rrd.archives,
+                &self.sources,
+                &self.occurrences,
+            )
+        })
+    }
+
+    fn head(&self, prefill: Option<&Prefill<'_>>) -> Result<Vec<u8>, StoreError> {
+        let mut head = self.rrd.head_bytes()?;
+        if let Some(prefill) = prefill {
+            // CR-58: prefill changes only the state and the rows.
+            let (pdp, cdp, end) = self.rrd.state_offsets();
+            let (pdp_records, cdp_records) = head[pdp..end].split_at_mut(cdp - pdp);
+            prefill.fill_state(pdp_records, cdp_records);
+        }
+        Ok(head)
+    }
+}
+
+/// Reads the template, the definitions and the sources, in that order.
+fn prepare(
     options: &CreateOptions<'_>,
     words: &[String],
-) -> Result<(), StoreError> {
-    // CR-62: the existence check follows symbolic links and comes before
-    // the template and the definitions.
-    if options.no_overwrite && std::fs::metadata(path).is_ok() {
-        return Err(StoreError::Rrd(format!("creating '{path}': File exists")));
-    }
-    let template = options.template.map(open_template).transpose()?;
+    open: &mut OpenInput<'_>,
+    limits: Option<Limits>,
+) -> Result<Prepared, StoreError> {
+    let template = options
+        .template
+        .map(|name| open_template(name, open, limits))
+        .transpose()?;
     let step = options
         .step
         .or(template.as_ref().map(|template| template.pdp_step))
@@ -364,23 +439,37 @@ pub fn create_rrd(
     }
     let template_last_update = template.as_ref().map(|template| template.last_up);
     let mut rrd = NewRrd::build(step, 0, template, words)?;
+    // The length is computed with checked arithmetic and compared before
+    // anything is allocated, read or created.
+    if let Some(limits) = limits
+        && rrd.total_len().is_none_or(|length| length > limits.output)
+    {
+        return Err(StoreError::Rrd(format!(
+            "file would exceed the {} MiB CREATE limit",
+            limits.output >> 20
+        )));
+    }
     // CR-56: sources are opened after the definitions are read.
     let wanted = Wanted::new(&rrd.lookups, &rrd.archives);
-    // A file given several times is read once; `occurrences` maps each
-    // `--source` to the file read for it.
+    // A file given several times is read once. What is loaded from a
+    // source is bounded by its length, so the daemon bounds their sum.
+    let mut budget = limits.map(|limits| limits.input);
     let mut sources: Vec<Source> = Vec::new();
     let mut identities = Vec::new();
     let mut occurrences = Vec::with_capacity(options.sources.len());
     for name in options.sources {
-        let identity = file_identity(name);
+        let cannot_open = |_| StoreError::Rrd(format!("Cannot open source RRD {name}"));
+        let file =
+            open_input(name, open, limits.map(|limits| limits.input)).map_err(cannot_open)?;
+        let identity = file_identity(&file);
         if let Some(index) =
             identity.and_then(|key| identities.iter().position(|seen| *seen == Some(key)))
         {
             occurrences.push(index);
             continue;
         }
-        let source = Source::read(Path::new(name), &wanted)
-            .map_err(|_| StoreError::Rrd(format!("Cannot open source RRD {name}")))?;
+        let source = Source::read(file, Path::new(name), &wanted, budget).map_err(cannot_open)?;
+        budget = budget.map(|left| left.saturating_sub(source.file_len()));
         occurrences.push(sources.len());
         sources.push(source);
         identities.push(identity);
@@ -391,44 +480,49 @@ pub fn create_rrd(
         .or(sources.iter().map(Source::last_update).max())
         .or(template_last_update)
         .unwrap_or_else(|| now_seconds() - DEFAULT_START_OFFSET);
-    let mut head = rrd.head_bytes()?;
-    let prefill = (!sources.is_empty()).then(|| {
-        Prefill::new(
-            rrd.step,
-            rrd.last_update,
-            &rrd.sources,
-            &rrd.lookups,
-            &rrd.archives,
-            &sources,
-            &occurrences,
-        )
-    });
-    if let Some(prefill) = &prefill {
-        // CR-58: prefill changes only the state and the rows.
-        let (pdp, cdp, end) = rrd.state_offsets();
-        let (pdp_records, cdp_records) = head[pdp..end].split_at_mut(cdp - pdp);
-        prefill.fill_state(pdp_records, cdp_records);
+    Ok(Prepared {
+        rrd,
+        sources,
+        occurrences,
+    })
+}
+
+/// Creates the RRD `path` from `words` (`DS:` and `RRA:` definitions). The
+/// name `-` writes the file to standard output.
+pub fn create_rrd(
+    path: &str,
+    options: &CreateOptions<'_>,
+    words: &[String],
+) -> Result<(), StoreError> {
+    // CR-62: the existence check follows symbolic links and comes before
+    // the template and the definitions.
+    if options.no_overwrite && std::fs::metadata(path).is_ok() {
+        return Err(StoreError::Rrd(format!("creating '{path}': File exists")));
     }
+    let prepared = prepare(options, words, &mut |name| File::open(name), None)?;
+    let prefill = prepared.prefill();
+    let head = prepared.head(prefill.as_ref())?;
+    let rrd = &prepared.rrd;
     if path == "-" {
         let mut out = BufWriter::new(io::stdout().lock());
         rrd.write_to(&head, prefill.as_ref(), &mut out)?;
         out.flush()?;
         return Ok(());
     }
-    publish_file(path, &rrd, &head, prefill.as_ref(), options.no_overwrite)
+    publish_file(path, rrd, &head, prefill.as_ref(), options.no_overwrite)
 }
 
-/// The device and inode of the file `name` names, when known.
+/// The device and inode of an open file, when known.
 #[cfg(unix)]
-fn file_identity(name: &str) -> Option<(u64, u64)> {
+fn file_identity(file: &File) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(name)
+    file.metadata()
         .ok()
         .map(|metadata| (metadata.dev(), metadata.ino()))
 }
 
 #[cfg(not(unix))]
-fn file_identity(_name: &str) -> Option<(u64, u64)> {
+fn file_identity(_file: &File) -> Option<(u64, u64)> {
     None
 }
 
@@ -587,10 +681,7 @@ pub(crate) fn available_space(_directory: &Path) -> Option<u64> {
 }
 
 /// Creates `name` in the open `directory` for the cache daemon's `CREATE`,
-/// from definition words only (no template or source). The file is staged
-/// in a private directory beside it, so other accounts never see it before
-/// it is complete, and published with a descriptor-relative rename that a
-/// swapped path component cannot redirect.
+/// from definition words only (no template or source).
 #[cfg(unix)]
 pub fn create_rrd_at(
     directory: &File,
@@ -600,12 +691,35 @@ pub fn create_rrd_at(
     definitions: &[String],
     no_overwrite: bool,
 ) -> Result<(), StoreError> {
+    let options = CreateOptions {
+        step: Some(step),
+        start: Some(start),
+        no_overwrite,
+        template: None,
+        sources: &[],
+    };
+    create_rrd_at_with(directory, name, &options, definitions, &mut |_| {
+        Err(io::ErrorKind::NotFound.into())
+    })
+}
+
+/// Creates `name` in the open `directory` for the cache daemon's `CREATE`.
+/// `open` opens the template and source files by the names in `options`.
+/// The new file and every input file are bounded in size. The file is
+/// staged in a private directory beside it, so other accounts never see it
+/// before it is complete, and published with a descriptor-relative rename
+/// that a swapped path component cannot redirect.
+#[cfg(unix)]
+pub fn create_rrd_at_with(
+    directory: &File,
+    name: &std::ffi::OsStr,
+    options: &CreateOptions<'_>,
+    definitions: &[String],
+    open: &mut OpenInput<'_>,
+) -> Result<(), StoreError> {
     use rustix::fs::{AtFlags, FileType, Mode, OFlags};
     use std::os::unix::ffi::OsStrExt;
 
-    if step == 0 {
-        return Err(StoreError::Rrd("step size: value must be positive".into()));
-    }
     let name = std::ffi::CString::new(name.as_bytes())
         .ok()
         .filter(|name| {
@@ -615,22 +729,17 @@ pub fn create_rrd_at(
         .map_err(io::Error::from)?;
     // CR-62: an existing target is reported before any definition.
     let existing = entry_status(directory, &name);
-    if no_overwrite && existing.is_some() {
+    if options.no_overwrite && existing.is_some() {
         return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
     }
-    let rrd = NewRrd::build(step, start, None, definitions)?;
-    // The length is computed with checked arithmetic and compared before
-    // anything is allocated or created.
-    if rrd
-        .total_len()
-        .is_none_or(|length| length > DAEMON_CREATE_MAX_BYTES)
-    {
-        return Err(StoreError::Rrd(format!(
-            "file would exceed the {} MiB CREATE limit",
-            DAEMON_CREATE_MAX_BYTES >> 20
-        )));
-    }
-    let head = rrd.head_bytes()?;
+    let limits = Limits {
+        output: DAEMON_CREATE_MAX_BYTES,
+        input: DAEMON_CREATE_MAX_INPUT_BYTES,
+    };
+    let prepared = prepare(options, definitions, open, Some(limits))?;
+    let prefill = prepared.prefill();
+    let head = prepared.head(prefill.as_ref())?;
+    let rrd = &prepared.rrd;
     let mode = existing
         .filter(|status| FileType::from_raw_mode(status.st_mode) == FileType::RegularFile)
         .map_or(0o644, |status| permission_bits(status.st_mode));
@@ -647,9 +756,9 @@ pub fn create_rrd_at(
         OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
         Mode::from_raw_mode(0o600),
     )?;
-    write_and_sync(&rrd, &head, None, file, mode)?;
+    write_and_sync(rrd, &head, prefill.as_ref(), file, mode)?;
     let source = &staging.directory;
-    if no_overwrite {
+    if options.no_overwrite {
         rustix::fs::linkat(source, c"rrd", directory, name.as_c_str(), AtFlags::empty())
     } else {
         rustix::fs::renameat(source, c"rrd", directory, name.as_c_str())

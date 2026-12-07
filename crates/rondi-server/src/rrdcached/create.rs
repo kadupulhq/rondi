@@ -1,10 +1,11 @@
 //! `CREATE <file> [options] <DS...> <RRA...>` (RC-80 to RC-82).
 
-use super::files::{Denied, Target, denied, file_type};
+use super::files::{Access, Denied, Target, denied, file_type};
 use super::service::{Answer, Shared};
 use rustix::fs::FileType;
 use rustix::io::Errno;
 use std::ffi::OsStr;
+use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -18,7 +19,10 @@ struct Options {
     start: Option<i64>,
     step: i64,
     no_overwrite: bool,
-    unsupported: Option<&'static str>,
+    /// `-r`, in request order.
+    sources: Vec<String>,
+    /// The last `-t`.
+    template: Option<String>,
     definitions: Vec<String>,
 }
 
@@ -38,7 +42,8 @@ fn parse(words: &[Vec<u8>]) -> Option<Options> {
         start: None,
         step: 0,
         no_overwrite: false,
-        unsupported: None,
+        sources: Vec::new(),
+        template: None,
         definitions: Vec::new(),
     };
     let mut words = words.iter();
@@ -60,10 +65,10 @@ fn parse(words: &[Vec<u8>]) -> Option<Options> {
                 match letter {
                     b'b' => options.start = Some(atol(argument)),
                     b's' => options.step = atol(argument),
-                    // Rondi difference (known defect, RC-80): sources and
-                    // templates are not supported.
-                    b'r' => options.unsupported = options.unsupported.or(Some("-r")),
-                    _ => options.unsupported = options.unsupported.or(Some("-t")),
+                    b'r' => options
+                        .sources
+                        .push(String::from_utf8_lossy(argument).into_owned()),
+                    _ => options.template = Some(String::from_utf8_lossy(argument).into_owned()),
                 }
             }
             _ => return None,
@@ -87,25 +92,20 @@ pub(crate) fn create(shared: &Shared, name: &[u8], words: &[Vec<u8>]) -> Answer 
     let Some(options) = parse(words) else {
         return usage();
     };
-    if let Some(option) = options.unsupported {
-        return Answer::Failed(format!("unsupported CREATE option: {option}").into_bytes());
-    }
-    // Compatibility: `-b -1` and a missing `-b` mean ten seconds ago;
-    // anything else before 1980 is refused. Provenance: black-box
-    // compatibility test.
+    // Compatibility: `-b -1` and a missing `-b` take the start from the
+    // latest source, then the template, then ten seconds ago; anything
+    // else before 1980 is refused. Provenance: black-box compatibility
+    // test.
     let start = match options.start {
-        None | Some(-1) => super::service::now() - 10,
+        None | Some(-1) => None,
         Some(start) if start < EARLIEST_START => {
             return Answer::Failed(b"The first entry must be after 1980.".to_vec());
         }
-        Some(start) => start,
+        Some(start) => Some(start),
     };
-    // A step of 0 means the default; the value passes through as C long.
-    let step = if options.step == 0 {
-        300
-    } else {
-        options.step as u64
-    };
+    // A step of 0 takes the template's or the default 300; the value
+    // passes through as C long.
+    let step = (options.step != 0).then_some(options.step as u64);
     if joined.ends_with(b"/") {
         return trailing_slash(shared, &joined);
     }
@@ -113,15 +113,25 @@ pub(crate) fn create(shared: &Shared, name: &[u8], words: &[Vec<u8>]) -> Answer 
         Ok(directory) => directory,
         Err(answer) => return answer,
     };
-    let no_overwrite = options.no_overwrite || shared.settings.no_overwrite;
-    match rondi::create_rrd_at(
+    let create = rondi::CreateOptions {
+        step,
+        start,
+        no_overwrite: options.no_overwrite || shared.settings.no_overwrite,
+        template: options.template.as_deref(),
+        sources: &options.sources,
+    };
+    let mut refused = None;
+    let created = rondi::create_rrd_at_with(
         &directory,
         OsStr::from_bytes(last),
-        start,
-        step,
+        &create,
         &options.definitions,
-        no_overwrite,
-    ) {
+        &mut |name| open_input(shared, name, &mut refused),
+    );
+    if let Some(Denied(text)) = refused {
+        return Answer::Failed(text);
+    }
+    match created {
         Ok(()) => Answer::Done(b"0 RRD created OK\n".to_vec()),
         Err(rondi::StoreError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             Answer::Failed(
@@ -134,6 +144,43 @@ pub(crate) fn create(shared: &Shared, name: &[u8], words: &[Vec<u8>]) -> Answer 
         }
         Err(error) => Answer::Failed(format!("RRD Error: {error}").into_bytes()),
     }
+}
+
+/// How many `CREATE` requests with `-r` or `-t` run at once.
+// Rondi policy (RC-80): each may hold DAEMON_CREATE_MAX_INPUT_BYTES of
+// source data until its file is written, so the slots bound that memory
+// across connections. The reference has no such bound.
+pub(crate) const INPUT_SLOTS: usize = 2;
+
+/// Whether a `CREATE` request's words after its file name may name a
+/// source or template, by the option rule of [`parse`]. A word that is
+/// another option's argument may count too; that only takes a slot.
+pub(crate) fn reads_inputs(words: &[Vec<u8>]) -> bool {
+    words
+        .iter()
+        .any(|word| matches!(word.as_slice(), [b'-', b'r' | b't', ..]))
+}
+
+/// Opens a `-r` or `-t` file for reading. A refusal by `-B` is kept in
+/// `refused`, whose text becomes the reply.
+// Compatibility: a relative name is below the base directory and an
+// absolute one is used as sent, with or without -B; a missing, unreadable
+// or invalid file gives `Cannot open source RRD <name>` or `Cannot open
+// template RRD <name>` (RC-80). Provenance: black-box compatibility test.
+// Rondi policy (RC-80): under -B the name is confined like the new file's
+// (RC-31), and a file that is not a regular file is refused without
+// blocking, where the reference waits on a FIFO.
+fn open_input(shared: &Shared, name: &str, refused: &mut Option<Denied>) -> std::io::Result<File> {
+    let joined = shared.names.join(name.as_bytes());
+    let target = shared.names.locate(&joined).map_err(|denial| {
+        *refused = Some(denial);
+        std::io::Error::from(Errno::ACCESS)
+    })?;
+    let file = target.open(Access::Read)?;
+    if !file.metadata()?.is_file() {
+        return Err(Errno::INVAL.into());
+    }
+    Ok(file)
 }
 
 /// The directory part and the last component of a joined name.
@@ -242,10 +289,11 @@ mod tests {
         let late = parse(&words("DS:a -b 100 RRA:b")).unwrap();
         assert_eq!(late.start, Some(100));
         assert_eq!(parse(&words("-s x DS:a")).unwrap().step, 0);
-        assert_eq!(
-            parse(&words("-r a.rrd DS:a")).unwrap().unsupported,
-            Some("-r")
-        );
+        let inputs = parse(&words("-r a.rrd -t t.rrd -r b.rrd -t u.rrd DS:a")).unwrap();
+        assert_eq!(inputs.sources, ["a.rrd", "b.rrd"]);
+        assert_eq!(inputs.template.as_deref(), Some("u.rrd"));
+        assert!(reads_inputs(&words("-b 1 -tx DS:a")));
+        assert!(!reads_inputs(&words("-b 1 -s 2 -O DS:a RRA:b")));
         for refused in [
             "--step 60",
             "-z",

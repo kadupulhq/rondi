@@ -414,45 +414,67 @@ fn rrdtool_create(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         return Err("need name of an rrd file to create".into());
     }
     let filename = positional.remove(0);
-    request.daemon_address = request
-        .daemon_address
-        .take()
-        .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
-        .filter(|address| !address.is_empty());
-    let Some(address) = request.daemon_address.clone() else {
-        let options = rondi::CreateOptions {
-            step: request.step_was_set.then_some(request.step),
-            start: request.start_was_set.then_some(request.start),
-            no_overwrite: request.no_overwrite,
-            template: request.template_file.as_deref(),
-            sources: &request.source_files,
-        };
-        rondi::create_rrd(&filename, &options, &positional)?;
+    // Compatibility: a daemon that cannot be reached is ignored and the
+    // file is created here (create.md CR-73).
+    // Provenance: black-box compatibility test.
+    if let Some(address) = daemon_address(request.daemon_address.take())
+        && let DaemonReply::Answered(()) = daemon_reply(create_through_daemon(
+            &address,
+            &filename,
+            &request,
+            &positional,
+        ))?
+    {
         return Ok(());
-    };
-    let (data_sources, archives) = create_definitions(&mut request, &positional)?;
-    if !request.source_files.is_empty() {
-        return Err("create --source with --daemon is unsupported".into());
     }
-    let mut fields = vec![
-        "CREATE".to_owned(),
-        filename.clone(),
-        "-b".to_owned(),
-        request.start.to_string(),
-        "-s".to_owned(),
-        request.step.to_string(),
-    ];
+    let options = rondi::CreateOptions {
+        step: request.step_was_set.then_some(request.step),
+        start: request.start_was_set.then_some(request.start),
+        no_overwrite: request.no_overwrite,
+        template: request.template_file.as_deref(),
+        sources: &request.source_files,
+    };
+    rondi::create_rrd(&filename, &options, &positional)?;
+    Ok(())
+}
+
+/// Sends `create` to the daemon, which checks the definitions itself.
+// Compatibility: `-b` goes only with a given start, `-s` carries the given
+// step or 0 for the daemon's default, sources and the template are sent as
+// written and the other words follow unchanged (create.md CR-72).
+// Provenance: black-box compatibility test.
+fn create_through_daemon(
+    address: &str,
+    filename: &str,
+    request: &CreateRequest,
+    definitions: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut fields = vec!["create".to_owned(), filename.to_owned()];
+    if request.start_was_set {
+        fields.extend(["-b".to_owned(), request.start.to_string()]);
+    }
+    let step = if request.step_was_set {
+        request.step
+    } else {
+        0
+    };
+    fields.extend(["-s".to_owned(), step.to_string()]);
     if request.no_overwrite {
         fields.push("-O".to_owned());
     }
-    fields.extend(data_sources);
-    fields.extend(archives);
+    for source in &request.source_files {
+        fields.extend(["-r".to_owned(), source.clone()]);
+    }
+    if let Some(template) = &request.template_file {
+        fields.extend(["-t".to_owned(), template.clone()]);
+    }
+    fields.extend_from_slice(definitions);
     let command = fields
         .iter()
-        .map(|field| field.replace('\\', "\\\\").replace(' ', "\\ "))
+        .map(|field| escape_rrdcached_field(field))
         .collect::<Vec<_>>()
         .join(" ");
-    send_rrdcached_command(&address, &command)?;
+    send_rrdcached_command(address, &command)?;
     Ok(())
 }
 
@@ -546,115 +568,6 @@ fn check_create_source_file(value: &str) -> Result<(), Box<dyn std::error::Error
     }
 }
 
-/// Builds the DS and RRA definitions for a create sent to the daemon, which
-/// cannot go through `rondi::create_rrd`, filling step and start from
-/// `--template` when unset.
-fn create_definitions(
-    request: &mut CreateRequest,
-    positional: &[String],
-) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
-    let extra_data_sources = positional
-        .iter()
-        .filter(|value| value.starts_with("DS:"))
-        .cloned()
-        .collect::<Vec<_>>();
-    let extra_archives = positional
-        .iter()
-        .filter(|value| value.starts_with("RRA:"))
-        .cloned()
-        .collect::<Vec<_>>();
-    if extra_data_sources.len() + extra_archives.len() != positional.len() {
-        return Err(
-            "RRDtool create options outside the supported DS/RRA subset are unsupported".into(),
-        );
-    }
-    let mut data_sources = Vec::new();
-    let mut archives = Vec::new();
-    if let Some(template_file) = &request.template_file {
-        let template = inspect_rrd(template_file)
-            .map_err(|_| format!("Cannot open template RRD {template_file}"))?;
-        if !request.step_was_set {
-            request.step = template.step;
-        }
-        if !request.start_was_set {
-            request.start = template.last_update;
-        }
-        push_template_definitions(template, &mut data_sources, &mut archives)?;
-    }
-    data_sources.extend(extra_data_sources);
-    archives.extend(extra_archives);
-    check_duplicate_data_source_names(&data_sources)?;
-    if archives.is_empty() {
-        return Err("you must define at least one Round Robin Archive".into());
-    }
-    if data_sources.is_empty() {
-        return Err("you must define at least one Data Source".into());
-    }
-    Ok((data_sources, archives))
-}
-
-fn push_template_definitions(
-    template: rondi::RrdInfo,
-    data_sources: &mut Vec<String>,
-    archives: &mut Vec<String>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    for source in template.data_sources {
-        if !matches!(
-            source.kind.as_str(),
-            "GAUGE" | "COUNTER" | "DERIVE" | "ABSOLUTE" | "DCOUNTER" | "DDERIVE"
-        ) {
-            return Err(format!(
-                "create --template does not support template data source type {}",
-                source.kind
-            )
-            .into());
-        }
-        let minimum = source
-            .minimum
-            .map_or_else(|| "U".to_owned(), |value| value.to_string());
-        let maximum = source
-            .maximum
-            .map_or_else(|| "U".to_owned(), |value| value.to_string());
-        data_sources.push(format!(
-            "DS:{}:{}:{}:{}:{}",
-            source.name, source.kind, source.heartbeat, minimum, maximum
-        ));
-    }
-    for archive in template.archives {
-        if !matches!(
-            archive.consolidation.as_str(),
-            "AVERAGE" | "MIN" | "MAX" | "LAST"
-        ) {
-            return Err(format!(
-                "create --template does not support template consolidation function {}",
-                archive.consolidation
-            )
-            .into());
-        }
-        archives.push(format!(
-            "RRA:{}:{}:{}:{}",
-            archive.consolidation, archive.xff, archive.pdp_per_row, archive.rows
-        ));
-    }
-    Ok(())
-}
-
-fn check_duplicate_data_source_names(
-    data_sources: &[String],
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut seen_data_source_names = std::collections::HashSet::new();
-    for definition in data_sources {
-        if let Some(name) = definition
-            .strip_prefix("DS:")
-            .and_then(|value| value.split([':', '=']).next())
-            && !seen_data_source_names.insert(name)
-        {
-            return Err(format!("Duplicate DS name: {name}").into());
-        }
-    }
-    Ok(())
-}
-
 fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help("fetch");
@@ -674,7 +587,7 @@ fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let mut end_tv = parse_time_spec("now", now)?;
     let mut resolution = 1_u64;
     let mut align_start = false;
-    let mut daemon_address = None::<String>;
+    let mut daemon = None::<String>;
     let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let found = found?;
@@ -689,7 +602,7 @@ fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             }
             'a' => align_start = true,
             'r' => resolution = parse_rrd_resolution(found.text())?,
-            'd' => daemon_address = Some(found.text().to_owned()),
+            'd' => daemon = Some(found.text().to_owned()),
             _ => {}
         }
     }
@@ -727,18 +640,35 @@ fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         return Err(format!("unknown consolidation function '{cf}'").into());
     }
 
-    let daemon_address = daemon_address
-        .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
-        .filter(|address| !address.is_empty());
-    if let Some(address) = daemon_address {
+    let mut unreachable = None;
+    if let Some(address) = daemon_address(daemon) {
         let escaped = escape_rrdcached_field(&filename.to_string_lossy());
         let command = format!("FETCH {escaped} {cf} {start} {end}");
-        let result = parse_rrdcached_fetch(&send_rrdcached_multiline_command(&address, &command)?)?;
-        return write_fetch_rows(&result.data_sources, result.rows);
+        match daemon_reply(send_rrdcached_multiline_command(&address, &command))? {
+            DaemonReply::Answered(reply) => {
+                let result = parse_rrdcached_fetch(&reply)?;
+                return write_fetch_rows(&result.data_sources, result.rows);
+            }
+            DaemonReply::Unreachable(message) => unreachable = Some(message),
+        }
     }
+    after_fallback(
+        unreachable,
+        fetch_local(&filename, cf, start, end, resolution),
+    )
+}
+
+/// Prints the rows `fetch` reads from the file itself.
+fn fetch_local(
+    filename: &Path,
+    cf: &str,
+    start: i64,
+    end: i64,
+    resolution: u64,
+) -> Result<(), Box<dyn std::error::Error>> {
     // RRDtool allocates the whole range; streaming keeps memory bounded
     // by the archive while printing the same rows.
-    let fetch = fetch_rrd_rows(&filename, cf, start, end, resolution)?;
+    let fetch = fetch_rrd_rows(filename, cf, start, end, resolution)?;
     // Fetch checks the consolidation function name of every RRA while it looks for a
     // match and keeps going past a name it rejects, so the data prints
     // and rrdtool still exits with that error.
@@ -3391,7 +3321,7 @@ fn update_through_daemon(
         {
             let stream = connect_rrdcached(address)?;
             let path = rrdcached_client_path(address, &target.filename.to_string_lossy())?;
-            send_rrdcached_update_on_stream(stream, Path::new(&path), &daemon_samples)?;
+            send_rrdcached_update_on_stream(stream, address, Path::new(&path), &daemon_samples)?;
         }
         #[cfg(not(unix))]
         return Err("rrdcached updates are unavailable on this platform".into());
@@ -3634,6 +3564,8 @@ fn rrdtool_flushcached(args: &[String]) -> Result<(), Box<dyn std::error::Error>
             let remaining = files.len().saturating_sub(1);
             let detail = if error.downcast_ref::<RrdcachedPathUnavailable>().is_some() {
                 "unknown error".to_owned()
+            } else if error.is::<RrdcachedReplyError>() {
+                error.to_string()
             } else {
                 format!("rrdcached@{daemon}: {error}")
             };
@@ -3647,10 +3579,13 @@ fn rrdtool_flushcached(args: &[String]) -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
+// Compatibility: request words are spelled as RRDtool sends them (cli.md
+// CLI-86); the daemon reads them in any case.
+// Provenance: black-box compatibility test.
 #[cfg(unix)]
 fn send_rrdcached_flush(address: &str, filename: &str) -> Result<(), Box<dyn std::error::Error>> {
     let escaped = filename.replace('\\', "\\\\").replace(' ', "\\ ");
-    send_rrdcached_command(address, &format!("FLUSH {escaped}"))?;
+    send_rrdcached_command(address, &format!("flush {escaped}"))?;
     Ok(())
 }
 
@@ -3672,16 +3607,50 @@ fn send_rrdcached_command(
         MAX_RRDCACHED_LINE_BYTES,
     )?;
     let response = response.trim_end();
-    if response.starts_with("0 ") {
-        return Ok(response.to_owned());
-    }
-    Err(response
-        .split_once(' ')
-        .map(|(_, message)| message)
-        .unwrap_or(response)
-        .to_owned()
-        .into())
+    check_rrdcached_status(address, response)?;
+    Ok(response.to_owned())
 }
+
+/// Splits a reply's status line into its status and message.
+fn rrdcached_status(line: &str) -> Option<(i64, &str)> {
+    let (status, message) = line.split_once(' ').unwrap_or((line, ""));
+    status.parse().ok().map(|status| (status, message))
+}
+
+/// Accepts a status line of 0 and turns a negative status into the
+/// daemon's error (cli.md CLI-84). Other status lines keep their text.
+fn check_rrdcached_status(address: &str, line: &str) -> Result<(), Box<dyn std::error::Error>> {
+    match rrdcached_status(line) {
+        Some((0, _)) => Ok(()),
+        Some((status, message)) if status < 0 => Err(Box::new(RrdcachedReplyError {
+            address: address.to_owned(),
+            message: message.to_owned(),
+        })),
+        _ => Err(line
+            .split_once(' ')
+            .map(|(_, message)| message)
+            .unwrap_or(line)
+            .to_owned()
+            .into()),
+    }
+}
+
+/// An error the daemon answered.
+// Compatibility: RRDtool prints a daemon's error after the daemon's address.
+// Provenance: black-box compatibility test (cli.md CLI-84).
+#[derive(Debug)]
+struct RrdcachedReplyError {
+    address: String,
+    message: String,
+}
+
+impl std::fmt::Display for RrdcachedReplyError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "rrdcached@{}: {}", self.address, self.message)
+    }
+}
+
+impl std::error::Error for RrdcachedReplyError {}
 
 #[cfg(not(unix))]
 fn send_rrdcached_command(
@@ -3699,6 +3668,7 @@ fn send_rrdcached_flush(_address: &str, _filename: &str) -> Result<(), Box<dyn s
 #[cfg(unix)]
 fn send_rrdcached_update_on_stream(
     mut stream: impl std::io::Write + std::io::Read,
+    address: &str,
     filename: &std::path::Path,
     samples: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -3708,7 +3678,7 @@ fn send_rrdcached_update_on_stream(
     }
     writeln!(
         stream,
-        "UPDATE {} {}",
+        "update {} {}",
         escape_rrdcached_field(&filename),
         samples.join(" ")
     )?;
@@ -3718,16 +3688,7 @@ fn send_rrdcached_update_on_stream(
         &mut response,
         MAX_RRDCACHED_LINE_BYTES,
     )?;
-    let response = response.trim_end();
-    if response.starts_with("0 ") {
-        return Ok(());
-    }
-    Err(response
-        .split_once(' ')
-        .map(|(_, message)| message)
-        .unwrap_or(response)
-        .to_owned()
-        .into())
+    check_rrdcached_status(address, response.trim_end())
 }
 
 fn format_rrd_scientific(value: f64) -> String {
@@ -3750,28 +3711,30 @@ fn rrdtool_last(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     const LONGOPTS: &[OptionSpec<char>] = &[OptionSpec::value("daemon", Some('d'), 'd')];
-    let mut daemon_address = None::<String>;
+    let mut daemon = None::<String>;
     let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let found = found?;
         if found.key == 'd' {
-            daemon_address = Some(found.text().to_owned());
+            daemon = Some(found.text().to_owned());
         }
     }
     let [filename] = options.operands() else {
         return Err(format!("Usage: rrdtool {} [--daemon|-d <addr>] <file>", args[0]).into());
     };
-    if let Some(address) = daemon_address
-        .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
-        .filter(|address| !address.is_empty())
-    {
-        let escaped_filename = filename.replace('\\', "\\\\").replace(' ', "\\ ");
-        let timestamp = rrdcached_time_value(&address, &format!("LAST {escaped_filename}"))?;
-        println!("{timestamp}");
-    } else {
-        println!("{}", inspect_rrd(filename)?.last_update);
+    let mut unreachable = None;
+    if let Some(address) = daemon_address(daemon) {
+        let command = format!("last {}", escape_rrdcached_field(filename));
+        match daemon_reply(rrdcached_time_value(&address, &command))? {
+            DaemonReply::Answered(timestamp) => {
+                println!("{timestamp}");
+                return Ok(());
+            }
+            DaemonReply::Unreachable(message) => unreachable = Some(message),
+        }
     }
-    Ok(())
+    let local = inspect_rrd(filename).map(|info| println!("{}", info.last_update));
+    after_fallback(unreachable, local)
 }
 
 fn rrdtool_last_help() -> &'static str {
@@ -3784,23 +3747,29 @@ fn rrdtool_lastupdate(args: &[String]) -> Result<(), Box<dyn std::error::Error>>
         return Ok(());
     }
     const LONGOPTS: &[OptionSpec<char>] = &[OptionSpec::value("daemon", Some('d'), 'd')];
-    let mut daemon_address = None::<String>;
+    let mut daemon = None::<String>;
     let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let found = found?;
         if found.key == 'd' {
-            daemon_address = Some(found.text().to_owned());
+            daemon = Some(found.text().to_owned());
         }
     }
     let [filename] = options.operands() else {
         return Err(format!("Usage: rrdtool {} [--daemon|-d <addr>] <file>", args[0]).into());
     };
-    if let Some(address) = daemon_address
-        .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
-        .filter(|address| !address.is_empty())
+    let mut unreachable = None;
+    if let Some(address) = daemon_address(daemon)
+        && let DaemonReply::Unreachable(message) =
+            daemon_reply(send_rrdcached_flush(&address, filename))?
     {
-        send_rrdcached_flush(&address, filename)?;
+        unreachable = Some(message);
     }
+    after_fallback(unreachable, print_lastupdate(filename))
+}
+
+/// Prints the `lastupdate` lines of a file.
+fn print_lastupdate(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
     ensure_rrd_file_exists(std::path::Path::new(filename))?;
     let info = inspect_rrd(filename)?;
     // RRDtool prints the names and last_ds text with %s, byte for byte.
@@ -3829,7 +3798,7 @@ fn rrdtool_first(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         OptionSpec::value("daemon", Some('d'), 'd'),
     ];
     let mut archive_index = 0_i32;
-    let mut daemon_address = None::<String>;
+    let mut daemon = None::<String>;
     let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let found = found?;
@@ -3841,7 +3810,7 @@ fn rrdtool_first(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                     return Err("invalid rraindex number".into());
                 }
             }
-            'd' => daemon_address = Some(found.text().to_owned()),
+            'd' => daemon = Some(found.text().to_owned()),
             _ => {}
         }
     }
@@ -3852,20 +3821,21 @@ fn rrdtool_first(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         )
         .into());
     };
-    if let Some(address) = daemon_address
-        .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
-        .filter(|address| !address.is_empty())
-    {
-        let escaped_filename = filename.replace('\\', "\\\\").replace(' ', "\\ ");
-        let timestamp = rrdcached_time_value(
-            &address,
-            &format!("FIRST {escaped_filename} {archive_index}"),
-        )?;
-        println!("{timestamp}");
-        return Ok(());
+    let mut unreachable = None;
+    if let Some(address) = daemon_address(daemon) {
+        let command = format!("first {} {archive_index}", escape_rrdcached_field(filename));
+        match daemon_reply(rrdcached_time_value(&address, &command))? {
+            DaemonReply::Answered(timestamp) => {
+                println!("{timestamp}");
+                return Ok(());
+            }
+            DaemonReply::Unreachable(message) => unreachable = Some(message),
+        }
     }
-    println!("{}", first_rrd_time(filename, archive_index as usize)?);
-    Ok(())
+    let local = first_rrd_time(filename, archive_index as usize)
+        .map(|time| println!("{time}"))
+        .map_err(Into::into);
+    after_fallback(unreachable, local)
 }
 
 fn rrdtool_info(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
@@ -3877,13 +3847,13 @@ fn rrdtool_info(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         OptionSpec::value("daemon", Some('d'), 'd'),
         OptionSpec::flag("noflush", Some('F'), 'F'),
     ];
-    let mut daemon_address = None::<String>;
+    let mut daemon = None::<String>;
     let mut noflush = false;
     let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let found = found?;
         match found.key {
-            'd' => daemon_address = Some(found.text().to_owned()),
+            'd' => daemon = Some(found.text().to_owned()),
             'F' => noflush = true,
             _ => {}
         }
@@ -3895,16 +3865,90 @@ fn rrdtool_info(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         )
         .into());
     };
-    let filename = filename.clone();
-    if !noflush
-        && let Some(address) = daemon_address
-            .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
-            .filter(|address| !address.is_empty())
-    {
-        send_rrdcached_flush(&address, &filename)?;
+    let mut unreachable = None;
+    if let Some(address) = daemon_address(daemon) {
+        // Compatibility: the daemon flushes the file unless --noflush is
+        // given and then answers INFO, whose fields are printed.
+        // Provenance: black-box compatibility test (cli.md CLI-83).
+        let flushed = if noflush {
+            Ok(())
+        } else {
+            send_rrdcached_flush(&address, filename)
+        };
+        let info = flushed.and_then(|()| {
+            let command = format!("info {}", escape_rrdcached_field(filename));
+            send_rrdcached_multiline_command(&address, &command)
+        });
+        match daemon_reply(info)? {
+            DaemonReply::Answered(body) => return print_daemon_info(&body),
+            DaemonReply::Unreachable(message) => unreachable = Some(message),
+        }
     }
-    ensure_rrd_file_exists(std::path::Path::new(&filename))?;
-    let info = inspect_rrd(&filename)?;
+    after_fallback(unreachable, print_info(filename))
+}
+
+/// Prints an INFO reply's `<key> <type> <value>` lines as `info` prints a
+/// file's fields: type 0 like `%0.10e` (or `NaN`), type 1 as an unsigned
+/// number and type 2 quoted (rrdcached.md RC-60, cli.md CLI-83).
+fn print_daemon_info(body: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut out = Vec::new();
+    for line in body.lines() {
+        let mut fields = line.splitn(3, ' ');
+        let key = fields.next().unwrap_or_default();
+        let kind = rondi::c_strtol(fields.next().unwrap_or_default(), 10).0;
+        let value = fields.next().unwrap_or_default();
+        match kind {
+            0 => writeln!(out, "{key} = {}", format_info_float(c_strtod(value)))?,
+            // strtoul: a negative number wraps around.
+            1 => writeln!(out, "{key} = {}", c_strtoul(value))?,
+            2 => writeln!(out, "{key} = \"{value}\"")?,
+            _ => return Err(format!("rrdc_info: Unsupported info type {kind}").into()),
+        }
+    }
+    std::io::stdout().write_all(&out)?;
+    Ok(())
+}
+
+/// The C library's `strtoul` in base 10: a negative number wraps around and
+/// a value past the range saturates.
+fn c_strtoul(text: &str) -> u64 {
+    let text = text.trim_start();
+    let (negative, digits) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    let mut value = 0_u64;
+    for digit in digits.bytes().take_while(u8::is_ascii_digit) {
+        match value
+            .checked_mul(10)
+            .and_then(|value| value.checked_add(u64::from(digit - b'0')))
+        {
+            Some(next) => value = next,
+            None => return u64::MAX,
+        }
+    }
+    if negative {
+        value.wrapping_neg()
+    } else {
+        value
+    }
+}
+
+/// The C library's `strtod`, which also reads hexadecimal numbers.
+fn c_strtod(text: &str) -> f64 {
+    let Ok(text) = std::ffi::CString::new(text) else {
+        return 0.0;
+    };
+    // SAFETY: `text` is a NUL-terminated string that outlives the call, and
+    // a null end pointer is allowed.
+    unsafe { libc::strtod(text.as_ptr(), std::ptr::null_mut()) }
+}
+
+/// Prints the `info` listing of a file.
+fn print_info(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
+    ensure_rrd_file_exists(std::path::Path::new(filename))?;
+    let info = inspect_rrd(filename)?;
     // info prints a DS or RRA whose name the type or consolidation function check
     // rejects through its default branch and reports the error afterwards.
     if info.archives.iter().any(|archive| {
@@ -4023,14 +4067,14 @@ fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         args[0]
     );
     let mut header = RrdDumpHeader::Dtd;
-    let mut daemon_address = None::<String>;
+    let mut daemon = None::<String>;
     let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let Ok(found) = found else {
             return Err(usage.into());
         };
         match found.key {
-            'd' => daemon_address = Some(found.text().to_owned()),
+            'd' => daemon = Some(found.text().to_owned()),
             'n' => header = RrdDumpHeader::None,
             // parse_opt_xmlheader returns -1 for other words, which
             // RRDtool's dump writes like "none".
@@ -4048,12 +4092,93 @@ fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if !(1..=2).contains(&positional.len()) {
         return Err(usage.into());
     }
-    if let Some(address) = daemon_address
-        .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
-        .filter(|address| !address.is_empty())
-    {
-        send_rrdcached_flush(&address, &positional[0])?;
+    let mut unreachable = None;
+    if let Some(address) = daemon_address(daemon) {
+        let dumped = send_rrdcached_flush(&address, &positional[0])
+            .and_then(|()| dump_through_daemon(&address, &positional, header));
+        match daemon_reply(dumped)? {
+            DaemonReply::Answered(()) => return Ok(()),
+            DaemonReply::Unreachable(message) => unreachable = Some(message),
+        }
     }
+    after_fallback(unreachable, dump_file(&positional, header))
+}
+
+/// Writes the document the daemon's DUMP sends.
+// Compatibility: the request names the header (`dtd`, `xsd` or `none`) and
+// everything the daemon sends until it closes the connection is the
+// document. A reply that starts with a status line is an error; on
+// standard output that line is printed first, and an output file is not
+// created.
+// Provenance: black-box compatibility test (cli.md CLI-83).
+fn dump_through_daemon(
+    address: &str,
+    positional: &[String],
+    header: RrdDumpHeader,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let word = match header {
+        RrdDumpHeader::Dtd => "dtd",
+        RrdDumpHeader::Xsd => "xsd",
+        RrdDumpHeader::None => "none",
+    };
+    let mut stream = connect_rrdcached(address)?;
+    let command = format!("dump {} {word}", escape_rrdcached_field(&positional[0]));
+    let command = translate_rrdcached_file_command(address, &command)?;
+    writeln!(stream, "{command}")?;
+    let mut reader = std::io::BufReader::new(stream);
+    let mut first = Vec::new();
+    (&mut reader)
+        .take(MAX_RRDCACHED_LINE_BYTES as u64)
+        .read_until(b'\n', &mut first)?;
+    let first_text = String::from_utf8_lossy(&first);
+    let first_text = first_text.trim_end_matches(['\n', '\r']);
+    if rrdcached_status(first_text).is_some() {
+        if positional.len() == 1 {
+            std::io::stdout().write_all(&first)?;
+        }
+        return Err(format!("rrdc_dump: failed to dump: {first_text}").into());
+    }
+    let Some(output) = positional.get(1) else {
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        out.write_all(&first)?;
+        std::io::copy(&mut reader, &mut out)?;
+        out.flush()?;
+        return Ok(());
+    };
+    let Ok(file) = open_output(output) else {
+        // As for a local dump, a failed open reports nothing (DU-13).
+        return Ok(());
+    };
+    // Rondi policy (COMPATIBILITY_DEFECTS.md ID-004), as for a local dump.
+    if is_same_regular_file(std::path::Path::new(&positional[0]), &file) {
+        return Err(format!(
+            "refusing to write the dump over its input '{}'",
+            positional[0]
+        )
+        .into());
+    }
+    let file =
+        truncate_output(file).map_err(|error| format!("error writing output file: {error}"))?;
+    let mut out = TrackedWriter {
+        inner: std::io::BufWriter::new(file),
+        failed: None,
+    };
+    let copied = out
+        .write_all(&first)
+        .and_then(|()| std::io::copy(&mut reader, &mut out).map(drop))
+        .and_then(|()| out.flush());
+    if let Some(errno) = out.failed {
+        return Err(format!("error writing output file: {}", system_error_text(errno)).into());
+    }
+    copied?;
+    Ok(())
+}
+
+/// Writes the dump of `positional[0]` to `positional[1]` or standard output.
+fn dump_file(
+    positional: &[String],
+    header: RrdDumpHeader,
+) -> Result<(), Box<dyn std::error::Error>> {
     let input = std::path::Path::new(&positional[0]);
     let dump = if let Some(output) = positional.get(1) {
         // Compatibility: the output file is opened and emptied before the
@@ -4380,6 +4505,7 @@ fn tune_through_daemon(
     match tuned {
         Ok(_) => Ok(()),
         Err(error) if error.is::<RrdcachedConnectError>() => Err("Cannot connect to daemon".into()),
+        Err(error) if error.is::<RrdcachedReplyError>() => Err(error),
         Err(error) => Err(format!("rrdcached@{address}: {error}").into()),
     }
 }
@@ -4541,31 +4667,43 @@ fn rrdtool_list(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     };
     let directory = PathBuf::from(directory);
     // An empty address means no daemon (cli.md CLI-30).
-    if let Some(address) = daemon
-        .clone()
-        .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
-        .filter(|address| !address.is_empty())
-    {
-        let path = directory.to_string_lossy();
-        let protocol_path = if path.starts_with('/') {
-            path.to_string()
-        } else {
-            format!("/{path}")
-        };
+    let mut unreachable = None;
+    if let Some(address) = daemon_address(daemon.clone()) {
+        // Compatibility: the directory is sent as given; the daemon refuses
+        // a relative one without RECURSIVE.
+        // Provenance: black-box compatibility test (cli.md CLI-85).
+        let path = escape_rrdcached_field(&directory.to_string_lossy());
         let command = if recursive {
-            format!("LIST RECURSIVE {}", escape_rrdcached_field(&protocol_path))
+            format!("list RECURSIVE {path}")
         } else {
-            format!("LIST {}", escape_rrdcached_field(&protocol_path))
+            format!("list {path}")
         };
-        if !noflush {
-            send_rrdcached_command(&address, "FLUSHALL")?;
+        let flushed = if noflush {
+            Ok(String::new())
+        } else {
+            send_rrdcached_command(&address, "flushall")
+        };
+        let listed = flushed.and_then(|_| send_rrdcached_multiline_command(&address, &command));
+        match daemon_reply(listed)? {
+            DaemonReply::Answered(response) => {
+                print!("{response}");
+                return Ok(());
+            }
+            // Compatibility: an address given with --daemon that cannot be
+            // reached is reported twice and nothing is listed; one from
+            // RRDCACHED_ADDRESS is reported after the local listing.
+            // Provenance: black-box compatibility test (cli.md CLI-85).
+            DaemonReply::Unreachable(message) if daemon.is_some() => {
+                eprintln!("Error connecting to rrdcached: {message}");
+                return Err(message.into());
+            }
+            DaemonReply::Unreachable(message) => unreachable = Some(message),
         }
-        let response = send_rrdcached_multiline_command(&address, &command)?;
-        print!("{response}");
-        return Ok(());
     }
     if daemon.is_some() {
-        // An explicit address that did not connect.
+        // Compatibility: an empty --daemon lists nothing and reports a
+        // connection error without a reason, with status 0 (cli.md CLI-30).
+        // Provenance: black-box compatibility test.
         eprintln!("Error connecting to rrdcached");
         return Ok(());
     }
@@ -4575,7 +4713,7 @@ fn rrdtool_list(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         Ok(bytes) => std::io::Write::write_all(&mut std::io::stdout(), &bytes)?,
         Err(errno) => eprint!("{}", system_error_text(errno)),
     }
-    Ok(())
+    after_fallback(unreachable, Ok(()))
 }
 
 fn escape_rrdcached_field(value: &str) -> String {
@@ -4596,17 +4734,14 @@ impl std::fmt::Display for RrdcachedPathUnavailable {
 
 impl std::error::Error for RrdcachedPathUnavailable {}
 
-fn rrdcached_time_value(
-    address: &str,
-    command: &str,
-) -> Result<String, Box<dyn std::error::Error>> {
+/// The time a LAST or FIRST reply carries.
+// Compatibility: the reply's message is read as a decimal number with any
+// trailing text ignored, and as 0 when it holds no digits.
+// Provenance: black-box compatibility test (cli.md CLI-84).
+fn rrdcached_time_value(address: &str, command: &str) -> Result<i64, Box<dyn std::error::Error>> {
     let response = send_rrdcached_command(address, command)?;
-    let verb = command.split_whitespace().next().unwrap_or_default();
-    response
-        .split_whitespace()
-        .nth(1)
-        .map(str::to_owned)
-        .ok_or_else(|| format!("invalid rrdcached {verb} response").into())
+    let message = response.split_once(' ').map_or("", |(_, message)| message);
+    Ok(rondi::c_strtol(message, 10).0)
 }
 
 // The rrdcached client helpers below derive from RRDtool 1.11.0's client
@@ -4668,7 +4803,7 @@ fn translate_rrdcached_file_command(
     };
     if !matches!(
         verb.to_ascii_uppercase().as_str(),
-        "CREATE" | "FETCH" | "FIRST" | "FLUSH" | "FORGET" | "INFO" | "LAST" | "TUNE"
+        "CREATE" | "DUMP" | "FETCH" | "FIRST" | "FLUSH" | "FORGET" | "INFO" | "LAST" | "TUNE"
     ) {
         return Ok(command.to_owned());
     }
@@ -4714,12 +4849,7 @@ fn send_rrdcached_multiline_command(
     let mut header = String::new();
     read_bounded_line(&mut reader, &mut header, 1024 * 1024)?;
     if header.starts_with('-') {
-        return Err(header
-            .split_once(' ')
-            .map(|(_, message)| message.trim_end())
-            .unwrap_or(header.trim_end())
-            .to_owned()
-            .into());
+        check_rrdcached_status(address, header.trim_end())?;
     }
     let count: usize = header
         .split_whitespace()
@@ -4814,6 +4944,49 @@ impl std::fmt::Display for RrdcachedConnectError {
 }
 
 impl std::error::Error for RrdcachedConnectError {}
+
+/// The daemon a command uses: `--daemon`, else `RRDCACHED_ADDRESS`. An empty
+/// address means none (cli.md CLI-41, CLI-45, CLI-46).
+fn daemon_address(option: Option<String>) -> Option<String> {
+    option
+        .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
+        .filter(|address| !address.is_empty())
+}
+
+/// How a daemon request ended for a command that can use the file instead.
+enum DaemonReply<T> {
+    Answered(T),
+    /// The connection failed; the message is reported after the command
+    /// has worked on the file itself (cli.md CLI-81).
+    Unreachable(String),
+}
+
+/// Sorts a request's result: a failed connection is not an error yet.
+fn daemon_reply<T>(
+    result: Result<T, Box<dyn std::error::Error>>,
+) -> Result<DaemonReply<T>, Box<dyn std::error::Error>> {
+    match result {
+        Ok(value) => Ok(DaemonReply::Answered(value)),
+        Err(error) if error.is::<RrdcachedConnectError>() => {
+            Ok(DaemonReply::Unreachable(error.to_string()))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Ends a command that used the file because the daemon could not be
+/// reached: its own error wins, else the connection error follows the
+/// output (cli.md CLI-81, CLI-82).
+fn after_fallback(
+    unreachable: Option<String>,
+    local: Result<(), Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    local?;
+    match unreachable {
+        Some(message) => Err(Box::new(frontend::AfterOutput(message))),
+        None => Ok(()),
+    }
+}
 
 /// Opens the daemon connection, as RRDtool 1.11.0 does. Only a
 /// `unix:` prefix or a leading slash names a socket path; everything else,
@@ -5701,6 +5874,7 @@ mod rrdcached_response_tests {
         let stream = super::connect_rrdcached(&address).unwrap();
         let error = super::send_rrdcached_update_on_stream(
             stream,
+            &address,
             std::path::Path::new("x.rrd"),
             &["1000000010:1".to_owned()],
         )

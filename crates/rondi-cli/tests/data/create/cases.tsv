@@ -421,8 +421,8 @@
 419-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:4611686018427387904
 420-o-rrd-b-1000000000-s-10-ds-x-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:18446744073709551615
 421-o-rrd-b-1000000000-s-10-ds-a-gauge-20-u-	same	-	-	create	o.rrd	-b	1000000000	-s	10	DS:a:GAUGE:20:U:U	DS:b:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:1152921504606846976
-422-o-rrd-daemon-unix-nonexistent-rondi-sock	divergent	CR-div-daemon-fallback	-	create	o.rrd	--daemon	unix:/nonexistent/rondi.sock	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5
-423-o-rrd-d-unix-nonexistent-rondi-sock-b-10	divergent	CR-div-daemon-fallback	-	create	o.rrd	-d	unix:/nonexistent/rondi.sock	-b	1000000000	-s	10	DS:bad	RRA:AVERAGE:0.5:1:5
+422-o-rrd-daemon-unix-nonexistent-rondi-sock	same	-	-	create	o.rrd	--daemon	unix:/nonexistent/rondi.sock	-b	1000000000	-s	10	DS:x:GAUGE:20:U:U	RRA:AVERAGE:0.5:1:5
+423-o-rrd-d-unix-nonexistent-rondi-sock-b-10	same	-	-	create	o.rrd	-d	unix:/nonexistent/rondi.sock	-b	1000000000	-s	10	DS:bad	RRA:AVERAGE:0.5:1:5
 424-step-10	same	-	-	create	--step	10
 425-o	same	-	-	create	-O
 426-o-rrd-b-00-00-01-01-1979-ds-bad-rra-aver	same	-	-	create	o.rrd	-b	00:00 01.01.1979	DS:bad	RRA:AVERAGE:0.5:1:5

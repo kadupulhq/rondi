@@ -42,6 +42,9 @@ pub(crate) struct Shared {
     written: Condvar,
     /// Notified when an entry is queued for a write thread.
     pub(crate) queued: Arc<Notify>,
+    /// Slots for `CREATE` requests that read `-r` and `-t` files; a
+    /// connection waits for one before the request runs.
+    pub(crate) create_inputs: Arc<tokio::sync::Semaphore>,
 }
 
 /// What a handler answers.
@@ -117,6 +120,7 @@ impl Shared {
             state: Mutex::new(State::with_journal(journal)),
             written: Condvar::new(),
             queued: Arc::new(Notify::new()),
+            create_inputs: Arc::new(tokio::sync::Semaphore::new(super::create::INPUT_SLOTS)),
         }
     }
 
@@ -924,6 +928,104 @@ mod tests {
             Answer::Failed(text) | Answer::FailedThenClose(text) => [b"-1 ", &text[..]].concat(),
             Answer::Fetch(_) => b"fetch".to_vec(),
         }
+    }
+
+    // Rondi policy (RC-80): CREATE inputs are confined under -B, and a FIFO,
+    // a directory or an oversized file is refused without blocking.
+    #[test]
+    fn create_inputs_are_confined_and_bounded() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let (base, journal) = (root.join("b"), root.join("j"));
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&journal).unwrap();
+        std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let definitions = [
+            "DS:x:GAUGE:600:U:U".to_owned(),
+            "RRA:AVERAGE:0.5:1:10".to_owned(),
+        ];
+        for directory in [&base, &root] {
+            rondi::create_rrd_at(
+                &File::open(directory).unwrap(),
+                OsStr::new("a.rrd"),
+                1_000_000_000,
+                300,
+                &definitions,
+                false,
+            )
+            .unwrap();
+        }
+        std::os::unix::fs::symlink("a.rrd", base.join("link.rrd")).unwrap();
+        std::fs::create_dir(base.join("dir.rrd")).unwrap();
+        let fifo = std::ffi::CString::new(base.join("fifo.rrd").as_os_str().as_bytes()).unwrap();
+        // SAFETY: mkfifo(2) reads a NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o644) }, 0);
+        // A sparse file past the input bound.
+        File::create(base.join("big.rrd"))
+            .unwrap()
+            .set_len(rondi::DAEMON_CREATE_MAX_INPUT_BYTES + 1)
+            .unwrap();
+        // Two valid sources padded to just over half the input bound: each
+        // fits, both together do not.
+        let padded = rondi::DAEMON_CREATE_MAX_INPUT_BYTES / 2 + 1;
+        for name in ["p1.rrd", "p2.rrd"] {
+            std::fs::copy(base.join("a.rrd"), base.join(name)).unwrap();
+            File::options()
+                .write(true)
+                .open(base.join(name))
+                .unwrap()
+                .set_len(padded)
+                .unwrap();
+        }
+        let root_text = root.to_str().unwrap();
+        let cases = [
+            ("-r a.rrd", "0 RRD created OK\n".to_owned()),
+            ("-t a.rrd", "0 RRD created OK\n".to_owned()),
+            (
+                "-r fifo.rrd",
+                "-1 RRD Error: Cannot open source RRD fifo.rrd".to_owned(),
+            ),
+            (
+                "-t dir.rrd",
+                "-1 RRD Error: Cannot open template RRD dir.rrd".to_owned(),
+            ),
+            (
+                "-r big.rrd",
+                "-1 RRD Error: Cannot open source RRD big.rrd".to_owned(),
+            ),
+            ("-r p1.rrd -r p1.rrd", "0 RRD created OK\n".to_owned()),
+            (
+                "-r p1.rrd -r p2.rrd",
+                "-1 RRD Error: Cannot open source RRD p2.rrd".to_owned(),
+            ),
+            (
+                "-r link.rrd",
+                format!("-1 {root_text}/b/link.rrd: Permission denied"),
+            ),
+            (
+                "-t ../a.rrd",
+                format!("-1 {root_text}/b/../a.rrd: Permission denied"),
+            ),
+            (
+                &format!("-r {root_text}/a.rrd"),
+                format!("-1 {root_text}/a.rrd: Permission denied"),
+            ),
+        ];
+        let shared = open(&base, &journal);
+        for (inputs, expected) in &cases {
+            let words = if inputs.starts_with("-t") {
+                String::new()
+            } else {
+                definitions.join(" ")
+            };
+            let request = format!("CREATE n.rrd {inputs} {words}");
+            let request = request.trim_end().as_bytes();
+            let command = Command::find(protocol::split(request).field(0).unwrap()).unwrap();
+            let answer = reply(shared.execute(command, request));
+            assert_eq!(String::from_utf8_lossy(&answer), *expected, "{inputs}");
+            let _ = std::fs::remove_file(base.join("n.rrd"));
+        }
+        shared.finish(false);
     }
 
     // Names and values holding spaces, backslashes and carriage returns
