@@ -767,6 +767,16 @@ fn apply(
         .iter()
         .map(|source| DsKind::from_raw(&source.raw_kind))
         .collect();
+    // Compatibility: a file with an unknown DS type starts the command with
+    // the last such type's error pending.
+    // Provenance: black-box; docs/compatibility/update.md UP-40.
+    let pending = info
+        .data_sources
+        .iter()
+        .zip(&kinds)
+        .rev()
+        .find(|(_, kind)| kind.is_none())
+        .map(|(source, _)| unknown_type_message(&source.raw_kind));
     let mut archive_kinds = Vec::with_capacity(info.archives.len());
     let mut unknown_cf = None;
     for (index, archive) in info.archives.iter().enumerate() {
@@ -852,7 +862,7 @@ fn apply(
         kinds,
         archive_kinds,
         unknown_cf,
-        pending: None,
+        pending,
         groups,
         rows_in_file,
         computed,
@@ -941,8 +951,9 @@ struct Command<'a> {
     /// when there is one.
     archive_kinds: Vec<ArchiveKind>,
     unknown_cf: Option<UnknownCf>,
-    /// The error of an unknown DS type met with a skipped reading, which
-    /// fails a later step of the command (UP-40).
+    /// The error of an unknown DS type that fails a later step of the
+    /// command (UP-40): the last such type's at the start, then that of
+    /// the last one met with a skipped reading.
     pending: Option<String>,
     /// The Holt-Winters groups; empty without Holt-Winters archives.
     groups: Vec<Group>,
@@ -1111,6 +1122,10 @@ impl Command<'_> {
         };
         if argument.time <= last {
             if skip_past_updates {
+                // Compatibility: a skipped argument clears the pending DS
+                // type error.
+                // Provenance: black-box; docs/compatibility/update.md UP-40.
+                self.pending = None;
                 return Ok(());
             }
             return Err(StoreError::RrdExpression(format!(
@@ -1194,6 +1209,10 @@ impl Command<'_> {
     /// reading that fails keeps the stored texts of the readings before it.
     // Provenance: specification (docs/compatibility/update.md UP-10 to
     // UP-18, UP-13, UP-34).
+    // Compatibility: a skipped reading of unknown type makes its error
+    // pending; a read source of unknown type fails, and a read source of
+    // known type is converted and then fails with a pending error.
+    // Provenance: black-box; docs/compatibility/update.md UP-39, UP-40.
     fn read_amounts(
         &mut self,
         argument: &Argument,
@@ -1201,12 +1220,19 @@ impl Command<'_> {
         amounts: &mut Vec<Option<f64>>,
     ) -> Result<(), StoreError> {
         amounts.clear();
-        self.check_types(argument, plan)?;
         for (ds, reading) in argument.readings.iter().enumerate() {
             let source = &self.info.data_sources[ds];
-            // After check_types, a source of unknown type has a skipped
-            // reading, whose amount is unknown whatever the type.
+            let skipped =
+                self.computed[ds] || reading_skipped(reading, plan.interval, source.heartbeat);
             let found = match self.kinds[ds] {
+                None if skipped => {
+                    self.pending = Some(unknown_type_message(&source.raw_kind));
+                    Ok(None)
+                }
+                None => {
+                    let name = String::from_utf8_lossy(&source.raw_kind);
+                    Err(format!("rrd contains unknown DS type : '{name}'"))
+                }
                 Some(kind) => amount(
                     kind,
                     reading,
@@ -1215,8 +1241,14 @@ impl Command<'_> {
                     source.heartbeat,
                     source.minimum,
                     source.maximum,
-                ),
-                None => Ok(None),
+                )
+                .and_then(|value| match self.pending.take() {
+                    Some(message) if !skipped => Err(message),
+                    unused => {
+                        self.pending = unused;
+                        Ok(value)
+                    }
+                }),
             };
             match found {
                 Ok(value) => amounts.push(value),
@@ -1231,67 +1263,6 @@ impl Command<'_> {
             }
         }
         Ok(())
-    }
-
-    /// Fails `argument` when the file has a DS type RRDtool does not know
-    /// and the argument reads a source, or keeps that type's error pending
-    /// when every reading is skipped.
-    // Compatibility: readings skipped by UP-10, and those of computed
-    // sources, keep their stored text and leave an unknown type's error
-    // pending; the first source read is checked and converted, and then
-    // fails the argument.
-    // Provenance: black-box; docs/compatibility/update.md UP-39, UP-40.
-    fn check_types(&mut self, argument: &Argument, plan: &StepPlan) -> Result<(), StoreError> {
-        if self.kinds.iter().all(Option::is_some) {
-            return Ok(());
-        }
-        let sources = &self.info.data_sources;
-        let read = (0..sources.len()).find(|&ds| {
-            !self.computed[ds]
-                && !reading_skipped(argument.readings[ds], plan.interval, sources[ds].heartbeat)
-        });
-        let unknown = |ds: usize| {
-            self.kinds[ds]
-                .is_none()
-                .then(|| unknown_type_message(&sources[ds].raw_kind))
-        };
-        let leading = read.unwrap_or(sources.len());
-        if let Some(message) = (0..leading).rev().find_map(unknown) {
-            self.pending = Some(message);
-        }
-        let Some(first) = read else {
-            return Ok(());
-        };
-        for (ds, text) in argument.readings[..first].iter().enumerate() {
-            let offset = self.layout.pdp_entry(ds);
-            self.header[offset..offset + 30].copy_from_slice(&stored_text(text));
-        }
-        self.writes.header(self.layout.pdp, self.layout.cdp);
-        let source = &sources[first];
-        let message = match self.kinds[first] {
-            None => {
-                let name = String::from_utf8_lossy(&source.raw_kind);
-                format!("rrd contains unknown DS type : '{name}'")
-            }
-            Some(kind) => {
-                // The source read first is still converted (UP-11 to
-                // UP-17), and its errors come first.
-                amount(
-                    kind,
-                    argument.readings[first],
-                    &source.raw_last_value,
-                    plan.interval,
-                    source.heartbeat,
-                    source.minimum,
-                    source.maximum,
-                )
-                .err()
-                .or_else(|| self.pending.take())
-                .or_else(|| (first + 1..sources.len()).rev().find_map(unknown))
-                .unwrap_or_default()
-            }
-        };
-        Err(StoreError::RrdExpression(message))
     }
 
     /// Stores the PDP state of every source that is not computed, then

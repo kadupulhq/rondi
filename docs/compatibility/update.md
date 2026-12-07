@@ -693,47 +693,61 @@ DU-13 and `fetch.md` describe, and `update` fails only when a step below
 reaches the unknown name. The *name* in a message is the field's text up to its first
 NUL byte, as `dump.md` DU-13 prints it. Here a reading is *skipped* when
 UP-10 makes its amount unknown without examining it, or when it belongs to
-a `COMPUTE` source; the *first read source* of an argument is the first
-source in DS order whose reading is not skipped. These rules apply after
-UP-7 to UP-9, so a bad count, a bad time and a time in the past fail
-first, and an argument skipped by `--skip-past-updates` changes nothing.
+a `COMPUTE` source; a *read source* of an argument is one whose reading is
+not skipped. These rules apply after UP-7 to UP-9, so a bad count, a bad
+time and a time in the past fail first. An argument skipped by
+`--skip-past-updates` changes nothing in the file, but it clears the
+pending error of UP-40.
 
 **UP-39** (black-box; must, defect). An argument of a file with an
-unknown DS type that has a first read source fails, and changes nothing
-but the stored texts (UP-13) of the sources before the first read source.
-Its error, prefixed with the file name, is, in this order:
+unknown DS type examines its sources in DS order. A skipped reading of a
+source of unknown type sets the pending error (UP-40). A read source fails
+the argument, with the file name before the error:
 
-1. `rrd contains unknown DS type : '<name>'` when the first read source's
-   type is unknown;
-2. otherwise, the first read source's reading is converted (UP-11, UP-12,
-   UP-17), and a conversion failure gives its usual error;
-3. otherwise, the pending error of UP-40, when there is one, which a
-   source of unknown type before the first read source always sets;
-4. otherwise, `unknown data acquisition function '<name>'` for the last
-   source of unknown type after the first read source.
+1. with `rrd contains unknown DS type : '<name>'` when its type is
+   unknown;
+2. otherwise, its reading is converted (UP-11, UP-12, UP-17), and a
+   conversion failure gives its usual error;
+3. otherwise, with the pending error, when one is pending.
 
-So with types (`BOGUS`, `COUNTER`, `GAUGE`), `7:8:9` fails with
+A read source of known type with no error pending passes, and the next
+source is examined. A failing argument changes nothing but the stored
+texts (UP-13) of the sources before the one that fails it.
+
+Every command starts with an error pending (UP-40), so without
+`--skip-past-updates` the first read source fails the argument. With
+types (`BOGUS`, `COUNTER`, `GAUGE`), `7:8:9` fails with
 `rrd contains unknown DS type : 'BOGUS'`, `U:8:9` with
 `unknown data acquisition function 'BOGUS'` after storing the text `U`,
 and `Ux:abc:9` with `not a simple unsigned integer: 'abc'` after storing
 `Ux`. With types (`GAUGE`, `HWPREDICT`, `BOGUS`), `7:8:9` fails with
-`unknown data acquisition function 'BOGUS'` and stores nothing (vectors
-`dstype-first-read`, `dstype-first-skipped`, `dstype-first-convert`,
-`dstype-template`, `dstype-skip-past`, `dstype-later-read`,
-`dstype-later-first-unknown`).
+`unknown data acquisition function 'BOGUS'` and stores nothing. After an
+argument skipped as past, the same `7:8:9` stores the text `7` and fails
+with `rrd contains unknown DS type : 'HWPREDICT'`, and `7:U:9` stores `7`
+and `U` and fails with `rrd contains unknown DS type : 'BOGUS'`. A
+`--template` changes which reading each source gets, not the order in
+which the sources are examined (vectors `dstype-first-read`,
+`dstype-first-skipped`, `dstype-first-convert`, `dstype-template`,
+`dstype-skip-past`, `dstype-later-read`, `dstype-later-first-unknown`,
+`dstype-past-then-read`, `dstype-past-then-skipped`,
+`dstype-past-then-convert`, `dstype-past-template`,
+`dstype-past-first-unknown`).
 
-**UP-40** (black-box; must, defect). The skipped readings before the first
-read source (every reading, when there is no first read source) leave
-`unknown data acquisition function '<name>'` *pending* for the last of
-their sources whose type is unknown, replacing an error left pending by an
-earlier argument of the command. A pending error stays for the rest of the
-command. An argument with no first read source then proceeds as usual:
+**UP-40** (black-box; must, defect). A command on a file with an unknown
+DS type starts with `unknown data acquisition function '<name>'`
+*pending* for the last source whose type is unknown. A skipped reading of
+a source of unknown type replaces the pending error with its own source's,
+and an argument skipped by `--skip-past-updates` clears it. Otherwise it
+stays for the rest of the command. An argument that examines every source
+without failing (UP-39) has an error pending, because its sources of
+unknown type were all skipped, and proceeds as usual:
 
 - If it completes no PDP (*n* = 0 in UP-37), it is applied completely
-  (UP-33), and the next argument is examined. When the command's last
-  argument has been applied this way, the command fails with the pending
-  error without the file name: exit status 1, and `updatev` prints
-  `return_value = -1` and no row.
+  (UP-33), and the next argument is examined. When an error is still
+  pending after the command's last argument, the command fails with it,
+  without the file name: exit status 1, and `updatev` prints
+  `return_value = -1` and no row. A last argument skipped as past clears
+  it, so the command succeeds.
 - Otherwise its first run fails before any archive changes. The error is
   UP-41's when archive 0's consolidation function is unknown, and the
   pending error, with the file name, otherwise. The stored texts and PDP
@@ -741,11 +755,11 @@ command. An argument with no first read source then proceeds as usual:
   update keeps the state UP-25 gives for *tail* = 0); the live head, the
   CDP state, the current rows and the rows are not.
 
-An argument with a first read source fails by UP-39 (vectors
-`dstype-skipped-substep`, `dstype-skipped-step`,
+Vectors `dstype-skipped-substep`, `dstype-skipped-step`,
 `dstype-skipped-then-read`, `dstype-skipped-heartbeat`,
-`dstype-skipped-split`, `cf-first-before-pending`,
-`cf-pending-before-later`).
+`dstype-skipped-split`, `dstype-past-then-substep`,
+`dstype-past-between`, `dstype-past-last`, `cf-first-before-pending`,
+`cf-pending-before-later`.
 
 **UP-41** (black-box; must, defect). An argument that completes no PDP
 never examines the consolidation functions, so it succeeds in a file with

@@ -4641,6 +4641,150 @@
    ]
   },
   {
+   "id": "dstype-past-then-read",
+   "rules": [
+    "UP-39",
+    "UP-40"
+   ],
+   "expect": "same",
+   "seed": "dstype2",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "--skip-past-updates",
+     "1000000005:5:6:7",
+     "1000000020:1:2:3"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-past-then-skipped",
+   "rules": [
+    "UP-39",
+    "UP-40"
+   ],
+   "expect": "same",
+   "seed": "dstype2",
+   "steps": [
+    [
+     "updatev",
+     "t.rrd",
+     "--skip-past-updates",
+     "1000000005:5:6:7",
+     "1000000020:1:U:3"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-past-then-convert",
+   "rules": [
+    "UP-39",
+    "UP-40"
+   ],
+   "expect": "same",
+   "seed": "dstype2",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "--skip-past-updates",
+     "1000000005:5:6:7",
+     "1000000020:x:2:3"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-past-then-substep",
+   "rules": [
+    "UP-40"
+   ],
+   "expect": "same",
+   "seed": "dstype2",
+   "steps": [
+    [
+     "updatev",
+     "t.rrd",
+     "--skip-past-updates",
+     "1000000005:5:6:7",
+     "1000000013:1:U:U"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-past-between",
+   "rules": [
+    "UP-39",
+    "UP-40"
+   ],
+   "expect": "same",
+   "seed": "dstype2",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "--skip-past-updates",
+     "1000000013:U:U:U",
+     "1000000005:1:1:1",
+     "1000000015:1:2:3"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-past-last",
+   "rules": [
+    "UP-40"
+   ],
+   "expect": "same",
+   "seed": "dstype2",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "--skip-past-updates",
+     "1000000013:U:U:U",
+     "1000000005:1:1:1"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-past-template",
+   "rules": [
+    "UP-39",
+    "UP-40"
+   ],
+   "expect": "same",
+   "seed": "dstype2",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "--skip-past-updates",
+     "--template",
+     "c:a",
+     "1000000005:1:1",
+     "1000000020:4:5"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-past-first-unknown",
+   "rules": [
+    "UP-39"
+   ],
+   "expect": "same",
+   "seed": "dstype0",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "--skip-past-updates",
+     "1000000005:7:7:7",
+     "1000000020:7:8:9"
+    ]
+   ]
+  },
+  {
    "id": "cf-one-pdp",
    "rules": [
     "UP-41"
