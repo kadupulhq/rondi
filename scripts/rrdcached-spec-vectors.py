@@ -2,7 +2,7 @@
 """Capture rrdcached protocol and daemon vectors from a reference rrdcached.
 
 Usage:
-  scripts/rrdcached-spec-vectors.py [--rrdcached PATH] [--out FILE]
+  scripts/rrdcached-spec-vectors.py [--rrdcached PATH] [--out FILE] [--only ID,...]
   scripts/rrdcached-spec-vectors.py --make-fixtures [--rrdtool PATH]
   scripts/rrdcached-spec-vectors.py --check PATH [--only ID,...]
   scripts/rrdcached-spec-vectors.py --probe [--options=OPTS] 'REQUEST' ...
@@ -418,6 +418,14 @@ def build_cases() -> None:
     session(g, 'RC-71a', 'FETCH a.rrd AVERAGE 1000000600 1000000000\n',
             'FETCH a.rrd MAX 1000003000 1000000000\n',
             'FETCHBIN a.rrd AVERAGE 1000000600 1000000000\n', tags=('undefined',))
+    # Row times are right-aligned in ten characters; times past 2^63 print
+    # as unsigned numbers.
+    session(g, 'RC-75', 'FETCH a.rrd AVERAGE 1 600\n',
+            'FETCH a.rrd AVERAGE 900000000 900000600\n',
+            'FETCH s7.rrd LAST 999999990 1000000010\n',
+            'FETCH a.rrd AVERAGE 99999999000 99999999600\n',
+            'FETCH a.rrd AVERAGE 9223372036854775000 9223372036854775200\n',
+            'FETCHBIN a.rrd AVERAGE 900000000 900000600\n')
 
     # ---- CREATE
     g = 'create'
@@ -1316,13 +1324,21 @@ def version(program: str) -> str:
     return (proc.stdout + proc.stderr).decode('latin-1').splitlines()[0]
 
 
-def record(program: str, out: Path, jobs: int) -> int:
+def record(program: str, out: Path, jobs: int, only: set[str]) -> int:
+    """Records every case, or with ONLY just those cases and new ones,
+    keeping the stored results of the others."""
     cases = all_cases()
     old = {item['id']: item for item in load_table(out)['cases']} if out.exists() else {}
-    results = capture(program, cases, jobs)
+    fresh = [item for item in cases
+             if not only or item['id'] in only or item['id'] not in old]
+    results = capture(program, fresh, jobs)
     rows = []
     unstable = 0
     for item in cases:
+        if item['id'] not in results:
+            rows.append(old[item['id']])
+            unstable += 'unstable' in old[item['id']]['tags']
+            continue
         result = results[item['id']]
         row = dict(item)
         if not result['stable']:
@@ -1389,18 +1405,22 @@ def check(program: str, table_path: Path, only: set[str], jobs: int,
     return 1 if failures else 0
 
 
-def record_platform(program: str, key: str, out: Path, jobs: int) -> int:
+def record_platform(program: str, key: str, out: Path, jobs: int,
+                    only: set[str]) -> int:
+    """Records the cases (or with ONLY those cases) whose result on this
+    platform differs from the frozen one."""
     table = load_table(TABLE)
-    results = capture(program, table['cases'], jobs)
+    cases = [c for c in table['cases'] if not only or c['id'] in only]
+    results = capture(program, cases, jobs)
     differing = {}
-    for item in table['cases']:
+    for item in cases:
         result = results[item['id']]
         if canonical(item, result['expect']) != canonical(item, item['expect']):
             differing[item['id']] = {'expect': result['expect'],
                                      'stable': result['stable']}
     with open(out, 'w', encoding='utf-8') as handle:
-        json.dump({'key': key, 'oracle': version(program), 'cases': differing},
-                  handle, indent=1)
+        json.dump({'key': key, 'oracle': version(program), 'cases': differing,
+                   'checked': sorted(only)}, handle, indent=1)
     print(f'{len(differing)} cases differ on {key}', file=sys.stderr)
     return 0
 
@@ -1409,7 +1429,11 @@ def merge_platform(key: str, path: Path) -> int:
     table = load_table(TABLE)
     with open(path, encoding='utf-8') as handle:
         platform = json.load(handle)
+    # A file recorded with --only replaces the variants of those cases only.
+    checked = set(platform.get('checked', []))
     for item in table['cases']:
+        if checked and item['id'] not in checked:
+            continue
         item.get('expect_platform', {}).pop(key, None)
         found = platform['cases'].get(item['id'])
         if found:
@@ -1422,14 +1446,17 @@ def merge_platform(key: str, path: Path) -> int:
     return 0
 
 
-def record_rondi(program: str, jobs: int, platform: str | None) -> int:
-    """Records Rondi's result for every case where it differs from the
-    reference, classified by DIVERGENCE_RULES. With a platform key, only
-    platform variants of existing entries are recorded."""
+def record_rondi(program: str, jobs: int, platform: str | None,
+                 only: set[str]) -> int:
+    """Records Rondi's result for every case (or with ONLY those cases)
+    where it differs from the reference, classified by DIVERGENCE_RULES.
+    With a platform key, only platform variants of existing entries are
+    recorded."""
     table = load_table(TABLE)
-    results = capture(program, table['cases'], jobs)
+    cases = [c for c in table['cases'] if not only or c['id'] in only]
+    results = capture(program, cases, jobs)
     problems = []
-    for item in table['cases']:
+    for item in cases:
         result = results[item['id']]
         if not result['stable']:
             problems.append(f"{item['id']}: unstable under Rondi")
@@ -1543,16 +1570,17 @@ def main() -> int:
         only = {x for x in args.only.split(',') if x}
         return check(args.check, args.out, only, args.jobs, args.platform,
                      args.rondi)
+    only = {x for x in args.only.split(',') if x}
     if args.record_platform:
         if not args.platform_out:
             parser.error('--record-platform needs --platform-out')
         return record_platform(args.rrdcached, args.record_platform,
-                               args.platform_out, args.jobs)
+                               args.platform_out, args.jobs, only)
     if args.merge_platform:
         return merge_platform(args.merge_platform[0], Path(args.merge_platform[1]))
     if args.record_rondi:
-        return record_rondi(args.record_rondi, args.jobs, args.platform)
-    return record(args.rrdcached, args.out, args.jobs)
+        return record_rondi(args.record_rondi, args.jobs, args.platform, only)
+    return record(args.rrdcached, args.out, args.jobs, only)
 
 
 if __name__ == '__main__':

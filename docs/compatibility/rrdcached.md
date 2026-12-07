@@ -63,7 +63,10 @@ contract and the conflict is noted.
   the `rondi-restore-oracle` images, which hold the pinned 1.11.0 build), and
   `--record-rondi PATH` records Rondi's result wherever it differs from the
   reference, classified by the script's `DIVERGENCE_RULES` (with
-  `--platform KEY`, per-platform variants of those results).
+  `--platform KEY`, per-platform variants of those results). With
+  `--only ID,...` each recording mode runs only those cases (and, when
+  recording the reference, any new ones) and keeps the stored results of
+  the others.
 - `--make-fixtures` rebuilds the two fixture files with `rrdtool create`.
 
 ### Fixture tree
@@ -125,7 +128,7 @@ input resets it on Linux and closes it normally on macOS.
 | `p-*` | 250 | every file command against up to 19 path forms | RC-30 |
 | `pB-*` | 250 | the same with `-B` | RC-31 |
 | `nobase` | 8 | no `-b` | RC-32 |
-| `update`, `cache`, `info`, `fetch` | 27, 16, 6, 9 | `UPDATE`, cache commands, `INFO`/`LAST`/`FIRST`, `FETCH`/`FETCHBIN` | RC-40 to RC-74 |
+| `update`, `cache`, `info`, `fetch` | 27, 16, 6, 10 | `UPDATE`, cache commands, `INFO`/`LAST`/`FIRST`, `FETCH`/`FETCHBIN` | RC-40 to RC-75 |
 | `create`, `createsrc`, `tune`, `dump`, `list` | 57, 54, 39, 8, 55 | per command | RC-80 to RC-100 |
 | `suspend`, `batch`, `perm` | 14, 27, 20 | `SUSPEND`/`RESUME`, `BATCH`, `-P` | RC-110 to RC-130 |
 | `journal-001` to `journal-003`, `tcp`, `multi` | 3, 4, 2 | `STATS` with `-j`, TCP, shared state | RC-2, RC-3, RC-55 |
@@ -535,6 +538,16 @@ to `DSCount`, then for each selected data source a line
 `DSName-<name>: BinaryData <rows> 8 <ENDIAN>` (`LITTLE` on the tested
 targets) followed by *rows* native 8-byte IEEE-754 doubles and an LF. *n*
 counts the text lines only (header lines plus one per data source).
+
+**RC-75** (black-box; must). The `Start:` and `End:` header lines and the
+row times of `FETCH` print a time as an unsigned 64-bit decimal number: a
+time before 1970 (a start or end that counts back past the epoch, RC-71)
+appears as 2^64 plus the time, so -3375000 prints `18446744073706176616`.
+A row time is right-aligned with spaces in at least ten characters, so
+`FETCH a.rrd AVERAGE 900000000 900000600` gives rows ` 900000300: ...` and
+a start of 1 gives `       300: ...`; longer times are printed whole
+(`99999999300: ...`). The header lines have no padding (`Start: 0`).
+`FETCHBIN` prints its header lines the same way. (`fetch-010`.)
 
 ## 9. CREATE
 

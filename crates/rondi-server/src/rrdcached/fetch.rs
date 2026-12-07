@@ -1,4 +1,4 @@
-//! `FETCH` and `FETCHBIN` (RC-70 to RC-74).
+//! `FETCH` and `FETCHBIN` (RC-70 to RC-75).
 
 use super::files::Access;
 use super::service::{Answer, Shared};
@@ -60,6 +60,15 @@ fn text_value(value: Option<f64>) -> String {
         .to_owned();
     }
     c_exponent(value, 17)
+}
+
+/// A time as the reply prints it.
+// Compatibility: `Start`, `End` and row times are printed as unsigned
+// 64-bit numbers, so a time before 1970 appears as 2^64 plus the time;
+// row times are right-aligned in ten characters (RC-75). Provenance:
+// black-box; docs/compatibility/rrdcached.md RC-75.
+fn unsigned_time(time: i64) -> u64 {
+    time.cast_unsigned()
 }
 
 /// Reads an integer time the way C `strtol` with base 0 does: optional
@@ -215,7 +224,7 @@ impl FetchReply {
             }))
         } else {
             Box::new(self.rows.rows().map(move |row| {
-                let mut line = format!("{}:", row.timestamp);
+                let mut line = format!("{:>10}:", unsigned_time(row.timestamp));
                 for &column in &self.columns {
                     line.push(' ');
                     line.push_str(&text_value(row.values[column]));
@@ -246,8 +255,8 @@ impl FetchReply {
         };
         let mut header = format!(
             "{lines} Success\nFlushVersion: 1\nStart: {}\nEnd: {}\nStep: {}\nDSCount: {}\n",
-            rows.start,
-            rows.end,
+            unsigned_time(rows.start),
+            unsigned_time(rows.end),
             rows.step,
             self.columns.len()
         );
@@ -284,6 +293,19 @@ mod tests {
             "-nan"
         );
         assert_eq!(text_value(Some(f64::NAN)), "nan");
+    }
+
+    // RC-75: a time before 1970 is the unsigned 64-bit number with the
+    // same bits; times print right-aligned in ten characters.
+    #[test]
+    fn times_print_unsigned() {
+        assert_eq!(unsigned_time(-3_375_000), 18_446_744_073_706_176_616);
+        assert_eq!(unsigned_time(-1), u64::MAX);
+        assert_eq!(unsigned_time(300), 300);
+        assert_eq!(
+            format!("{:>10}:", unsigned_time(900_000_300)),
+            " 900000300:"
+        );
     }
 
     #[test]
