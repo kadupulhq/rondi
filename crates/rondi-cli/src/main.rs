@@ -1677,11 +1677,13 @@ impl DaemonFetches {
                 }
             }
         };
+        let mut sent = false;
         let result = (|| {
             let path = rrdcached_client_path(address, request.file)?;
             if path.contains(['\n', '\r', '\0']) {
                 return Err("invalid rrdcached socket or filename".into());
             }
+            sent = true;
             let line = format!(
                 "FETCH {} {} {} {}\n",
                 escape_rrdcached_field(&path),
@@ -1694,8 +1696,9 @@ impl DaemonFetches {
         })();
         result.map_err(|error| {
             // After anything but a refusal the reply may be partly unread,
-            // so the next DEF connects anew.
-            if !error.is::<RrdcachedReplyError>() {
+            // so the next DEF connects anew. A name that failed before
+            // anything was sent keeps the connection.
+            if sent && !error.is::<RrdcachedReplyError>() {
                 self.open = None;
             }
             rondi::StoreError::Rrd(error.to_string())
