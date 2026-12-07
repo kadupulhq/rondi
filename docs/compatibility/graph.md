@@ -184,12 +184,14 @@ element (`layout-071`). `HRULE`, `VRULE`, `LINE`, `AREA`, `TICK` and
 `GPRINT` do (`layout-072`, `scale-196` to `-200`); `SHIFT` and `TEXTALIGN`
 do not. This holds for `graph` and `graphv`, for a file name, `-` and
 `/dev/null`, with `--lazy`, `--title` or `--watermark`, and an existing
-file of that name is left unchanged. In particular `graph` prints no
-`0x0` size line in this case. The size line belongs to the summary that
-`graph` prints when the run produced anything to report: a `PRINT` line
-(GR-4), an `--imginfo` line (`<name> 0 0` without an image, and then no
-size line, GR-83) or `--add-jsontime` data (which prints `0x0` before its
-error). With an unreachable `--daemon` the error is printed alone.
+file of that name is left unchanged; `XPORT` elements alone change
+nothing either. In particular `graph` prints no `0x0` size line in this
+case. The size line belongs to the summary that `graph` prints when the
+run produced anything to report: a `PRINT` line (GR-4, also with
+`XPORT`), an `--imginfo` line (`<name> 0 0` without an image, and then
+no size line, GR-83) or `--add-jsontime` data (`0x0`, followed by the
+`no XPORT found` error when there is no `XPORT`). With nothing to report
+and an unreachable `--daemon`, the error is printed alone.
 
 **GR-4** (bb; compat). A graph with print elements (`PRINT`) and no graph
 element computes the prints, writes no image and prints `0x0` as the size
@@ -1243,15 +1245,15 @@ The font sizes default to 9 (title), 7 (axis), 8 (unit), 8 (legend) and
 the default font name of all five texts (title, axis, unit, legend,
 watermark); it never changes a size. The value is a font description
 handed to the host's font matching, not a file: a comma list takes the
-first family the host has (`Mono,Sans` stays monospace, `Sans,Mono` is
-proportional), a trailing style word applies (`Sans Bold` is wider than
+first family the host has (`Monospace,Sans` stays monospace,
+`Sans,Monospace` is proportional), a trailing style word applies (`Sans Bold` is wider than
 `Sans`), a trailing size is ignored (`Sans 30` measures like `Sans`), and
 a path such as `/usr/share/fonts/.../DejaVuSansMono.ttf` or an unknown
 name is not loaded but matched like any unknown family, which gives a
 proportional face of the host. An empty value is a name too. A font name in `--font` wins over the variable:
-`--font LEGEND:0:Mono` changes the legend only, `--font DEFAULT:0:<name>`
+`--font LEGEND:0:Monospace` changes the legend only, `--font DEFAULT:0:<name>`
 changes all five, and the `--font` options apply in order as for sizes
-(GR-23), so `LEGEND:0:Sans DEFAULT:0:Mono` leaves the legend monospace.
+(GR-23), so `LEGEND:0:Sans DEFAULT:0:Monospace` leaves the legend monospace.
 `--font TAG:<size>` and `--font TAG:<size>:` without a name keep the name
 the text had. Which face a name selects, and so every metric of GR-60,
 depends on the installed fonts: on the Debian oracle, which has only the

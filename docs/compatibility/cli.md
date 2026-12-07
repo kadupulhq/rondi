@@ -362,8 +362,8 @@ newlines in total).
 **CLI-39** (bb; must). `graph` with no output file name, `graph` with only
 a file name, and the other commands with no arguments print help
 (CLI-3); `graph /dev/null` with no graph elements succeeds with empty
-output and no `0x0` line ([graph.md](graph.md) GR-3). A graph that has elements prints `<width>x<height>` first, then
-one line per `PRINT` ([format-strings.md](format-strings.md));
+output and no `0x0` line ([graph.md](graph.md) GR-3). A graph that has
+elements prints `<width>x<height>` first, then one line per `PRINT` ([format-strings.md](format-strings.md));
 `graph /dev/null` with `PRINT` only and no graph elements prints `0x0`.
 
 **CLI-40** (bb; must). The exit status of a command is 0 or 1. Help, usage
@@ -444,9 +444,10 @@ comma: `min`, `max`, `value`, `xff`, `cdp_prep[n].value` and the
 Holt-Winters keys (`alpha`, `beta`, `gamma`, `intercept`, `slope`,
 `delta_pos`, `delta_neg` and the like); integers, `NaN`, `inf` and the
 quoted `last_ds` text do not change. Pipe mode (`rrdtool -`) behaves the
-same, while the `rrdinfo` alias keeps a point (checked on macOS). Pinned by the `cli-locale-*`
-and `format-locale-*` vectors (tag `locale`, which need `de_DE.UTF-8`; the
-Linux oracle images have no such locale and skip them).
+same, while the `rrdinfo` alias keeps a point (checked on macOS).
+Pinned by the `cli-locale-*` and `format-locale-*` vectors (tag
+`locale`, which need `de_DE.UTF-8`; the Linux oracle images have no such
+locale and skip them).
 
 **CLI-50** (bb; must). `LC_TIME` changes month and day names in `strftime`
 output ([format-strings.md](format-strings.md) FS-41) and nothing else
