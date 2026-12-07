@@ -24,6 +24,8 @@ struct Options {
     /// The last `-t`.
     template: Option<Vec<u8>>,
     definitions: Vec<String>,
+    /// Whether a definition holds bytes mapped by [`definition`].
+    mapped: bool,
 }
 
 /// C `atol`: leading digits after optional white space and sign; 0 when
@@ -45,11 +47,14 @@ fn parse(words: &[Vec<u8>]) -> Option<Options> {
         sources: Vec::new(),
         template: None,
         definitions: Vec::new(),
+        mapped: false,
     };
     let mut words = words.iter();
     while let Some(word) = words.next() {
         if word.starts_with(b"DS:") || word.starts_with(b"RRA:") {
-            options.definitions.push(definition(word));
+            let text = definition(word);
+            options.mapped |= std::str::from_utf8(word).is_err() && !text.is_ascii();
+            options.definitions.push(text);
             continue;
         }
         let letter = match word.as_slice() {
@@ -195,7 +200,14 @@ pub(crate) fn create(shared: &Shared, name: &[u8], words: &[Vec<u8>]) -> Answer 
             Answer::Failed(b"RRD Error: Cannot create temporary file".to_vec())
         }
         Err(error) => {
-            Answer::Failed(inputs.restore(&raw_bytes(format!("RRD Error: {error}").as_bytes())))
+            let text = format!("RRD Error: {error}");
+            // Only a request with mapped bytes has characters to turn back.
+            let text = if options.mapped {
+                raw_bytes(text.as_bytes())
+            } else {
+                text.into_bytes()
+            };
+            Answer::Failed(inputs.restore(&text))
         }
     }
 }
@@ -422,6 +434,9 @@ mod tests {
             raw_bytes(parsed.definitions[1].as_bytes()),
             b"RRA:A:0.5:1:5\xe9"
         );
+        assert!(parsed.mapped);
+        let parsed = parse(&["RRA:A:0.5:1:5\u{F7E9}".as_bytes().to_vec()]).unwrap();
+        assert!(!parsed.mapped);
         let late = parse(&words("DS:a -b 100 RRA:b")).unwrap();
         assert_eq!(late.start, Some(100));
         assert_eq!(parse(&words("-s x DS:a")).unwrap().step, 0);
