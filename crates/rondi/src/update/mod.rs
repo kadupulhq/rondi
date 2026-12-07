@@ -640,17 +640,18 @@ fn holt_winters_groups(info: &RrdInfo, kinds: &[ArchiveKind]) -> Result<Vec<Grou
                 .into(),
         )
     })?;
-    // Compatibility: `rrdtool create` gives every Holt-Winters archive one
-    // PDP per row; another count comes only from a restored, edited dump.
-    // Rondi models one row per PDP, so it refuses such a file before
-    // writing anything instead of storing rows RRDtool would not.
-    // Provenance: specification (docs/compatibility/holt-winters.md, update
-    // refusals).
-    if kinds.iter().zip(&info.archives).any(|(kind, archive)| {
-        matches!(kind, ArchiveKind::HoltWinters(_)) && archive.pdp_per_row != 1
+    // Compatibility: a group whose archives differ in PDPs per row, some 1
+    // and some more, updates in a way no rule found reproduces; Rondi
+    // refuses such a file before writing anything. A group whose archives
+    // all take more than one PDP per row is updated as HW-22 says.
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-22, HW-23.
+    if groups.iter().any(|group| {
+        group
+            .archives()
+            .any(|index| (info.archives[index].pdp_per_row > 1) != group.stretched)
     }) {
         return Err(StoreError::RrdUnsupported(
-            "Holt-Winters archives with more than one PDP per row are not supported by Rondi"
+            "a Holt-Winters group whose archives differ in PDPs per row is not supported by Rondi"
                 .into(),
         ));
     }

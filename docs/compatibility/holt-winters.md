@@ -4,8 +4,9 @@ Status: complete for create-time state (section 1), `info` and `dump`
 output (section 1a), `update` (sections 2 and 3) and `tune` (section 4).
 Rondi implements `create`, `info`, `dump`, `update` and `tune` for these
 archives. Section 5 (several PDPs per row, several groups, other archive
-orders, links to the wrong type) is specified; Rondi implements HW-24
-and HW-25, and HW-22 and HW-26 are implementation pending; structure changes by `tune` are in
+orders, links to the wrong type) is specified; Rondi implements HW-22,
+HW-24 and HW-25, refuses HW-23, which is open, and HW-26 is
+implementation pending; structure changes by `tune` are in
 [`tune-modify.md`](tune-modify.md) TM-68 to TM-74, which Rondi implements.
 `fetch` and `restore` of these archives are covered by the vectors and by
 the specifications of those commands, not restated here.
@@ -630,7 +631,7 @@ on macOS arm64 and reproduced by the model of the Vectors section; vectors
 except for `220` to `223`, whose rounding differs as HW-19 says (the model
 reproduces those overrides too).
 
-**HW-22** (black-box; must, implementation pending). More than one PDP per
+**HW-22** (black-box; must). More than one PDP per
 row. `tune --step` multiplies the PDPs per row of Holt-Winters archives as
 of any other (TM-74), and `restore` keeps any `<pdp_per_row>`. When every
 archive of a group has *p* > 1 PDPs per row, a run of *m* PDPs (`update.md`
@@ -654,15 +655,21 @@ UP-23) is applied to each of them as follows instead of sections 2 and 3:
   *r₀* is the current row before the run. Triggers lead to the HW-18 pass
   as usual, which smooths the stored `LAST` rows.
 
-Rondi refuses such a file (vectors `217` to `219`, `unsupported`). A group
-whose archives differ in *p*, some 1 and some more, is open (Open
-questions).
+Vectors `217` to `219`; `updatev` prints the rows written, as for `LAST`,
+and nothing for a season archive's rows that are not written. Random
+series on files stretched by `tune --step` to two, three and four PDPs
+per row, with one and two groups, matched RRDtool byte for byte (test
+`stretched_groups_update_like_rrdtool` and the one-off runs under
+Vectors). A group whose archives differ in *p*, some 1 and some more, is
+open (HW-23).
 
 **HW-23** (open). A group whose archives differ in PDPs per row, some 1
 and some more, which `tune` can make by adding an archive to a stretched
 group and `restore` by editing. Treating every archive as `LAST` once any
 of them has *p* > 1 does not reproduce RRDtool (0 of 40 crafted series),
-and no other rule was found. Rondi refuses such a file.
+and no other rule was found. Rondi refuses an `update` of such a file
+with `a Holt-Winters group whose archives differ in PDPs per row is not
+supported by Rondi`, exit status 1, before writing anything.
 
 **HW-24** (black-box; must). Several groups. Two
 prediction words in `create` (each implicit one creates its own group,
@@ -781,9 +788,9 @@ update with such links is open.
 
 - Holt-Winters archives with more than one PDP per row are specified when
   the whole group shares them (HW-22) and open when it does not (HW-23).
-  Rondi refuses an `update` on either (test
-  `hw_archive_with_several_pdps_per_row_is_refused_untouched`); the
-  refusal says "… not supported by Rondi" and leaves the file unchanged.
+  Rondi updates the first and refuses the second (test
+  `hw_group_with_mixed_pdps_per_row_is_refused_untouched`); the refusal
+  says "… not supported by Rondi" and leaves the file unchanged.
 
 - Whether a gap of many PDPs ever resets the model: none observed for gaps
   of single unknown PDPs up to 7 with *P* = 5, nor for runs of 43 PDPs
@@ -842,8 +849,8 @@ correctly rounded parse in the last bit). Every `tune` case's
 status, error text and changed fields were checked against section 4,
 and the probes behind it were run on all three builds. Rondi implements `info`, `dump`, `update` and `tune` for these archives;
 `fetch` reads their stored rows as it does any classic archive's, and its
-six cases match. 215 cases are `same`, 6 are `clean-error` (`info`, `dump` and `update` on the
-crafted files with window lengths above 28, HW-5) and 4 are `unsupported`
+six cases match. 218 cases are `same`, 6 are `clean-error` (`info`, `dump` and `update` on the
+crafted files with window lengths above 28, HW-5) and 1 is `unsupported`
 (section 5, below). rrdcached's `TUNE` is
 compared with upstream rrdcached by `tune_holt_winters_options_like_rrdcached`.
 
@@ -873,8 +880,8 @@ per row; HW-22), `hwtwo` (two implicit groups after `tune --smoothing-window 0.6
 `hwperm` (an explicit group stored as SEASONAL, FAILURES, DEVPREDICT,
 DEVSEASONAL, HWPREDICT with valid links; HW-25) and `hwshift` (an implicit
 group after `tune DELRRA:0`, whose links are one off; HW-26). Rondi
-refuses `hwppr2` and `hwshift` (`unsupported`, with the rule as the note)
-and matches the `hwtwo` and `hwperm` cases (`222` with spikes, `223`
+refuses `hwshift` (`unsupported`, with the rule as the note) and matches
+the `hwppr2`, `hwtwo` and `hwperm` cases (`222` with spikes, `223`
 without). The
 model reproduces `217`, `218` and `220` to `223` byte for byte from the
 CDP records on, on macOS arm64 and with the x86_64 overrides. Before the

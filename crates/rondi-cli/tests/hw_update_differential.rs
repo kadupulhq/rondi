@@ -1,7 +1,7 @@
 #![cfg(unix)]
 //! Random `update` commands on files with Holt-Winters archives in other
-//! archive orders and in several groups (docs/compatibility/holt-winters.md
-//! HW-24, HW-25), compared
+//! archive orders, in several groups and with several PDPs per row
+//! (docs/compatibility/holt-winters.md HW-22, HW-24, HW-25), compared
 //! with RRDtool 1.11.0. RRDtool creates each file, Rondi and RRDtool update
 //! byte-identical copies, and the exit status, error text and file bytes
 //! must match after every command. The files are not masked: both sides
@@ -253,7 +253,17 @@ fn run(program: &Path, args: &[&str]) -> (Option<i32>, String) {
 
 /// Creates `count` files from `definitions` with RRDtool and updates a
 /// copy with each program; returns the failures.
-fn differ(seed: u64, count: usize, definitions: impl Fn(&mut Rng) -> Vec<String>) -> Vec<String> {
+///
+/// With `stretch`, the file is created at a step of 20, 30 or 40 seconds,
+/// given some updates and then set to a step of 10 by `tune`, so every
+/// archive takes two to four times as many PDPs per row (tune-modify.md
+/// TM-74).
+fn differ(
+    seed: u64,
+    count: usize,
+    stretch: bool,
+    definitions: impl Fn(&mut Rng) -> Vec<String>,
+) -> Vec<String> {
     let temp = tempfile::tempdir().unwrap();
     let rondi = temp.path().join("rrdtool");
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rondi"), &rondi).unwrap();
@@ -264,13 +274,14 @@ fn differ(seed: u64, count: usize, definitions: impl Fn(&mut Rng) -> Vec<String>
         let sources = rng.pick(&[1, 1, 2]);
         let definitions = definitions(&mut rng);
         let source = temp.path().join("source.rrd");
+        let step: u64 = if stretch { rng.pick(&[20, 30, 40]) } else { 10 };
         let mut create = vec![
             "create".to_owned(),
             source.display().to_string(),
             "-b".into(),
             "1000000000".into(),
             "-s".into(),
-            "10".into(),
+            step.to_string(),
         ];
         for ds in 0..sources {
             let heartbeat = rng.pick(&[20, 40, 1000]);
@@ -280,7 +291,33 @@ fn differ(seed: u64, count: usize, definitions: impl Fn(&mut Rng) -> Vec<String>
         let args: Vec<&str> = create.iter().map(String::as_str).collect();
         let (status, stderr) = run(oracle, &args);
         assert_eq!(status, Some(0), "{args:?}: {stderr}");
-        let commands = commands(&mut rng, 1_000_000_000, sources);
+        let mut time = 1_000_000_000;
+        if stretch {
+            let source = source.display().to_string();
+            let mut update = vec!["update".to_owned(), source.clone()];
+            for i in 0..rng.below(40) as u64 {
+                time += step;
+                let values: Vec<String> = (0..sources).map(|_| reading(&mut rng, i)).collect();
+                update.push(format!("{time}:{}", values.join(":")));
+            }
+            for args in [
+                update,
+                vec![
+                    "tune".into(),
+                    source,
+                    "--step".into(),
+                    "10".into(),
+                    "RRA#0:+0".into(),
+                ],
+            ] {
+                if args.len() > 2 {
+                    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                    let (status, stderr) = run(oracle, &args);
+                    assert_eq!(status, Some(0), "{args:?}: {stderr}");
+                }
+            }
+        }
+        let commands = commands(&mut rng, time, sources);
         let copies = [temp.path().join("up.rrd"), temp.path().join("ro.rrd")];
         for copy in &copies {
             std::fs::copy(&source, copy).unwrap();
@@ -359,7 +396,7 @@ fn reordered_groups_update_like_rrdtool() {
         extra_leaves: false,
         wild_leaves: true,
     };
-    report(&differ(0x5eed_4425_0000_0001, 40, |rng| {
+    report(&differ(0x5eed_4425_0000_0001, 40, false, |rng| {
         definitions(rng, shape)
     }));
 }
@@ -371,10 +408,27 @@ fn several_groups_update_like_rrdtool() {
     if !oracle_available() {
         return;
     }
-    report(&differ(0x5eed_4424_0000_0001, 40, |rng| {
+    report(&differ(0x5eed_4424_0000_0001, 40, false, |rng| {
         let shape = Shape {
             groups: 2 + rng.below(2),
             extra_leaves: true,
+            wild_leaves: false,
+        };
+        definitions(rng, shape)
+    }));
+}
+
+/// HW-22: one or two groups, every archive stretched to two to four PDPs
+/// per row by `tune --step`.
+#[test]
+fn stretched_groups_update_like_rrdtool() {
+    if !oracle_available() {
+        return;
+    }
+    report(&differ(0x5eed_4422_0000_0001, 40, true, |rng| {
+        let shape = Shape {
+            groups: 1 + rng.below(2),
+            extra_leaves: false,
             wild_leaves: false,
         };
         definitions(rng, shape)

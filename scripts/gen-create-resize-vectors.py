@@ -1378,11 +1378,11 @@ def hw_cases():
     # gets wrong (holt-winters.md, implementation pending).
     pend = dict(expect="unsupported")
     add("update", "hwppr2.rrd", *wave(40, start=1000000480), inputs=["hwppr2"],
-        note="HW-22", **pend)
+        note="HW-22")
     add("update", "hwppr2.rrd", *wave(30, start=1000000480, gap=(8, 13)),
-        inputs=["hwppr2"], note="HW-22", **pend)
+        inputs=["hwppr2"], note="HW-22")
     add("update", "hwppr2.rrd", "1000000480:12", "1000000630:30", "1000000660:U",
-        "1000000930:18", inputs=["hwppr2"], note="HW-22", **pend)
+        "1000000930:18", inputs=["hwppr2"], note="HW-22")
     add("update", "hwtwo.rrd", *wave(40), inputs=["hwtwo"], note="HW-24")
     add("update", "hwtwo.rrd", *wave(30, spike=(20, 23)), inputs=["hwtwo"],
         note="HW-24")

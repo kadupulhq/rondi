@@ -22,6 +22,9 @@ pub(crate) struct Group {
     pub dev_predict: Vec<usize>,
     pub failures: Vec<usize>,
     pub multiplicative: bool,
+    /// Whether the prediction archive takes more than one PDP per row; the
+    /// group is then updated as HW-22 says.
+    pub stretched: bool,
 }
 
 impl Group {
@@ -44,7 +47,7 @@ impl Group {
         let link = |index: usize| Group::dependent(archives, index);
         let mut owner: Vec<Option<usize>> = vec![None; kinds.len()];
         let mut groups = Vec::new();
-        for prediction in 0..kinds.len() {
+        for (prediction, archive) in archives.iter().enumerate() {
             let Some(Role::Prediction { multiplicative }) = role(prediction) else {
                 continue;
             };
@@ -74,6 +77,7 @@ impl Group {
                 dev_predict: Vec::new(),
                 failures: Vec::new(),
                 multiplicative,
+                stretched: archive.pdp_per_row > 1,
             });
         }
         let only = (groups.len() == 1).then_some(0);
@@ -116,7 +120,7 @@ impl Group {
     }
 
     /// Every archive of the group.
-    fn archives(&self) -> impl Iterator<Item = usize> {
+    pub fn archives(&self) -> impl Iterator<Item = usize> {
         [Some(self.prediction), self.seasonal, self.dev_seasonal]
             .into_iter()
             .flatten()
@@ -125,7 +129,7 @@ impl Group {
     }
 
     /// The SEASONAL and DEVSEASONAL archives, with whether each is SEASONAL.
-    fn seasons(&self) -> impl Iterator<Item = (usize, bool)> {
+    pub fn seasons(&self) -> impl Iterator<Item = (usize, bool)> {
         [(self.seasonal, true), (self.dev_seasonal, false)]
             .into_iter()
             .filter_map(|(index, seasonal)| Some((index?, seasonal)))
@@ -224,7 +228,7 @@ impl Seasons {
             .map_or_else(rrd_nan, |rows| rows.get(row, ds))
     }
 
-    fn set(&mut self, archive: usize, row: u64, ds: usize, value: f64) {
+    pub(super) fn set(&mut self, archive: usize, row: u64, ds: usize, value: f64) {
         if let Some(rows) = self.archives.get_mut(archive) {
             rows.set(row, ds, value);
         }
@@ -692,7 +696,7 @@ fn record_failure(prep: &mut RrdCdpPrepInfo, window: u64, threshold: u64, violat
 // Compatibility: the archive has one counter, the first DS's entry; the
 // other entries keep their value (vector 058 leaves the second DS at 1).
 // Provenance: black-box compatibility test (vector 058, hw2ds).
-fn count_season(archive: &mut RrdArchiveInfo, first: u64, count: u64) -> bool {
+pub(super) fn count_season(archive: &mut RrdArchiveInfo, first: u64, count: u64) -> bool {
     let rows = archive.rows;
     let smooth_at = archive.param_u64(param::SMOOTH_IDX);
     // At most `rows` positions, all distinct, so each row is reached at
@@ -1427,6 +1431,7 @@ mod tests {
                 dev_predict: vec![3],
                 failures: vec![4],
                 multiplicative: false,
+                stretched: false,
             }
         );
         // Without a prediction archive there is no group to update.
@@ -2354,10 +2359,11 @@ mod tests {
     }
 
     #[test]
-    fn hw_archive_with_several_pdps_per_row_is_refused_untouched() {
+    fn hw_group_with_mixed_pdps_per_row_is_refused_untouched() {
+        // HW-23 is open: each Holt-Winters archive of hwimp (1 to 5) in
+        // turn with two PDPs per row, as a restored, edited dump can give
+        // it, is refused before anything is written.
         let temp = tempfile::tempdir().unwrap();
-        // Each Holt-Winters archive of hwimp (1 to 5) in turn, with two PDPs
-        // per row, as a restored, edited dump can give it.
         for archive in 1..6 {
             let path = patched(
                 temp.path(),
@@ -2369,13 +2375,21 @@ mod tests {
                 update_rrd_text(&path, None, &["1000000010:10", "1000000020:20"], false);
             match &result {
                 Err(StoreError::RrdUnsupported(message)) => {
-                    assert!(message.contains("PDP per row"), "{message}")
+                    assert!(message.contains("PDPs per row"), "{message}")
                 }
                 other => panic!("archive {archive}: {other:?}"),
             }
             assert!(rows.is_empty());
             assert_eq!(std::fs::read(&path).unwrap(), before);
         }
+        // HW-22: with every one of them at two PDPs per row the group
+        // updates.
+        let all: Vec<(usize, u64)> = (1..6)
+            .map(|archive| (rows_offset(archive) + 8, 2))
+            .collect();
+        let path = patched(temp.path(), "pdp2-all", &all);
+        let (_, result) = update_rrd_text(&path, None, &["1000000010:10", "1000000020:20"], false);
+        assert!(result.is_ok(), "{result:?}");
     }
 
     /// Row ranges as (first row, count, value bits) and summaries as
