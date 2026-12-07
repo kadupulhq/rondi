@@ -364,38 +364,6 @@ fn use_nan_for_all_missing_data_survives_a_short_range() {
     );
 }
 
-// rrdtool has no size limit, so only PNG output with something to draw is
-// bounded, and the limit applies before --width sizes any per-pixel buffer.
-// Print-only graphs and other formats keep working at any width.
-#[test]
-fn png_dimension_limit_applies_before_data_processing() {
-    let Some(f) = fixture() else { return };
-    let graph = |extra: &[&str], elements: &[&str]| {
-        let mut command = vec!["graph", "out.png"];
-        command.extend(RANGE);
-        command.extend(extra);
-        command.push("DEF:x=a.rrd:x:AVERAGE");
-        command.extend(elements);
-        f.run(&f.alias, &args(&command))
-    };
-    for extra in [&["--width", "2000000000"][..], &["--height", "2000000000"]] {
-        let output = graph(extra, &["LINE1:x#ff0000"]);
-        assert_eq!(output.status.code(), Some(1), "{extra:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
-            "ERROR: PNG graph exceeds the 16777216 pixel safety limit\n",
-            "{extra:?}"
-        );
-    }
-    let print_only = graph(&["--width", "2000000000"], &["PRINT:x:AVERAGE:%lf"]);
-    assert_eq!(print_only.status.code(), Some(0));
-    let xml = graph(
-        &["--imgformat", "XML", "--width", "5000"],
-        &["LINE1:x#ff0000"],
-    );
-    assert_eq!(xml.status.code(), Some(0));
-}
-
 // The written image is int(width * zoom) pixels wide and image_info
 // reports (long)(zoom * width), while graphv's image_width stays
 // unscaled (graph.md GR-81). A surface cairo cannot create or write fails
@@ -506,12 +474,12 @@ fn negative_units_length_moves_the_graph_origin() {
     f.assert_all_same_output(&cases);
 }
 
-// Tall and wide graphs up to cairo's 32767-pixel side render like rrdtool
-// while the pixel count stays under Rondi's 2^24 safety limit; one more
-// pixel of height is cairo's surface error. A large square canvas is still
-// refused (RD-016).
+// PNG graphs render up to cairo's 32767-pixel side, whatever their pixel
+// count; one pixel more on a side of the image, before or after --zoom,
+// is cairo's surface error after the size line, exit 1. Widths far past
+// the side still run the graph first (GR-91).
 #[test]
-fn tall_and_wide_png_graphs_match_up_to_the_cairo_limit() {
+fn png_graph_sizes_match_up_to_and_past_the_cairo_limit() {
     let Some(f) = fixture() else { return };
     let line = "LINE1:x#ff0000";
     let cases: Vec<Vec<String>> = [
@@ -520,16 +488,27 @@ fn tall_and_wide_png_graphs_match_up_to_the_cairo_limit() {
         vec!["-h", "32727", line],
         vec!["-w", "32000", line],
         vec!["-w", "4000", "-h", "4000", line],
+        vec!["-w", "5000", "-h", "4000", line],
+        vec!["-D", "-w", "32767", "-h", "10", line],
+        vec!["-D", "-w", "32768", "-h", "10", line],
+        vec!["-D", "-w", "10", "-h", "32768", line],
+        vec!["-w", "100000", "-h", "10", line],
+        vec!["-w", "10000000", "-h", "10", line],
+        vec!["-w", "100000", line, "AREA:x#00ff0080:STACK"],
+        vec!["-h", "2000000000", line],
+        vec!["--zoom", "100", line],
+        vec!["-w", "40000", "--zoom", "0.5", line],
+        vec!["-w", "32686", "-h", "10", "--zoom", "1.0001", line],
         vec!["-h", "8000", "--zoom", "2", "--imginfo", "%s %lu %lu", line],
+        vec!["-w", "100000", "PRINT:x:AVERAGE:%lf"],
+        vec!["--imgformat", "XML", "-w", "5000", line],
     ]
     .iter()
-    .map(|extra| f.graph(extra))
+    .flat_map(|extra| {
+        let mut graphv = f.graph(extra);
+        graphv[0] = String::from("graphv");
+        [f.graph(extra), graphv]
+    })
     .collect();
     f.assert_all_same_output(&cases);
-    let square = f.run(&f.alias, &f.graph(&["-w", "20000", "-h", "20000", line]));
-    assert_eq!(square.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8_lossy(&square.stderr),
-        "ERROR: PNG graph exceeds the 16777216 pixel safety limit\n"
-    );
 }

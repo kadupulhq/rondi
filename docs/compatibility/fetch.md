@@ -77,8 +77,9 @@ written.
 **FE-6** (rondi policy). `Store::fetch_range` takes the window and
 resolution as numbers; parsing at-style times and resolution suffixes is
 the caller's. A fetch whose result would have more than 10,000,000 rows,
-or whose stamps would not be representable, is refused, as graph.md GR-92
-and RD-017 refuse such fetches for graphs.
+or whose stamps would not be representable, is refused. This bounds the
+native store only; `.rrd` fetches for graphs are not limited (graph.md
+GR-92).
 
 ## The `rrdtool fetch` command on an `.rrd` file
 
@@ -124,10 +125,13 @@ command prints every row of the result, with no limit on their number.
 **FE-11** (rondi policy). The library calls that collect the result of an
 `.rrd` fetch in memory (`fetch_rrd_file` and `fetch_rrd_open_file`)
 refuse a result of more than 10,000,000 rows, before reading any row, with
-`RRD fetch range exceeds the 10 million row safety limit` (the text of
-RD-017 and graph.md GR-92). The streaming calls (`fetch_rrd_rows` and
-`fetch_rrd_open_rows`) are not limited: the command of FE-10 prints every
-row, and rrdcached `FETCH` applies its own limit.
+`RRD fetch range exceeds the 10 million row safety limit`, because they
+hold every row with a value per data source. The streaming calls
+(`fetch_rrd_rows` and `fetch_rrd_open_rows`) are not limited: the command
+of FE-10 prints every row, and rrdcached `FETCH` applies its own limit
+(RD-017). `graph`, `graphv` and `xport` use neither: each DEF keeps the
+values of its one data source, eight bytes per row, read from the file
+in blocks, with no limit on the rows (graph.md GR-92).
 
 **FE-12** (black-box; must). A fetch names each data source by the
 first 19 bytes of its name (`open.md` OP-12), cut even inside a UTF-8

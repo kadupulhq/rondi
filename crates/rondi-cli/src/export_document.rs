@@ -4,13 +4,14 @@
 //! An [`ExportDocument`] holds what a document shows: the exported rows,
 //! the column names, and for XML and JSON the PRINT texts, the legend
 //! entries and the rules of the graph. [`ExportStyle`] says how it is
-//! written. [`render_export`] puts the two together for the commands.
+//! written. [`prepare_export`] puts the two together for the commands,
+//! and [`PreparedExport::write`] streams the document to its output.
 // Provenance: specification; docs/compatibility/graph.md GR-86, GR-89,
 // GR-94, GR-99 and GR-102 to GR-107, checked against the exportdoc, xport,
 // data, ruleexport, jsontime and xgridtime groups of
 // crates/rondi-cli/tests/data/graph_spec_vectors.json.
 
-use std::io::Write as _;
+use std::io::Write;
 
 use rondi::format_value::{PrintFormat, UnitScale, push_data_value};
 use rondi::graph::{Export, Graph, Kind, TextAlign};
@@ -244,26 +245,36 @@ impl<'a> ExportDocument<'a> {
         Ok(())
     }
 
-    /// The whole document. It is bytes, not text: a cut time label may end
-    /// inside a UTF-8 sequence (GR-109).
-    pub(crate) fn render(&self, style: &ExportStyle) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.size_hint());
+    /// Writes the whole document to `sink`. It is bytes, not text: a cut
+    /// time label may end inside a UTF-8 sequence (GR-109). The rows are
+    /// formatted a block at a time, so a document of many millions of rows
+    /// is never held whole (RD-017).
+    pub(crate) fn render(
+        &self,
+        style: &ExportStyle,
+        rows: Rows<'_>,
+        sink: &mut dyn Write,
+    ) -> std::io::Result<()> {
+        let mut out = Spool {
+            bytes: Vec::with_capacity(Spool::BLOCK + 4096),
+            sink,
+        };
         match style.format {
             ExportFormat::Xml { numbered_values } => {
-                self.write_xml_head(&mut out, style);
-                self.write_xml_sections(&mut out);
-                self.write_xml_rows(&mut out, style, numbered_values);
+                self.write_xml_head(&mut out.bytes, style);
+                self.write_xml_sections(&mut out.bytes);
+                self.write_xml_rows(&mut out, rows, style, numbered_values)?;
             }
             ExportFormat::Json => {
-                self.write_json_head(&mut out, style);
-                self.write_json_sections(&mut out);
-                self.write_json_rows(&mut out, style);
+                self.write_json_head(&mut out.bytes, style);
+                self.write_json_sections(&mut out.bytes);
+                self.write_json_rows(&mut out, rows, style)?;
             }
             ExportFormat::Delimited(separator) => {
-                self.write_delimited(&mut out, style, separator);
+                self.write_delimited(&mut out, rows, style, separator)?;
             }
         }
-        out
+        out.sink.write_all(&out.bytes)
     }
 
     /// The part of an XML or JSON document before its meta sections: what
@@ -276,12 +287,6 @@ impl<'a> ExportDocument<'a> {
             ExportFormat::Delimited(_) => {}
         }
         out
-    }
-
-    /// A rough byte count, to allocate the text once.
-    fn size_hint(&self) -> usize {
-        let columns = self.columns.len().max(1);
-        512 + self.data.rows.len() * (32 + columns * 24)
     }
 
     /// The time of row `row` (GR-48).
@@ -315,7 +320,7 @@ impl<'a> ExportDocument<'a> {
             out,
             "    <step>{}</step>\n    <rows>{}</rows>\n    <columns>{}</columns>\n",
             self.data.step,
-            self.data.rows.len(),
+            self.data.rows,
             self.columns.len()
         );
         out.extend_from_slice(b"    <legend>\n");
@@ -355,10 +360,20 @@ impl<'a> ExportDocument<'a> {
         out.extend_from_slice(b"  </meta>\n");
     }
 
-    fn write_xml_rows(&self, out: &mut Vec<u8>, style: &ExportStyle, numbered_values: bool) {
+    fn write_xml_rows(
+        &self,
+        spool: &mut Spool<'_>,
+        rows: Rows<'_>,
+        style: &ExportStyle,
+        numbered_values: bool,
+    ) -> std::io::Result<()> {
         let mut digits = String::new();
-        out.extend_from_slice(b"  <data>\n");
-        for (row, values) in self.data.rows.iter().enumerate() {
+        let mut values = Vec::new();
+        spool.bytes.extend_from_slice(b"  <data>\n");
+        for row in 0..self.data.rows {
+            spool.spill()?;
+            let out = &mut spool.bytes;
+            rows.read(self.data, row, &mut values);
             if style.row_times {
                 // Compatibility: the row's opening text up to its `</t>`
                 // shares the 255-byte limit of the meta lines.
@@ -388,7 +403,8 @@ impl<'a> ExportDocument<'a> {
             }
             out.extend_from_slice(b"</row>\n");
         }
-        out.extend_from_slice(b"  </data>\n</xport>\n");
+        spool.bytes.extend_from_slice(b"  </data>\n</xport>\n");
+        Ok(())
     }
 
     fn write_json_head(&self, out: &mut Vec<u8>, style: &ExportStyle) {
@@ -447,10 +463,19 @@ impl<'a> ExportDocument<'a> {
         out.extend_from_slice(b"     },\n");
     }
 
-    fn write_json_rows(&self, out: &mut Vec<u8>, style: &ExportStyle) {
+    fn write_json_rows(
+        &self,
+        spool: &mut Spool<'_>,
+        rows: Rows<'_>,
+        style: &ExportStyle,
+    ) -> std::io::Result<()> {
         let mut digits = String::new();
-        out.extend_from_slice(b"  \"data\": [\n");
-        for (row, values) in self.data.rows.iter().enumerate() {
+        let mut values = Vec::new();
+        spool.bytes.extend_from_slice(b"  \"data\": [\n");
+        for row in 0..self.data.rows {
+            spool.spill()?;
+            let out = &mut spool.bytes;
+            rows.read(self.data, row, &mut values);
             if row > 0 {
                 out.extend_from_slice(b",\n");
             }
@@ -474,14 +499,23 @@ impl<'a> ExportDocument<'a> {
             }
             out.extend_from_slice(b" ]");
         }
-        if !self.data.rows.is_empty() {
-            out.push(b'\n');
+        if self.data.rows > 0 {
+            spool.bytes.push(b'\n');
         }
-        out.extend_from_slice(b"  ]\n}\n");
+        spool.bytes.extend_from_slice(b"  ]\n}\n");
+        Ok(())
     }
 
-    fn write_delimited(&self, out: &mut Vec<u8>, style: &ExportStyle, separator: u8) {
+    fn write_delimited(
+        &self,
+        spool: &mut Spool<'_>,
+        rows: Rows<'_>,
+        style: &ExportStyle,
+        separator: u8,
+    ) -> std::io::Result<()> {
         let mut digits = String::new();
+        let mut values = Vec::new();
+        let out = &mut spool.bytes;
         out.extend_from_slice(b"\"time\"");
         for name in &self.columns {
             out.push(separator);
@@ -490,9 +524,12 @@ impl<'a> ExportDocument<'a> {
             out.push(b'"');
         }
         out.extend_from_slice(b"\r\n");
-        for (row, values) in self.data.rows.iter().enumerate() {
+        for row in 0..self.data.rows {
+            spool.spill()?;
+            let out = &mut spool.bytes;
+            rows.read(self.data, row, &mut values);
             push_time(out, self.row_time(row), style.time_format);
-            for &value in values {
+            for &value in &values {
                 out.push(separator);
                 out.push(b'"');
                 push_value(out, &mut digits, value, Notation::Text);
@@ -500,24 +537,81 @@ impl<'a> ExportDocument<'a> {
             }
             out.extend_from_slice(b"\r\n");
         }
+        Ok(())
     }
 }
 
-/// A written export document.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RenderedExport {
-    pub(crate) bytes: Vec<u8>,
+/// Where the values of a document's rows come from.
+#[derive(Clone, Copy)]
+pub(crate) enum Rows<'a> {
+    /// Read from the graph's series as each row is written.
+    Graph(&'a Graph),
+    /// Given values, one row each.
+    #[cfg(test)]
+    Fixed(&'a [Vec<f64>]),
+}
+
+impl Rows<'_> {
+    /// Replaces `values` with those of row `row` of `data`.
+    fn read(self, data: &Export, row: usize, values: &mut Vec<f64>) {
+        values.clear();
+        match self {
+            Self::Graph(graph) => values.extend(data.row(graph, row)),
+            #[cfg(test)]
+            Self::Fixed(rows) => values.extend_from_slice(&rows[row]),
+        }
+    }
+}
+
+/// Text on its way to a writer, handed over in blocks.
+struct Spool<'w> {
+    bytes: Vec<u8>,
+    sink: &'w mut dyn Write,
+}
+
+impl Spool<'_> {
+    const BLOCK: usize = 1 << 16;
+
+    /// Writes out the text gathered so far once it fills a block.
+    fn spill(&mut self) -> std::io::Result<()> {
+        if self.bytes.len() >= Self::BLOCK {
+            self.sink.write_all(&self.bytes)?;
+            self.bytes.clear();
+        }
+        Ok(())
+    }
+}
+
+/// An export document with its PRINT texts formatted, ready to be
+/// written.
+pub(crate) struct PreparedExport<'a> {
+    document: ExportDocument<'a>,
     /// The PRINT texts of the `prints` section, empty for the delimited
     /// formats.
     pub(crate) prints: Vec<String>,
-    /// Why a PRINT or GPRINT could not be formatted.
+    /// Why a PRINT or GPRINT could not be formatted. The document is then
+    /// written up to its meta sections.
     pub(crate) error: Option<String>,
 }
 
-/// Builds and writes the export of `graph` over `data`, which
-/// `graph.export(..)` returned. When a PRINT or GPRINT cannot be
-/// formatted the bytes are the document up to its meta sections and the
-/// error comes with it.
+impl PreparedExport<'_> {
+    /// Writes the document, reading its rows from `graph`.
+    pub(crate) fn write(
+        &self,
+        graph: &Graph,
+        style: &ExportStyle,
+        sink: &mut dyn Write,
+    ) -> std::io::Result<()> {
+        if self.error.is_some() {
+            return sink.write_all(&self.document.render_head(style));
+        }
+        self.document.render(style, Rows::Graph(graph), sink)
+    }
+}
+
+/// Builds the export of `graph` over `data`, which `graph.export(..)`
+/// returned. When a PRINT or GPRINT cannot be formatted the document is
+/// written up to its meta sections and the error comes with it.
 // Compatibility: `xport` prints the head and a `graph` export writes it
 // to its file before the formatting error is reported; `graph` to standard
 // output prints nothing. Delimited formats show no print text and never
@@ -525,28 +619,31 @@ pub(crate) struct RenderedExport {
 // Provenance: black-box compatibility test (`xport`, `graph -a XML` to a
 // file, to `-` and to an unwritable path with `PRINT:v:%Y:valstrftime`,
 // `graph -a CSV` with the same GPRINT).
-pub(crate) fn render_export(
+pub(crate) fn prepare_export<'a>(
     graph: &mut Graph,
-    data: &Export,
+    data: &'a Export,
     style: &ExportStyle,
     si_base: u32,
-) -> RenderedExport {
+) -> PreparedExport<'a> {
     let mut document = ExportDocument::new(data);
     if matches!(style.format, ExportFormat::Delimited(_)) {
-        return RenderedExport {
-            bytes: document.render(style),
+        return PreparedExport {
+            document,
             prints: Vec::new(),
             error: None,
         };
     }
     match document.annotate(graph, si_base) {
-        Ok(()) => RenderedExport {
-            bytes: document.render(style),
-            prints: document.prints,
-            error: None,
-        },
-        Err(error) => RenderedExport {
-            bytes: document.render_head(style),
+        Ok(()) => {
+            let prints = document.prints.clone();
+            PreparedExport {
+                document,
+                prints,
+                error: None,
+            }
+        }
+        Err(error) => PreparedExport {
+            document,
             prints: Vec::new(),
             error: Some(error),
         },
@@ -828,7 +925,7 @@ mod tests {
     use super::super::print_format::utc_tm;
     use super::{
         EntryKind, ExportDocument, ExportFormat, ExportStyle, LabelLimit, LabelPiece, LegendEntry,
-        Rule, label_pieces, push_json_string, time_label,
+        Rows, Rule, label_pieces, push_json_string, time_label,
     };
     use rondi::graph::{Export, Graph};
 
@@ -836,13 +933,23 @@ mod tests {
         String::from_utf8(bytes).unwrap()
     }
 
-    fn export(rows: Vec<Vec<f64>>) -> Export {
-        Export {
+    fn export(rows: Vec<Vec<f64>>) -> (Export, Vec<Vec<f64>>) {
+        let data = Export {
             start: 999_999_960,
             end: 1_000_000_080,
             step: 60,
             legends: Vec::new(),
-            rows,
+            rows: rows.len(),
+            sources: Vec::new(),
+        };
+        (data, rows)
+    }
+
+    impl ExportDocument<'_> {
+        fn render_rows(&self, style: &ExportStyle, rows: &[Vec<f64>]) -> Vec<u8> {
+            let mut out = Vec::new();
+            self.render(style, Rows::Fixed(rows), &mut out).unwrap();
+            out
         }
     }
 
@@ -875,13 +982,13 @@ mod tests {
 
     #[test]
     fn xml_writes_every_section_and_numbered_values() {
-        let data = export(vec![
+        let (data, values) = export(vec![
             vec![f64::NAN, 1.0],
             vec![f64::INFINITY, -f64::INFINITY],
         ]);
         let style = ExportStyle::graph(DataFormat::XmlEnum, None);
         assert_eq!(
-            text(annotated(&data, &["x", "q\"b<&>"]).render(&style)),
+            text(annotated(&data, &["x", "q\"b<&>"]).render_rows(&style, &values)),
             "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n\n<xport>\n  <meta>\n\
              \x20   <start>1000000020</start>\n    <end>1000000080</end>\n\
              \x20   <step>60</step>\n    <rows>2</rows>\n    <columns>2</columns>\n\
@@ -898,10 +1005,10 @@ mod tests {
 
     #[test]
     fn xport_xml_has_no_times_or_empty_sections() {
-        let data = export(vec![vec![-3.33333333335]]);
+        let (data, values) = export(vec![vec![-3.33333333335]]);
         let style = ExportStyle::xport(false, false, false);
         assert_eq!(
-            text(document(&data, &[""]).render(&style)),
+            text(document(&data, &[""]).render_rows(&style, &values)),
             "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n\n<xport>\n  <meta>\n\
              \x20   <start>1000000020</start>\n    <end>1000000080</end>\n\
              \x20   <step>60</step>\n    <rows>1</rows>\n    <columns>1</columns>\n\
@@ -912,10 +1019,10 @@ mod tests {
 
     #[test]
     fn json_keeps_the_reference_commas() {
-        let data = export(vec![vec![f64::NAN, 2.0], vec![1.0, f64::INFINITY]]);
+        let (data, values) = export(vec![vec![f64::NAN, 2.0], vec![1.0, f64::INFINITY]]);
         let style = ExportStyle::graph(DataFormat::JsonTime, None);
         assert_eq!(
-            text(annotated(&data, &["p", "a\"b\\c"]).render(&style)),
+            text(annotated(&data, &["p", "a\"b\\c"]).render_rows(&style, &values)),
             "{ \"about\": \"RRDtool graph JSON output\",\n  \"meta\": {\n\
              \x20   \"start\": 1000000020,\n    \"end\": 1000000080,\n    \"step\": 60,\n\
              \x20   \"legend\": [\n      \"p\",\n      \"a\\\"b\\\\c\"\n          ]\n\
@@ -931,11 +1038,11 @@ mod tests {
 
     #[test]
     fn json_without_times_or_sections() {
-        let data = export(vec![vec![1.0]]);
+        let (data, values) = export(vec![vec![1.0]]);
         let style = ExportStyle::xport(true, false, true);
         assert_eq!(style.format, ExportFormat::Json);
         assert_eq!(
-            text(document(&data, &["xx"]).render(&style)),
+            text(document(&data, &["xx"]).render_rows(&style, &values)),
             "{ \"about\": \"RRDtool graph JSON output\",\n  \"meta\": {\n\
              \x20   \"start\": 1000000020,\n    \"end\": 1000000080,\n    \"step\": 60,\n\
              \x20   \"legend\": [\n      \"xx\"\n          ]\n     },\n  \"data\": [\n\
@@ -945,10 +1052,10 @@ mod tests {
 
     #[test]
     fn delimited_rows_end_in_crlf_and_copy_names() {
-        let data = export(vec![vec![f64::NAN, -6.66666666667], vec![0.0, 1e10]]);
+        let (data, values) = export(vec![vec![f64::NAN, -6.66666666667], vec![0.0, 1e10]]);
         let style = ExportStyle::graph(DataFormat::Ssv, None);
         assert_eq!(
-            text(annotated(&data, &["x\ty\"z", ""]).render(&style)),
+            text(annotated(&data, &["x\ty\"z", ""]).render_rows(&style, &values)),
             "\"time\";\"x\ty\"z\";\"\"\r\n1000000020;\"NaN\";\"-6.6666666667e+00\"\r\n\
              1000000080;\"0.0000000000e+00\";\"1.0000000000e+10\"\r\n"
         );
@@ -956,7 +1063,7 @@ mod tests {
 
     #[test]
     fn head_stops_after_the_legend() {
-        let data = export(vec![vec![1.0]]);
+        let (data, _) = export(vec![vec![1.0]]);
         let document = annotated(&data, &["L"]);
         assert_eq!(
             text(document.render_head(&ExportStyle::xport(false, true, false))),
@@ -1009,14 +1116,14 @@ mod tests {
 
     #[test]
     fn meta_lines_stop_after_255_bytes() {
-        let data = export(vec![vec![1.0]]);
+        let (data, values) = export(vec![vec![1.0]]);
         let format = "L".repeat(260);
         let style = ExportStyle {
             format: ExportFormat::Json,
             row_times: false,
             time_format: Some(&format),
         };
-        let bytes = document(&data, &["x"]).render(&style);
+        let bytes = document(&data, &["x"]).render_rows(&style, &values);
         let start = b"    \"start\": \"";
         let at = bytes.windows(start.len()).position(|w| w == start).unwrap();
         let mut line = start.to_vec();

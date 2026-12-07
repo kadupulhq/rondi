@@ -4,24 +4,38 @@
 use super::{Cf, DaemonHook, DefSpec, Element, Graph, Kind, Offset, Series, VdefValue};
 use crate::StoreError;
 use crate::rpn::{Evaluator, Row, Source};
-use crate::rrd_binary::{fetch_rrd_file, rrd_nan};
+use crate::rrd_binary::rrd_nan;
+use crate::rrd_fetch::fetch_rrd_column;
 use crate::vdef::evaluate_vdef;
-
-/// The most rows one series or one export grid may hold (GR-92, RD-017).
-pub(super) const MOST_ROWS: usize = 10_000_000;
 
 /// The file name prefix the reference reserves for fetch callbacks.
 const CALLBACK_PREFIX: &str = "cb//";
 
 /// The exported series on one grid (GR-48). Row `n` is stamped
-/// `start + (n + 1) * step`.
+/// `start + (n + 1) * step`. The values are not copied: [`Export::row`]
+/// reads them from the graph's series, so an export of many millions of
+/// rows needs no memory beyond the series (RD-017).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Export {
     pub start: i64,
     pub end: i64,
     pub step: u64,
     pub legends: Vec<String>,
-    pub rows: Vec<Vec<f64>>,
+    /// The number of rows.
+    pub rows: usize,
+    /// The element each column reads.
+    pub sources: Vec<usize>,
+}
+
+impl Export {
+    /// The values of row `row` of the export of `graph`, one per column.
+    pub fn row<'g>(&'g self, graph: &'g Graph, row: usize) -> impl Iterator<Item = f64> + 'g {
+        // Every row ends by `end`, so its stamp fits.
+        let time = self.start + (row as i64 + 1) * self.step as i64;
+        self.sources
+            .iter()
+            .map(move |&source| graph.value_at(source, time))
+    }
 }
 
 fn gcd(mut left: u64, mut right: u64) -> u64 {
@@ -36,10 +50,24 @@ fn ceil_div(value: i64, step: i64) -> i64 {
     value.div_euclid(step) + i64::from(value.rem_euclid(step) != 0)
 }
 
-/// The GR-92 refusal, also used where a row count or a time would not
-/// fit.
+/// The error for a time or a row count that does not fit, or rows that
+/// cannot be allocated: what the reference reports when it cannot
+/// allocate a fetch.
+// Compatibility: a window too long to hold fails with this text.
+// Provenance: black-box compatibility test (xport and graph -Z over
+// windows of about 10^14 seconds at a 1 s step).
 fn too_many_rows() -> StoreError {
-    StoreError::RrdUnsupported("RRD fetch range exceeds the 10 million row safety limit".into())
+    StoreError::Rrd("malloc fetch data area".into())
+}
+
+/// `count` unknown values, refused when they cannot be allocated.
+fn unknown_values(count: usize) -> Result<Vec<f64>, StoreError> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| too_many_rows())?;
+    values.resize(count, rrd_nan());
+    Ok(values)
 }
 
 /// A step as a signed number of seconds.
@@ -48,13 +76,10 @@ fn signed_step(step: u64) -> Result<i64, StoreError> {
 }
 
 /// The number of `step` rows from `start` to `end`, none when `end` is
-/// not after `start`, refused above [`MOST_ROWS`].
+/// not after `start`.
 fn row_count(start: i64, end: i64, step: u64) -> Result<usize, StoreError> {
     let rows = (i128::from(end) - i128::from(start)).max(0) / i128::from(step.max(1));
-    usize::try_from(rows)
-        .ok()
-        .filter(|&rows| rows <= MOST_ROWS)
-        .ok_or_else(too_many_rows)
+    usize::try_from(rows).map_err(|_| too_many_rows())
 }
 
 /// `value` rounded up to a multiple of `span`.
@@ -181,43 +206,25 @@ fn read(def: &DefSpec) -> Result<Series, ReadError> {
         )));
     }
     // A zero image step (a window shorter than the width) asks for 1 s.
-    let fetched = fetch_rrd_file(
-        &def.file,
+    let fetched = fetch_rrd_column(
+        std::path::Path::new(&def.file),
         def.cf.name(),
         def.start,
         def.end,
         def.fetch_step.max(1),
+        &def.ds,
     )
     .map_err(ReadError::File)?;
-    let column = fetched
-        .data_sources
-        .iter()
-        .position(|name| *name == def.ds)
-        .ok_or_else(|| {
-            ReadError::DataSource(StoreError::Rrd(format!(
-                "No DS called '{}' in '{}'",
-                def.ds, def.file
-            )))
-        })?;
-    let step = fetched.step.max(1);
-    let start = match fetched.rows.first() {
-        Some(row) => row.timestamp.saturating_sub_unsigned(step),
-        None => fetched.start,
-    };
+    let values = fetched.values.ok_or_else(|| {
+        ReadError::DataSource(StoreError::Rrd(format!(
+            "No DS called '{}' in '{}'",
+            def.ds, def.file
+        )))
+    })?;
     Ok(Series {
-        start,
-        step,
-        values: fetched
-            .rows
-            .iter()
-            .map(|row| {
-                row.values
-                    .get(column)
-                    .copied()
-                    .flatten()
-                    .unwrap_or(rrd_nan())
-            })
-            .collect(),
+        start: fetched.start,
+        step: fetched.step.max(1),
+        values,
     })
 }
 
@@ -230,7 +237,7 @@ fn unknown_series(def: &DefSpec) -> Result<Series, StoreError> {
     Ok(Series {
         start,
         step,
-        values: vec![rrd_nan(); row_count(start, end, step)?],
+        values: unknown_values(row_count(start, end, step)?)?,
     })
 }
 
@@ -352,7 +359,12 @@ fn cdef(graph: &Graph, index: usize) -> Result<Series, StoreError> {
             first,
         }
     });
-    let mut values = Vec::with_capacity(rows);
+    let mut values = Vec::new();
+    // A CDEF over a window too long to hold fails as one over no common
+    // window does.
+    values
+        .try_reserve_exact(rows)
+        .map_err(|_| StoreError::Rrd("malloc im->gdes[gdi].data".into()))?;
     let mut previous = rrd_nan();
     for row in 0..rows {
         // Every row ends by `end`, so its time fits.
@@ -437,7 +449,6 @@ pub struct Grid {
     pub start: i64,
     pub end: i64,
     pub step: u64,
-    /// At most `MOST_ROWS`.
     pub rows: usize,
 }
 
@@ -449,8 +460,8 @@ impl Grid {
     }
 }
 
-/// The grid of the series `sources` (VDEFs have none), refused above
-/// [`MOST_ROWS`] rows (GR-92).
+/// The grid of the series `sources` (VDEFs have none). Its rows are not
+/// allocated, so their number is not limited.
 pub(super) fn grid<'g>(
     graph: &Graph,
     sources: impl IntoIterator<Item = &'g Element>,
@@ -493,33 +504,19 @@ pub(super) fn export(graph: &Graph, with_drawn: bool) -> Result<Export, StoreErr
         return Err(StoreError::Rrd("no XPORT found, nothing to do".into()));
     }
     let grid = grid(graph, columns.iter().map(|(_, source)| *source))?;
-    let rows = (0..grid.rows)
-        .map(|row| {
-            let time = grid.time(row);
-            columns
-                .iter()
-                .map(|(_, source)| {
-                    if source.kind == Kind::Vdef {
-                        source.vdef.value
-                    } else {
-                        source.series.at(time)
-                    }
-                })
-                .collect()
-        })
-        .collect();
-    let Grid {
-        start, end, step, ..
-    } = grid;
     Ok(Export {
-        start,
-        end,
-        step,
+        start: grid.start,
+        end: grid.end,
+        step: grid.step,
         legends: columns
             .iter()
             .map(|(element, _)| element.legend.clone())
             .collect(),
-        rows,
+        rows: grid.rows,
+        sources: columns
+            .iter()
+            .filter_map(|(element, _)| element.source)
+            .collect(),
     })
 }
 
@@ -605,11 +602,12 @@ mod tests {
     }
 
     #[test]
-    fn row_counts_are_bounded() {
-        assert_eq!(row_count(0, 10_000_000, 1).unwrap(), MOST_ROWS);
+    fn row_counts_are_not_limited() {
+        assert_eq!(row_count(0, 10_000_001, 1).unwrap(), 10_000_001);
         assert_eq!(row_count(5, 0, 1).unwrap(), 0);
-        assert!(row_count(0, 10_000_001, 1).is_err());
-        assert!(row_count(i64::MIN, i64::MAX, 1).is_err());
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(row_count(i64::MIN, i64::MAX, 1).unwrap(), usize::MAX);
+        assert!(unknown_values(usize::MAX).is_err());
         assert!(signed_step(u64::MAX).is_err());
         assert!(round_up(i64::MAX - 1, 1000).is_err());
     }
@@ -626,7 +624,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_series_and_exports_are_bounded() {
+    fn unknown_series_and_exports_are_not_limited() {
         let mut def = graph(&["DEF:a=missing.rrd:x:AVERAGE"]).elements[0]
             .def
             .clone()
@@ -634,21 +632,22 @@ mod tests {
         assert_eq!(unknown_series(&def).unwrap().values.len(), 4);
         def.step = 1;
         def.end = def.start + 10_000_001;
+        assert_eq!(unknown_series(&def).unwrap().values.len(), 10_000_001);
+        def.end = i64::MAX;
         assert_eq!(
             unknown_series(&def).unwrap_err().to_string(),
             too_many_rows().to_string()
         );
         let mut wide = graph(&["DEF:a=missing.rrd:x:AVERAGE", "XPORT:a"]);
-        assert_eq!(wide.export(false).unwrap().rows.len(), 4);
+        assert_eq!(wide.export(false).unwrap().rows, 4);
         (wide.step, wide.end) = (1, T + 10_000_001);
-        assert_eq!(
-            wide.export(false).unwrap_err().to_string(),
-            too_many_rows().to_string()
-        );
+        let export = wide.export(false).unwrap();
+        assert_eq!(export.rows, 10_000_001);
+        assert!(export.row(&wide, 0).all(|value| value.is_nan()));
     }
 
     #[test]
-    fn grids_of_coprime_steps_are_bounded() {
+    fn grids_of_coprime_steps_are_not_limited() {
         let mut graph = graph(&["DEF:a=f.rrd:x:AVERAGE", "DEF:b=f.rrd:x:AVERAGE"]);
         graph.elements[0].series = series(T, 1800, &[1.0]);
         graph.elements[1].series = series(T, 1801, &[1.0]);
@@ -656,13 +655,10 @@ mod tests {
         assert_eq!((shared.step, shared.rows), (1, 1200));
         assert_eq!(shared.time(0), T + 1);
         graph.end = T + 20_000_000;
-        assert_eq!(
-            graph.grid(&[0, 1]).unwrap_err().to_string(),
-            too_many_rows().to_string()
-        );
+        assert_eq!(graph.grid(&[0, 1]).unwrap().rows, 20_000_000);
         // A start near the bottom of the time range does not overflow.
         graph.start = i64::MIN;
-        assert!(graph.grid(&[0, 1]).is_err());
+        assert!(graph.grid(&[0, 1]).unwrap().rows > 1 << 62);
     }
 
     #[test]
@@ -701,13 +697,13 @@ mod tests {
             "DEF:b=f.rrd:x:AVERAGE",
             "CDEF:c=a,b,+",
         ]);
-        // Steps of 20,000,000 s and 20,000,001 s share a one-second step, so
-        // the common window holds too many rows; none are allocated.
-        graph.elements[0].series = series(T, 20_000_000, &[1.0]);
-        graph.elements[1].series = series(T, 20_000_001, &[1.0]);
+        // Steps of 2^61 s and 2^61 + 1 s share a one-second step, so the
+        // common window holds more rows than can be allocated.
+        graph.elements[0].series = series(T, 1 << 61, &[1.0]);
+        graph.elements[1].series = series(T, (1 << 61) + 1, &[1.0]);
         assert_eq!(
             graph.compute().unwrap_err().to_string(),
-            too_many_rows().to_string()
+            "malloc im->gdes[gdi].data"
         );
         // Windows that do not meet.
         graph.elements[0].series = series(T, 300, &[1.0]);
@@ -773,7 +769,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_data_sources_and_the_row_limit() {
+    fn missing_data_sources_and_long_windows() {
         let dir = tempfile::tempdir().unwrap();
         let file = rrd_file(dir.path());
         let missing = format!("DEF:a={file}:nope:AVERAGE");
@@ -788,14 +784,21 @@ mod tests {
         lenient.fetch(&mut no_daemon).unwrap();
         let values = &lenient.elements[0].series.values;
         assert!(!values.is_empty() && values.iter().all(|value| value.is_nan()));
-        // -Z does not lift the row limit.
+        // A window of more than 10 million rows is read in full.
         let wide = format!("DEF:a={file}:x:AVERAGE:step=1:end={}", T + 10_000_001);
         let mut wide = graph(&[&wide]);
-        wide.allow_missing_ds = true;
-        let message = wide.fetch(&mut no_daemon).unwrap_err().to_string();
-        assert!(
-            message.contains("RRD fetch range exceeds the 10 million row safety limit"),
-            "{message}"
-        );
+        wide.fetch(&mut no_daemon).unwrap();
+        // Reduced to the image step of 300 s.
+        assert_eq!(wide.elements[0].series.values.len(), 33_334);
+        // One too long to allocate fails as the reference's fetch does, also
+        // with -Z. 2^62 rows of eight bytes do not fit the address space, so
+        // the allocation is refused without touching memory on any host.
+        let huge = format!("DEF:a={file}:x:AVERAGE:step=1:end={}", T + (1_i64 << 62));
+        for allow_missing_ds in [false, true] {
+            let mut huge = graph(&[&huge]);
+            huge.allow_missing_ds = allow_missing_ds;
+            let message = huge.fetch(&mut no_daemon).unwrap_err().to_string();
+            assert!(message.contains("malloc fetch data area"), "{message}");
+        }
     }
 }

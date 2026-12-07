@@ -866,7 +866,11 @@ driven into them on the fixture tree:
   `-1 RRD Error: I/O error: Is a directory (os error 21)`.
 - `FETCH` and `FETCHBIN` answer at most 10 million rows
   (`-1 rrd_fetch_r failed: RRD fetch output exceeds the 10000000 row
-  safety limit`) and send them as they are formatted. `LIST` descends at
+  safety limit`, RD-017) and send them as they are formatted. The reply
+  holds only the archive rows the window covers, but one request for a
+  far-off window would keep a connection busy sending unknown rows, so
+  the daemon keeps this bound where `rrdtool fetch`, `graph` and `xport`
+  have none. `LIST` descends at
   most 64 directories, never into one it is already listing, and stops
   with `E2BIG` (`Argument list too long`) past 1,048,576 names.
 - Journal `wrote` and `forget` lines write the name as a request field

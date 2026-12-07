@@ -704,10 +704,10 @@ again.
 Two findings while capturing are not time-parsing divergences and are
 avoided by the vectors rather than listed:
 
-- Rondi's graph refuses ranges that would read more than ten million rows
-  (`RRD fetch range exceeds the 10 million row safety limit`), where
-  RRDtool reads them. A one-year range over a one-second file hits it, so
-  the `end-1y` vectors read the hourly fixture.
+- Rondi's graph refused ranges that would read more than ten million rows
+  when these vectors were captured (RD-017, since removed), so the
+  `end-1y` vectors read the hourly fixture rather than the one-second
+  one.
 - The `@@` echo of TS-9 and the year-30000 rule of TS-26 are reproduced by
   Rondi and pinned; they are noted only because they are defects a future
   change may decide not to keep.

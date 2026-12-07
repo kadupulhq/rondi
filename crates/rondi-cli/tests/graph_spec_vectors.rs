@@ -72,8 +72,6 @@ const fn div(
 }
 
 const RD006: Class = Class::Policy("RRDtool graph format ");
-const RD016: Class = Class::Policy("PNG graph exceeds the 16777216 pixel safety limit");
-const RD017: Class = Class::Policy("RRD fetch range exceeds the 10 million row safety limit");
 const DEFECT: Class = Class::Defect;
 
 /// Vectors where Rondi differs from RRDtool 1.11.0. The frozen expectation
@@ -88,24 +86,6 @@ const KNOWN_DIVERGENCES: &[Divergence] = &[
     div("graph-out-017", ALL, RD006, "PDF is refused"),
     div("graph-out-018", ALL, RD006, "EPS is refused"),
     div("graph-out-019", ALL, RD006, "SVG is refused"),
-    div("graph-limit-004", ALL, RD016, "graph width above 32767"),
-    div("graph-limit-006", ALL, RD016, "image width above 32767"),
-    div("graph-limit-009", ALL, RD016, "graph width above 32767"),
-    div(
-        "graph-limit-012",
-        ALL,
-        RD016,
-        "zoomed image above 2^24 pixels",
-    ),
-    div("graph-limit-015", ALL, RD016, "image above 2^24 pixels"),
-    div("graph-limit-016", ALL, RD016, "image above 2^24 pixels"),
-    div("graph-limit-019", ALL, RD016, "image above 2^24 pixels"),
-    div("graph-limit-020", ALL, RD017, "fetch above 10 million rows"),
-    div("graph-limit-021", ALL, RD017, "fetch above 10 million rows"),
-    div("graph-limit-022", ALL, RD017, "fetch above 10 million rows"),
-    div("graph-limit-023", ALL, RD017, "fetch above 10 million rows"),
-    div("graph-limit-024", ALL, RD017, "fetch above 10 million rows"),
-    div("graph-limit-025", ALL, RD017, "fetch above 10 million rows"),
     div(
         "graph-grammar-055",
         ALL,

@@ -24,7 +24,7 @@ mod print_format;
 /// The `rrdcached` personality: reads the daemon's options and starts it.
 mod rrdcached;
 
-use export_document::{ExportStyle, RenderedExport, render_export};
+use export_document::{ExportStyle, prepare_export};
 use frontend::{OptionScanner, OptionSpec, RawMessage, system_error_text};
 use graph_report::GraphReport;
 use print_format::{PrintOutcome, printf_double as c_printf_double};
@@ -1016,7 +1016,6 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
         elements: &options.elements,
     })?;
     configure_graph_image(&mut im, &options);
-    check_png_dimension_limit(&options, &im)?;
     let time_format = options.x_label_format.as_deref();
     // graphv prints the drawn graph's keys, then the image keys and the
     // image itself.
@@ -1089,30 +1088,6 @@ struct GraphOutput<'a> {
     image_size: (i64, i64),
 }
 
-fn check_png_dimension_limit(
-    options: &graph_args::GraphArgs,
-    im: &rondi::graph::Graph,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let png_output = options.format == graph_args::ImageFormat::Png;
-    // The renderer enforces the same limit on the final canvas, but only after
-    // the data is prepared for every pixel column of --width. Print-only
-    // graphs draw nothing and keep the unbounded behavior of rrdtool.
-    let side = |size: i64| u32::try_from(size).unwrap_or(u32::MAX);
-    if png_output
-        && !png_within_limit(side(options.width), side(options.height))
-        && im.elements.iter().any(|element| {
-            use rondi::graph::Kind;
-            matches!(
-                element.kind,
-                Kind::Gprint | Kind::Line | Kind::Area | Kind::Tick | Kind::Hrule | Kind::Vrule
-            )
-        })
-    {
-        return Err(PNG_DIMENSION_LIMIT_MESSAGE.into());
-    }
-    Ok(())
-}
-
 /// Writes a `--imgformat` data export. A break means `rrdtool graph`
 /// finishes successfully without printing anything.
 fn graph_data_output(
@@ -1134,19 +1109,13 @@ fn graph_data_output(
     output.report.integer("graph_start", data.start);
     output.report.integer("graph_end", data.end);
     output.report.integer("graph_step", data.step as i64);
-    let RenderedExport {
-        bytes: text, error, ..
-    } = render_export(im, &data, &style, options.base);
+    let prepared = prepare_export(im, &data, &style, options.base);
     // RRDtool's graph export only streams to the file when it could be opened;
     // otherwise the buffered data is returned like the "-" image.
-    let mut buffered = to_memory;
-    if !to_memory {
-        match write_output_file(output.filename, &text) {
-            Err(OutputError::Open(_)) => buffered = true,
-            Ok(()) | Err(OutputError::Write(_)) => {}
-        }
-    }
-    if let Some(error) = error {
+    let (text, buffered) = write_export_output(output.filename, to_memory, |sink| {
+        prepared.write(im, &style, sink)
+    });
+    if let Some(error) = prepared.error {
         return Err(error.into());
     }
     if buffered {
@@ -1400,25 +1369,42 @@ fn export_jsontime(
     report.integer("graph_end", data.end);
     report.integer("graph_step", data.step as i64);
     let style = ExportStyle::graph(graph_args::DataFormat::JsonTime, time_format);
-    let RenderedExport {
-        bytes,
-        prints,
-        error,
-    } = render_export(im, &data, &style, si_base);
+    let mut prepared = prepare_export(im, &data, &style, si_base);
     // GR-87: the print output is repeated, numbered from 0 again, before
     // the data.
-    report.repeat_prints(prints);
-    let mut blob = Vec::new();
-    if to_memory {
-        blob = bytes;
-    } else {
-        match write_output_file(filename, &bytes) {
-            Err(OutputError::Open(_)) => blob = bytes,
-            Ok(()) | Err(OutputError::Write(_)) => {}
-        }
-    }
+    report.repeat_prints(std::mem::take(&mut prepared.prints));
+    let (blob, _) =
+        write_export_output(filename, to_memory, |sink| prepared.write(im, &style, sink));
     report.blob("datapoints", blob);
-    Ok(error)
+    Ok(prepared.error)
+}
+
+/// Writes a graph data export to the file `filename`, as it is formatted,
+/// or to memory for `-` or when the file cannot be opened. Returns the
+/// bytes kept in memory and whether they stand for the output. A failed
+/// write leaves the file as far as it got and the command goes on.
+fn write_export_output(
+    filename: &str,
+    to_memory: bool,
+    write: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
+) -> (Vec<u8>, bool) {
+    let mut bytes = Vec::new();
+    if to_memory {
+        let _ = write(&mut bytes);
+        return (bytes, true);
+    }
+    match open_truncated_output(filename) {
+        Ok(file) => {
+            let mut file = std::io::BufWriter::new(file);
+            let _ = write(&mut file).and_then(|()| file.flush());
+            (bytes, false)
+        }
+        Err(OutputError::Open(_)) => {
+            let _ = write(&mut bytes);
+            (bytes, true)
+        }
+        Err(OutputError::Write(_)) => (bytes, false),
+    }
 }
 
 /// GR-84: whether `--lazy` keeps the existing output file. A file is kept
@@ -1672,37 +1658,74 @@ fn scale_values(im: &rondi::graph::Graph, width: i64) -> rondi::layout::Scale {
     use rondi::graph::Kind;
     let columns = usize::try_from(width.max(1)).unwrap_or(1);
     let mut scale = rondi::layout::Scale::new();
-    let mut below = vec![0.0_f64; columns];
-    let span = (im.end - im.start) as f64;
+    // Only a STACK needs the values below it.
+    let stacks = im.elements.iter().any(|element| element.stack);
+    let mut below: Vec<f64> = Vec::new();
     for element in &im.elements {
         // A TICK carries data that a later STACK builds on, but it takes no
         // part in the range itself (GR-53).
         if !matches!(element.kind, Kind::Line | Kind::Area | Kind::Tick) {
             continue;
         }
-        let mut values: Vec<f64> = (0..columns)
-            .map(|column| {
-                let time = im.start + (span * column as f64 / columns as f64) as i64;
-                match element.source.map(|source| &im.elements[source]) {
-                    Some(source) if source.kind == Kind::Vdef => source.vdef.value,
-                    Some(_) => im.value_at(element.source.unwrap_or_default(), time),
-                    None => element.value,
+        // Columns that sample the same second have the same value, and
+        // adding a value to the scale again changes nothing, so each run of
+        // such columns counts once. A graph wider than its window in
+        // seconds then costs no more than one that wide.
+        for (run, time) in column_times(im.start, im.end, columns).enumerate() {
+            let mut value = match element.source.map(|source| &im.elements[source]) {
+                Some(source) if source.kind == Kind::Vdef => source.vdef.value,
+                Some(_) => im.value_at(element.source.unwrap_or_default(), time),
+                None => element.value,
+            };
+            if element.stack {
+                let base = below.get(run).copied().unwrap_or(0.0);
+                value += if base.is_nan() { 0.0 } else { base };
+            }
+            if !element.skip_scale && element.kind != Kind::Tick {
+                scale.add(value);
+            }
+            if stacks {
+                match below.get_mut(run) {
+                    Some(slot) => *slot = value,
+                    None => below.push(value),
                 }
-            })
-            .collect();
-        if element.stack {
-            for (value, base) in values.iter_mut().zip(&below) {
-                *value += if base.is_nan() { 0.0 } else { *base };
             }
         }
-        if !element.skip_scale && element.kind != Kind::Tick {
-            for value in &values {
-                scale.add(*value);
-            }
-        }
-        below = values;
     }
     scale
+}
+
+/// The times pixel columns `0..columns` sample, from `start` towards
+/// `end`, each once: columns that sample the same second share it.
+fn column_times(start: i64, end: i64, columns: usize) -> impl Iterator<Item = i64> {
+    let span = (end - start) as f64;
+    let time = move |column: usize| start + (span * column as f64 / columns as f64) as i64;
+    let mut column = 0;
+    std::iter::from_fn(move || {
+        if column >= columns {
+            return None;
+        }
+        let now = time(column);
+        // The sampled time never decreases, so the first column of the
+        // next run is found by doubling and then halving the step.
+        let mut low = column;
+        let mut step = 1;
+        while low + step < columns && time(low + step) == now {
+            low += step;
+            step *= 2;
+        }
+        let mut high = (low + step).min(columns);
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if time(middle) == now {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        column = high;
+        Some(now)
+    })
 }
 
 /// The error `RRDtool` still finds set when a graph or xport otherwise
@@ -1865,17 +1888,20 @@ fn rrdtool_xport(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         print_rrdtool_help("xport");
         return Ok(());
     }
-    let (output, error) = render_xport(args)?;
-    std::io::stdout().lock().write_all(&output)?;
+    let error = write_xport(args, &mut std::io::stdout().lock())?;
     match error {
         Some(error) => Err(error.into()),
         None => Ok(()),
     }
 }
 
-/// The xport document and, when formatting a PRINT failed part way, the
-/// error RRDtool reports after writing the head of the document.
-fn render_xport(args: &[String]) -> Result<(Vec<u8>, Option<String>), Box<dyn std::error::Error>> {
+/// Writes the xport document to `sink` as it is formatted. Returns the
+/// error RRDtool reports after writing the head of the document when
+/// formatting a PRINT failed part way.
+fn write_xport(
+    args: &[String],
+    sink: &mut dyn Write,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs() as i64;
@@ -1901,15 +1927,16 @@ fn render_xport(args: &[String]) -> Result<(Vec<u8>, Option<String>), Box<dyn st
     flush_and_prepare_data(&mut im)?;
     let data = im.export(false)?;
     let style = ExportStyle::xport(json, show_time, enum_ds);
-    let RenderedExport { bytes, error, .. } = render_export(&mut im, &data, &style, 1000);
-    Ok((bytes, error.or_else(|| im.pending_error.clone())))
+    let prepared = prepare_export(&mut im, &data, &style, 1000);
+    prepared.write(&im, &style, sink)?;
+    Ok(prepared.error.or_else(|| im.pending_error.clone()))
 }
 
 /// Turns graph elements into the native renderer's series, with one column
 /// per drawn element on the grid the exports use (GR-48, GR-92).
 fn graph_render_input(
     im: &rondi::graph::Graph,
-) -> Result<(RenderedGraphXport, Vec<GraphSeries>), rondi::StoreError> {
+) -> Result<(RenderedGraphXport<'_>, Vec<GraphSeries>), rondi::StoreError> {
     use rondi::graph::Kind;
     let mut series = Vec::new();
     let mut sources = Vec::new();
@@ -1963,37 +1990,72 @@ fn graph_render_input(
         .filter_map(|(_, source, _)| *source)
         .collect();
     let grid = im.grid(&used)?;
-    let rows = (0..grid.rows)
-        .map(|row| {
-            let now = grid.time(row);
-            sources
-                .iter()
-                .map(|(_, source, yrule)| {
-                    let value = match source {
-                        Some(source) => im.value_at(*source, now),
-                        None => *yrule,
-                    };
-                    (!value.is_nan()).then_some(value)
-                })
-                .collect()
-        })
-        .collect();
     Ok((
         RenderedGraphXport {
             start: grid.start,
             end: grid.end,
-            variables: sources.into_iter().map(|(name, _, _)| name).collect(),
-            rows,
+            variables: sources.iter().map(|(name, _, _)| name.clone()).collect(),
+            rows: GraphRows::Grid {
+                graph: im,
+                grid,
+                columns: sources
+                    .into_iter()
+                    .map(|(_, source, yrule)| (source, yrule))
+                    .collect(),
+            },
         },
         series,
     ))
 }
 
-struct RenderedGraphXport {
+struct RenderedGraphXport<'g> {
     start: i64,
     end: i64,
     variables: Vec<String>,
-    rows: Vec<Vec<Option<f64>>>,
+    rows: GraphRows<'g>,
+}
+
+/// The values drawn, one column per variable. They are read from the
+/// series when drawn, so a grid of many millions of rows costs no memory
+/// beyond the series themselves (RD-017).
+enum GraphRows<'g> {
+    Grid {
+        graph: &'g rondi::graph::Graph,
+        grid: rondi::graph::Grid,
+        /// The element each column reads, or the constant it shows.
+        columns: Vec<(Option<usize>, f64)>,
+    },
+    #[cfg(test)]
+    Fixed(Vec<Vec<Option<f64>>>),
+}
+
+impl GraphRows<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Grid { grid, .. } => grid.rows,
+            #[cfg(test)]
+            Self::Fixed(rows) => rows.len(),
+        }
+    }
+
+    /// The value of `column` in row `row`; none when it is unknown.
+    fn value(&self, row: usize, column: usize) -> Option<f64> {
+        match self {
+            Self::Grid {
+                graph,
+                grid,
+                columns,
+            } => {
+                let value = match columns[column] {
+                    (Some(source), _) => graph.value_at(source, grid.time(row)),
+                    (None, yrule) => yrule,
+                };
+                (!value.is_nan()).then_some(value)
+            }
+            #[cfg(test)]
+            Self::Fixed(rows) => rows[row].get(column).copied().flatten(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -2081,20 +2143,9 @@ impl Default for GraphColors {
 
 /// cairo_image_surface_create rejects larger surfaces (MAX_IMAGE_SIZE).
 const CAIRO_MAX_IMAGE_SIZE: i32 = 32767;
-/// rrdtool has no limit of its own beyond cairo's 32767-pixel side. Rondi
-/// also caps the pixel count so one request cannot allocate an unbounded
-/// canvas; 2^24 pixels is about 48 MiB of RGB and admits every canvas the
-/// earlier 4096x4096 limit did, plus tall or wide graphs up to cairo's side.
-const PNG_MAX_PIXELS: u64 = 1 << 24;
-const PNG_DIMENSION_LIMIT_MESSAGE: &str = "PNG graph exceeds the 16777216 pixel safety limit";
-
-fn png_within_limit(width: u32, height: u32) -> bool {
-    let side = CAIRO_MAX_IMAGE_SIZE.unsigned_abs();
-    width <= side && height <= side && u64::from(width) * u64::from(height) <= PNG_MAX_PIXELS
-}
 
 fn render_graph_png(
-    graph: &RenderedGraphXport,
+    graph: &RenderedGraphXport<'_>,
     series: &[GraphSeries],
     options: GraphPngOptions<'_>,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
@@ -2121,23 +2172,12 @@ fn render_graph_png(
         minimum,
         maximum,
     } = canvas;
-    if !png_within_limit(canvas_width, canvas_height)
-        || !png_within_limit(surface_width, surface_height)
-    {
-        return Err(PNG_DIMENSION_LIMIT_MESSAGE.into());
-    }
-    let pixel_count = usize::try_from(canvas_width)
-        .ok()
-        .and_then(|width| {
-            usize::try_from(canvas_height)
-                .ok()
-                .and_then(|height| width.checked_mul(height))
-        })
-        .ok_or("PNG graph dimensions overflow")?;
-    let mut pixels = vec![255_u8; pixel_count.checked_mul(3).ok_or("PNG size overflows")?];
-    for pixel in pixels.as_chunks_mut::<3>().0 {
-        pixel.copy_from_slice(&composite_rgb(colors.back, [255, 255, 255]));
-    }
+    let background = composite_rgb(colors.back, [255, 255, 255]);
+    let pixels = Canvas::new(
+        (canvas_width, canvas_height),
+        (surface_width, surface_height),
+        background,
+    )?;
     let mut painter = GraphPainter {
         pixels,
         canvas_width,
@@ -2160,7 +2200,7 @@ fn render_graph_png(
         painter.draw_grid(&colors, &grid_dash);
         painter.draw_labels(title, vertical_label, vertical_label_angle, colors.font);
     }
-    let prepared_series = prepare_graph_series(graph, series);
+    let stacking = GraphStacking::new(graph, series);
     // graph_paint_timestring paints every HRULE and VRULE after the data, so
     // a rule defined before a LINE still covers it.
     let is_rule = |item: &GraphSeries| matches!(item.style, "hrule" | "vrule");
@@ -2168,7 +2208,12 @@ fn render_graph_png(
         .filter(|&index| !is_rule(&series[index]))
         .chain((0..series.len()).filter(|&index| is_rule(&series[index])));
     for series_index in paint_order {
-        painter.draw_series(&series[series_index], &prepared_series[series_index]);
+        painter.draw_series(&series[series_index], &stacking, series_index);
+        // Kept after drawing, so the series itself still reads the bases
+        // of the one below it.
+        if !is_rule(&series[series_index]) {
+            stacking.prepare(graph, series_index);
+        }
     }
     painter.draw_legends(legends, series, colors.font);
     if border_width > 0 && !only_graph {
@@ -2177,15 +2222,13 @@ fn render_graph_png(
     if !only_graph {
         painter.draw_arrows(colors.arrow);
     }
-    let mut pixels = painter.pixels;
+    let Canvas {
+        mut pixels, kept, ..
+    } = painter.pixels;
     // graph_cairo_setup draws through cairo_scale(zoom); the renderer draws
     // at 1:1 and samples the canvas onto the zoomed surface instead.
-    if (surface_width, surface_height) != (canvas_width, canvas_height) {
-        pixels = zoom_pixels(
-            &pixels,
-            (canvas_width, canvas_height),
-            (surface_width, surface_height),
-        );
+    if kept != (surface_width, surface_height) {
+        pixels = zoom_pixels(&pixels, kept, (surface_width, surface_height));
     }
     let mut output = Vec::new();
     {
@@ -2198,9 +2241,97 @@ fn render_graph_png(
     Ok(output)
 }
 
+/// Something RGB pixels are blended into, `width` pixels to a row.
+trait Surface {
+    fn blend(&mut self, width: u32, x: u32, y: u32, color: [u8; 4]);
+}
+
+impl Surface for [u8] {
+    fn blend(&mut self, width: u32, x: u32, y: u32, color: [u8; 4]) {
+        blend_rgb(self, (y as usize * width as usize + x as usize) * 3, color);
+    }
+}
+
+impl Surface for Vec<u8> {
+    fn blend(&mut self, width: u32, x: u32, y: u32, color: [u8; 4]) {
+        self.as_mut_slice().blend(width, x, y, color);
+    }
+}
+
+impl<const N: usize> Surface for [u8; N] {
+    fn blend(&mut self, width: u32, x: u32, y: u32, color: [u8; 4]) {
+        self.as_mut_slice().blend(width, x, y, color);
+    }
+}
+
+/// The canvas a PNG graph is drawn on. Along a side that `--zoom` makes
+/// smaller, only the pixels the written image samples are kept: a pixel's
+/// colour depends on nothing but what is drawn on it, so those pixels come
+/// out as on a full canvas, while memory stays bounded by the image
+/// written (at most 32767 pixels a side).
+struct Canvas {
+    pixels: Vec<u8>,
+    /// The canvas size and the written image's size.
+    canvas: (u32, u32),
+    surface: (u32, u32),
+    /// The columns and rows kept.
+    kept: (u32, u32),
+}
+
+impl Canvas {
+    fn new(
+        canvas: (u32, u32),
+        surface: (u32, u32),
+        background: [u8; 3],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let kept = (canvas.0.min(surface.0), canvas.1.min(surface.1));
+        let count = (kept.0 as usize)
+            .checked_mul(kept.1 as usize)
+            .and_then(|count| count.checked_mul(3))
+            .ok_or("PNG size overflows")?;
+        // A kept canvas can still take gigabytes (a 32767-pixel square is
+        // 3 GiB of RGB), so a failed allocation is reported, not an abort.
+        let mut pixels = Vec::new();
+        pixels
+            .try_reserve_exact(count)
+            .map_err(|_| "not enough memory for the PNG canvas")?;
+        pixels.extend(std::iter::repeat_n(background, count / 3).flatten());
+        Ok(Self {
+            pixels,
+            canvas,
+            surface,
+            kept,
+        })
+    }
+
+    /// Where canvas position `at` is kept along a side of `size` pixels
+    /// written as `written`: image pixel `n` samples canvas pixel
+    /// `n * size / written` (see [`zoom_pixels`]).
+    fn kept_index(at: u32, size: u32, written: u32) -> Option<u32> {
+        if written >= size {
+            return Some(at);
+        }
+        let (at, size, written) = (u64::from(at), u64::from(size), u64::from(written));
+        let index = (at * written).div_ceil(size);
+        (index < written && index * size / written == at).then_some(index as u32)
+    }
+}
+
+impl Surface for Canvas {
+    fn blend(&mut self, _width: u32, x: u32, y: u32, color: [u8; 4]) {
+        let (Some(x), Some(y)) = (
+            Self::kept_index(x, self.canvas.0, self.surface.0),
+            Self::kept_index(y, self.canvas.1, self.surface.1),
+        ) else {
+            return;
+        };
+        self.pixels.blend(self.kept.0, x, y, color);
+    }
+}
+
 /// The RGB canvas of a PNG graph and the plot area its series are drawn in.
 struct GraphPainter<'a> {
-    pixels: Vec<u8>,
+    pixels: Canvas,
     canvas_width: u32,
     canvas_height: u32,
     left: u32,
@@ -2211,7 +2342,7 @@ struct GraphPainter<'a> {
     height: u32,
     minimum: f64,
     maximum: f64,
-    graph: &'a RenderedGraphXport,
+    graph: &'a RenderedGraphXport<'a>,
 }
 
 impl GraphPainter<'_> {
@@ -2363,12 +2494,12 @@ impl GraphPainter<'_> {
         }
     }
 
-    fn draw_series(&mut self, item: &GraphSeries, prepared: &PreparedGraphSeries) {
+    fn draw_series(&mut self, item: &GraphSeries, stacking: &GraphStacking, index: usize) {
         match item.style {
             "hrule" => self.draw_hrule(item),
             "vrule" => self.draw_vrule(item),
-            "tick" => self.draw_ticks(item, prepared),
-            _ => self.draw_data_series(item, prepared),
+            "tick" => self.draw_ticks(item, stacking, index),
+            _ => self.draw_data_series(item, stacking, index),
         }
     }
 
@@ -2418,7 +2549,7 @@ impl GraphPainter<'_> {
         );
     }
 
-    fn draw_ticks(&mut self, item: &GraphSeries, prepared: &PreparedGraphSeries) {
+    fn draw_ticks(&mut self, item: &GraphSeries, stacking: &GraphStacking, index: usize) {
         let color = item.color.unwrap_or([0, 0, 0, 0]);
         // RRDtool's GF_TICK drawing loop only paints for positive or
         // negative fractions; zero disables the tick stroke entirely.
@@ -2430,8 +2561,9 @@ impl GraphPainter<'_> {
             .max(1.0) as u32;
         let (tick_start, tick_end) =
             tick_mark_range(self.top, self.bottom, tick_height, item.tick_fraction);
-        for (row_index, value) in prepared.values.iter().enumerate() {
-            let Some(value) = *value else {
+        let graph = self.graph;
+        for row_index in 0..graph.rows.len() {
+            let Some(value) = stacking.at(graph, index, row_index).value else {
                 continue;
             };
             if !value.is_finite() || value == 0.0 {
@@ -2442,38 +2574,42 @@ impl GraphPainter<'_> {
         }
     }
 
-    fn draw_data_series(&mut self, item: &GraphSeries, prepared: &PreparedGraphSeries) {
+    fn draw_data_series(&mut self, item: &GraphSeries, stacking: &GraphStacking, index: usize) {
         let Some(color) = item.color else { return };
-        let points = prepared
-            .values
-            .iter()
-            .enumerate()
-            .map(|(row_index, value)| {
-                let x = self.row_x(row_index);
-                value
-                    .to_owned()
-                    .filter(|value| value.is_finite())
-                    .map(|value| (x, self.y_for(value)))
-            })
-            .collect::<Vec<_>>();
-        let base_points = prepared
-            .baseline
-            .iter()
-            .enumerate()
-            .map(|(row_index, value)| {
-                let x = self.row_x(row_index);
-                value.map(|value| (x, self.y_for(value)))
-            })
-            .collect::<Vec<_>>();
-        if item.style == "area" {
-            self.fill_area(item, color, &points, &base_points);
+        let graph = self.graph;
+        // The points are worked out again for each pass instead of being
+        // kept, so a long grid needs no memory per row.
+        let point = |painter: &Self, row_index: usize| {
+            let x = painter.row_x(row_index);
+            let stacked = stacking.at(graph, index, row_index);
+            let value = stacked
+                .value
+                .filter(|value| value.is_finite())
+                .map(|value| (x, painter.y_for(value)));
+            let base = stacked.baseline.map(|value| (x, painter.y_for(value)));
+            (value, base)
+        };
+        let rows = graph.rows.len();
+        if item.style == "area" && rows > 0 {
+            let mut previous = point(self, 0);
+            for row_index in 1..rows {
+                let current = point(self, row_index);
+                if let ((Some(from), Some(base_from)), (Some(to), Some(base_to))) =
+                    (previous, current)
+                {
+                    self.fill_area_span(item, color, (from, base_from.1), (to, base_to.1));
+                }
+                previous = current;
+            }
         }
         let mut stroke_offset = item.dash_offset;
-        for pair in points.windows(2) {
-            if let [Some(start), Some(end)] = pair {
+        let mut previous = None;
+        for row_index in 0..rows {
+            let current = point(self, row_index).0;
+            if let (Some(start), Some(end)) = (previous, current) {
                 stroke_offset += self.styled_line(
-                    *start,
-                    *end,
+                    start,
+                    end,
                     DashStroke {
                         color,
                         pattern: &item.dash_pattern,
@@ -2482,31 +2618,26 @@ impl GraphPainter<'_> {
                     },
                 );
             }
+            previous = current;
         }
     }
 
-    fn fill_area(
+    /// Fills the columns between two neighbouring points of an AREA down
+    /// to their baselines.
+    fn fill_area_span(
         &mut self,
         item: &GraphSeries,
         color: [u8; 4],
-        points: &[Option<(u32, u32)>],
-        base_points: &[Option<(u32, u32)>],
+        ((x1, y1), base_y1): ((u32, u32), u32),
+        ((x2, y2), base_y2): ((u32, u32), u32),
     ) {
-        for index in 0..points.len().saturating_sub(1) {
-            let pair = [&points[index], &points[index + 1]];
-            let base_pair = [&base_points[index], &base_points[index + 1]];
-            if let ([Some((x1, y1)), Some((x2, y2))], [Some((_, base_y1)), Some((_, base_y2))]) =
-                (pair, base_pair)
-            {
-                let span = x2.saturating_sub(*x1).max(1);
-                for x in *x1..=*x2 {
-                    let ratio = f64::from(x - *x1) / f64::from(span);
-                    let y = (*y1 as f64 + (*y2 as f64 - *y1 as f64) * ratio).round() as u32;
-                    let baseline = (*base_y1 as f64 + (*base_y2 as f64 - *base_y1 as f64) * ratio)
-                        .round() as u32;
-                    self.fill_area_column(item, color, x, y, baseline);
-                }
-            }
+        let span = x2.saturating_sub(x1).max(1);
+        for x in x1..=x2 {
+            let ratio = f64::from(x - x1) / f64::from(span);
+            let y = (f64::from(y1) + (f64::from(y2) - f64::from(y1)) * ratio).round() as u32;
+            let baseline = (f64::from(base_y1) + (f64::from(base_y2) - f64::from(base_y1)) * ratio)
+                .round() as u32;
+            self.fill_area_column(item, color, x, y, baseline);
         }
     }
 
@@ -2715,52 +2846,113 @@ fn tick_mark_range(top: u32, bottom: u32, height: u32, fraction: f64) -> (u32, u
     }
 }
 
-struct PreparedGraphSeries {
-    values: Vec<Option<f64>>,
-    baseline: Vec<Option<f64>>,
+/// A drawn series' value in one row and the baseline it stands on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Stacked {
+    value: Option<f64>,
+    baseline: Option<f64>,
 }
 
-fn prepare_graph_series(
-    graph: &RenderedGraphXport,
-    series: &[GraphSeries],
-) -> Vec<PreparedGraphSeries> {
-    let mut prepared = Vec::with_capacity(series.len());
-    let mut previous_values = vec![Some(0.0); graph.rows.len()];
-    let mut has_previous_graph = false;
-    for item in series {
-        let mut values = vec![None; graph.rows.len()];
-        let mut baseline = vec![None; graph.rows.len()];
-        let column = graph
-            .variables
+/// How each drawn series stands on the ones before it. Values are worked
+/// out per row when they are drawn.
+struct GraphStacking {
+    layers: Vec<Layer>,
+    /// The bases a later STACK reads from the latest LINE or AREA, kept
+    /// by [`GraphStacking::prepare`] so a deep stack costs one lookup per
+    /// row instead of a walk down the stack.
+    bases: std::cell::RefCell<Option<(usize, Vec<f64>)>>,
+}
+
+#[derive(Clone, Copy)]
+struct Layer {
+    /// The column the series reads, if it reads one.
+    column: Option<usize>,
+    /// For a STACK series with a LINE or AREA before it, that series.
+    below: Option<usize>,
+}
+
+impl GraphStacking {
+    fn new(graph: &RenderedGraphXport<'_>, series: &[GraphSeries]) -> Self {
+        let mut previous_graph = None;
+        let layers = series
             .iter()
-            .position(|variable| variable == &item.variable);
-        if let Some(column) = column {
-            for (row_index, row) in graph.rows.iter().enumerate() {
-                let base = if item.stack && has_previous_graph {
-                    previous_values[row_index].unwrap_or(0.0)
-                } else {
-                    0.0
-                };
-                baseline[row_index] = Some(base);
-                let raw_value = row
-                    .get(column)
-                    .copied()
-                    .flatten()
-                    .filter(|value| value.is_finite());
-                values[row_index] = match raw_value {
-                    Some(value) => Some(base + value),
-                    None if item.stack && has_previous_graph => Some(base),
-                    None => None,
-                };
-            }
-            if matches!(item.style, "line" | "area") {
-                previous_values.clone_from(&values);
-                has_previous_graph = true;
-            }
+            .enumerate()
+            .map(|(index, item)| {
+                let column = graph
+                    .variables
+                    .iter()
+                    .position(|variable| variable == &item.variable);
+                let below = previous_graph.filter(|_| item.stack);
+                if column.is_some() && matches!(item.style, "line" | "area") {
+                    previous_graph = Some(index);
+                }
+                Layer { column, below }
+            })
+            .collect();
+        Self {
+            layers,
+            bases: std::cell::RefCell::new(None),
         }
-        prepared.push(PreparedGraphSeries { values, baseline });
     }
-    prepared
+
+    /// Keeps the bases of series `index` when a later series stacks on
+    /// it. Call after drawing each series, in order; a series stacks only on
+    /// the latest LINE or AREA before it, so one set is kept at a time.
+    /// Without memory for it, values are worked out down the stack.
+    fn prepare(&self, graph: &RenderedGraphXport<'_>, index: usize) {
+        if !self.layers[index + 1..]
+            .iter()
+            .any(|layer| layer.below == Some(index))
+        {
+            return;
+        }
+        let rows = graph.rows.len();
+        let mut bases = Vec::new();
+        if bases.try_reserve_exact(rows).is_err() {
+            *self.bases.borrow_mut() = None;
+            return;
+        }
+        bases.extend((0..rows).map(|row| self.at(graph, index, row).value.unwrap_or(0.0)));
+        *self.bases.borrow_mut() = Some((index, bases));
+    }
+
+    /// The base a series stacked on `below` has in row `row`.
+    fn base(&self, graph: &RenderedGraphXport<'_>, below: usize, row: usize) -> f64 {
+        if let Some((kept, bases)) = &*self.bases.borrow()
+            && *kept == below
+        {
+            return bases[row];
+        }
+        self.at(graph, below, row).value.unwrap_or(0.0)
+    }
+
+    /// Series `index` in row `row`: its value on top of the series it
+    /// stacks on, an unknown value in a stack standing at the baseline.
+    fn at(&self, graph: &RenderedGraphXport<'_>, index: usize, row: usize) -> Stacked {
+        let layer = self.layers[index];
+        let Some(column) = layer.column else {
+            return Stacked {
+                value: None,
+                baseline: None,
+            };
+        };
+        let base = layer
+            .below
+            .map_or(0.0, |below| self.base(graph, below, row));
+        let raw = graph
+            .rows
+            .value(row, column)
+            .filter(|value| value.is_finite());
+        let value = match raw {
+            Some(value) => Some(base + value),
+            None if layer.below.is_some() => Some(base),
+            None => None,
+        };
+        Stacked {
+            value,
+            baseline: Some(base),
+        }
+    }
 }
 
 fn format_tick(value: f64) -> String {
@@ -2782,7 +2974,7 @@ fn ascii_text(value: &str) -> String {
 }
 
 fn draw_text(
-    pixels: &mut [u8],
+    pixels: &mut (impl Surface + ?Sized),
     width: u32,
     height: u32,
     x: u32,
@@ -2815,7 +3007,7 @@ fn draw_text(
 
 #[allow(clippy::too_many_arguments)] // Mirrors the pixel buffer and geometry inputs used by draw_text.
 fn draw_vertical_text(
-    pixels: &mut [u8],
+    pixels: &mut (impl Surface + ?Sized),
     width: u32,
     height: u32,
     x: u32,
@@ -2869,11 +3061,22 @@ fn draw_vertical_text(
     }
 }
 
-fn set_pixel(pixels: &mut [u8], width: u32, height: u32, x: u32, y: u32, color: [u8; 4]) {
+fn set_pixel(
+    pixels: &mut (impl Surface + ?Sized),
+    width: u32,
+    height: u32,
+    x: u32,
+    y: u32,
+    color: [u8; 4],
+) {
     if x >= width || y >= height {
         return;
     }
-    let offset = ((y as usize * width as usize) + x as usize) * 3;
+    pixels.blend(width, x, y, color);
+}
+
+/// Blends `color` over the RGB pixel at byte `offset`.
+fn blend_rgb(pixels: &mut [u8], offset: usize, color: [u8; 4]) {
     let alpha = u16::from(color[3]);
     let inverse_alpha = 255 - alpha;
     for (channel, source) in color[..3].iter().enumerate() {
@@ -2884,7 +3087,7 @@ fn set_pixel(pixels: &mut [u8], width: u32, height: u32, x: u32, y: u32, color: 
 }
 
 fn draw_line(
-    pixels: &mut [u8],
+    pixels: &mut (impl Surface + ?Sized),
     width: u32,
     height: u32,
     (x0, y0): (u32, u32),
@@ -2916,7 +3119,7 @@ fn draw_line(
 }
 
 fn draw_line_with_width(
-    pixels: &mut [u8],
+    pixels: &mut (impl Surface + ?Sized),
     width: u32,
     height: u32,
     start: (u32, u32),
@@ -2964,7 +3167,7 @@ fn draw_line_with_width(
     }
 }
 
-fn fill_surface(pixels: &mut [u8], width: u32, height: u32, color: [u8; 4]) {
+fn fill_surface(pixels: &mut (impl Surface + ?Sized), width: u32, height: u32, color: [u8; 4]) {
     for py in 0..height {
         for px in 0..width {
             set_pixel(pixels, width, height, px, py, color);
@@ -2974,7 +3177,7 @@ fn fill_surface(pixels: &mut [u8], width: u32, height: u32, color: [u8; 4]) {
 
 /// Paints the round pen of a wide stroke centered on one line point.
 fn stamp_pen(
-    pixels: &mut [u8],
+    pixels: &mut (impl Surface + ?Sized),
     width: u32,
     height: u32,
     (x, y): (i32, i32),
@@ -3005,7 +3208,7 @@ struct DashStroke<'a> {
 }
 
 fn draw_styled_line(
-    pixels: &mut [u8],
+    pixels: &mut (impl Surface + ?Sized),
     width: u32,
     height: u32,
     start: (u32, u32),
@@ -5051,9 +5254,9 @@ async fn server_mode(
 #[cfg(test)]
 mod graph_stroke_tests {
     use super::{
-        GraphCanvas, GraphPngOptions, GraphSeries, RenderedGraphXport, draw_line_with_width,
-        draw_styled_line, draw_vertical_text, graph_render_input, interpolate_graph_color,
-        prepare_graph_series, render_graph_png, set_pixel, tick_mark_range,
+        GraphCanvas, GraphPngOptions, GraphRows, GraphSeries, GraphStacking, RenderedGraphXport,
+        draw_line_with_width, draw_styled_line, draw_vertical_text, graph_render_input,
+        interpolate_graph_color, render_graph_png, set_pixel, tick_mark_range,
     };
 
     /// Parses one drawing element through the graph element parser after DEFs for
@@ -5110,9 +5313,9 @@ mod graph_stroke_tests {
     }
 
     #[test]
-    fn render_grid_is_capped_for_coprime_steps() {
-        // 1800 s and 1801 s series share a 1 s grid, so a window of more
-        // than 10 million seconds is refused instead of allocated.
+    fn render_grid_reads_coprime_steps_without_a_row_limit() {
+        // 1800 s and 1801 s series share a 1 s grid; its rows are read from
+        // the series as they are drawn, so a long window is not refused.
         let script = [
             "DEF:a=a.rrd:x:AVERAGE".to_owned(),
             "DEF:b=b.rrd:x:AVERAGE".to_owned(),
@@ -5136,21 +5339,23 @@ mod graph_stroke_tests {
             };
             im
         };
-        let error = graph_render_input(&window(20_000_000)).err().unwrap();
-        assert_eq!(
-            error.to_string(),
-            "unsupported RRD operation: RRD fetch range exceeds the 10 million row safety limit"
-        );
-        assert!(window(20_000_000).export(true).is_err());
-        let (rendered, _) = graph_render_input(&window(7200)).unwrap();
+        let long = window(20_000_000);
+        let (rendered, _) = graph_render_input(&long).unwrap();
+        assert_eq!(rendered.rows.len(), 20_000_000);
+        assert_eq!(rendered.rows.value(19_999_999, 0), None);
+        let short = window(7200);
+        let (rendered, _) = graph_render_input(&short).unwrap();
         assert_eq!(rendered.rows.len(), 7200);
-        assert_eq!(rendered.rows[0], [Some(1.0), Some(2.0)]);
-        let exported = window(7200).export(true).unwrap();
+        assert_eq!(
+            (rendered.rows.value(0, 0), rendered.rows.value(0, 1)),
+            (Some(1.0), Some(2.0))
+        );
+        let exported = short.export(true).unwrap();
         assert_eq!(
             (exported.start, exported.end),
             (rendered.start, rendered.end)
         );
-        assert_eq!(exported.rows.len(), rendered.rows.len());
+        assert_eq!(exported.rows, rendered.rows.len());
     }
 
     fn parse_graph_series(
@@ -5345,10 +5550,10 @@ mod graph_stroke_tests {
             start: 0,
             end: 1,
             variables: vec!["base".into(), "upper".into()],
-            rows: vec![vec![Some(3.0), Some(2.0)]],
+            rows: GraphRows::Fixed(vec![vec![Some(3.0), Some(2.0)]]),
         };
-        let prepared = prepare_graph_series(&graph, &[hidden.series, visible.series]);
-        assert_eq!(prepared[1].values, [Some(5.0)]);
+        let stacking = GraphStacking::new(&graph, &[hidden.series, visible.series]);
+        assert_eq!(stacking.at(&graph, 1, 0).value, Some(5.0));
     }
 
     #[test]
@@ -5410,7 +5615,7 @@ mod graph_stroke_tests {
             start: 0,
             end: 10,
             variables: vec!["events".to_owned()],
-            rows: vec![vec![Some(1.0)]; 11],
+            rows: GraphRows::Fixed(vec![vec![Some(1.0)]; 11]),
         };
         let zero = element("TICK:events#ff0000:0").unwrap();
         let visible = element("TICK:events#ff0000:0.5").unwrap();
@@ -5510,16 +5715,23 @@ mod graph_stroke_tests {
             start: 0,
             end: 30,
             variables: vec![String::from("base"), String::from("extra")],
-            rows: vec![
+            rows: GraphRows::Fixed(vec![
                 vec![Some(2.0), Some(3.0)],
                 vec![Some(4.0), None],
                 vec![None, Some(1.0)],
-            ],
+            ]),
         };
-        let prepared = prepare_graph_series(&graph, &[first.series, second.series]);
-        assert_eq!(prepared[0].values, vec![Some(2.0), Some(4.0), None]);
-        assert_eq!(prepared[1].baseline, vec![Some(2.0), Some(4.0), Some(0.0)]);
-        assert_eq!(prepared[1].values, vec![Some(5.0), Some(4.0), Some(1.0)]);
+        let stacking = GraphStacking::new(&graph, &[first.series, second.series]);
+        let column = |index: usize| -> Vec<_> {
+            (0..3).map(|row| stacking.at(&graph, index, row)).collect()
+        };
+        let values = |index| -> Vec<_> { column(index).iter().map(|row| row.value).collect() };
+        assert_eq!(values(0), [Some(2.0), Some(4.0), None]);
+        assert_eq!(
+            column(1).iter().map(|row| row.baseline).collect::<Vec<_>>(),
+            [Some(2.0), Some(4.0), Some(0.0)]
+        );
+        assert_eq!(values(1), [Some(5.0), Some(4.0), Some(1.0)]);
     }
 }
 
