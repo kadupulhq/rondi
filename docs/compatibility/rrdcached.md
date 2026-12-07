@@ -629,8 +629,7 @@ number of values. (`tune_structure_words_like_rrdcached`.)
 leftover memory (`tune-modify.md` TM-18); Rondi leaves the file unchanged
 and also answers `0 Success`. Rondi's own refusals are answered as
 errors rather than `0 Success`, as `rrdtool tune` reports them:
-Holt-Winters archives in the file or added by a word (TM-60) and, until
-TM-61 to TM-67 are implemented, `COMPUTE` sources, each
+Holt-Winters archives in the file or added by a word (TM-60),
 `-1 Got error ... is not supported by Rondi`; a file of version 0001 or
 0002, `-1 Got error unsupported RRD operation: tune cannot change the
 structure of RRD version <version>`; and a result longer than 64 MiB and
