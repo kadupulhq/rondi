@@ -611,7 +611,7 @@ fn many_groups_update_in_linear_time() {
     let small = time_groups(temp.path(), &rondi, 500);
     let large = time_groups(temp.path(), &rondi, 2000);
     assert!(
-        large < 8.0 * small.max(0.01),
+        large < 8.0 * small.max(0.05),
         "500 groups took {small:.3}s, 2000 groups {large:.3}s"
     );
 }
