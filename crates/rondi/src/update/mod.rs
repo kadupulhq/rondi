@@ -1023,6 +1023,8 @@ enum Stopped {
     PastEnd,
     /// The first run failed with this error (UP-40, UP-41).
     Failed(String),
+    /// The file is blocked (HW-27, HW-28); not reached in practice.
+    Blocked,
 }
 
 /// Applies every argument in turn, each completely before the next is
@@ -1195,6 +1197,7 @@ impl Command<'_> {
         self.read_amounts(argument, plan, amounts)?;
         if plan.n > 0
             && let Some(blocked) = self.blocked
+            && !self.first_run_fails_in_bounds()
         {
             return Err(blocked.error());
         }
@@ -1240,6 +1243,9 @@ impl Command<'_> {
                 )));
             }
             Some(Stopped::Failed(message)) => return Err(StoreError::RrdExpression(message)),
+            Some(Stopped::Blocked) => {
+                return Err(self.blocked.map_or_else(divides_by_zero, Blocked::error));
+            }
         }
 
         self.info.last_update = argument.time.secs;
@@ -1345,6 +1351,11 @@ impl Command<'_> {
             }
             return Err(Stopped::Failed(message));
         }
+        // A blocked file reaches this point only when the first run failed
+        // above (see first_run_fails_in_bounds).
+        if self.blocked.is_some() && !runs.is_empty() {
+            return Err(Stopped::Blocked);
+        }
         for (position, run) in runs.iter().enumerate() {
             let early_first_row = position == 0 && plan.early_first_print;
             let consolidated = consolidate_all(
@@ -1373,6 +1384,31 @@ impl Command<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Whether the first run of an argument that completes a PDP fails
+    /// with UP-40's or UP-41's error before it could reach an archive of
+    /// 0 rows or a Holt-Winters link outside what Rondi models.
+    // Compatibility: in a file whose update is blocked (HW-27, HW-28), a
+    // pending DS type error and an unknown consolidation function are
+    // still reported, with the state UP-40 and UP-41 leave, wherever the
+    // unknown function lies; Rondi consolidates no archive of a file with
+    // Holt-Winters archives before that error (UP-41's known divergence).
+    // In a file without them, the archives before the unknown function
+    // are consolidated, so an archive of 0 rows among them blocks first.
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-28.
+    fn first_run_fails_in_bounds(&self) -> bool {
+        if self.pending.is_some() {
+            return true;
+        }
+        let Some(unknown) = &self.unknown_cf else {
+            return false;
+        };
+        unknown.archive == 0
+            || unknown.holt_winters
+            || self.info.archives[..unknown.archive]
+                .iter()
+                .all(|archive| archive.rows > 0)
     }
 
     /// The error that stops an argument's first run, after changing the

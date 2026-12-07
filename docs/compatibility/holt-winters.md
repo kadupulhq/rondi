@@ -900,6 +900,19 @@ arguments, they leave the file unchanged):
   before any archive is read, with `RRD step, pdp_cnt or row_cnt is
   zero`, keeping the arguments before it. A classic archive of 0 rows in
   a damaged file (`open.md` OP-9) is refused at the same point.
+- Order at that argument, the same on macOS arm64, Linux arm64 and Linux
+  x86_64: its readings are converted first (`update.md` UP-39), then a
+  pending DS type error (UP-40) or an unknown consolidation function
+  (UP-41) fails it with RRDtool's text and the stored texts and PDP state
+  those rules give, wherever in the file the unknown function lies; RRDtool
+  stays inside the file in all of these. Only then does Rondi refuse.
+  In a file with Holt-Winters archives Rondi consolidates no archive
+  before UP-41's error (that rule's known divergence: RRDtool changes the
+  CDP state of the archives before the unknown one, such as the season
+  counters of empty SEASONAL and DEVSEASONAL archives). In a file without
+  them, an archive of 0 rows before the unknown function is refused
+  first, since UP-41 would consolidate it. The same order holds for the
+  links of HW-27.
 - `fetch` that selects an empty archive: RRDtool returns unknown rows on
   arm64 and dies from SIGFPE on x86_64. Rondi keeps its refusal.
 - `tune` structure words (`RRA#`, `DELRRA`, `RRA:`, with or without

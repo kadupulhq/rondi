@@ -606,3 +606,179 @@ fn cr35_words_create_like_rrdtool() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// A file for [`cf_and_ds_errors_precede_the_refusal`]: name, RRA words,
+/// what to rename (archive or DS, and its index), template, whether the
+/// file bytes are compared, and which error is expected.
+type ErrorCase = (
+    &'static str,
+    &'static [&'static str],
+    (bool, usize),
+    &'static str,
+    bool,
+    &'static str,
+);
+
+/// Renames archive `index`'s consolidation function, or data source
+/// `index`'s type, in a 64-bit little-endian file.
+fn renamed(bytes: &[u8], archive: bool, index: usize, name: &str) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    let sources = u64::from_le_bytes(out[24..32].try_into().unwrap()) as usize;
+    let at = if archive {
+        128 + 120 * sources + 120 * index
+    } else {
+        128 + 120 * index + 20
+    };
+    out[at..at + 20].fill(0);
+    out[at..at + name.len()].copy_from_slice(name.as_bytes());
+    out
+}
+
+/// An unknown consolidation function or a pending DS type error
+/// (update.md UP-40, UP-41) is reported before the refusal of HW-27 and
+/// HW-28, since RRDtool reports it before it reaches an archive of 0 rows
+/// or a link outside the list. Rondi's error is checked always, and
+/// compared with RRDtool's (with the resulting file, where no
+/// Holt-Winters archive precedes the unknown function, UP-41) when the
+/// oracle is present.
+#[test]
+fn cf_and_ds_errors_precede_the_refusal() {
+    const ZERO: &str = "RRA:HWPREDICT:5:0.1:0.0035:0";
+    const LINK: &str = "RRA:HWPREDICT:5:0.1:0.0035:5:9";
+    let cases: &[ErrorCase] = &[
+        (
+            "cf0-zero",
+            &["RRA:AVERAGE:0.5:1:5", ZERO],
+            (true, 0),
+            "",
+            true,
+            "cf",
+        ),
+        (
+            "cf1-zero",
+            &["RRA:MAX:0.5:1:5", "RRA:AVERAGE:0.5:1:5", ZERO],
+            (true, 1),
+            "",
+            true,
+            "cf",
+        ),
+        (
+            "cf-after-zero",
+            &["RRA:AVERAGE:0.5:1:5", ZERO, "RRA:MAX:0.5:1:5"],
+            (true, 6),
+            "",
+            false,
+            "cf",
+        ),
+        (
+            "cf-after-link",
+            &["RRA:AVERAGE:0.5:1:5", LINK, "RRA:MAX:0.5:1:5"],
+            (true, 2),
+            "",
+            false,
+            "cf",
+        ),
+        (
+            "cf-before-link",
+            &["RRA:AVERAGE:0.5:1:5", "RRA:MAX:0.5:1:5", LINK],
+            (true, 1),
+            "",
+            true,
+            "cf",
+        ),
+        (
+            "ds-zero",
+            &["RRA:AVERAGE:0.5:1:5", ZERO],
+            (false, 1),
+            "x",
+            true,
+            "ds",
+        ),
+        (
+            "ds-link",
+            &["RRA:AVERAGE:0.5:1:5", "RRA:HWPREDICT:5:0.1:0.0035:4:9"],
+            (false, 1),
+            "x",
+            true,
+            "ds",
+        ),
+    ];
+    let bench = Bench::new();
+    let live = oracle();
+    let upstream = PathBuf::from("rrdtool");
+    let mut failures = Vec::new();
+    for (name, rras, (archive, index), template, bytes, error) in cases {
+        let dir = bench.workdir("cfds", b"");
+        let mut args: Vec<String> = ["create", "f.rrd", "-b", "1000000000", "-s", "10"]
+            .iter()
+            .map(|word| (*word).to_owned())
+            .collect();
+        args.push("DS:x:GAUGE:20:U:U".into());
+        if !*archive {
+            args.push("DS:y:GAUGE:20:U:U".into());
+        }
+        args.extend(rras.iter().map(|word| (*word).to_owned()));
+        assert_eq!(run(&bench.rondi, &dir, &args).status, Some(0), "{name}");
+        let input = renamed(
+            &std::fs::read(dir.join("f.rrd")).unwrap(),
+            *archive,
+            *index,
+            if *archive { "BOGUSXX" } else { "BOGUS" },
+        );
+        let expected = match *error {
+            "cf" => "ERROR: f.rrd: unknown consolidation function 'BOGUSXX'\n",
+            _ => "ERROR: f.rrd: unknown data acquisition function 'BOGUS'\n",
+        };
+        for updates in [
+            "1000000005:1 1000000015:2 1000000025:3",
+            "1000000015:2",
+            "1000000005:1 1000000035:2",
+        ] {
+            let mut words = vec!["update".to_owned()];
+            if !template.is_empty() {
+                words.extend(["-t".to_owned(), (*template).to_owned()]);
+            }
+            words.push("f.rrd".into());
+            words.extend(updates.split(' ').map(str::to_owned));
+            let label = format!("{name}: {updates}");
+            let mut observed = Vec::new();
+            let sides: &[(&str, &PathBuf)] = if live {
+                &[("ro", &bench.rondi), ("up", &upstream)]
+            } else {
+                &[("ro", &bench.rondi)]
+            };
+            for (side, program) in sides {
+                let dir = bench.workdir(side, &input);
+                let result = run(program, &dir, &words);
+                observed.push((
+                    result.status,
+                    String::from_utf8_lossy(&result.stderr).into_owned(),
+                    std::fs::read(dir.join("f.rrd")).unwrap(),
+                ));
+            }
+            let (status, stderr, _) = &observed[0];
+            if *status != Some(1) || stderr != expected {
+                failures.push(format!("{label}: rondi {status:?} {stderr:?}"));
+            }
+            if let [rondi, reference] = observed.as_slice()
+                && (rondi.0 != reference.0
+                    || rondi.1 != reference.1
+                    || (*bytes && rondi.2 != reference.2))
+            {
+                failures.push(format!(
+                    "{label}: rrdtool {:?} {:?}, rondi {:?} {:?}{}",
+                    reference.0,
+                    reference.1,
+                    rondi.0,
+                    rondi.1,
+                    if rondi.2 != reference.2 {
+                        " (files differ)"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
