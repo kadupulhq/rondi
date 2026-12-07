@@ -702,13 +702,18 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
 the shared layout and matches 59 of the 74 SVG vectors on macOS and on
 Linux x86_64. Glyph outlines come from the built-in 8×8 bitmap face. Not
-implemented yet, each pending in the replay test with its reason: the
+implemented yet (those the vectors exercise are pending in the replay test
+with their reason): the
 right axis (`--right-axis` grid, labels, axis line), `--alt-y-grid`, the
 logarithmic grid, explicit `--x-grid` specs and the month and year rows of
 the automatic x grid, gradient areas under `--slope-mode`, Pango markup
 weights, fonts named by `--font` or `RRD_DEFAULT_FONT` (SV-83), the
 per-host metrics of zoomed text (SV-80) and the extra y labels of SV-81
-and SV-102. A `--y-grid` of more than 65535 lines is not drawn.
+and SV-102. Data under `--logarithmic` are placed on the logarithmic
+scale but the grid stays linear. The grid follows the local time offset
+at the start of the graph through the whole range, so lines after a
+daylight saving change move by the change. The gradient areas of SV-34
+stand on the graph bottom also for `STACK`, which no vector covers. A `--y-grid` of more than 65535 lines is not drawn.
 
 ## Unsettled questions
 

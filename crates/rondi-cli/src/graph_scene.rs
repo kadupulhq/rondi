@@ -74,11 +74,25 @@ struct Plot {
     end: i64,
     min: f64,
     max: f64,
+    /// `--logarithmic`: values are placed by their logarithm.
+    logarithmic: bool,
 }
 
 impl Plot {
+    /// The pixel row of a value; NaN for a value a logarithmic scale cannot
+    /// place.
     fn y(&self, value: f64) -> f64 {
-        self.bottom - (value - self.min) * (self.bottom - self.top) / (self.max - self.min)
+        let scale = |v: f64| {
+            if !self.logarithmic {
+                v
+            } else if v > 0.0 {
+                v.log10()
+            } else {
+                f64::NAN
+            }
+        };
+        let (low, high) = (scale(self.min), scale(self.max));
+        self.bottom - (scale(value) - low) * (self.bottom - self.top) / (high - low)
     }
 
     /// The pixel column of a time (SV-100).
@@ -121,6 +135,7 @@ pub(crate) fn build(
         end: im.end,
         min: range.min,
         max: range.max,
+        logarithmic: options.logarithmic,
     };
     let mut builder = Builder {
         im,
@@ -397,7 +412,7 @@ impl Builder<'_> {
     fn heights(&self, values: &[Option<f64>]) -> Vec<Option<f64>> {
         values
             .iter()
-            .map(|value| value.map(|v| self.plot.y(v)))
+            .map(|value| value.map(|v| self.plot.y(v)).filter(|y| y.is_finite()))
             .collect()
     }
 
@@ -444,9 +459,10 @@ impl Builder<'_> {
             .map(|base| base.map_or(zero, |value| plot.y(value)))
             .collect();
         if let Some(second) = element.color2 {
+            // SV-34: the quadrilaterals stand on the graph bottom.
             self.gradient_area(
                 &heights,
-                zero,
+                plot.bottom,
                 Rgba::from_bytes(color),
                 Rgba::from_bytes(second),
                 element.gradient_height,

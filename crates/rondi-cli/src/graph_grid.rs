@@ -191,7 +191,15 @@ pub(crate) fn y_grid(
     }
     let (step, label_step) = match explicit {
         Some((step, factor)) => (step, step * f64::from(factor.max(1))),
-        None => automatic_steps(height / range, axis_size),
+        None => {
+            let per_unit = height / range;
+            // A range too small or too large for a step of finite size has
+            // no automatic grid.
+            if !per_unit.is_finite() || per_unit <= 0.0 || !(5.0 / per_unit).is_normal() {
+                return None;
+            }
+            automatic_steps(per_unit, axis_size)
+        }
     };
     // Divergence: a grid of more than 65535 lines (a tiny `--y-grid`
     // step) is not drawn, which bounds the document; RRDtool's behaviour
@@ -222,7 +230,7 @@ fn automatic_steps(per_unit: f64, axis_size: f64) -> (f64, f64) {
     // of ten at least 5 pixels apart; labels go on the smallest multiple at
     // least twice the axis font size apart.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-102.
-    let mut exponent = (5.0 / per_unit).log10().floor() as i32 - 1;
+    let mut exponent = ((5.0 / per_unit).log10().floor() as i32).saturating_sub(1);
     let (step, mantissa) = loop {
         let power = 10_f64.powi(exponent);
         if let Some(&mantissa) = [1.0, 2.0, 5.0]
@@ -327,6 +335,12 @@ mod tests {
         assert_eq!(minor(0.0, 10.0, 50.0), 1.0);
         assert_eq!(minor(0.0, 10.0, 20.0), 5.0);
         assert_eq!(minor(0.0, 25.0, 60.0), 5.0);
+    }
+
+    #[test]
+    fn extreme_ranges_have_no_automatic_grid() {
+        assert!(y_grid(0.0, 1e-320, 60.0, 7.0, None).is_none());
+        assert!(y_grid(-1e308, 1e308, 60.0, 7.0, None).is_none());
     }
 
     #[test]
