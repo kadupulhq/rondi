@@ -269,8 +269,8 @@ impl Tuned<'_> {
             }
             O::SmoothingWindow(text) | O::SmoothingWindowDeviation(text) => {
                 // Compatibility: the version is raised before the value is
-                // checked, so a rejected value still leaves 0004 (HW-34).
-                // Provenance: black-box compatibility test.
+                // checked, so a rejected value still leaves 0004.
+                // Provenance: black-box; docs/compatibility/holt-winters.md HW-34a.
                 self.raise_version()?;
                 let value = unit_value(text, true)?;
                 let target = if matches!(option, O::SmoothingWindow(_)) {

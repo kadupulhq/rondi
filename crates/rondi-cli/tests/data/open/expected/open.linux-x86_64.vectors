@@ -505,3 +505,47 @@ ERROR: unknown consolidation function 'MAXXXXXXXXXXXXXXXXXXDDDD'
 
 @@ 476-text-cf-nonul-fetch same:text-cf-nonul.rrd 0
 
+@@ 490-curptr-wrap-fetch status 1
+0
+@@ 490-curptr-wrap-fetch stdout 437
+                              a                   b
+
+1000000000: -nan -nan
+1000000010: -nan -nan
+1000000020: -nan -nan
+1000000030: -nan -nan
+1000000040: -nan -nan
+1000000050: 5.0000000000e+00 1.0000000000e+00
+1000000060: 0.0000000000e+00 1.0000000000e+00
+1000000070: 3.0000000000e+00 1.0000000000e+00
+1000000080: 6.0000000000e+00 1.0000000000e+00
+1000000090: 2.0000000000e+00 1.0000000000e+00
+1000000100: -nan -nan
+1000000110: -nan -nan
+
+@@ 490-curptr-wrap-fetch stderr 0
+
+@@ 490-curptr-wrap-fetch same:curptr-wrap.rrd 0
+
+@@ 497-curptr-stale-fetch status 1
+0
+@@ 497-curptr-stale-fetch stdout 437
+                              a                   b
+
+1000000000: -nan -nan
+1000000010: -nan -nan
+1000000020: -nan -nan
+1000000030: -nan -nan
+1000000040: -nan -nan
+1000000050: 2.0000000000e+00 1.0000000000e+00
+1000000060: 5.0000000000e+00 1.0000000000e+00
+1000000070: 0.0000000000e+00 1.0000000000e+00
+1000000080: 3.0000000000e+00 1.0000000000e+00
+1000000090: 6.0000000000e+00 1.0000000000e+00
+1000000100: -nan -nan
+1000000110: -nan -nan
+
+@@ 497-curptr-stale-fetch stderr 0
+
+@@ 497-curptr-stale-fetch same:curptr-stale.rrd 0
+

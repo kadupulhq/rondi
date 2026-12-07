@@ -8769,24 +8769,345 @@ ERROR: 'rows-signed.rrd' is too small (should be -4611686018427386656 bytes)
 
 @@ 484-rows-signed-dump same:rows-signed.rrd 0
 
-@@ 485-missing-info status 1
-1
-@@ 485-missing-info stdout 0
+@@ 485-curptr-wrap-info status 1
+0
+@@ 485-curptr-wrap-info stdout 1040
+filename = "curptr-wrap.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 1152921504606846978
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 4611686018427387905
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
 
-@@ 485-missing-info stderr 56
+@@ 485-curptr-wrap-info stderr 0
+
+@@ 485-curptr-wrap-info same:curptr-wrap.rrd 0
+
+@@ 486-curptr-wrap-first status 1
+0
+@@ 486-curptr-wrap-first stdout 11
+1000000050
+
+@@ 486-curptr-wrap-first stderr 0
+
+@@ 486-curptr-wrap-first same:curptr-wrap.rrd 0
+
+@@ 487-curptr-wrap-first1 status 1
+0
+@@ 487-curptr-wrap-first1 stdout 11
+1000000020
+
+@@ 487-curptr-wrap-first1 stderr 0
+
+@@ 487-curptr-wrap-first1 same:curptr-wrap.rrd 0
+
+@@ 488-curptr-wrap-last status 1
+0
+@@ 488-curptr-wrap-last stdout 11
+1000000090
+
+@@ 488-curptr-wrap-last stderr 0
+
+@@ 488-curptr-wrap-last same:curptr-wrap.rrd 0
+
+@@ 489-curptr-wrap-lastupdate status 1
+0
+@@ 489-curptr-wrap-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 489-curptr-wrap-lastupdate stderr 0
+
+@@ 489-curptr-wrap-lastupdate same:curptr-wrap.rrd 0
+
+@@ 490-curptr-wrap-fetch status 1
+0
+@@ 490-curptr-wrap-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 5.0000000000e+00 1.0000000000e+00
+1000000060: 0.0000000000e+00 1.0000000000e+00
+1000000070: 3.0000000000e+00 1.0000000000e+00
+1000000080: 6.0000000000e+00 1.0000000000e+00
+1000000090: 2.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 490-curptr-wrap-fetch stderr 0
+
+@@ 490-curptr-wrap-fetch same:curptr-wrap.rrd 0
+
+@@ 491-curptr-wrap-dump status 1
+0
+@@ 491-curptr-wrap-dump stdout 2988
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE rrd SYSTEM "https://oss.oetiker.ch/rrdtool/rrdtool.dtd">
+<!-- Round Robin Database Dump -->
+<rrd>
+	<version>0003</version>
+	<step>10</step> <!-- Seconds -->
+	<lastupdate>1000000090</lastupdate> <!-- 2001-09-09 01:48:10 +0000 -->
+
+	<ds>
+		<name> a </name>
+		<type> GAUGE </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>NaN</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>5</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<ds>
+		<name> b </name>
+		<type> COUNTER </type>
+		<minimal_heartbeat>20</minimal_heartbeat>
+		<min>0.0000000000e+00</min>
+		<max>NaN</max>
+
+		<!-- PDP Status -->
+		<last_ds>1000000090</last_ds>
+		<value>0.0000000000e+00</value>
+		<unknown_sec> 0 </unknown_sec>
+	</ds>
+
+	<!-- Round Robin Archives -->
+	<rra>
+		<cf>AVERAGE</cf>
+		<pdp_per_row>1</pdp_per_row> <!-- 10 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>5.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>0.0000000000e+00</secondary_value>
+			<value>NaN</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:30 +0000 / 1000000050 --> <row><v>2.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:50 +0000 / 1000000070 --> <row><v>0.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:10 +0000 / 1000000090 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+	<rra>
+		<cf>MAX</cf>
+		<pdp_per_row>2</pdp_per_row> <!-- 20 seconds -->
+
+		<params>
+		<xff>5.0000000000e-01</xff>
+		</params>
+		<cdp_prep>
+			<ds>
+			<primary_value>6.0000000000e+00</primary_value>
+			<secondary_value>2.0000000000e+00</secondary_value>
+			<value>5.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+			<ds>
+			<primary_value>1.0000000000e+00</primary_value>
+			<secondary_value>1.0000000000e+00</secondary_value>
+			<value>1.0000000000e+00</value>
+			<unknown_datapoints>0</unknown_datapoints>
+			</ds>
+		</cdp_prep>
+		<database>
+			<!-- 2001-09-09 01:47:00 +0000 / 1000000020 --> <row><v>4.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:20 +0000 / 1000000040 --> <row><v>3.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:47:40 +0000 / 1000000060 --> <row><v>6.0000000000e+00</v><v>1.0000000000e+00</v></row>
+			<!-- 2001-09-09 01:48:00 +0000 / 1000000080 --> <row><v>5.0000000000e+00</v><v>1.0000000000e+00</v></row>
+		</database>
+	</rra>
+</rrd>
+
+@@ 491-curptr-wrap-dump stderr 0
+
+@@ 491-curptr-wrap-dump same:curptr-wrap.rrd 0
+
+@@ 492-curptr-stale-info status 1
+0
+@@ 492-curptr-stale-info stdout 1014
+filename = "curptr-stale.rrd"
+rrd_version = "0003"
+step = 10
+last_update = 1000000090
+header_size = 1184
+ds[a].index = 0
+ds[a].type = "GAUGE"
+ds[a].minimal_heartbeat = 20
+ds[a].min = NaN
+ds[a].max = NaN
+ds[a].last_ds = "5"
+ds[a].value = 0.0000000000e+00
+ds[a].unknown_sec = 0
+ds[b].index = 1
+ds[b].type = "COUNTER"
+ds[b].minimal_heartbeat = 20
+ds[b].min = 0.0000000000e+00
+ds[b].max = NaN
+ds[b].last_ds = "1000000090"
+ds[b].value = 0.0000000000e+00
+ds[b].unknown_sec = 0
+rra[0].cf = "AVERAGE"
+rra[0].rows = 5
+rra[0].cur_row = 4294967297
+rra[0].pdp_per_row = 1
+rra[0].xff = 5.0000000000e-01
+rra[0].cdp_prep[0].value = NaN
+rra[0].cdp_prep[0].unknown_datapoints = 0
+rra[0].cdp_prep[1].value = NaN
+rra[0].cdp_prep[1].unknown_datapoints = 0
+rra[1].cf = "MAX"
+rra[1].rows = 4
+rra[1].cur_row = 0
+rra[1].pdp_per_row = 2
+rra[1].xff = 5.0000000000e-01
+rra[1].cdp_prep[0].value = 5.0000000000e+00
+rra[1].cdp_prep[0].unknown_datapoints = 0
+rra[1].cdp_prep[1].value = 1.0000000000e+00
+rra[1].cdp_prep[1].unknown_datapoints = 0
+
+@@ 492-curptr-stale-info stderr 0
+
+@@ 492-curptr-stale-info same:curptr-stale.rrd 0
+
+@@ 493-curptr-stale-first status 1
+0
+@@ 493-curptr-stale-first stdout 11
+1000000050
+
+@@ 493-curptr-stale-first stderr 0
+
+@@ 493-curptr-stale-first same:curptr-stale.rrd 0
+
+@@ 494-curptr-stale-first1 status 1
+0
+@@ 494-curptr-stale-first1 stdout 11
+1000000020
+
+@@ 494-curptr-stale-first1 stderr 0
+
+@@ 494-curptr-stale-first1 same:curptr-stale.rrd 0
+
+@@ 495-curptr-stale-last status 1
+0
+@@ 495-curptr-stale-last stdout 11
+1000000090
+
+@@ 495-curptr-stale-last stderr 0
+
+@@ 495-curptr-stale-last same:curptr-stale.rrd 0
+
+@@ 496-curptr-stale-lastupdate status 1
+0
+@@ 496-curptr-stale-lastupdate stdout 31
+ a b
+
+1000000090: 5 1000000090
+
+@@ 496-curptr-stale-lastupdate stderr 0
+
+@@ 496-curptr-stale-lastupdate same:curptr-stale.rrd 0
+
+@@ 497-curptr-stale-fetch status 1
+0
+@@ 497-curptr-stale-fetch stdout 423
+                              a                   b
+
+1000000000: nan nan
+1000000010: nan nan
+1000000020: nan nan
+1000000030: nan nan
+1000000040: nan nan
+1000000050: 2.0000000000e+00 1.0000000000e+00
+1000000060: 5.0000000000e+00 1.0000000000e+00
+1000000070: 0.0000000000e+00 1.0000000000e+00
+1000000080: 3.0000000000e+00 1.0000000000e+00
+1000000090: 6.0000000000e+00 1.0000000000e+00
+1000000100: nan nan
+1000000110: nan nan
+
+@@ 497-curptr-stale-fetch stderr 0
+
+@@ 497-curptr-stale-fetch same:curptr-stale.rrd 0
+
+@@ 498-curptr-stale-dump status 1
+0
+@@ 498-curptr-stale-dump stdout 0
+
+@@ 498-curptr-stale-dump stderr 0
+
+@@ 499-missing-info status 1
+1
+@@ 499-missing-info stdout 0
+
+@@ 499-missing-info stderr 56
 ERROR: opening 'missing.rrd': No such file or directory
 
-@@ 486-missing-fetch status 1
+@@ 500-missing-fetch status 1
 1
-@@ 486-missing-fetch stdout 0
+@@ 500-missing-fetch stdout 0
 
-@@ 486-missing-fetch stderr 56
+@@ 500-missing-fetch stderr 56
 ERROR: opening 'missing.rrd': No such file or directory
 
-@@ 487-missing-dump status 1
+@@ 501-missing-dump status 1
 1
-@@ 487-missing-dump stdout 0
+@@ 501-missing-dump stdout 0
 
-@@ 487-missing-dump stderr 56
+@@ 501-missing-dump stderr 56
 ERROR: opening 'missing.rrd': No such file or directory
 

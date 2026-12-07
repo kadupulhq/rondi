@@ -495,9 +495,9 @@ impl RrdDump {
         let archive: &RrdArchiveInfo = &self.info.archives[index];
         let (row_seconds, _) = self.archives[index];
         let rows = archive.rows;
-        let start = first_dump_row(archive.current_row, rows);
         let width = self.info.data_sources.len();
         let row_len = (width * VALUE_LEN) as u64;
+        let start = first_dump_row(archive.current_row, rows, row_len);
         let (data_offset, last_update) = (archive.data_offset, self.info.last_update);
         // A file with no data sources has rows of no bytes (DU-16).
         let batch_rows = (BATCH_BYTES as u64 / row_len.max(VALUE_LEN as u64)).max(1);
@@ -615,13 +615,21 @@ impl RrdDump {
 /// About how many bytes of rows are read at once.
 const BATCH_BYTES: usize = 64 * 1024;
 
-/// The row `dump` lists first: the one after the current-row word, or row 0
-/// when that is past the archive (OP-10).
-// Provenance: specification; open.md OP-10, dump.md DU-16.
-fn first_dump_row(current: u64, rows: u64) -> u64 {
-    match current.wrapping_add(1) {
-        next if next < rows => next,
-        _ => 0,
+/// The row `dump` lists first for the current-row word `current` of an
+/// archive of `rows` rows of `row_len` bytes (OP-10).
+// Compatibility: the row after the current-row word is counted in its low
+// 32 bits, while its byte offset wraps at 2^64. When the count is past the
+// archive, the listing starts at row 0; when the offset lands on the counted
+// row, it starts there. Otherwise RRDtool reads far outside the file and
+// prints stale values, which is undefined; Rondi starts at row 0.
+// Provenance: black-box; docs/compatibility/open.md OP-10.
+fn first_dump_row(current: u64, rows: u64, row_len: u64) -> u64 {
+    let next = current.wrapping_add(1);
+    let counted = next & u64::from(u32::MAX);
+    if counted < rows && next.wrapping_mul(row_len) == counted.wrapping_mul(row_len) {
+        counted
+    } else {
+        0
     }
 }
 
@@ -774,11 +782,27 @@ mod tests {
 
     #[test]
     fn the_first_row_follows_the_current_row_word() {
-        assert_eq!(first_dump_row(2, 5), 3);
-        assert_eq!(first_dump_row(4, 5), 0);
-        assert_eq!(first_dump_row(5, 5), 0);
-        assert_eq!(first_dump_row(99, 5), 0);
-        assert_eq!(first_dump_row(u64::MAX, 5), 0);
+        assert_eq!(first_dump_row(2, 5, 8), 3);
+        assert_eq!(first_dump_row(4, 5, 8), 0);
+        assert_eq!(first_dump_row(5, 5, 8), 0);
+        assert_eq!(first_dump_row(99, 5, 8), 0);
+        assert_eq!(first_dump_row(u64::MAX, 5, 8), 0);
+        // The count keeps the low 32 bits, and the byte offset wraps back
+        // onto that row.
+        assert_eq!(first_dump_row((1 << 61) + 2, 7, 8), 3);
+        assert_eq!(first_dump_row((1 << 60) + 2, 7, 16), 3);
+        assert_eq!(first_dump_row((1 << 61) + 2, 7, 24), 3);
+        assert_eq!(first_dump_row((1 << 62) + 5, 7, 8), 6);
+        // A count past the archive starts at row 0 whatever the offset.
+        assert_eq!(first_dump_row((1 << 32) + 8, 7, 8), 0);
+        assert_eq!(first_dump_row((1 << 63) + (1 << 31) + 1, 7, 8), 0);
+        // Undefined in RRDtool, whose offset misses the counted row: Rondi
+        // starts at row 0.
+        assert_eq!(first_dump_row((1 << 32) + 2, 7, 8), 0);
+        assert_eq!(first_dump_row((1 << 60) + 2, 7, 8), 0);
+        assert_eq!(first_dump_row((1 << 60) + 2, 7, 24), 0);
+        // Rows without data sources take no bytes.
+        assert_eq!(first_dump_row((1 << 32) + 2, 7, 0), 3);
     }
 
     #[test]

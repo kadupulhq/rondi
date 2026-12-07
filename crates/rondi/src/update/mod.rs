@@ -14,9 +14,9 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use amount::{DsKind, amount, stored_text};
+use amount::{DsKind, amount, reading_skipped, stored_text};
 use arguments::{Argument, ArgumentError, parse_argument, template_order};
-use consolidate::{ArchiveKind, RowQueue, RowRange, consolidate_all};
+use consolidate::{ArchiveKind, RowQueue, RowRange, consolidate_all, consolidate_run};
 use holt_winters::{Group, Seasons, smooth};
 use pdp::{Completed, PdpState, StepPlan, Time, advance, plan, runs_into};
 
@@ -759,21 +759,44 @@ fn apply(
         _ => None,
     };
 
-    let kinds = info
+    // Compatibility: a DS type or consolidation function RRDtool does not
+    // know fails the argument that reads it, not the opening of the file.
+    // Provenance: black-box; docs/compatibility/update.md UP-39 to UP-41.
+    let kinds: Vec<Option<DsKind>> = info
         .data_sources
         .iter()
-        .map(|source| {
-            DsKind::from_raw(&source.raw_kind).ok_or_else(|| {
-                let message = crate::rrd_binary::dst_conv_error(&source.raw_kind);
-                StoreError::Rrd(String::from_utf8_lossy(&message.unwrap_or_default()).into())
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let archive_kinds = info
-        .archives
+        .map(|source| DsKind::from_raw(&source.raw_kind))
+        .collect();
+    // Compatibility: a file with an unknown DS type starts the command with
+    // the last such type's error pending.
+    // Provenance: black-box; docs/compatibility/update.md UP-40.
+    let pending = info
+        .data_sources
         .iter()
-        .map(|archive| ArchiveKind::from_raw(&archive.raw_consolidation))
-        .collect::<Result<Vec<_>, _>>()?;
+        .zip(&kinds)
+        .rev()
+        .find(|(_, kind)| kind.is_none())
+        .map(|(source, _)| unknown_type_message(&source.raw_kind));
+    let mut archive_kinds = Vec::with_capacity(info.archives.len());
+    let mut unknown_cf = None;
+    for (index, archive) in info.archives.iter().enumerate() {
+        match ArchiveKind::from_raw(&archive.raw_consolidation) {
+            Ok(kind) => archive_kinds.push(kind),
+            Err(error) => {
+                unknown_cf = Some(UnknownCf {
+                    archive: index,
+                    message: error.to_string(),
+                    holt_winters: info.archives.iter().any(|archive| {
+                        matches!(
+                            ArchiveKind::from_raw(&archive.raw_consolidation),
+                            Ok(ArchiveKind::HoltWinters(_))
+                        )
+                    }),
+                });
+                break;
+            }
+        }
+    }
     if info.step == 0
         || info
             .archives
@@ -782,7 +805,13 @@ fn apply(
     {
         return Err(divides_by_zero());
     }
-    let groups = holt_winters_groups(&info, &archive_kinds)?;
+    // Every run stops at an unknown consolidation function, so no
+    // Holt-Winters group is ever updated in such a file.
+    let groups = if unknown_cf.is_some() {
+        Vec::new()
+    } else {
+        holt_winters_groups(&info, &archive_kinds)?
+    };
 
     let layout = Layout::new(&info);
     // The header read_info_and_header validated is normally exactly the
@@ -832,6 +861,8 @@ fn apply(
         order,
         kinds,
         archive_kinds,
+        unknown_cf,
+        pending,
         groups,
         rows_in_file,
         computed,
@@ -914,8 +945,16 @@ struct Command<'a> {
     header: Vec<u8>,
     layout: Layout,
     order: Option<Vec<usize>>,
-    kinds: Vec<DsKind>,
+    /// Each data source's type; `None` for a type RRDtool does not know.
+    kinds: Vec<Option<DsKind>>,
+    /// The archives' kinds, up to the first unknown consolidation function
+    /// when there is one.
     archive_kinds: Vec<ArchiveKind>,
+    unknown_cf: Option<UnknownCf>,
+    /// The error of an unknown DS type that fails a later step of the
+    /// command (UP-40): the last such type's at the start, then that of
+    /// the last one met with a skipped reading.
+    pending: Option<String>,
     /// The Holt-Winters groups; empty without Holt-Winters archives.
     groups: Vec<Group>,
     rows_in_file: Vec<u64>,
@@ -931,6 +970,24 @@ struct Command<'a> {
     scratch: Scratch,
 }
 
+/// The first archive whose consolidation function RRDtool does not know.
+struct UnknownCf {
+    archive: usize,
+    /// `unknown consolidation function '<cf>'`.
+    message: String,
+    /// Whether the file has Holt-Winters archives, whose partial state
+    /// Rondi does not reproduce (UP-41).
+    holt_winters: bool,
+}
+
+/// How the runs of one argument stopped early.
+enum Stopped {
+    /// A row lies past the end of the file (UP-38).
+    PastEnd,
+    /// The first run failed with this error (UP-40, UP-41).
+    Failed(String),
+}
+
 /// Applies every argument in turn, each completely before the next is
 /// examined (UP-3, UP-34), appending the rows of applied arguments to
 /// `summaries`.
@@ -943,7 +1000,13 @@ fn apply_arguments(
     for index in 0..input.len() {
         command.apply_argument(input, index, skip_past_updates, summaries.as_deref_mut())?;
     }
-    Ok(())
+    // Compatibility: an unknown DS type met only with skipped readings
+    // fails the command after its last argument, without the file name.
+    // Provenance: black-box; docs/compatibility/update.md UP-40.
+    match command.pending.take() {
+        Some(message) => Err(StoreError::Rrd(message)),
+        None => Ok(()),
+    }
 }
 
 /// The PDP state of every data source before and after one argument, and
@@ -1009,6 +1072,12 @@ fn encode_source(
     put_f64(header, offset + 40, state.value);
 }
 
+/// `unknown data acquisition function '<type>'`.
+fn unknown_type_message(raw_kind: &[u8]) -> String {
+    let message = crate::rrd_binary::dst_conv_error(raw_kind).unwrap_or_default();
+    String::from_utf8_lossy(&message).into_owned()
+}
+
 /// Restores the PDP state of every source of a split update whose first run
 /// failed, as UP-25 gives it for a tail of 0.
 fn rewind_split(info: &RrdInfo, plan: &StepPlan, amounts: &[Option<f64>], advanced: &mut Advanced) {
@@ -1053,6 +1122,10 @@ impl Command<'_> {
         };
         if argument.time <= last {
             if skip_past_updates {
+                // Compatibility: a skipped argument clears the pending DS
+                // type error.
+                // Provenance: black-box; docs/compatibility/update.md UP-40.
+                self.pending = None;
                 return Ok(());
             }
             return Err(StoreError::RrdExpression(format!(
@@ -1101,24 +1174,30 @@ impl Command<'_> {
         // Provenance: specification (docs/compatibility/update.md UP-23,
         // UP-28 to UP-32).
         let mut written = Vec::new();
-        let past_end = self.consolidate_runs(
-            plan,
-            amounts,
-            advanced,
-            runs,
-            summaries.is_some().then_some(&mut written),
-        );
+        let stopped = self
+            .consolidate_runs(
+                plan,
+                amounts,
+                advanced,
+                runs,
+                summaries.is_some().then_some(&mut written),
+            )
+            .err();
 
-        self.store_argument(argument, advanced, past_end);
+        self.store_argument(argument, advanced, stopped.is_some());
         if let Some(summaries) = summaries {
             summaries.append(&mut written);
         }
-        if past_end {
-            let unwritten = std::io::Error::from_raw_os_error(0);
-            return Err(StoreError::RrdExpression(format!(
-                "writing rrd: {}",
-                rrd_strerror(&unwritten)
-            )));
+        match stopped {
+            None => {}
+            Some(Stopped::PastEnd) => {
+                let unwritten = std::io::Error::from_raw_os_error(0);
+                return Err(StoreError::RrdExpression(format!(
+                    "writing rrd: {}",
+                    rrd_strerror(&unwritten)
+                )));
+            }
+            Some(Stopped::Failed(message)) => return Err(StoreError::RrdExpression(message)),
         }
 
         self.info.last_update = argument.time.secs;
@@ -1130,6 +1209,10 @@ impl Command<'_> {
     /// reading that fails keeps the stored texts of the readings before it.
     // Provenance: specification (docs/compatibility/update.md UP-10 to
     // UP-18, UP-13, UP-34).
+    // Compatibility: a skipped reading of unknown type makes its error
+    // pending; a read source of unknown type fails, and a read source of
+    // known type is converted and then fails with a pending error.
+    // Provenance: black-box; docs/compatibility/update.md UP-39, UP-40.
     fn read_amounts(
         &mut self,
         argument: &Argument,
@@ -1139,15 +1222,34 @@ impl Command<'_> {
         amounts.clear();
         for (ds, reading) in argument.readings.iter().enumerate() {
             let source = &self.info.data_sources[ds];
-            let found = amount(
-                self.kinds[ds],
-                reading,
-                &source.raw_last_value,
-                plan.interval,
-                source.heartbeat,
-                source.minimum,
-                source.maximum,
-            );
+            let skipped =
+                self.computed[ds] || reading_skipped(reading, plan.interval, source.heartbeat);
+            let found = match self.kinds[ds] {
+                None if skipped => {
+                    self.pending = Some(unknown_type_message(&source.raw_kind));
+                    Ok(None)
+                }
+                None => {
+                    let name = String::from_utf8_lossy(&source.raw_kind);
+                    Err(format!("rrd contains unknown DS type : '{name}'"))
+                }
+                Some(kind) => amount(
+                    kind,
+                    reading,
+                    &source.raw_last_value,
+                    plan.interval,
+                    source.heartbeat,
+                    source.minimum,
+                    source.maximum,
+                )
+                .and_then(|value| match self.pending.take() {
+                    Some(message) if !skipped => Err(message),
+                    unused => {
+                        self.pending = unused;
+                        Ok(value)
+                    }
+                }),
+            };
             match found {
                 Ok(value) => amounts.push(value),
                 Err(message) => {
@@ -1172,7 +1274,7 @@ impl Command<'_> {
         error: String,
     ) -> Result<(), StoreError> {
         for (ds, state) in states.iter().enumerate() {
-            if self.kinds[ds] != DsKind::Compute {
+            if !self.computed[ds] {
                 encode_source(&mut self.header, &self.layout, argument, ds, state);
             }
         }
@@ -1181,7 +1283,7 @@ impl Command<'_> {
     }
 
     /// Consolidates each run of the argument into the archives, queueing
-    /// their rows, and says whether a row fell past the end of the file.
+    /// their rows, and says why it stopped early, if it did.
     fn consolidate_runs(
         &mut self,
         plan: &StepPlan,
@@ -1189,9 +1291,18 @@ impl Command<'_> {
         advanced: &mut Advanced,
         run_buffer: &mut Vec<pdp::Run>,
         mut written: Option<&mut Vec<RrdUpdateSummary>>,
-    ) -> bool {
+    ) -> Result<(), Stopped> {
         let step = self.info.step;
         let runs = runs_into(plan, step, &advanced.completed, run_buffer);
+        if let Some(message) = runs.first().and_then(|run| self.first_run_error(run)) {
+            // Compatibility: the PDP state is stored as for UP-38's failing
+            // first run.
+            // Provenance: black-box; docs/compatibility/update.md UP-40, UP-41.
+            if plan.split {
+                rewind_split(&self.info, plan, amounts, advanced);
+            }
+            return Err(Stopped::Failed(message));
+        }
         for (position, run) in runs.iter().enumerate() {
             let early_first_row = position == 0 && plan.early_first_print;
             let consolidated = consolidate_all(
@@ -1216,10 +1327,56 @@ impl Command<'_> {
                 if position == 0 && plan.split {
                     rewind_split(&self.info, plan, amounts, advanced);
                 }
-                return true;
+                return Err(Stopped::PastEnd);
             }
         }
-        false
+        Ok(())
+    }
+
+    /// The error that stops an argument's first run, after changing the
+    /// CDP state of the archives before an unknown consolidation function.
+    // Compatibility: archive 0's consolidation function is checked before
+    // a pending DS type error, the other archives' after it. Archives
+    // before the first unknown function change their CDP state for the
+    // run, except that a run of one or two PDPs leaves one-PDP-per-row
+    // archives alone; no row or current row is written.
+    // Provenance: black-box; docs/compatibility/update.md UP-40, UP-41.
+    fn first_run_error(&mut self, run: &pdp::Run) -> Option<String> {
+        if let Some(unknown) = &self.unknown_cf
+            && unknown.archive == 0
+        {
+            return Some(unknown.message.clone());
+        }
+        if let Some(message) = self.pending.take() {
+            return Some(message);
+        }
+        let unknown = self.unknown_cf.as_ref()?;
+        if !unknown.holt_winters {
+            let mut discarded = RowQueue::default();
+            let archives = &mut self.info.archives[..unknown.archive];
+            for (index, (archive, &kind)) in
+                archives.iter_mut().zip(&self.archive_kinds).enumerate()
+            {
+                if archive.pdp_per_row == 1 && run.len <= 2 {
+                    continue;
+                }
+                let current_row = archive.current_row;
+                // Rows are not written, so none can lie past the end.
+                let _ = consolidate_run(
+                    index,
+                    archive,
+                    kind,
+                    run,
+                    self.info.step,
+                    false,
+                    u64::MAX,
+                    &mut discarded,
+                    None,
+                );
+                archive.current_row = current_row;
+            }
+        }
+        Some(unknown.message.clone())
     }
 
     /// Writes the argument's PDP and CDP state, current rows and rows.

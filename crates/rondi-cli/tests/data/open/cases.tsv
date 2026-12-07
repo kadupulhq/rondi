@@ -484,6 +484,20 @@
 482-rows-signed-lastupdate	same	-	rows-signed	lastupdate	rows-signed.rrd
 483-rows-signed-fetch	same	-	rows-signed	fetch	rows-signed.rrd	AVERAGE	-s	999999990	-e	1000000100
 484-rows-signed-dump	same	-	rows-signed	dump	rows-signed.rrd
-485-missing-info	same	-	-	info	missing.rrd
-486-missing-fetch	same	-	-	fetch	missing.rrd	AVERAGE	-s	999999990	-e	1000000100
-487-missing-dump	same	-	-	dump	missing.rrd
+485-curptr-wrap-info	same	-	curptr-wrap	info	curptr-wrap.rrd
+486-curptr-wrap-first	same	-	curptr-wrap	first	curptr-wrap.rrd
+487-curptr-wrap-first1	same	-	curptr-wrap	first	--rraindex	1	curptr-wrap.rrd
+488-curptr-wrap-last	same	-	curptr-wrap	last	curptr-wrap.rrd
+489-curptr-wrap-lastupdate	same	-	curptr-wrap	lastupdate	curptr-wrap.rrd
+490-curptr-wrap-fetch	same	-	curptr-wrap	fetch	curptr-wrap.rrd	AVERAGE	-s	999999990	-e	1000000100
+491-curptr-wrap-dump	same	-	curptr-wrap	dump	curptr-wrap.rrd
+492-curptr-stale-info	same	-	curptr-stale	info	curptr-stale.rrd
+493-curptr-stale-first	same	-	curptr-stale	first	curptr-stale.rrd
+494-curptr-stale-first1	same	-	curptr-stale	first	--rraindex	1	curptr-stale.rrd
+495-curptr-stale-last	same	-	curptr-stale	last	curptr-stale.rrd
+496-curptr-stale-lastupdate	same	-	curptr-stale	lastupdate	curptr-stale.rrd
+497-curptr-stale-fetch	same	-	curptr-stale	fetch	curptr-stale.rrd	AVERAGE	-s	999999990	-e	1000000100
+498-curptr-stale-dump	undefined	-	curptr-stale	dump	curptr-stale.rrd
+499-missing-info	same	-	-	info	missing.rrd
+500-missing-fetch	same	-	-	fetch	missing.rrd	AVERAGE	-s	999999990	-e	1000000100
+501-missing-dump	same	-	-	dump	missing.rrd

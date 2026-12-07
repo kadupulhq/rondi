@@ -465,6 +465,12 @@ def build_inputs(rrdtool, tmp):
     # window 0 shown at 0004.
     made["hw"]["hwsw5v3"] = patch_version(made["hw"]["hwsw5"], "0003")
     made["hw"]["hwimpv4"] = patch_version(made["hw"]["hwimp"], "0004")
+    # HW-34: `-s` and `-S` raise a version that reads below 4, in any
+    # layout, and keep one that reads as 4 or more.
+    made["hw"]["hwnonev1"] = legacy_v1(made["hw"]["hwnone"])
+    made["hw"]["hwnonev2"] = patch_version(made["hw"]["hwnonev1"], "0002")
+    made["hw"]["hwnonev5"] = patch_version(made["hw"]["hwnone"], "0005")
+    made["hw"]["hwnonexy"] = patch_version(made["hw"]["hwnone"], "xy")
     # NaN spelling in dump: NaN in every double parameter (archives 0 to 4
     # of hwsw5: HWPREDICT, SEASONAL, DEVSEASONAL, DEVPREDICT, FAILURES) and
     # in primary_value and secondary_value of every archive.
@@ -1389,6 +1395,26 @@ def hw_cases():
         note="HW-25")
     add("update", "hwperm.rrd", *wave(40), inputs=["hwperm"], note="HW-25")
     add("update", "hwshift.rrd", *wave(40), inputs=["hwshift"], note="HW-26")
+
+    # Stage 7 (HW-34): which failing options leave the version raised.
+    # `-s` and `-S` write it before their value and archive checks; the
+    # other options and the options that fail before them do not.
+    for args in (
+        ["-s", "1.5"],
+        ["-S", "x"],
+        ["-s", ""],
+        ["-h", "x:5", "-s", "0.5"],
+        ["-h", "zz:5", "-s", "0.5"],
+        ["-s", "0.5", "-h", "x:5"],
+        ["-s", "0.5", "DS:n:GAUGE:20:U:U"],
+        ["-s", "0.5", "-S", "0.5"],
+        ["-x", "2"],
+        ["-x", "0.5", "-s", "0.5"],
+    ):
+        tune("hwnone", *args)
+    for name in ("hwnonev1", "hwnonev2", "hwnonev5", "hwnonexy"):
+        tune(name, "-s", "0.5")
+        tune(name, "-S", "x")
     return c
 
 

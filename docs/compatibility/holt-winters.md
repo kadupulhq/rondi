@@ -596,6 +596,34 @@ a version that reads as 4 or more by HW-3's rule (`0005`) is kept
 (vectors `165`, `166`, `168`, `169`, `177` to `179`; `170` shows that an
 implicit definition has all the archives).
 
+**HW-34a** (black-box; must). Raising the version writes `0004` and a NUL
+into bytes 4 to 8 and changes nothing else, whatever the file's layout:
+a version `0001` or `0002` file keeps its shorter live head
+(`open.md` OP-6), and a version text that reads as 0 (`xy`) is raised as
+well. It happens when `-s` or `-S` is reached, so:
+
+- an empty or unparsable value (`-s ""`, `-S x`) and a value outside 0
+  to 1 (`-s 1.5`) still leave `0004`;
+- an option before it that fails (`-h zz:5 -s 0.5`, `-x 0.5 -s 0.5` on a
+  file with no Holt-Winters archives) leaves the version as it was;
+- an option before it that succeeds is written too (`-h x:5 -s 0.5`),
+  while the options and structure words after a failing `-s` change
+  nothing (`-s 0.5 -h x:5`, `-s 0.5 DS:n:GAUGE:20:U:U`);
+- no other option raises the version, even when it fails (`-x 2`).
+
+The three platforms agree. Vectors `225` to `242` (`hwnone` and its
+`hwnonev1`, `hwnonev2`, `hwnonev5` and `hwnonexy` copies).
+
+Open gap (RD-002). In a version 0001 or 0002 file the raised version no
+longer matches the layout. RRDtool still applies the later options of the
+same command to the layout it read, and lets structure words follow and
+rewrite the file in the version 0003 layout, while Rondi stops with
+`'<file>' is too small` or `archive row pointer out of range` after writing
+the version. On such a file `--aberrant-reset` also differs: RRDtool writes
+the CDP state 8 bytes past where the version 0001 layout stores it, or
+fails with `reset_aberrant_coefficients: write failed data source 0 rra
+SEASONAL`; Rondi's result differs.
+
 **HW-35** (black-box; must). `--aberrant-reset` (`-b`) names a DS. An
 empty name fails with `invalid argument for aberrant-reset` and an unknown
 one with `unknown data source name '<name>'`. For the named DS only it

@@ -188,6 +188,11 @@ def inputs(base):
         "text-cf-nonul": edit((RRA_DEFS + 120, b"MAX" + b"X" * 17 + b"DDDD")),
         # OP-8: a required size of 2^63 or more prints as a negative number.
         "rows-signed": edit((RRA_DEFS + 24, q(2**59 + 2**58))),
+        # OP-10: `dump` counts the row after the current-row word in 32 bits
+        # while its byte offset wraps at 2^64: rows 3 and 2 come first here.
+        "curptr-wrap": edit((RRA_PTRS, q(2**60 + 2)), (RRA_PTRS + 8, q(2**62 + 1))),
+        # The offset misses the counted row, so `dump` reads outside the file.
+        "curptr-stale": edit((RRA_PTRS, q(2**32 + 1))),
     }
 
 
@@ -195,10 +200,12 @@ def inputs(base):
 # divisors and row counts past the file. Rondi must exit 0 or 1 (OP-9).
 UNDEFINED = {"ds0", "ds-wrap", "ds-max", "rra-wrap", "step0", "rows0",
              "pdp0", "rows-huge", "rows-max"}
-# A relabelled file's current-row word is read from the wrong place and is
-# so large that `dump`'s row offset overflows (OP-10).
+# A relabelled file's current-row word is read from the wrong place, and
+# `curptr-stale`'s is chosen, so that `dump`'s row offset misses the row it
+# counts and lies outside the file (OP-10).
 UNDEFINED_CASES = {(name, "dump") for name in
-                   ("relabel0001", "relabel-empty", "relabel-neg", "relabel-abcd")}
+                   ("relabel0001", "relabel-empty", "relabel-neg", "relabel-abcd",
+                    "curptr-stale")}
 # Inputs for dump's own rules, read only with `dump`.
 DUMP_ONLY_PREFIX = "dump-"
 # Documented divergences Rondi still has: (input, command) -> note.
