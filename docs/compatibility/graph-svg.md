@@ -481,13 +481,15 @@ order of first appearance. No recorded document has one; the step guards
 against masks used outside glyphs. Two runs on the same host give
 byte-identical raw documents.
 
-**SV-63**. In `graphv` output the size after `image = BLOB_SIZE:` becomes
-`*` (it counts outline bytes). The size equals the byte length of the
-document that follows.
+**SV-63**. In `graphv` output the size after `image = BLOB_SIZE:` must
+equal the byte length of the document that follows, up to and including
+its closing `</svg>` line; the harnesses check this and then replace the
+size with `*` (it counts outline bytes).
 
 **SV-64**. The work directory in messages becomes `{CWD}`. A PDF is
 summarized by its header, page count, media box, font names (subset
-prefix masked), font types and files, and the number of text objects,
+prefix masked), the `/Subtype` values of all objects, the font
+file kinds, and the number of text objects,
 transparency groups and shadings; an EPS by its DSC comments without
 `%%CreationDate` and with the Cairo version masked, its `/FontType` lines
 and its count of `shfill`. The Rust harness compares only the first line
@@ -507,8 +509,10 @@ GR-81: `16,94,36,108` on Linux and `16,94,37,108` on macOS at zoom 1.5).
 output (graph.md GR-80). With a file name the file holds the document,
 and standard output has the size line, or the `--imginfo` line in its
 place (graph.md GR-83), then the print lines. A graph whose only items
-are `COMMENT`s writes no file, prints the size line `0x0` (and any
-`PRINT` lines) and exits 0, as for PNG. `--imgformat`
+are `COMMENT`s prints nothing, writes no file and exits 0; with a `PRINT`
+added it prints `0x0` and the print lines and still writes no file. Both
+follow graph.md GR-3 and GR-4 and are the same for SVG and PNG
+(`svg-out-077`, `-078`). `--imgformat`
 is case-sensitive: `-a svg` fails with
 `ERROR: unsupported graphics format 'svg'`.
 
