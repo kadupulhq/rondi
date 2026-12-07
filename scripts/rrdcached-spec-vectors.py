@@ -657,9 +657,9 @@ def build_cases() -> None:
     special_lists = [
         'LIST /\nLIST RECURSIVE /\nLIST /sub\nLIST /lnk\n',
         'LIST /fifo.rrd\nLIST /sock.rrd\nLIST /fifo\nLIST /sock\nLIST /sub/f2.rrd\n'
-        'LIST RECURSIVE /fifo.rrd\nLIST /fifo.rrd/\n',
+        + 'LIST RECURSIVE /fifo.rrd\nLIST /fifo.rrd/\n',
         'LIST /lfifo.rrd\nLIST /ldir.rrd\nLIST /broken.rrd\nLIST /link.rrd\n'
-        'LIST /lsock\nLIST /broken\nLIST /ldir.rrd/\n',
+        + 'LIST /lsock\nLIST /broken\nLIST /ldir.rrd/\n',
     ]
     for opts in ([], ['-B']):
         for text in special_lists:
