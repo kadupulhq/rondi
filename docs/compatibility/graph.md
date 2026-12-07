@@ -822,34 +822,44 @@ the same window start and end compared in their low 32 bits, and the
 same daemon address, and the later DEF's `step=` (or the image step)
 equals the earlier DEF's step after reduction. The data source is not
 compared: the later DEF reads its own data source from the earlier
-fetch, reduced as the earlier DEF reduced it. The daemon request of
-GR-37 is still made. Provenance: black-box compatibility test
+fetch, reduced as the earlier DEF reduced it. A reused fetch sends no
+daemon request (GR-37). Provenance: black-box compatibility test
 (`graph_engine_parity` fetch reuse) and probes changing each part.
 
-**GR-37** (bb; compat). Reading through rrdcached. With `--daemon`, every
-DEF is read through that daemon; a DEF with `daemon=` is read through its
-own address, and the other DEFs follow `--daemon` or read the local file.
-Each DEF sends one `FETCH <file> <CF> <start> <end>` request, in element
-order, after all elements are parsed (GR-35): `<file>` is the DEF's file
-as an absolute path with `.` and `..` resolved, and `<start>` and
-`<end>` are the DEF's own window (its `start=`/`end=` or the graph's
-`--start`/`--end`) as given, not aligned to a step. The step, the reduce
-CF and the data source name are not sent. Requests are never merged: two
-identical DEFs, a DEF that reuses a name (GR-34) and DEFs of one file that
-differ only in data source, CF, `step=`, `start=` or `reduce=` each send
-their own request. Graph and xport send no `FLUSH`, so the daemon's
-`STATS` counters `FlushesReceived` and `UpdatesWritten` do not move. In
-these runs, DEFs that use the same address shared one connection. A fetch
-the daemon refuses ends the run with
-`ERROR: rrdcached@<address>: <daemon message>`; with `-Z` a missing file
-gives unknown values as for a local file. A data source missing from the
-file is reported after its fetch as `ERROR: No DS called '<ds>' in '<file>'`
-with the file name as written. A daemon that cannot be reached is GR-26.
+**GR-37** (bb; compat). Reading through rrdcached. With `--daemon` (or
+`RRDCACHED_ADDRESS` when `--daemon` is not given; an empty `--daemon`
+means none), every DEF is read through that daemon; a DEF with `daemon=`
+is read through its own address, and the other DEFs follow `--daemon` or
+read the local file. After all elements are parsed (GR-35), each DEF in
+element order sends one `FETCH <file> <CF> <start> <end>` request:
+`<file>` is the DEF's file as an absolute path with `.` and `..` resolved
+(cli.md CLI-83), and `<start>` and `<end>` are the DEF's own window (its
+`start=`/`end=` or the graph's `--start`/`--end`) as given, not aligned
+to a step. The step, the reduce CF and the data source name are not
+sent, so the daemon answers with its finest archive for the CF and the
+DEF reduces the rows as GR-47 does. A DEF that reuses an earlier DEF's
+fetch (GR-98) sends no request and takes its data source from the
+earlier reply; every other DEF sends its own request, also when it
+differs from an earlier one only in data source, `step=` or `reduce=`.
+Graph and xport send no `FLUSH`; the daemon writes the file's pending
+updates when it answers the FETCH, so `FlushesReceived` does not move
+while `UpdatesWritten` does. One connection is open at a time: DEFs in a
+row with the same address share it, and a DEF whose address differs from
+the previous DEF's closes it and connects anew (`xport` makes its first
+connection to `--daemon` before any DEF, CLI-81). A fetch the daemon
+refuses ends the run with `ERROR: rrdcached@<address>: <daemon message>`;
+a file name that cannot be resolved ends it with
+`ERROR: realpath(<file>): <reason>`, after the connection is made; with
+`-Z` both give unknown values over the DEF's window, as a missing local
+file does (GR-43). A data source missing from the reply is reported as
+`ERROR: No DS called '<ds>' in '<file>'` with the file name as written.
+A daemon that cannot be reached is GR-26: the DEF reads the file, and the
+error is reported after the output unless a later DEF is answered by its
+daemon, which clears it. The reply itself is read as GR-114 describes.
 Provenance: black-box runs of the reference against `rrdcached` 1.11.0
-through a logging proxy on its Unix socket; there are no vectors, because
-the replay harness runs no daemon. Whether `RRDCACHED_ADDRESS` behaves
-like `--daemon` here, and how DEFs with different addresses share
-connections, were not checked.
+with pending updates, through a logging proxy on its Unix socket
+(`graphs_fetch_through_the_daemon_like_rrdtool` in
+`crates/rondi-cli/tests/rrdcached_fallback.rs`).
 
 **GR-47** (bb; compat). Fetch and reduction of a DEF. The image step is
 the larger of `--step` and (end − start) / width for `graph` (the width
@@ -1878,6 +1888,49 @@ a source named `abcdefghijklmnopqrs`. A name that matches none fails with
 character prints U+FFFD in Rondi where RRDtool prints the raw byte
 (`COMPATIBILITY_DEFECTS.md` RD-022).
 
+**GR-114** (bb; compat). The FETCH reply of GR-37 as the client reads
+it. The status line's number is the count of lines that follow; a
+negative status is the daemon's refusal (CLI-84). The lines must then be
+`FlushVersion`, `Start`, `End`, `Step`, `DSCount` and `DSName`, in this
+order: a header name is compared without regard to case, the space after
+its colon is optional, and a number is read from the start of the value
+with trailing text ignored. Errors are printed as `ERROR: rrdc_fetch:
+<message>`:
+
+- a line that is not `<name>: <value>` or a value without a number:
+  ``Unable to parse header `<name>'``; another name than the expected
+  one: ``Unexpected header line: Expected `<name>', got `<got>'``;
+- a version other than 1:
+  `Don't know how to handle flush format version <n>.`;
+- `Start` after `End`:
+  `Malformed start and end times: start = <start>; end = <end>;`;
+- a step of 0: `Invalid number for Step: 0`; a negative step:
+  `No data returned or headers invalid.`;
+- a data source count of 0 or less: `Invalid number for DSCount: <n>`;
+- fewer names than the count: ``Unable to parse header `DSName'``; the
+  names after the count are ignored, and of two equal names the later
+  is read;
+- a status count other than 6 + (End − Start) / Step (integer division):
+  `Got <count> lines, expected <expected>`;
+- a status of 0, or a reply that ends early:
+  `Premature end of response packet`;
+- a row that is not `<number>:` followed by at least the count of values
+  that RRDtool's number parser reads whole (`nan`, `-nan`, `inf` and
+  `1e400` are read; `U`, `0x1f` and `2e1x` are not):
+  `Cannot parse value line`.
+
+The row times are not used and values past the count are ignored. Row
+*n* is the interval that ends at Start + (*n* + 1) × Step. A Start that is
+not a multiple of Step, which `rrdcached` never sends, is placed at the
+multiple before it: without reduction the first row is then read twice,
+and with reduction (GR-47) the bucket that holds the given Start is
+unknown. Provenance: black-box runs of the reference against a scripted
+daemon that sent each reply above (`graph_daemon` tests in
+`crates/rondi-cli/src/graph_daemon.rs`, `unaligned_daemon_rows` in
+`crates/rondi/src/graph/data.rs`). A reply that announces more rows than
+it sends, on a connection the daemon keeps open, makes the reference
+wait; Rondi waits too.
+
 ## 13. Limits
 
 **GR-90** (bb; platform-specific). Image bytes are not part of the
@@ -2015,6 +2068,9 @@ provenance.
    that duration is rounded was not settled.
 9. **`-Z` with a missing data source** (`def-073`) prints a value from
    another data source of the same file; it may be a reference defect.
+   With `-Z`, a DEF that reuses (GR-98) the fetch of a missing file
+   prints `0.000000` for its average in the reference, locally and
+   through a daemon, where Rondi reads unknown values.
 10. **Message length**: option errors are cut to 47 bytes after `ERROR: `
     (GR-12); whether `invalid option` messages are cut the same way was not
     tested with a long enough name.
@@ -2035,9 +2091,9 @@ provenance.
     1.1, the range of a graph without data (`prep-083` to `-086`). Why the
     image width changes the result when the graph area does not was not
     settled; the vectors pin the three cases.
-14. **rrdcached details** not covered by GR-37: `RRDCACHED_ADDRESS`, DEFs
-    with different daemon addresses, and the exact text of daemon-side
-    fetch errors, which comes from the daemon.
+14. **rrdcached details** are settled by GR-37 and GR-114, except the
+    exact text of daemon-side fetch errors, which comes from the daemon
+    (rrdcached.md).
 15. **`debug=` beyond a DEF at level 1.** Other values on a DEF, and
     `debug=` on other elements, write more diagnostic text; Rondi writes
     only the GR-96 block for a DEF with a non-zero value and nothing for

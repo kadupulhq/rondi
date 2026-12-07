@@ -270,10 +270,39 @@ pub struct Element {
 pub type TimeResolver<'a> =
     &'a dyn Fn(Option<&str>, Option<&str>, i64, i64) -> Result<(i64, i64), String>;
 
-/// Called with a daemon address and file name before a DEF reads the file.
-/// `Ok(Some(message))` means the daemon could not be reached: the file is
-/// read directly and the message is kept as [`Graph::pending_error`].
-pub type DaemonHook<'a> = &'a mut dyn FnMut(&str, &str) -> Result<Option<String>, StoreError>;
+/// What a DEF asks its rrdcached for (GR-37).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DaemonRequest<'a> {
+    pub address: &'a str,
+    /// The file name as written in the DEF.
+    pub file: &'a str,
+    pub cf: &'a str,
+    pub start: i64,
+    pub end: i64,
+    /// The data sources whose values are kept: the DEF's own first, then
+    /// those of later DEFs that may reuse this fetch (GR-98).
+    pub ds: &'a [&'a str],
+}
+
+/// How a daemon request ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DaemonRead {
+    /// The daemon's rows, one column for each data source asked for:
+    /// `column[n]` ends at `start + (n + 1) * step`. A column is `None`
+    /// when the reply names no such data source.
+    Fetched {
+        start: i64,
+        step: u64,
+        columns: Vec<Option<Vec<f64>>>,
+    },
+    /// The daemon could not be reached: the file is read directly and the
+    /// message is kept as [`Graph::pending_error`] (GR-26).
+    Unreachable(String),
+}
+
+/// Called for each DEF that reads through a daemon. An error is the
+/// DEF's read error: it ends the run, or with `-Z` gives unknown values.
+pub type DaemonHook<'a> = &'a mut dyn FnMut(&DaemonRequest<'_>) -> Result<DaemonRead, StoreError>;
 
 /// A script failure; the text is printed after `ERROR: `.
 #[derive(Debug, Clone, PartialEq, Eq)]
