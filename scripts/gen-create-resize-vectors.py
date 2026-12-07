@@ -1386,10 +1386,10 @@ def hw_cases():
     add("update", "hwtwo.rrd", *wave(40), inputs=["hwtwo"], note="HW-24", **pend)
     add("update", "hwtwo.rrd", *wave(30, spike=(20, 23)), inputs=["hwtwo"],
         note="HW-24", **pend)
-    # Rondi updates hwperm but reads the deviation of HW-25 differently, so
-    # FAILURES rows differ.
+    # FAILURES reads the deviation in file order (HW-25), which the spikes
+    # show.
     add("update", "hwperm.rrd", *wave(40, spike=(25, 27)), inputs=["hwperm"],
-        expect="divergent", note="HW-25")
+        note="HW-25")
     add("update", "hwperm.rrd", *wave(40), inputs=["hwperm"], note="HW-25")
     add("update", "hwshift.rrd", *wave(40), inputs=["hwshift"], note="HW-26", **pend)
     return c

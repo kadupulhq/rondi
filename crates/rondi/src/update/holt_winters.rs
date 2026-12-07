@@ -416,6 +416,11 @@ impl Model {
         }
     }
 
+    /// The coefficient that leaves a level unchanged.
+    fn identity(self) -> f64 {
+        if self.multiplicative { 1.0 } else { 0.0 }
+    }
+
     /// *a* ⊗ *b*: the level with the season put in.
     fn apply(self, a: f64, b: f64) -> f64 {
         if self.multiplicative { a * b } else { a + b }
@@ -445,6 +450,16 @@ impl Level {
         }
     }
 
+    /// The intercept, slope and NaN count (words 2, 4 and 6).
+    fn current(&self) -> (f64, f64, u64) {
+        (self.intercept, self.slope, self.nan_count)
+    }
+
+    /// The last intercept, slope and NaN count (words 3, 5 and 7).
+    fn previous(&self) -> (f64, f64, u64) {
+        (self.last_intercept, self.last_slope, self.last_nan_count)
+    }
+
     fn write(&self, prep: &mut RrdCdpPrepInfo) {
         prep.set_f64(cdp::INTERCEPT, self.intercept);
         prep.set_f64(cdp::LAST_INTERCEPT, self.last_intercept);
@@ -459,9 +474,6 @@ impl Level {
 struct Learned {
     /// The prediction *p* the prediction archive writes.
     written: f64,
-    /// The prediction *p̂* the deviation and failure check use; `None` when
-    /// HW-12 gives none.
-    used: Option<f64>,
     /// The new coefficient *s'*.
     season: f64,
 }
@@ -490,7 +502,6 @@ fn learn(
         if x.is_nan() {
             return Learned {
                 written: rrd_nan(),
-                used: None,
                 season: s,
             };
         }
@@ -501,16 +512,8 @@ fn learn(
         level.nan_count = 1;
         level.last_nan_count = 1;
         let deseasoned = model.remove(x, level.intercept);
-        // Compatibility: with the coefficient unknown there is no
-        // prediction for the deviation, which is then the unknown value
-        // itself rather than one derived from it; on x86_64 the two differ
-        // in sign.
-        // Provenance: black-box compatibility test (x86_64 probes of
-        // hwtune after tune --aberrant-reset and with patched intercept,
-        // season and deviation words).
         return Learned {
             written: rrd_nan(),
-            used: (!s.is_nan()).then(|| model.apply(x, s)),
             season: if s.is_nan() {
                 deseasoned
             } else {
@@ -523,14 +526,12 @@ fn learn(
     if level.slope.is_nan() {
         return Learned {
             written: rrd_nan(),
-            used: None,
             season: if x.is_nan() { s } else { rrd_nan() },
         };
     }
     if s.is_nan() {
         return Learned {
             written: rrd_nan(),
-            used: None,
             season: model.remove(x, level.intercept),
         };
     }
@@ -538,7 +539,6 @@ fn learn(
     let prediction = model.apply(base, s);
     let learned = |season| Learned {
         written: prediction,
-        used: Some(prediction),
         season,
     };
     if x.is_nan() {
@@ -553,6 +553,25 @@ fn learn(
     );
     level.nan_count = 1;
     learned(blend(gamma, model.remove(x, level.intercept), s))
+}
+
+/// The prediction *p̂* from an intercept, slope and NaN count and the
+/// coefficient `s`; `None` when any of the three values is unknown.
+// Compatibility: the deviation and the failure check compute the prediction
+// from the prediction archive's words, so a level made by this PDP (HW-12
+// case 1) predicts x ⊗ s, and an unknown intercept, slope or coefficient
+// leaves no prediction.
+// Provenance: black-box; docs/compatibility/holt-winters.md HW-12, HW-25.
+// Compatibility: with no prediction the deviation is the unknown value
+// itself rather than one derived from it; on x86_64 the two differ in sign.
+// Provenance: black-box compatibility test (x86_64 probes of hwtune after
+// tune --aberrant-reset and with patched intercept, season and deviation
+// words).
+fn predict((intercept, slope, nan_count): (f64, f64, u64), s: f64, model: Model) -> Option<f64> {
+    if intercept.is_nan() || slope.is_nan() || s.is_nan() {
+        return None;
+    }
+    Some(model.apply(rrd_mul_add(nan_count as f64, slope, intercept), s))
 }
 
 /// The new deviation from the value `x`, the prediction `p` the deviation
@@ -852,19 +871,54 @@ fn learn_source(
             .map_or_else(rrd_nan, |prep| prep.word_f64(cdp::SEASONAL))
     };
     let (s, d) = (coefficient(group.seasonal), coefficient(group.dev_seasonal));
+    let failures_before = step
+        .failures_source
+        .and_then(|source| archives[source].cdp_prep.get(ds))
+        .map(|prep| {
+            [
+                prep.word_f64(cdp::SEASONAL),
+                prep.word_f64(cdp::LAST_SEASONAL),
+            ]
+        });
     let Some(prep) = archives[group.prediction].cdp_prep.get_mut(ds) else {
         return;
     };
     let mut level = Level::read(prep);
+    let before = level;
     let learned = learn(
         &mut level, x, s, step.alpha, step.beta, step.gamma, step.model,
     );
-    let season = learned.season;
+    // Compatibility: a SEASONAL archive that comes before its prediction
+    // archive in the file sees the intercept before this PDP; when that is
+    // unknown and the value known, the new coefficient is the identity of
+    // the model (0, or 1 for MHWPREDICT), unblended.
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-25.
+    let season = if group
+        .seasonal
+        .is_some_and(|seasonal| seasonal < group.prediction)
+        && before.intercept.is_nan()
+        && !x.is_nan()
+    {
+        step.model.identity()
+    } else {
+        learned.season
+    };
     level.write(prep);
     store_result(prep, step.pdp, step.run.len, learned.written);
     put(values, Some(group.prediction), learned.written);
 
-    let deviation = deviate(x, learned.used, d, step.gamma_dev);
+    // Each archive sees the prediction archive's state as it stands at its
+    // own turn in file order (HW-25).
+    let seen_by = |reader: Option<usize>| {
+        let level = if reader.is_some_and(|reader| reader < group.prediction) {
+            before.current()
+        } else {
+            level.previous()
+        };
+        predict(level, s, step.model)
+    };
+    let deviation = deviate(x, seen_by(group.dev_seasonal), d, step.gamma_dev);
+    let failure_prediction = seen_by(group.failures);
     let season_writes = [
         (
             SeasonWrite {
@@ -889,7 +943,15 @@ fn learn_source(
         carry_season(step, archives, store, &write, ds, values);
     }
     carry_dev_predict(step, archives, values, ds);
-    carry_failures(step, archives, values, ds, x, learned.used);
+    carry_failures(
+        step,
+        archives,
+        values,
+        ds,
+        x,
+        failure_prediction,
+        failures_before,
+    );
 }
 
 /// The new coefficient or deviation of one season archive for one DS.
@@ -966,30 +1028,47 @@ fn carry_dev_predict(
 // Provenance: black-box compatibility test (vectors 037 to 046;
 // hwimp, hwfail and hwsw0 with the DEVPREDICT and FAILURES links
 // patched to each archive).
+// Compatibility: the archives take their turn in file order, so FAILURES
+// sees the linked archive's words as they stand at its own turn (`before`
+// holds them as they were before this PDP), and reads word 3 when the
+// SEASONAL archive comes before FAILURES in the file and word 2 when it
+// comes after.
+// Provenance: black-box; docs/compatibility/holt-winters.md HW-25.
 fn carry_failures(
     step: &PdpStep<'_>,
     archives: &mut [RrdArchiveInfo],
     values: &mut PdpValues,
     ds: usize,
     x: f64,
-    used: Option<f64>,
+    predicted: Option<f64>,
+    before: Option<[f64; 2]>,
 ) {
     let Some(index) = step.group.failures else {
         return;
     };
+    let word = usize::from(step.group.seasonal.is_some_and(|seasonal| seasonal < index));
     let band = step
         .failures_source
         .filter(|&source| Group::dependent(archives, source) == Some(step.group.prediction))
         .map(|source| {
-            archives[source]
-                .cdp_prep
-                .get(ds)
-                .map_or_else(rrd_nan, |prep| prep.word_f64(cdp::LAST_SEASONAL))
+            let words = match before {
+                Some(before) if source > index => before,
+                _ => archives[source].cdp_prep.get(ds).map_or_else(
+                    || [rrd_nan(); 2],
+                    |prep| {
+                        [
+                            prep.word_f64(cdp::SEASONAL),
+                            prep.word_f64(cdp::LAST_SEASONAL),
+                        ]
+                    },
+                ),
+            };
+            words[word]
         });
     if let Some(prep) = archives[index].cdp_prep.get_mut(ds) {
         let flag = match band {
             Some(d) => {
-                let violated = violates(x, used, d, step.delta_pos, step.delta_neg);
+                let violated = violates(x, predicted, d, step.delta_pos, step.delta_neg);
                 record_failure(prep, step.window, step.threshold, violated)
             }
             None => x,
@@ -1416,6 +1495,59 @@ mod tests {
             let written = learn_one(&mut archives, &mut rows, 14.0);
             assert_eq!(written[2].1[0].to_bits(), rrd_nan().to_bits(), "d = {d}");
         }
+    }
+
+    /// The additive group stored as SEASONAL, DEVSEASONAL, HWPREDICT,
+    /// FAILURES, DEVPREDICT, with its links renumbered.
+    fn reordered_group() -> Vec<RrdArchiveInfo> {
+        let mut group = additive_group();
+        let mut archives = vec![
+            group[1].clone(),
+            group[2].clone(),
+            group[0].clone(),
+            group.remove(4),
+            group.remove(3),
+        ];
+        for (index, link) in [(0, 2), (1, 2), (2, 0), (3, 1), (4, 1)] {
+            archives[index].param_words[param::DEPENDENT] = link;
+        }
+        archives
+    }
+
+    #[test]
+    fn archives_before_the_prediction_see_its_old_intercept() {
+        // HW-25: with I unknown and x known, SEASONAL before the prediction
+        // archive writes the identity coefficient unblended, and
+        // DEVSEASONAL and FAILURES before it have no prediction.
+        let mut archives = reordered_group();
+        let prep = &mut archives[2].cdp_prep[0];
+        prep.set_f64(cdp::INTERCEPT, rrd_nan());
+        let mut rows = seasons(&[7.0, 8.0, 9.0, 10.0], &[5.0, 6.0, 7.0, 8.0]);
+        let written = learn_one(&mut archives, &mut rows, 14.0);
+        assert_eq!(written[0], (0, vec![0.0]));
+        assert!(written[1].1[0].is_nan());
+        assert!(written[2].1[0].is_nan());
+        assert_eq!(written[3], (3, vec![0.0]));
+        assert_eq!(archives[2].cdp_prep[0].word_f64(cdp::INTERCEPT), 14.0);
+    }
+
+    #[test]
+    fn failures_read_the_deviation_at_their_turn() {
+        // HW-25: FAILURES before DEVSEASONAL, with SEASONAL before it, reads
+        // DEVSEASONAL's word 3, the previous PDP's deviation (0.25), so
+        // |14 − 13| = 1 exceeds 2 · 0.25 and is a violation; in file order
+        // of section 2 the deviation used is 1 and it is not.
+        let mut archives = additive_group();
+        archives.swap(2, 4);
+        for (index, link) in [(0, 1), (1, 0), (2, 4), (3, 4), (4, 0)] {
+            archives[index].param_words[param::DEPENDENT] = link;
+        }
+        let mut rows = seasons(&[7.0, 8.0, 9.0, 10.0], &[5.0, 6.0, 7.0, 8.0]);
+        learn_one(&mut archives, &mut rows, 14.0);
+        assert_eq!(
+            crate::holt_winters::failure_history(&archives[2].cdp_prep[0], 9)[0],
+            1
+        );
     }
 
     #[test]

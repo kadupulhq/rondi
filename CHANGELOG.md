@@ -26,6 +26,10 @@ follows [Semantic Versioning](VERSIONING.md).
 - PNG `graph` and `graphv` render any image up to 32767 pixels per side, as RRDtool does, instead of refusing more than 16777216 pixels (RD-016); larger sides give RRDtool's Cairo error.
 - The `xport` writer, the data formats of `graph --imgformat` and `--add-jsontime`, and the `graphv` keys are reimplemented from `docs/compatibility/graph.md` GR-102 to GR-112. Output now matches RRDtool where it did not before: leading white space is dropped from column names and line entries, long `--x-grid` time labels are cut per platform and byte for byte, the XML and JSON `start` and `end` lines are limited to 255 bytes, `--add-jsontime` repeats the print output, and a named data export file is created empty when the export fails after the data stage starts.
 
+### Fixed
+
+- `update` takes a file's Holt-Winters archives in file order, as RRDtool 1.11.0 does, so a FAILURES, DEVSEASONAL or SEASONAL archive stored before the archives it reads gets RRDtool's failure history, deviation and coefficient (`docs/compatibility/holt-winters.md` HW-25).
+
 ### Security
 
 - Output paths (graph, export, dump, restore, resize) refuse a character device owned by another user, other than `/dev/null`, so a symbolic link planted at an output path can no longer send RRD data to another user's terminal.

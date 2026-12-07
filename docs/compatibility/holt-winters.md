@@ -4,10 +4,9 @@ Status: complete for create-time state (section 1), `info` and `dump`
 output (section 1a), `update` (sections 2 and 3) and `tune` (section 4).
 Rondi implements `create`, `info`, `dump`, `update` and `tune` for these
 archives. Section 5 (several PDPs per row, several groups, other archive
-orders, links to the wrong type) is specified but implementation pending,
-except where its rules say otherwise; structure changes by `tune` are in
-[`tune-modify.md`](tune-modify.md) TM-68 to TM-74, which Rondi implements
-(it can produce the files of section 5, whose `update` it still refuses).
+orders, links to the wrong type) is specified; Rondi implements HW-25,
+and HW-22, HW-24 and HW-26 are implementation pending; structure changes by `tune` are in
+[`tune-modify.md`](tune-modify.md) TM-68 to TM-74, which Rondi implements.
 `fetch` and `restore` of these archives are covered by the vectors and by
 the specifications of those commands, not restated here.
 
@@ -680,7 +679,7 @@ SEASONAL adds its mean to the prediction archive it links to. Vectors `220`
 and `221` (`unsupported`; Rondi refuses a file with two prediction
 archives).
 
-**HW-25** (black-box; must, implementation pending for FAILURES). Archive
+**HW-25** (black-box; must). Archive
 order. For each PDP the Holt-Winters archives are processed one at a time
 in file order. Each reads another archive's CDP words as they stand at its
 own turn: an archive earlier in the file has already been updated for
@@ -689,20 +688,36 @@ this PDP, a later one has not. The words read (RS-53 slots) are:
 | Archive | Reads |
 |---|---|
 | prediction | *s*: word 3 of its SEASONAL when that precedes it, else word 2 |
-| SEASONAL | when its prediction archive precedes it, the new level from that archive's word 2 instead of computing it (HW-12) |
+| SEASONAL | when its prediction archive precedes it, the new level from that archive's word 2 instead of computing it (HW-12); when it follows, the intercept as word 2 holds it before the PDP (below) |
 | DEVSEASONAL | *I*, *T*, *n* of HW-12 from its prediction archive's words 3, 5 and 7 when that precedes it, else words 2, 4 and 6; *s* as the prediction archive reads it |
 | DEVPREDICT | word 3 of the archive it links to when that precedes it, else word 2 |
-| FAILURES | the deviation *d* of HW-14: word 3 of its DEVSEASONAL when the SEASONAL archive (the one the prediction archive links to) precedes the FAILURES archive, else word 2; *p̂* as DEVSEASONAL reads it |
+| FAILURES | the deviation *d* of HW-14: word 3 of its DEVSEASONAL when the SEASONAL archive (the one the prediction archive links to) precedes the FAILURES archive, else word 2; *p̂* from the prediction archive's words by DEVSEASONAL's rule, applied at the FAILURES archive's own turn |
 
-Every choice but the last reads the value sections 2 and 3 use, so only
-FAILURES depends on the order: when exactly one of SEASONAL and DEVSEASONAL
-precedes FAILURES, *d* is the previous PDP's deviation (DEVSEASONAL after
-FAILURES) or the coefficient prefetched for the next position (DEVSEASONAL
-before, SEASONAL after). Checked for runs of one and two PDPs (HW-20); in
-runs of three or more FAILURES writes 0 in any order (HW-21). Rondi
-updates such files but reads the deviation in the order-independent way, so
-its FAILURES history differs (vector `222`, `divergent`; `223` without
-spikes matches).
+DEVSEASONAL and FAILURES compute *p̂* = (*I* + *n*·*T*) ⊗ *s* (an fma,
+HW-19) from the three words they read, and there is no *p̂* when any of
+*I*, *T* and *s* is unknown (HW-13, HW-14). In the order of sections 2 and
+3 this is the *p̂* of HW-12: after case 1 the words 3, 5 and 7 hold *x*, 0
+and 1. These choices differ from sections 2 and 3 in three ways:
+
+- FAILURES' deviation: when exactly one of SEASONAL and DEVSEASONAL
+  precedes FAILURES, *d* is the previous PDP's deviation (DEVSEASONAL after
+  FAILURES) or the deviation prefetched for the next position (DEVSEASONAL
+  before, SEASONAL after).
+- HW-12 case 1 with a known *x* (an unknown intercept): DEVSEASONAL or
+  FAILURES before the prediction archive still sees the unknown intercept,
+  so it has no *p̂*: DEVSEASONAL writes an unknown deviation and FAILURES
+  records no violation.
+- The same case for a SEASONAL archive before its prediction archive: the
+  new coefficient *s'* is 0 (`HWPREDICT`) or 1 (`MHWPREDICT`), not blended
+  with a known *s* and not subject to HW-12a, so a first value of 0 or
+  below still gives 1. An unknown *x* keeps *s'* = *s* as in case 1.
+
+Checked for runs of one and two PDPs (HW-20); in runs of three or more
+FAILURES writes 0 in any order (HW-21). Vectors `222` (spikes) and `223`
+(`hwperm`); probes of SEASONAL before `HWPREDICT` and `MHWPREDICT` with
+first values 7, 0, −3 and unknown, and after `tune --alpha nan` with a known
+season; and random archive orders of one explicit group compared byte for
+byte by `hw_update_differential` (see Vectors).
 
 **HW-26** (black-box; must, implementation pending). Links that name the
 wrong type. DEVPREDICT and FAILURES are covered by the Open questions
@@ -808,9 +823,9 @@ correctly rounded parse in the last bit). Every `tune` case's
 status, error text and changed fields were checked against section 4,
 and the probes behind it were run on all three builds. Rondi implements `info`, `dump`, `update` and `tune` for these archives;
 `fetch` reads their stored rows as it does any classic archive's, and its
-six cases match. 212 cases are `same`, 6 are `clean-error` (`info`, `dump` and `update` on the
-crafted files with window lengths above 28, HW-5), 6 are `unsupported`
-and one is `divergent` (section 5, below). rrdcached's `TUNE` is
+six cases match. 213 cases are `same`, 6 are `clean-error` (`info`, `dump` and `update` on the
+crafted files with window lengths above 28, HW-5) and 6 are `unsupported`
+(section 5, below). rrdcached's `TUNE` is
 compared with upstream rrdcached by `tune_holt_winters_options_like_rrdcached`.
 
 Black-box evidence for the dependency links: the probes
@@ -839,9 +854,8 @@ per row; HW-22), `hwtwo` (two implicit groups after `tune --smoothing-window 0.6
 `hwperm` (an explicit group stored as SEASONAL, FAILURES, DEVPREDICT,
 DEVSEASONAL, HWPREDICT with valid links; HW-25) and `hwshift` (an implicit
 group after `tune DELRRA:0`, whose links are one off; HW-26). Rondi
-refuses all but `hwperm` (`unsupported`, with the rule as the note); on
-`hwperm` it differs in the FAILURES history when spikes make the
-deviation matter (`222`, `divergent`) and matches otherwise (`223`). The
+refuses all but `hwperm` (`unsupported`, with the rule as the note) and
+matches both `hwperm` cases (`222` with spikes, `223` without). The
 model reproduces `217`, `218` and `220` to `223` byte for byte from the
 CDP records on, on macOS arm64 and with the x86_64 overrides. Before the
 vectors, it matched RRDtool on 260 random series on stretched files (one
