@@ -635,8 +635,8 @@ fn holt_winters_groups(info: &RrdInfo, kinds: &[ArchiveKind]) -> Result<Vec<Grou
     }
     let groups = Group::find_all(kinds, &info.archives).ok_or_else(|| {
         StoreError::RrdUnsupported(
-            "Holt-Winters archives that do not form groups of one prediction archive linked \
-             with at most one SEASONAL and one DEVSEASONAL archive are not supported by Rondi"
+            "Holt-Winters archives whose dependency links name an archive of a type, or an \
+             index, that Rondi does not model are not supported by Rondi"
                 .into(),
         )
     })?;
@@ -675,16 +675,6 @@ fn holt_winters_groups(info: &RrdInfo, kinds: &[ArchiveKind]) -> Result<Vec<Grou
     // and FAILURES links are followed.
     // Provenance: black-box compatibility test (hwimp with each link
     // patched); docs/compatibility/holt-winters.md Open questions.
-    if !groups
-        .iter()
-        .all(|group| group.season_links_match_types(&info.archives))
-    {
-        return Err(StoreError::RrdUnsupported(
-            "Holt-Winters prediction or season archives whose dependent_rra_idx names an \
-             archive of another type are not supported by Rondi"
-                .into(),
-        ));
-    }
     Ok(groups)
 }
 
@@ -840,7 +830,7 @@ fn apply(
         seasons,
         triggered: false,
     };
-    let result = apply_arguments(&mut command, input, skip_past_updates, summaries);
+    let mut result = apply_arguments(&mut command, input, skip_past_updates, summaries);
     // The archives' CDP entries and current rows are encoded once, after
     // the last argument. An argument that fails before consolidating has
     // not changed them, and only header spans marked by an argument are
@@ -853,8 +843,11 @@ fn apply(
     // Provenance: specification (docs/compatibility/holt-winters.md HW-18;
     // the failure rule is the Holt-Winters plan's ruling on HW-18's open
     // point).
+    // Compatibility: a smoothing pass that fails (HW-26) still stores the
+    // command's updates and the rows it smoothed before failing.
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-26.
     if result.is_ok() && command.triggered {
-        smooth(
+        result = smooth(
             &command.groups,
             &mut command.info.archives,
             &mut command.seasons,

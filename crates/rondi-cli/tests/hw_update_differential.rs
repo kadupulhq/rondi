@@ -1,14 +1,15 @@
 #![cfg(unix)]
 //! Random `update` commands on files with Holt-Winters archives in other
-//! archive orders, in several groups and with several PDPs per row
-//! (docs/compatibility/holt-winters.md HW-22, HW-24, HW-25), compared
-//! with RRDtool 1.11.0. RRDtool creates each file, Rondi and RRDtool update
-//! byte-identical copies, and the exit status, error text and file bytes
-//! must match after every command. The files are not masked: both sides
-//! start from the same bytes, so even the creation-time random rows and
-//! smoothing indexes (HW-2) are shared. The generator is seeded, so a
-//! failure reproduces. Skipped without an `rrdtool` on PATH unless
-//! `RONDI_REQUIRE_ORACLE=1`.
+//! archive orders, in several groups, with several PDPs per row and with
+//! links to the wrong type (docs/compatibility/holt-winters.md HW-22,
+//! HW-24 to HW-26), compared with RRDtool 1.11.0. RRDtool creates each
+//! file, Rondi and RRDtool update byte-identical copies, and the exit
+//! status, error text and file bytes must match after every command. Rondi
+//! refuses a pinned number of the files with wrong links. The files
+//! are not masked: both sides start from the same bytes, so even the
+//! creation-time random rows and smoothing indexes (HW-2) are shared. The
+//! generator is seeded, so a failure reproduces. Skipped without an
+//! `rrdtool` on PATH unless `RONDI_REQUIRE_ORACLE=1`.
 
 mod common;
 
@@ -66,6 +67,8 @@ struct Shape {
     extra_leaves: bool,
     /// Whether DEVPREDICT and FAILURES may link to any archive.
     wild_leaves: bool,
+    /// Whether every archive may link to any archive.
+    wild_links: bool,
 }
 
 /// An explicit group numbered `group`: prediction `P`, `S`easonal,
@@ -194,6 +197,9 @@ fn definitions(rng: &mut Rng, shape: Shape) -> Vec<String> {
             ),
             Some(member) => {
                 let target = match member.link {
+                    Link::Role(_) if shape.wild_links && rng.chance(35) => {
+                        rng.below(archives.len())
+                    }
                     Link::Role(role) => position(member.group, role),
                     Link::Any => rng.below(archives.len()),
                 };
@@ -251,30 +257,55 @@ fn run(program: &Path, args: &[&str]) -> (Option<i32>, String) {
     )
 }
 
-/// Creates `count` files from `definitions` with RRDtool and updates a
-/// copy with each program; returns the failures.
-///
-/// With `stretch`, the file is created at a step of 20, 30 or 40 seconds,
-/// given some updates and then set to a step of 10 by `tune`, so every
-/// archive takes two to four times as many PDPs per row (tune-modify.md
-/// TM-74).
+/// How [`differ`] prepares each file after `create`.
+#[derive(Clone, Copy, PartialEq)]
+enum Setup {
+    /// As created.
+    Fresh,
+    /// Created at a step of 20, 30 or 40 seconds, given some updates and
+    /// then set to a step of 10 by `tune`, so every archive takes two to
+    /// four times as many PDPs per row (tune-modify.md TM-74).
+    Stretched,
+    /// Some of the classic archives before the first Holt-Winters archive
+    /// deleted by `tune DELRRA`, which leaves the links of the archives
+    /// after them naming the archive after the one they named (TM-68), and
+    /// sometimes a smoothing window set by `tune --smoothing-window`.
+    Deleted,
+}
+
+/// What [`differ`] found: the files that differ, and how many Rondi
+/// refused (only counted when the caller allows refusals).
+struct Outcome {
+    failures: Vec<String>,
+    refused: usize,
+}
+
+/// Creates `count` files from `definitions` with RRDtool, prepares them as
+/// `setup` says and updates a copy with each program. With `refusals`, a
+/// file Rondi refuses to update is counted rather than failed.
 fn differ(
     seed: u64,
     count: usize,
-    stretch: bool,
+    setup: Setup,
+    refusals: bool,
     definitions: impl Fn(&mut Rng) -> Vec<String>,
-) -> Vec<String> {
+) -> Outcome {
     let temp = tempfile::tempdir().unwrap();
     let rondi = temp.path().join("rrdtool");
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rondi"), &rondi).unwrap();
     let oracle = Path::new("rrdtool");
     let mut rng = Rng(seed);
     let mut failures = Vec::new();
+    let mut refused = 0;
     for case in 0..count {
         let sources = rng.pick(&[1, 1, 2]);
         let definitions = definitions(&mut rng);
         let source = temp.path().join("source.rrd");
-        let step: u64 = if stretch { rng.pick(&[20, 30, 40]) } else { 10 };
+        let step: u64 = if setup == Setup::Stretched {
+            rng.pick(&[20, 30, 40])
+        } else {
+            10
+        };
         let mut create = vec![
             "create".to_owned(),
             source.display().to_string(),
@@ -292,7 +323,31 @@ fn differ(
         let (status, stderr) = run(oracle, &args);
         assert_eq!(status, Some(0), "{args:?}: {stderr}");
         let mut time = 1_000_000_000;
-        if stretch {
+        if setup == Setup::Deleted {
+            let source = source.display().to_string();
+            let classic = definitions
+                .iter()
+                .take_while(|definition| !definition.contains("PREDICT"))
+                .count();
+            let mut tunes = Vec::new();
+            if rng.chance(50) {
+                let window = rng.pick(&["0", "0.3", "1"]);
+                tunes.push(vec!["--smoothing-window".to_owned(), window.into()]);
+            }
+            // Highest first, so each index names the archive it did.
+            for index in (0..classic).rev() {
+                if rng.chance(60) {
+                    tunes.push(vec![format!("DELRRA:{index}")]);
+                }
+            }
+            for tune in tunes {
+                let mut args = vec!["tune", source.as_str()];
+                args.extend(tune.iter().map(String::as_str));
+                let (status, stderr) = run(oracle, &args);
+                assert_eq!(status, Some(0), "{args:?}: {stderr}");
+            }
+        }
+        if setup == Setup::Stretched {
             let source = source.display().to_string();
             let mut update = vec!["update".to_owned(), source.clone()];
             for i in 0..rng.below(40) as u64 {
@@ -338,6 +393,10 @@ fn differ(
                     )
                 })
                 .collect();
+            if refusals && results[1].1.contains("not supported by Rondi") {
+                refused += 1;
+                break;
+            }
             if results[0] != results[1] {
                 failures.push(format!(
                     "case {case}, command {number}: {definitions:?}\n  commands {commands:?}\n  \
@@ -356,7 +415,7 @@ fn differ(
             }
         }
     }
-    failures
+    Outcome { failures, refused }
 }
 
 fn oracle_available() -> bool {
@@ -370,7 +429,12 @@ fn oracle_available() -> bool {
     true
 }
 
-fn report(failures: &[String]) {
+/// Fails on any differing file, and unless Rondi refused exactly
+/// `refused` files: the generator is seeded, so a change in what Rondi
+/// refuses shows here.
+fn report(outcome: &Outcome, refused: usize) {
+    let failures = &outcome.failures;
+    assert_eq!(outcome.refused, refused, "files Rondi refused");
     assert!(
         failures.is_empty(),
         "{} files differ:\n{}",
@@ -395,10 +459,12 @@ fn reordered_groups_update_like_rrdtool() {
         groups: 1,
         extra_leaves: false,
         wild_leaves: true,
+        wild_links: false,
     };
-    report(&differ(0x5eed_4425_0000_0001, 40, false, |rng| {
+    let outcome = differ(0x5eed_4425_0000_0001, 40, Setup::Fresh, false, |rng| {
         definitions(rng, shape)
-    }));
+    });
+    report(&outcome, 0);
 }
 
 /// HW-24: two or three groups, explicit in a random order or implicit,
@@ -408,14 +474,16 @@ fn several_groups_update_like_rrdtool() {
     if !oracle_available() {
         return;
     }
-    report(&differ(0x5eed_4424_0000_0001, 40, false, |rng| {
+    let outcome = differ(0x5eed_4424_0000_0001, 40, Setup::Fresh, false, |rng| {
         let shape = Shape {
             groups: 2 + rng.below(2),
             extra_leaves: true,
             wild_leaves: false,
+            wild_links: false,
         };
         definitions(rng, shape)
-    }));
+    });
+    report(&outcome, 0);
 }
 
 /// HW-22: one or two groups, every archive stretched to two to four PDPs
@@ -425,12 +493,63 @@ fn stretched_groups_update_like_rrdtool() {
     if !oracle_available() {
         return;
     }
-    report(&differ(0x5eed_4422_0000_0001, 40, true, |rng| {
+    let outcome = differ(0x5eed_4422_0000_0001, 40, Setup::Stretched, false, |rng| {
         let shape = Shape {
             groups: 1 + rng.below(2),
             extra_leaves: false,
             wild_leaves: false,
+            wild_links: false,
         };
         definitions(rng, shape)
-    }));
+    });
+    report(&outcome, 0);
+}
+
+/// HW-26: explicit groups whose archives may link to any archive, of
+/// which Rondi refuses the shapes it does not model.
+#[test]
+fn wrong_links_update_like_rrdtool() {
+    if !oracle_available() {
+        return;
+    }
+    let outcome = differ(0x5eed_4426_0000_0001, 60, Setup::Fresh, true, |rng| {
+        let shape = Shape {
+            groups: 1 + rng.below(2),
+            extra_leaves: false,
+            wild_leaves: true,
+            wild_links: true,
+        };
+        definitions(rng, shape)
+    });
+    report(&outcome, 26);
+}
+
+/// HW-26: implicit groups after classic archives that `tune DELRRA`
+/// deletes, shifting their links.
+#[test]
+fn shifted_links_update_like_rrdtool() {
+    if !oracle_available() {
+        return;
+    }
+    let outcome = differ(0x5eed_4426_0000_0002, 40, Setup::Deleted, true, |rng| {
+        let mut out: Vec<String> = (0..1 + rng.below(3))
+            .map(|_| {
+                format!(
+                    "RRA:{}:0.5:{}:10",
+                    rng.pick(&["AVERAGE", "MAX", "LAST"]),
+                    rng.pick(&[1, 3])
+                )
+            })
+            .collect();
+        for _ in 0..1 + rng.below(2) {
+            let period = rng.pick(&[3, 4, 5, 10]);
+            out.push(format!(
+                "RRA:{}:{}:0.5:0.1:{period}",
+                rng.pick(&["HWPREDICT", "MHWPREDICT"]),
+                rng.pick(&[period, 12, 30]),
+            ));
+        }
+        out
+    });
+    report(&outcome, 6);
 }

@@ -132,14 +132,28 @@ None known. No context saw RRDtool C source.
 - Divergent cases: the CR-35 rejections apply to `tune` words too; Rondi
   stores `seasonal_smooth_idx` 0 in added season archives (TM-72).
 - Exposure: none.
+## Section 5 in `update` (HW-22, HW-24 to HW-26)
+
+- Method: implemented from `holt-winters.md` section 5 and black-box runs
+  of RRDtool 1.11.0 (macOS arm64, and the Linux x86_64 oracle image). New
+  rules found by probing were written into the specification first, in
+  implementation-neutral language: the views of the prediction state each
+  reader takes in file order (HW-25), DEVPREDICT reading a later archive's
+  word 2 before the PDP, detached season archives, the prediction reading
+  the archive its link names, and the smoothing-pass failure (HW-26).
+- Probes: `updatev` and `dump` of patched and `tune DELRRA` files, one
+  update per argument; seeded random files of each shape updated by both
+  programs with exit status, error text and file bytes compared. The
+  committed differential test `hw_update_differential` keeps a seeded
+  sample of each shape.
+- Commits: one per rule, in the order HW-25, HW-24, HW-22, HW-26.
+- Exposure: none. No context opened RRDtool C source.
 
 ## Remaining refusals
 
-- `update` of the files of `holt-winters.md` section 5 (several groups,
-  several PDPs per row), which `tune` can now produce.
-- `update` of files whose prediction, SEASONAL or DEVSEASONAL archive
-  links to an archive of the wrong type (`rrdtool create` can produce a
-  misnumbered index, so these are not only crafted).
+- `update` of groups whose archives differ in PDPs per row (HW-23, open)
+  and of the links HW-26 lists as unmodelled, among them links past the
+  last archive.
 
 ## Verification
 

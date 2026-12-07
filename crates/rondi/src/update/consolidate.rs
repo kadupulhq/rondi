@@ -497,13 +497,6 @@ fn write_group_rows(
     Ok(())
 }
 
-/// Whether archive `index` belongs to a group updated as HW-22 says.
-fn stretched(groups: &[Group], index: usize) -> bool {
-    groups
-        .iter()
-        .any(|group| group.stretched && group.archives().any(|member| member == index))
-}
-
 /// Consolidates one run into an archive of a group whose archives all take
 /// more than one PDP per row: as a `LAST` archive, except that a season
 /// archive writes no row when the run completes two or more, and that its
@@ -530,48 +523,30 @@ fn consolidate_stretched(
     seasons: &mut Seasons,
     triggered: &mut bool,
 ) -> Result<(), RowPastEnd> {
-    let last = ArchiveKind::Classic(Cf::Last);
-    if !season {
-        return consolidate_run(
-            index,
-            archive,
-            last,
-            run,
-            step,
-            early_first_row,
-            rows_in_file,
-            rows_out,
-            summaries,
-        );
-    }
     let first = next_row(archive.current_row, archive.rows);
     let completed = place(run, step, archive.pdp_per_row.max(1)).completed;
-    let result = if completed >= 2 {
-        let mut unwritten = RowQueue::default();
-        consolidate_run(
-            index,
-            archive,
-            last,
-            run,
-            step,
-            early_first_row,
-            u64::MAX,
-            &mut unwritten,
-            None,
-        )
+    // A season archive's run that completes two or more rows moves its
+    // current row without writing or printing them.
+    let mut unwritten = RowQueue::default();
+    let (rows_in_file, rows_out, summaries) = if season && completed >= 2 {
+        (u64::MAX, &mut unwritten, None)
     } else {
-        consolidate_run(
-            index,
-            archive,
-            last,
-            run,
-            step,
-            early_first_row,
-            rows_in_file,
-            rows_out,
-            summaries,
-        )
+        (rows_in_file, rows_out, summaries)
     };
+    let result = consolidate_run(
+        index,
+        archive,
+        ArchiveKind::Classic(Cf::Last),
+        run,
+        step,
+        early_first_row,
+        rows_in_file,
+        rows_out,
+        summaries,
+    );
+    if !season {
+        return result;
+    }
     if completed == 1 && result.is_ok() {
         // The smoothing pass reads the row just written.
         for (ds, cdp) in archive.cdp_prep.iter().enumerate() {
@@ -631,6 +606,15 @@ pub(crate) fn consolidate_all(
             .collect(),
         None => Vec::new(),
     };
+    // The archives of groups updated as HW-22 says; empty, without
+    // allocating, when there are none.
+    let mut stretched = Vec::new();
+    for group in groups.iter().filter(|group| group.stretched) {
+        stretched.resize(archives.len(), false);
+        for index in group.archives() {
+            stretched[index] = true;
+        }
+    }
     let mut stopped = None;
     for (index, (archive, &kind)) in archives.iter_mut().zip(kinds).enumerate() {
         let fit = rows_in_file.get(index).copied().unwrap_or(u64::MAX);
@@ -648,22 +632,24 @@ pub(crate) fn consolidate_all(
             ),
             // An archive without rows has nothing to write (UP-28).
             ArchiveKind::HoltWinters(_) if archive.rows == 0 => Ok(()),
-            ArchiveKind::HoltWinters(role) if stretched(groups, index) => match hw_state.as_mut() {
-                Some((seasons, triggered)) => consolidate_stretched(
-                    index,
-                    archive,
-                    matches!(role, Role::Seasonal | Role::DevSeasonal),
-                    run,
-                    step,
-                    early_first_row,
-                    fit,
-                    rows_out,
-                    summaries.as_deref_mut(),
-                    seasons,
-                    triggered,
-                ),
-                None => Ok(()),
-            },
+            ArchiveKind::HoltWinters(role) if stretched.get(index) == Some(&true) => {
+                match hw_state.as_mut() {
+                    Some((seasons, triggered)) => consolidate_stretched(
+                        index,
+                        archive,
+                        matches!(role, Role::Seasonal | Role::DevSeasonal),
+                        run,
+                        step,
+                        early_first_row,
+                        fit,
+                        rows_out,
+                        summaries.as_deref_mut(),
+                        seasons,
+                        triggered,
+                    ),
+                    None => Ok(()),
+                }
+            }
             ArchiveKind::HoltWinters(_) => {
                 match group_rows.iter_mut().find(|row| row.archive == index) {
                     Some(row) => write_group_rows(

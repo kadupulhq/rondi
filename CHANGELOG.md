@@ -31,6 +31,8 @@ follows [Semantic Versioning](VERSIONING.md).
 - `update` takes a file's Holt-Winters archives in file order, as RRDtool 1.11.0 does, so a FAILURES, DEVPREDICT, DEVSEASONAL or SEASONAL archive stored before the archives it reads gets RRDtool's failure history, deviation and coefficient (`docs/compatibility/holt-winters.md` HW-25).
 - `update` handles files with several Holt-Winters groups, and groups with more than one DEVPREDICT or FAILURES archive, instead of refusing them: each group learns through its own links and the smoothing pass covers every season archive of the file (HW-24).
 - `update` handles Holt-Winters groups whose archives all take more than one PDP per row, as `tune --step` makes them, instead of refusing them: the archives consolidate as `LAST` (HW-22). A group whose archives differ in PDPs per row is still refused (HW-23, open).
+- `update` handles Holt-Winters archives whose links name an archive of the wrong type, as `tune DELRRA` leaves them, instead of refusing them: a season archive linked to no prediction archive stores its values, the prediction reads the archive its link names, and the smoothing pass fails with RRDtool's `apply smoother: SEASONAL rra doesn't have valid dependency` error after the update is written (HW-26). Links Rondi does not model, including links past the last archive, are still refused.
+- `update` lets a DEVPREDICT archive linked to a FAILURES archive earlier in the file read the failure history that PDP left, as RRDtool does (HW-25).
 
 ### Security
 
