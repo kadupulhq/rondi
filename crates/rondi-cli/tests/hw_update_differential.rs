@@ -266,10 +266,11 @@ enum Setup {
     /// then set to a step of 10 by `tune`, so every archive takes two to
     /// four times as many PDPs per row (tune-modify.md TM-74).
     Stretched,
-    /// Some of the classic archives before the first Holt-Winters archive
-    /// deleted by `tune DELRRA`, which leaves the links of the archives
-    /// after them naming the archive after the one they named (TM-68), and
-    /// sometimes a smoothing window set by `tune --smoothing-window`.
+    /// Some of the classic archives before the first Holt-Winters archive,
+    /// and sometimes one archive of the first group, deleted by `tune
+    /// DELRRA`, which leaves the links of the archives after them naming
+    /// the archive after the one they named (TM-68), and sometimes a
+    /// smoothing window set by `tune --smoothing-window`.
     Deleted,
 }
 
@@ -334,7 +335,14 @@ fn differ(
                 let window = rng.pick(&["0", "0.3", "1"]);
                 tunes.push(vec!["--smoothing-window".to_owned(), window.into()]);
             }
-            // Highest first, so each index names the archive it did.
+            // Sometimes one Holt-Winters archive of the first implicit
+            // group (five archives), the prediction archive most often;
+            // then classic archives, highest first, so each index names the
+            // archive it did.
+            if rng.chance(40) {
+                let member = if rng.chance(50) { 0 } else { rng.below(5) };
+                tunes.push(vec![format!("DELRRA:{}", classic + member)]);
+            }
             for index in (0..classic).rev() {
                 if rng.chance(60) {
                     tunes.push(vec![format!("DELRRA:{index}")]);
@@ -525,7 +533,9 @@ fn wrong_links_update_like_rrdtool() {
 }
 
 /// HW-26: implicit groups after classic archives that `tune DELRRA`
-/// deletes, shifting their links.
+/// deletes, shifting their links, sometimes with the first group's
+/// prediction archive or another of its archives deleted too. Rondi refuses
+/// the files where that leaves a link past the last archive.
 #[test]
 fn shifted_links_update_like_rrdtool() {
     if !oracle_available() {
@@ -551,5 +561,57 @@ fn shifted_links_update_like_rrdtool() {
         }
         out
     });
-    report(&outcome, 6);
+    report(&outcome, 9);
+}
+
+/// Seconds Rondi takes for 30 single-PDP updates in one command on a file
+/// with `groups` implicit Holt-Winters groups (five archives each), the
+/// best of two runs.
+fn time_groups(dir: &Path, rondi: &Path, groups: usize) -> f64 {
+    let path = dir.join(format!("groups{groups}.rrd"));
+    let path = path.display().to_string();
+    let mut create = vec![
+        "create".to_owned(),
+        path.clone(),
+        "-b".into(),
+        "1000000000".into(),
+        "-s".into(),
+        "10".into(),
+        "DS:x:GAUGE:40:U:U".into(),
+    ];
+    create.extend((0..groups).map(|_| "RRA:HWPREDICT:12:0.1:0.01:4".to_owned()));
+    let args: Vec<&str> = create.iter().map(String::as_str).collect();
+    let (status, stderr) = run(rondi, &args);
+    assert_eq!(status, Some(0), "{stderr}");
+    let pristine = std::fs::read(&path).unwrap();
+    let readings: Vec<String> = (1..=30)
+        .map(|i| format!("{}:{}", 1_000_000_000 + 10 * i, i % 4 * 10 + 5))
+        .collect();
+    let mut best = f64::INFINITY;
+    for _ in 0..2 {
+        std::fs::write(&path, &pristine).unwrap();
+        let mut args = vec!["update", path.as_str()];
+        args.extend(readings.iter().map(String::as_str));
+        let start = std::time::Instant::now();
+        let (status, stderr) = run(rondi, &args);
+        best = best.min(start.elapsed().as_secs_f64());
+        assert_eq!(status, Some(0), "{stderr}");
+    }
+    best
+}
+
+/// The work per PDP grows linearly with the number of groups: four times
+/// the groups may take at most eight times as long, where work quadratic
+/// in the archive count would take sixteen. Needs no oracle.
+#[test]
+fn many_groups_update_in_linear_time() {
+    let temp = tempfile::tempdir().unwrap();
+    let rondi = temp.path().join("rrdtool");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rondi"), &rondi).unwrap();
+    let small = time_groups(temp.path(), &rondi, 500);
+    let large = time_groups(temp.path(), &rondi, 2000);
+    assert!(
+        large < 8.0 * small.max(0.01),
+        "500 groups took {small:.3}s, 2000 groups {large:.3}s"
+    );
 }

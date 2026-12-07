@@ -132,6 +132,7 @@ None known. No context saw RRDtool C source.
 - Divergent cases: the CR-35 rejections apply to `tune` words too; Rondi
   stores `seasonal_smooth_idx` 0 in added season archives (TM-72).
 - Exposure: none.
+
 ## Section 5 in `update` (HW-22, HW-24 to HW-26)
 
 - Method: implemented from `holt-winters.md` section 5 and black-box runs

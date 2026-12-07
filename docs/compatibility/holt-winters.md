@@ -781,7 +781,18 @@ entry. For the other three types:
 
 `tune DELRRA` produces such links (TM-68): deleting one archive before an
 implicit group leaves the prediction archive naming DEVSEASONAL, SEASONAL
-naming itself and DEVSEASONAL naming SEASONAL (vector `224`). Evidence:
+naming itself and DEVSEASONAL naming SEASONAL (vector `224`).
+
+A file whose Holt-Winters archives include no `HWPREDICT` or
+`MHWPREDICT` archive (as `tune DELRRA` of the prediction archive leaves
+an implicit group) updates by the same rules: its season archives are
+detached, its DEVPREDICT archives write word 3 or word 2 of the archive
+their links name, and its FAILURES archives, whose links lead to no
+prediction archive, store their values. Deleting any one archive of a
+group, the prediction archive included, gives files that update so; 318
+random such files (one or two groups, one to three deletions) matched
+RRDtool byte for byte, and the 132 others had a link past the last
+archive, which Rondi refuses. Evidence:
 the `hwshift` probes, one update per argument, and random files whose
 prediction, season, DEVPREDICT and FAILURES links name any archive, or
 with one to four classic archives deleted before one or two implicit
@@ -796,8 +807,9 @@ archive, a FAILURES archive that checks values or a season archive linked
 to another prediction archive, two DEVSEASONAL archives naming one
 prediction archive, a
 link past the last archive (RRDtool then reads outside the archive
-definitions), and, in a file with several groups, a DEVPREDICT or
-FAILURES archive that could belong to more than one. The refusal says
+definitions; deleting an archive before the last group often leaves
+one), and, in a file with several groups, a DEVPREDICT or FAILURES
+archive that could belong to more than one. The refusal says
 "… not supported by Rondi".
 
 ## Open questions
