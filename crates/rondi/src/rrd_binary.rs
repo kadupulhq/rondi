@@ -95,8 +95,11 @@ pub(crate) struct TemplateDefinitions {
     pub(crate) rra_defs: Vec<[u8; RRA_DEF_LEN]>,
 }
 
-pub(crate) fn read_template_definitions(path: &Path) -> Result<TemplateDefinitions, StoreError> {
-    let mut file = RrdFileLock::shared(open_rrd_read(path)?)?;
+/// Reads the definitions of the template `path`, already open and locked.
+pub(crate) fn read_template_definitions(
+    mut file: RrdFileLock,
+    path: &Path,
+) -> Result<TemplateDefinitions, StoreError> {
     let info = read_info(&mut file, path)?;
     let ds_count = info.data_sources.len();
     let rra_count = info.archives.len();

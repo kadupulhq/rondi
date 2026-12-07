@@ -966,8 +966,10 @@ archive counts, rows or PDPs per row. Large valid files are written in full
 or the `RRDCACHED_ADDRESS` environment variable when `--daemon` is absent,
 the create request is sent to rrdcached, with the file name made absolute
 against the client's working directory. Only the options are checked
-before sending; the definitions, `--template` and the `--source` contents
-are left to the daemon, and the request carries `-b` only for a given
+before sending, and each `--source` name must be an existing regular file
+seen from the client's working directory (`error checking for source RRD
+<name>: <system error>`, `Not a regular file: <name>`); the definitions,
+`--template` and the `--source` contents are left to the daemon, and the request carries `-b` only for a given
 start, `-s 0` when no step was given, and `-r`/`-t` with the names as
 written (`cli.md` CLI-86). Errors reported by the daemon are
 printed as `rrdcached@<address>: <daemon message>`, for example

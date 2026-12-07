@@ -1,6 +1,8 @@
 //! Differential checks of what the client commands do when their daemon
 //! cannot be reached, and when a reachable daemon answers with an error
-//! (docs/compatibility/cli.md CLI-81 to CLI-86).
+//! (docs/compatibility/cli.md CLI-81 to CLI-86), and of `create --source`
+//! and `--template` through upstream and Rondi rrdcached from both clients
+//! (docs/compatibility/rrdcached.md RC-80).
 //!
 //! Each case runs RRDtool 1.11.0 and Rondi in their own copy of the same
 //! fixture directory and compares the exit status, both output streams and
@@ -434,9 +436,18 @@ struct Daemon {
 
 impl Daemon {
     fn start(base: &Path, extra: &[&str]) -> Self {
+        Self::start_with(
+            Path::new("rrdcached"),
+            base,
+            extra,
+            &base.join("rrdcached.pid"),
+        )
+    }
+
+    fn start_with(program: &Path, base: &Path, extra: &[&str], pid: &Path) -> Self {
         let socket = base.join("s.sock");
         let _ = std::fs::remove_file(&socket);
-        let child = Command::new("rrdcached")
+        let child = Command::new(program)
             .current_dir(base)
             .args(extra)
             .arg("-g")
@@ -445,7 +456,7 @@ impl Daemon {
             .arg("-b")
             .arg(base)
             .arg("-p")
-            .arg(base.join("rrdcached.pid"))
+            .arg(pid)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -600,7 +611,8 @@ fn reachable_daemon_errors_match_rrdtool() {
                 "RRA:AVERAGE:0.5:1:5",
             ],
             vec!["create", "t.rrd", "--template", "a.rrd"],
-            // The daemon opens the template from its own directory.
+            // The daemon opens a relative template below its base directory
+            // (rrdcached.md RC-80).
             vec!["create", "t2.rrd", "--template", "upstream/a.rrd"],
             vec!["update", "a.rrd", "1000000180:3"],
             vec!["last", "a.rrd"],
@@ -675,4 +687,211 @@ fn reachable_daemon_errors_match_rrdtool() {
             vec!["flushcached", "a.rrd"],
         ],
     );
+}
+
+/// The tree for `CREATE -r`/`-t`: the base directory `b` holds the inputs
+/// and receives the new files; `outside.rrd` sits beside it, `escape.rrd`
+/// links to it, `link.rrd` links to `a.rrd` and `fifo.rrd` is a FIFO.
+fn input_tree(directory: &Path, template: &Path) -> PathBuf {
+    let base = directory.join("b");
+    std::fs::create_dir_all(base.join("sub")).unwrap();
+    for target in [
+        base.join("a.rrd"),
+        base.join("sub/d.rrd"),
+        directory.join("outside.rrd"),
+    ] {
+        std::fs::copy(template.join("a.rrd"), target).unwrap();
+    }
+    std::os::unix::fs::symlink("../outside.rrd", base.join("escape.rrd")).unwrap();
+    std::os::unix::fs::symlink("a.rrd", base.join("link.rrd")).unwrap();
+    let fifo =
+        std::ffi::CString::new(base.join("fifo.rrd").as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: mkfifo(2) reads a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o644) }, 0);
+    base
+}
+
+/// One client's `create` runs against one daemon, each in a fresh tree.
+/// Paths of the tree are written `<root>`; `{ROOT}` in an argument is
+/// expanded to it.
+fn run_creates(
+    client: &Path,
+    daemon: &Path,
+    directory: &Path,
+    template: &Path,
+    options: &[&str],
+    cases: &[Vec<&str>],
+) -> Vec<Observed> {
+    let base = input_tree(directory, template);
+    let running = Daemon::start_with(daemon, &base, options, &directory.join("pid"));
+    let root = directory.to_string_lossy().into_owned();
+    let side = Side {
+        program: client.to_owned(),
+        directory: base.clone(),
+    };
+    let observed = cases
+        .iter()
+        .map(|args| {
+            let mut args: Vec<String> = args
+                .iter()
+                .map(|arg| arg.replace("{ROOT}", &root))
+                .collect();
+            args.extend(["--daemon".to_owned(), running.address.clone()]);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let observed = side.run(&args, &[], None);
+            let mask = |text: String| {
+                text.replace("<dir>", &format!("{root}/b"))
+                    .replace(&root, "<root>")
+            };
+            // Rondi's daemon keeps its own lock file in the base directory.
+            let mut files = observed.files;
+            files.remove(".rondi.lock");
+            Observed {
+                stdout: mask(observed.stdout),
+                stderr: mask(observed.stderr),
+                files,
+                ..observed
+            }
+        })
+        .collect();
+    drop(running);
+    observed
+}
+
+// Compatibility: `create --source`/`--template` through rrdcached resolve
+// relative names below the daemon's base directory, report missing or
+// invalid inputs as the local command does and leave pending values
+// unflushed (rrdcached.md RC-80). Provenance: black-box compatibility test.
+// Rondi policy: under -B the inputs are confined like the new file, and a
+// FIFO is refused instead of blocking the request.
+#[test]
+fn create_inputs_through_rrdcached_match_rrdtool() {
+    if !available(true) {
+        return;
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temporary.path()).unwrap();
+    let template = root.join("template");
+    fixture(&template);
+    let rondi_daemon = rondi_alias(&root, "rrdcached");
+    let clients = [PathBuf::from("rrdtool"), rondi_alias(&root, "rrdtool")];
+    let definitions = ["DS:x:GAUGE:120:U:U", "RRA:AVERAGE:0.5:1:5"];
+    let with_definitions = |words: &[&'static str]| -> Vec<&'static str> {
+        let mut args = vec!["create"];
+        args.extend_from_slice(words);
+        args.extend_from_slice(&definitions);
+        args
+    };
+    let shared = vec![
+        with_definitions(&["n1.rrd", "--source", "a.rrd"]),
+        vec!["create", "n2.rrd", "--template", "a.rrd"],
+        vec![
+            "create",
+            "n3.rrd",
+            "--template",
+            "a.rrd",
+            "--source",
+            "sub/d.rrd",
+            "--source",
+            "a.rrd",
+            "--step",
+            "30",
+            "DS:y:GAUGE:120:U:U",
+        ],
+        with_definitions(&["n4.rrd", "--source", "missing.rrd"]),
+        vec!["create", "n5.rrd", "--template", "missing.rrd"],
+        with_definitions(&[
+            "n6.rrd",
+            "--source",
+            "missing.rrd",
+            "--template",
+            "other.rrd",
+        ]),
+        with_definitions(&["a.rrd", "-O", "--source", "sub/d.rrd"]),
+        with_definitions(&[
+            "sub/d.rrd",
+            "--source",
+            "sub/d.rrd",
+            "--start",
+            "1000000060",
+        ]),
+        with_definitions(&["n7.rrd", "--source", "{ROOT}/b/a.rrd"]),
+    ];
+    let escapes = [
+        with_definitions(&["e1.rrd", "--source", "../outside.rrd"]),
+        with_definitions(&["e2.rrd", "--source", "{ROOT}/outside.rrd"]),
+        with_definitions(&["e3.rrd", "--source", "escape.rrd"]),
+        vec!["create", "e4.rrd", "--template", "link.rrd"],
+        vec!["create", "e5.rrd", "--template", "sub/../a.rrd"],
+    ];
+    // The client checks a source itself (create.md CR-72), so only the
+    // template reaches the daemon.
+    let fifo = vec![vec!["create", "f.rrd", "--template", "fifo.rrd"]];
+
+    for (label, options) in [("u", &[][..]), ("B", &["-B"][..])] {
+        let confined = !options.is_empty();
+        let mut cases = shared.clone();
+        if !confined {
+            cases.extend(escapes.iter().cloned());
+        }
+        for (index, client) in clients.iter().enumerate() {
+            let expected = run_creates(
+                client,
+                Path::new("rrdcached"),
+                &root.join(format!("{label}{index}r")),
+                &template,
+                options,
+                &cases,
+            );
+            let actual = run_creates(
+                client,
+                &rondi_daemon,
+                &root.join(format!("{label}{index}o")),
+                &template,
+                options,
+                &cases,
+            );
+            for ((args, actual), expected) in cases.iter().zip(actual).zip(expected) {
+                assert_eq!(actual, expected, "{label} client={client:?} args={args:?}");
+            }
+
+            // Upstream hangs on a FIFO; only Rondi's answer is checked.
+            let mut rondi_only = fifo.clone();
+            if confined {
+                rondi_only.extend(escapes.iter().cloned());
+            }
+            let observed = run_creates(
+                client,
+                &rondi_daemon,
+                &root.join(format!("{label}{index}x")),
+                &template,
+                options,
+                &rondi_only,
+            );
+            for (args, observed) in rondi_only.iter().zip(observed) {
+                let name = args[1];
+                let expected = if name == "f.rrd" {
+                    "Cannot open template RRD fifo.rrd".to_owned()
+                } else {
+                    let input = args[3].replace("{ROOT}", "<root>");
+                    let joined = if input.starts_with('/') || input.starts_with('<') {
+                        input
+                    } else {
+                        format!("<root>/b/{input}")
+                    };
+                    format!("{joined}: Permission denied")
+                };
+                assert_eq!(observed.status, Some(1), "{label} {args:?}");
+                assert!(
+                    observed.stderr.contains(&expected),
+                    "{label} {args:?}: {}",
+                    observed.stderr
+                );
+                assert!(
+                    !observed.files.contains_key(name),
+                    "{label} {args:?} created {name}"
+                );
+            }
+        }
+    }
 }
