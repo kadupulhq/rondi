@@ -830,6 +830,12 @@ fn create_inputs_through_rrdcached_match_rrdtool() {
 
     for (label, options) in [("u", &[][..]), ("B", &["-B"][..])] {
         let confined = !options.is_empty();
+        // Rondi's daemon refuses to run as root unconfined (a Rondi
+        // policy), so a root test run compares only the confined daemons.
+        // SAFETY: geteuid has no preconditions.
+        if !confined && unsafe { libc::geteuid() } == 0 {
+            continue;
+        }
         let mut cases = shared.clone();
         if !confined {
             cases.extend(escapes.iter().cloned());
