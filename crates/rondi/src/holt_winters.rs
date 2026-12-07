@@ -2,7 +2,7 @@
 //!
 //! Provenance: specification (docs/compatibility/holt-winters.md HW-1).
 
-use crate::rrd_binary::{RrdArchiveInfo, RrdCdpPrepInfo};
+use crate::rrd_binary::{CDP_PREP_LEN, RrdArchiveInfo, RrdCdpPrepInfo, VALUE_LEN, rrd_nan};
 
 /// What a Holt-Winters archive computes, from its consolidation name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +97,41 @@ impl RrdCdpPrepInfo {
             _ => {}
         }
     }
+}
+
+/// The CDP state of a new Holt-Winters archive, for one data source
+/// (HW-1, CR-36): whatever the last update, and for template archives too
+/// (CR-52), and for the sources `tune` adds to a kept archive (TM-70).
+pub(crate) fn initial_state(role: Role) -> [u8; CDP_PREP_LEN] {
+    let unknown = rrd_nan().to_bits();
+    let mut words = [0_u64; CDP_PREP_LEN / VALUE_LEN];
+    match role {
+        Role::Prediction { .. } => {
+            for slot in [
+                cdp::INTERCEPT,
+                cdp::LAST_INTERCEPT,
+                cdp::SLOPE,
+                cdp::LAST_SLOPE,
+            ] {
+                words[slot] = unknown;
+            }
+            words[cdp::NAN_COUNT] = 1;
+            words[cdp::LAST_NAN_COUNT] = 1;
+        }
+        Role::Seasonal | Role::DevSeasonal => {
+            words[cdp::SEASONAL] = unknown;
+            words[cdp::LAST_SEASONAL] = unknown;
+            words[cdp::INIT_FLAG] = 1;
+        }
+        Role::DevPredict => words[0] = unknown,
+        // An all-zero failure history.
+        Role::Failures => {}
+    }
+    let mut state = [0_u8; CDP_PREP_LEN];
+    for (chunk, word) in state.as_chunks_mut::<VALUE_LEN>().0.iter_mut().zip(words) {
+        *chunk = word.to_le_bytes();
+    }
+    state
 }
 
 /// The failure history: bytes 0 to `min(window_len, 28)` of the CDP, newest

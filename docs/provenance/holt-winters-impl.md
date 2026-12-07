@@ -113,10 +113,30 @@ None known. No context saw RRDtool C source.
 - Divergent cases: none beyond the CR-35 rejections and HW-2.
 - Exposure: none. No context opened RRDtool C source.
 
+## Tune structure changes
+
+- Branch: `fix/hw-tune`, based on the specification branch
+  `docs/holt-winters` (#210).
+- Method: one implementation session given `tune-modify.md` section 12
+  (TM-68 to TM-74), `holt-winters.md`, `create.md` section 8 and the
+  `hw` tune vectors; no RRDtool C source was opened. One gap the
+  specification left (the state of an added Holt-Winters archive when
+  TM-45 gives TM-28's state) was settled by black-box runs of RRDtool
+  1.11.0 on macOS arm64 and written into TM-73.
+- Code: `crates/rondi/src/tune_modify.rs` (Holt-Winters CFs in the
+  model, HW-1 state for added sources, unfilled rows, unstretched CDP
+  records, `create`'s parser for added words), `holt_winters.rs` (HW-1
+  state shared with `create`), `rrd_definitions.rs` (refusal removed).
+- Vectors after the change: the 32 Holt-Winters `tune` cases that were `unsupported` are `same` (34 in all);
+  the Rust tests mask TM-72's `seasonal_smooth_idx`.
+- Divergent cases: the CR-35 rejections apply to `tune` words too; Rondi
+  stores `seasonal_smooth_idx` 0 in added season archives (TM-72).
+- Exposure: none.
+
 ## Remaining refusals
 
-- `tune` structure changes (`DS:`, `RRA:`, `DEL:`, `DELRRA:`, `RRA#`,
-  `--step`) on files with Holt-Winters archives, or adding them (TM-60).
+- `update` of the files of `holt-winters.md` section 5 (several groups,
+  several PDPs per row), which `tune` can now produce.
 - `update` of files whose prediction, SEASONAL or DEVSEASONAL archive
   links to an archive of the wrong type (`rrdtool create` can produce a
   misnumbered index, so these are not only crafted).

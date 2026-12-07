@@ -99,8 +99,8 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
 // Provenance: black-box compatibility test.
 // Rondi policy (RC-92): where the reference writes a partly parsed data
 // source after a `DS:` word fails to parse (TM-18), the file is left
-// unchanged; Rondi's own refusals (TM-60, old file versions, the size
-// limit) are reported as errors
+// unchanged; Rondi's own refusals (a consolidation function it does not
+// know, old file versions, the size limit) are reported as errors
 // instead of being answered with success.
 fn change_structure(
     target: &Target,

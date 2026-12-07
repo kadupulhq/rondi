@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use crate::holt_winters::{Role, cdp};
+use crate::holt_winters::Role;
 use crate::rrd_binary::{
     CDP_PREP_LEN, DS_DEF_LEN, FLOAT_COOKIE, LIVE_HEAD_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RRA_PTR_LEN,
     STAT_HEAD_LEN, TemplateDefinitions, VALUE_LEN, read_template_definitions, rrd_nan,
@@ -223,7 +223,7 @@ impl NewRrd {
         let slot_start = last_update - unknown_seconds;
         for record in &self.archives {
             if let Some(role) = Role::from_cf(stored_cf(record)) {
-                let state = holt_winters_state(role);
+                let state = crate::holt_winters::initial_state(role);
                 for _ in &self.sources {
                     bytes.extend_from_slice(&state);
                 }
@@ -273,41 +273,6 @@ fn now_seconds() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
-}
-
-/// The CDP state of a new Holt-Winters archive, for one data source
-/// (HW-1, CR-36): whatever the last update, and for template archives too
-/// (CR-52).
-fn holt_winters_state(role: Role) -> [u8; CDP_PREP_LEN] {
-    let unknown = rrd_nan().to_bits();
-    let mut words = [0_u64; CDP_PREP_LEN / VALUE_LEN];
-    match role {
-        Role::Prediction { .. } => {
-            for slot in [
-                cdp::INTERCEPT,
-                cdp::LAST_INTERCEPT,
-                cdp::SLOPE,
-                cdp::LAST_SLOPE,
-            ] {
-                words[slot] = unknown;
-            }
-            words[cdp::NAN_COUNT] = 1;
-            words[cdp::LAST_NAN_COUNT] = 1;
-        }
-        Role::Seasonal | Role::DevSeasonal => {
-            words[cdp::SEASONAL] = unknown;
-            words[cdp::LAST_SEASONAL] = unknown;
-            words[cdp::INIT_FLAG] = 1;
-        }
-        Role::DevPredict => words[0] = unknown,
-        // An all-zero failure history.
-        Role::Failures => {}
-    }
-    let mut state = [0_u8; CDP_PREP_LEN];
-    for (chunk, word) in state.as_chunks_mut::<VALUE_LEN>().0.iter_mut().zip(words) {
-        *chunk = word.to_le_bytes();
-    }
-    state
 }
 
 /// Reads `--template` (CR-48). Its definitions are copied as stored,

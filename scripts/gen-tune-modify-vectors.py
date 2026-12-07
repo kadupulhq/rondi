@@ -282,11 +282,10 @@ def build_inputs(rrdtool, workdir, only=None):
 # their cases carry their final expectations.
 COMPUTE_PENDING = False
 
-# TM-68 to TM-74 (Holt-Winters archives in structure changes): pending in
-# Rondi, which refuses them (TM-60), so their cases are recorded as
-# `unsupported`. Set to false once Rondi implements them, then run `append`;
-# the Rust test must then mask the bytes of TM-72 as mask_offsets() does.
-HW_PENDING = True
+# TM-68 to TM-74 (Holt-Winters archives in structure changes): recorded as
+# `unsupported` while Rondi refused them (TM-60). Rondi implements them now;
+# the Rust tests mask the bytes of TM-72 as mask_offsets() does.
+HW_PENDING = False
 
 
 def cases():

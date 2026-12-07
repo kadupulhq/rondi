@@ -5,7 +5,9 @@
 //! randomly chosen rows. Results are compared byte for byte, except the
 //! parts of an added DS definition that RRDtool leaves uninitialized
 //! (the type name tail and the unused parameter slots, or for a computed
-//! source the bytes after its program's end node).
+//! source the bytes after its program's end node) and the
+//! `seasonal_smooth_idx` RRDtool picks at random for an added SEASONAL or
+//! DEVSEASONAL archive (TM-72).
 
 mod common;
 
@@ -15,10 +17,37 @@ fn word(bytes: &[u8], offset: usize) -> usize {
     u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()) as usize
 }
 
-fn masked(bytes: &[u8], added: &[&str]) -> Vec<u8> {
+/// How many archives the `RRA:` words of `args` add: five for an implicit
+/// `HWPREDICT` or `MHWPREDICT` group (no link field), one for any other.
+fn added_archive_count(args: &[&str]) -> usize {
+    args.iter()
+        .filter_map(|arg| arg.strip_prefix("RRA:"))
+        .map(|spec| {
+            let fields: Vec<&str> = spec.split(':').filter(|f| !f.is_empty()).collect();
+            let prediction = matches!(fields.first(), Some(&("HWPREDICT" | "MHWPREDICT")));
+            if prediction && fields.len() < 6 { 5 } else { 1 }
+        })
+        .sum()
+}
+
+fn masked(bytes: &[u8], args: &[&str]) -> Vec<u8> {
+    let added = added_names(args);
     let mut out = bytes.to_vec();
     if out.len() < 128 {
         return out;
+    }
+    // TM-72: parameter 4 of the season archives the words add.
+    let (sources, archives) = (word(bytes, 24), word(bytes, 32));
+    for index in archives.saturating_sub(added_archive_count(args))..archives {
+        let offset = 128 + 120 * (sources + index);
+        if offset + 120 > bytes.len() {
+            break;
+        }
+        let field = &bytes[offset..offset + 20];
+        let cf = &field[..field.iter().position(|b| *b == 0).unwrap_or(20)];
+        if cf == b"SEASONAL" || cf == b"DEVSEASONAL" {
+            out[offset + 72..offset + 80].fill(0);
+        }
     }
     for index in 0..word(bytes, 24) {
         let offset = 128 + 120 * index;
@@ -62,9 +91,8 @@ fn assert_same_tune(sides: &common::Sides, base: &str, case: usize, args: &[&str
     sides.assert_same(&command);
     let up = std::fs::read(sides.up.join(&name)).unwrap();
     let ro = std::fs::read(sides.ro.join(&name)).unwrap();
-    let added = added_names(args);
     assert!(
-        masked(&ro, &added) == masked(&up, &added),
+        masked(&ro, args) == masked(&up, args),
         "{name} differs for {args:?} (upstream {} bytes, rondi {} bytes)",
         up.len(),
         ro.len()
@@ -211,9 +239,36 @@ fn fixtures() -> Option<common::Sides> {
         "1000000900:900:U",
         "1000003000:1200:7",
     ];
+    // An implicit Holt-Winters group beside a classic archive, updated
+    // through two seasons with gaps.
+    let hw = [
+        "create",
+        "hw.rrd",
+        "--start",
+        "1000000080",
+        "--step",
+        "60",
+        "DS:a:GAUGE:120:U:U",
+        "DS:b:GAUGE:120:U:U",
+        "RRA:AVERAGE:0.5:1:6",
+        "RRA:HWPREDICT:12:0.3:0.2:4",
+    ];
+    let hw_updates = update_args(
+        "hw.rrd",
+        (1..=30).map(|i| {
+            let t = 1_000_000_080 + 60 * i;
+            let a = if i % 11 == 7 {
+                "U".to_owned()
+            } else {
+                ([10, 20, 40, 20][i % 4] + i / 4).to_string()
+            };
+            format!("{t}:{a}:{}", 30 + (i * 3) % 7)
+        }),
+    );
     let base_updates = borrow(&base_updates);
     let types_updates = borrow(&types_updates);
     let ties_updates = borrow(&ties_updates);
+    let hw_updates = borrow(&hw_updates);
     common::Sides::new(
         &[
             &base,
@@ -225,6 +280,8 @@ fn fixtures() -> Option<common::Sides> {
             &fresh,
             &sparse,
             &sparse_updates,
+            &hw,
+            &hw_updates,
         ],
         &[],
     )
@@ -300,6 +357,48 @@ fn tune_modify_rewrites_files_like_rrdtool() {
     }
 }
 
+// Holt-Winters archives take part in every change (TM-68 to TM-74): links
+// are not renumbered, added sources and archives get their documented
+// state, and --step leaves their CDP records alone. `dump` shows the
+// random seasonal_smooth_idx of added season archives, so it is compared
+// only when no RRA: word is given; `update` afterwards follows the same
+// rules on both sides.
+#[test]
+fn tune_modify_holt_winters_like_rrdtool() {
+    let Some(sides) = fixtures() else {
+        return;
+    };
+    let cases: &[&[&str]] = &[
+        &["DS:n:GAUGE:120:U:U"],
+        &["DEL:a"],
+        &["RRA#2:+3", "RRA#5:-2"],
+        &["DELRRA:5"],
+        &["RRA:MHWPREDICT:10:0.1:0.0035:4"],
+        &[
+            "RRA:SEASONAL:4:0.2:2:smoothing-window=0.5",
+            "RRA:FAILURES:6:2:3:5",
+        ],
+        &["DS:n:GAUGE:120:U:U", "RRA:HWPREDICT:8:0.5:0.5:4"],
+        &["--step", "30", "RRA#3:+1"],
+    ];
+    for (case, args) in cases.iter().enumerate() {
+        let inspect = !args.iter().any(|arg| arg.starts_with("RRA:"));
+        assert_same_tune(&sides, "hw.rrd", 400 + case, args, inspect);
+    }
+    // Rows and state learned after a change that keeps the group whole.
+    let name = "case400.rrd";
+    sides.assert_same(&["update", name, "1000001980:12:31:7", "1000002040:U:30:8"]);
+    let (up, ro) = (
+        std::fs::read(sides.up.join(name)).unwrap(),
+        std::fs::read(sides.ro.join(name)).unwrap(),
+    );
+    let args = ["DS:n:GAUGE:120:U:U"];
+    assert!(
+        masked(&up, &args) == masked(&ro, &args),
+        "update after DS:n differs"
+    );
+}
+
 // RRDtool's tune: --step stretches every archive
 // before the other changes, and must divide the old step.
 #[test]
@@ -358,24 +457,17 @@ fn tune_modify_errors_match_rrdtool() {
 // A DS definition that fails to parse does not stop the tune: RRDtool
 // writes unspecified bytes for that definition and then reports the error.
 // Rondi reports the same error and leaves the file as it was, also for a
-// COMPUTE expression that does not compile (TM-65). Holt-Winters archives
-// stay refused, as in create.
+// COMPUTE expression that does not compile (TM-65).
 #[test]
 fn tune_modify_refuses_without_writing_where_upstream_writes_garbage() {
     let Some(sides) = fixtures() else {
         return;
     };
-    for (args, refusal) in [
-        (&["DS:bad"][..], None),
-        (&["DS:9bad:GAUGE:x:U:U"], None),
-        (&["DS:z:GAUGE:600:5:1"], None),
-        (&["DS:y:COMPUTE:zz,2,*"], None),
-        (
-            &["RRA:HWPREDICT:100:0.1:0.0035:10"],
-            Some(
-                "ERROR: Holt-Winters consolidation function HWPREDICT is not supported by Rondi\n",
-            ),
-        ),
+    for args in [
+        &["DS:bad"][..],
+        &["DS:9bad:GAUGE:x:U:U"],
+        &["DS:z:GAUGE:600:5:1"],
+        &["DS:y:COMPUTE:zz,2,*"],
     ] {
         for dir in [&sides.up, &sides.ro] {
             std::fs::copy(dir.join("base.rrd"), dir.join("refused.rrd")).unwrap();
@@ -383,17 +475,8 @@ fn tune_modify_refuses_without_writing_where_upstream_writes_garbage() {
         let mut command = vec!["tune", "refused.rrd"];
         command.extend_from_slice(args);
         let (up, ro) = sides.both(&command, &[]);
-        match refusal {
-            None => {
-                assert_eq!(ro, up, "{args:?}");
-                assert_ne!(up.status, Some(0), "{args:?}");
-            }
-            Some(message) => {
-                assert_eq!(up.status, Some(0), "{args:?}: {up:?}");
-                assert_eq!(ro.stderr, message, "{args:?}");
-                assert_eq!(ro.status, Some(1), "{args:?}");
-            }
-        }
+        assert_eq!(ro, up, "{args:?}");
+        assert_ne!(up.status, Some(0), "{args:?}");
         assert!(
             std::fs::read(sides.up.join("refused.rrd")).unwrap()
                 != std::fs::read(sides.up.join("base.rrd")).unwrap(),

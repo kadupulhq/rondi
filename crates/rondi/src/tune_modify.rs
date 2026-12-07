@@ -7,11 +7,12 @@
 //! applied to the model and the result is written to a new file that replaces
 //! the original.
 
+use crate::holt_winters::Role;
 use crate::rrd_binary::{
     CDP_PREP_LEN, DS_DEF_LEN, FLOAT_COOKIE, LIVE_HEAD_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RRA_PTR_LEN,
     RrdFileLock, STAT_HEAD_LEN, VALUE_LEN, open_rrd_write, rrd_nan,
 };
-use crate::rrd_definitions::{ArchiveDef, SourceWord};
+use crate::rrd_definitions::{CreateArchive, SourceWord};
 use crate::storage::StoreError;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -254,23 +255,35 @@ impl Source {
     }
 }
 
+/// The classic consolidation functions, the only ones back-fill fills
+/// (TM-38).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Cf {
+enum Classic {
     Average,
     Min,
     Max,
     Last,
 }
 
+/// An archive's consolidation function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cf {
+    Classic(Classic),
+    HoltWinters(Role),
+}
+
 impl Cf {
+    const AVERAGE: Self = Self::Classic(Classic::Average);
+
     fn from_field(field: &[u8]) -> Option<Self> {
-        match field_text(field) {
-            b"AVERAGE" => Some(Self::Average),
-            b"MIN" => Some(Self::Min),
-            b"MAX" => Some(Self::Max),
-            b"LAST" => Some(Self::Last),
-            _ => None,
-        }
+        let classic = match field_text(field) {
+            b"AVERAGE" => Classic::Average,
+            b"MIN" => Classic::Min,
+            b"MAX" => Classic::Max,
+            b"LAST" => Classic::Last,
+            other => return Role::from_cf(other).map(Self::HoltWinters),
+        };
+        Some(Self::Classic(classic))
     }
 }
 
@@ -498,6 +511,13 @@ impl Model {
                 .checked_mul(factor)
                 .ok_or_else(|| invalid("archive slot length out of range"))?;
             set_u64(&mut archive.def, RRA_PDP_OFFSET, pdp_per_row);
+            // Compatibility: a Holt-Winters archive's PDPs per row are
+            // stretched, but its CDP records, which hold no PDP count (the
+            // FAILURES history among them), are kept.
+            // Provenance: black-box; docs/compatibility/tune-modify.md TM-74.
+            if matches!(archive.cf, Cf::HoltWinters(_)) {
+                continue;
+            }
             for record in &mut archive.cdp {
                 let pdps = get_u64(record, CDP_UNKNOWN_OFFSET).wrapping_mul(factor);
                 set_u64(record, CDP_UNKNOWN_OFFSET, pdps);
@@ -515,8 +535,8 @@ impl Model {
     fn candidates(&self, target: Cf) -> Vec<usize> {
         let mut list: Vec<usize> = (0..self.archives.len())
             .filter(|index| {
-                matches!(self.archives[*index].cf, Cf::Average)
-                    || self.archives[*index].cf == target
+                let cf = self.archives[*index].cf;
+                cf == Cf::AVERAGE || cf == target
             })
             .collect();
         let key = |index: usize| {
@@ -569,7 +589,12 @@ impl Model {
 
     /// TM-42: one back-filled value for input source `source`, from the
     /// first candidate whose range holds a known value.
-    fn fill_value(&self, target: Cf, ranges: &[(usize, RowRange)], source: usize) -> Option<f64> {
+    fn fill_value(
+        &self,
+        target: Classic,
+        ranges: &[(usize, RowRange)],
+        source: usize,
+    ) -> Option<f64> {
         let sources = self.sources.len();
         ranges.iter().find_map(|(index, range)| {
             let archive = &self.archives[*index];
@@ -580,7 +605,7 @@ impl Model {
                 .filter(|value| !value.is_nan());
             let first = known.next()?;
             Some(match target {
-                Cf::Average => {
+                Classic::Average => {
                     let mut total = first * slot;
                     let mut count = 1_u64;
                     for value in known {
@@ -589,9 +614,13 @@ impl Model {
                     }
                     total / (slot * count as f64)
                 }
-                Cf::Min => known.fold(first, |low, value| if value < low { value } else { low }),
-                Cf::Max => known.fold(first, |high, value| if value > high { value } else { high }),
-                Cf::Last => known.last().unwrap_or(first),
+                Classic::Min => {
+                    known.fold(first, |low, value| if value < low { value } else { low })
+                }
+                Classic::Max => {
+                    known.fold(first, |high, value| if value > high { value } else { high })
+                }
+                Classic::Last => known.last().unwrap_or(first),
             })
         })
     }
@@ -611,10 +640,14 @@ impl Model {
         out: &mut Vec<u64>,
     ) {
         let nan = unknown();
-        let candidates = if columns.iter().any(Option::is_some) {
-            self.candidates(target)
-        } else {
-            Vec::new()
+        // TM-38, TM-69: Holt-Winters targets are not filled.
+        let classic = match target {
+            Cf::Classic(classic) => Some(classic),
+            Cf::HoltWinters(_) => None,
+        };
+        let candidates = match classic {
+            Some(_) if columns.iter().any(Option::is_some) => self.candidates(target),
+            _ => Vec::new(),
         };
         let last = i128::from(self.last_update());
         let newest_end = last - last.rem_euclid(slot);
@@ -631,7 +664,8 @@ impl Model {
                 .collect();
             for column in columns {
                 let value = column
-                    .and_then(|source| self.fill_value(target, &ranges, source))
+                    .zip(classic)
+                    .and_then(|(source, classic)| self.fill_value(classic, &ranges, source))
                     .map_or(nan, f64::to_bits);
                 out.push(value);
             }
@@ -762,7 +796,7 @@ impl Model {
                 .zip(&sources)
                 .map(|(column, source)| match column {
                     Some(source) => archive.cdp[*source],
-                    None => self.empty_cdp(archive, source),
+                    None => self.added_source_cdp(archive, source),
                 })
                 .collect();
             archives.push(Archive {
@@ -819,6 +853,18 @@ impl Model {
         })
     }
 
+    /// TM-28, TM-70 and TM-73: the state of a source with no consolidated
+    /// data in `archive`.
+    fn added_source_cdp(&self, archive: &Archive, source: &Source) -> [u8; CDP_PREP_LEN] {
+        match archive.cf {
+            // Compatibility: in a kept Holt-Winters archive an added
+            // source gets the state `create` writes, not TM-28's.
+            // Provenance: black-box; docs/compatibility/tune-modify.md TM-70.
+            Cf::HoltWinters(role) => crate::holt_winters::initial_state(role),
+            Cf::Classic(_) => self.empty_cdp(archive, source),
+        }
+    }
+
     /// TM-28 and TM-45: the state of a source with no consolidated data.
     fn empty_cdp(&self, archive: &Archive, source: &Source) -> [u8; CDP_PREP_LEN] {
         let slot = archive.pdp_per_row().wrapping_mul(self.step).max(1);
@@ -847,7 +893,7 @@ impl Model {
             .into_iter()
             .find(|index| {
                 let archive = &self.archives[*index];
-                archive.pdp_per_row() == 1 || archive.cf == Cf::Average
+                archive.pdp_per_row() == 1 || archive.cf == Cf::AVERAGE
             })
             .map(|index| &self.archives[index]);
         let width = columns.len() as u64;
@@ -864,8 +910,12 @@ impl Model {
             .zip(sources)
             .enumerate()
             .map(|(output_index, (column, source))| {
+                // Compatibility: without a chosen candidate, and for an
+                // added source, an added Holt-Winters archive gets the
+                // state `create` writes, as a kept one does.
+                // Provenance: black-box; docs/compatibility/tune-modify.md TM-73.
                 let (Some(candidate), Some(input_index)) = (chosen, column) else {
-                    return self.empty_cdp(target, source);
+                    return self.added_source_cdp(target, source);
                 };
                 let mut record = [0_u8; CDP_PREP_LEN];
                 // Compatibility: the primary value is read at a position
@@ -904,22 +954,28 @@ impl Model {
                                 continue;
                             }
                             value = match target.cf {
-                                Cf::Average => value + sample,
-                                Cf::Min => {
+                                Cf::Classic(Classic::Average) => value + sample,
+                                Cf::Classic(Classic::Min) => {
                                     if sample < value {
                                         sample
                                     } else {
                                         value
                                     }
                                 }
-                                Cf::Max => {
+                                Cf::Classic(Classic::Max) => {
                                     if sample > value {
                                         sample
                                     } else {
                                         value
                                     }
                                 }
-                                Cf::Last => sample,
+                                // Compatibility: an added Holt-Winters
+                                // archive is prepared as a classic one;
+                                // its one-step slot folds a single row,
+                                // whose value it keeps.
+                                // Provenance: black-box;
+                                // docs/compatibility/tune-modify.md TM-73.
+                                Cf::Classic(Classic::Last) | Cf::HoltWinters(_) => sample,
                             };
                         }
                         set_f64(&mut record, CDP_VALUE_OFFSET, value);
@@ -1170,12 +1226,20 @@ impl Plan {
         }
 
         // 4. Added archives, with durations read against the new step.
+        // Compatibility: a Holt-Winters word follows `create`'s grammar; an
+        // implicit group is linked from the prediction archive's position
+        // in the result, and explicit links are stored unchecked.
+        // Provenance: black-box; docs/compatibility/tune-modify.md TM-71.
+        let kept_archives = archive_rows.iter().flatten().count() as u64;
         let mut added_archives = Vec::new();
         for op in ops {
             let RrdStructureOp::AddArchive(spec) = op else {
                 continue;
             };
-            added_archives.push(ArchiveDef::parse(spec, step)?.to_bytes());
+            let index = kept_archives + added_archives.len() as u64;
+            for def in CreateArchive::parse(spec, step, index)? {
+                added_archives.push(def.to_bytes());
+            }
         }
 
         if let Some(message) = source_error {
@@ -1328,6 +1392,11 @@ mod tests {
     const TYPES: &[u8] = include_bytes!("../../rondi-cli/tests/data/tune_modify/inputs/types.rrd");
     const TIES: &[u8] = include_bytes!("../../rondi-cli/tests/data/tune_modify/inputs/ties.rrd");
     const V5: &[u8] = include_bytes!("../../rondi-cli/tests/data/tune_modify/inputs/v5.rrd");
+    /// AVERAGE (0), then the implicit group HWPREDICT, SEASONAL,
+    /// DEVSEASONAL, DEVPREDICT, FAILURES (1 to 5); sources `a` and `b`.
+    const HW: &[u8] = include_bytes!("../../rondi-cli/tests/data/tune_modify/inputs/hw.rrd");
+    /// Byte offset of the dependency link (parameter 3) in a definition.
+    const LINK_OFFSET: usize = 40 + 8 * 3;
 
     /// A small file: step 60, last update 6000 (a multiple of every slot
     /// below), data sources `a` and `b`.
@@ -1408,7 +1477,7 @@ mod tests {
 
     #[test]
     fn frozen_inputs_round_trip_through_the_model() {
-        for input in [BASE, TYPES, TIES, V5] {
+        for input in [BASE, TYPES, TIES, V5, HW] {
             let model = Model::parse(input).unwrap();
             assert_eq!(model.to_bytes(usize::MAX).unwrap(), input);
         }
@@ -1685,6 +1754,144 @@ mod tests {
         assert_eq!(run(&rrd, &ops, -60).unwrap().step, 60);
     }
 
+    fn link(archive: &Archive) -> u64 {
+        get_u64(&archive.def, LINK_OFFSET)
+    }
+
+    fn word(record: &[u8; CDP_PREP_LEN], slot: usize) -> u64 {
+        get_u64(record, 8 * slot)
+    }
+
+    #[test]
+    fn deleting_an_archive_leaves_holt_winters_links_alone() {
+        let input = Model::parse(HW).unwrap();
+        let links: Vec<u64> = input.archives.iter().map(link).collect();
+        assert_eq!(links, [0, 2, 1, 1, 3, 3]);
+        // TM-68: DELRRA:0 copies the group's definitions byte for byte,
+        // so every link now names the archive after its partner.
+        let out = run(&input, &[RrdStructureOp::DeleteArchive(0)], -1).unwrap();
+        let kept: Vec<u64> = out.archives.iter().map(link).collect();
+        assert_eq!(kept, [2, 1, 1, 3, 3]);
+        for (kept, original) in out.archives.iter().zip(&input.archives[1..]) {
+            assert_eq!(kept.def, original.def);
+            assert_eq!(kept.cdp, original.cdp);
+        }
+    }
+
+    #[test]
+    fn an_added_source_gets_fresh_holt_winters_state() {
+        let input = Model::parse(HW).unwrap();
+        let out = run(&input, &[add_source("n:GAUGE:120:U:U")], -1).unwrap();
+        let nan = unknown();
+        // TM-70: kept sources keep their learned state; the new one gets
+        // what create writes (HW-1), not TM-28's state.
+        for (kept, original) in out.archives.iter().zip(&input.archives) {
+            assert_eq!(kept.cdp[..2], original.cdp[..]);
+        }
+        let added: Vec<[u8; CDP_PREP_LEN]> =
+            out.archives.iter().map(|archive| archive.cdp[2]).collect();
+        assert_eq!(word(&added[0], 0), nan, "AVERAGE keeps TM-28");
+        let prediction: Vec<u64> = (0..10).map(|slot| word(&added[1], slot)).collect();
+        assert_eq!(prediction, [0, 0, nan, nan, nan, nan, 1, 1, 0, 0]);
+        for season in &added[2..4] {
+            let slots: Vec<u64> = (0..10).map(|slot| word(season, slot)).collect();
+            assert_eq!(slots, [0, 0, nan, nan, 0, 0, 1, 0, 0, 0]);
+        }
+        assert_eq!(word(&added[4], 0), nan);
+        assert!(added[4][8..].iter().all(|byte| *byte == 0));
+        assert!(added[5].iter().all(|byte| *byte == 0));
+        // The new column is unknown in every row, FAILURES included.
+        for archive in &out.archives {
+            assert!(column(archive, 2, 3).iter().all(|value| value.is_nan()));
+        }
+    }
+
+    #[test]
+    fn added_holt_winters_archives_are_prepared_as_classic_ones() {
+        let input = Model::parse(HW).unwrap();
+        let ops = [add_archive("HWPREDICT:10:0.1:0.2:4")];
+        let out = run(&input, &ops, -1).unwrap();
+        assert_eq!(out.archives.len(), 11);
+        // TM-71: the implicit group is linked from its position in the
+        // result and keeps the file's version.
+        let links: Vec<u64> = out.archives[6..].iter().map(link).collect();
+        assert_eq!(links, [7, 6, 6, 8, 8]);
+        assert_eq!(out.version, input.version);
+        // TM-69: every row of an added Holt-Winters archive is unknown.
+        for archive in &out.archives[6..] {
+            assert!(
+                archive
+                    .values
+                    .iter()
+                    .all(|bits| f64::from_bits(*bits).is_nan())
+            );
+        }
+        // TM-73: the chosen candidate is the kept HWPREDICT (same CF, one
+        // PDP per row, more rows than the AVERAGE); its newest row is folded
+        // once, and the prediction state and the season counter stay zero.
+        let prediction = &input.archives[1];
+        for source in 0..2 {
+            let record = out.archives[6].cdp[source];
+            let newest = prediction.value(prediction.cur_row, source, 2);
+            if newest.is_nan() {
+                assert_eq!(word(&record, 1), 1);
+            } else {
+                assert_eq!(get_f64(&record, CDP_VALUE_OFFSET), newest);
+            }
+            assert!((2..8).all(|slot| word(&record, slot) == 0));
+            assert_eq!(word(&out.archives[7].cdp[source], 6), 0);
+        }
+
+        // Without a chosen candidate (only a two-PDP MAX archive), and for
+        // a source added in the same command, the state is HW-1's.
+        let rrd = model(vec![archive("MAX", 5, 2, 4)]);
+        let ops = [add_source("n:GAUGE:120:U:U"), add_archive("DEVPREDICT:5:1")];
+        let out = run(&rrd, &ops, -1).unwrap();
+        for record in &out.archives[1].cdp {
+            assert_eq!(word(record, 0), unknown());
+            assert!(record[8..].iter().all(|byte| *byte == 0));
+        }
+        let ops = [
+            add_source("n:GAUGE:120:U:U"),
+            add_archive("SEASONAL:5:0.5:1"),
+        ];
+        let out = run(&Model::parse(HW).unwrap(), &ops, -1).unwrap();
+        let added = out.archives[6].cdp[2];
+        assert_eq!(word(&added, 2), unknown());
+        assert_eq!(word(&added, 6), 1);
+        assert_ne!(word(&out.archives[6].cdp[0], 6), 1);
+    }
+
+    #[test]
+    fn explicit_holt_winters_links_are_stored_unchecked() {
+        let input = Model::parse(HW).unwrap();
+        let ops = [
+            add_archive("DEVPREDICT:12:40"),
+            add_archive("FAILURES:5:2:3:0"),
+        ];
+        let out = run(&input, &ops, -1).unwrap();
+        assert_eq!(link(&out.archives[6]), 39);
+        assert_eq!(link(&out.archives[7]), u64::MAX);
+    }
+
+    #[test]
+    fn step_change_keeps_holt_winters_cdp_records() {
+        let input = Model::parse(HW).unwrap();
+        let out = run(&input, &[delete_source("zz")], 30).unwrap();
+        assert_eq!(out.step, 30);
+        for (stretched, original) in out.archives.iter().zip(&input.archives) {
+            assert_eq!(stretched.pdp_per_row(), 2 * original.pdp_per_row());
+            if matches!(original.cf, Cf::HoltWinters(_)) {
+                // TM-74: the FAILURES history and every other slot stay.
+                assert_eq!(stretched.cdp, original.cdp);
+            } else {
+                for (record, before) in stretched.cdp.iter().zip(&original.cdp) {
+                    assert_eq!(word(record, 1), 2 * word(before, 1));
+                }
+            }
+        }
+    }
+
     #[test]
     fn row_ranges_wrap() {
         let rows = |range: RowRange, count| range.rows(count).collect::<Vec<_>>();
@@ -1726,6 +1933,11 @@ mod tests {
         "LAST:0.5:5:4",
         "AVERAGE:0.5:1h:1d",
         "HWPREDICT:10:0.1:0.2:5",
+        "MHWPREDICT:10:0.1:0.2:5:2",
+        "SEASONAL:5:0.1:2:smoothing-window=0.2",
+        "DEVSEASONAL:5:0.1:9",
+        "DEVPREDICT:7:0",
+        "FAILURES:5:2:3:4",
         "AVERAGE:0.5:0:1",
         "LAST:0.5:1:99999999999999",
         "MAX::::",
@@ -1761,7 +1973,7 @@ mod tests {
     fn malformed_input_never_panics() {
         let mut random = Random(0x9e37_79b9_7f4a_7c15);
         for round in 0..3000 {
-            let mut bytes = [BASE, TYPES, TIES, V5][random.below(4)].to_vec();
+            let mut bytes = [BASE, TYPES, TIES, V5, HW][random.below(5)].to_vec();
             match random.below(4) {
                 // The header and definitions, where counts and sizes live.
                 0 => {
