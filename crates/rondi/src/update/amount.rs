@@ -65,7 +65,7 @@ pub(crate) fn stored_text(reading: &str) -> [u8; STORED_LEN] {
 
 /// Whether a reading's amount is unknown without examining it: an interval
 /// longer than the heartbeat, or a reading starting with `U`.
-// Provenance: specification (docs/compatibility/update.md UP-10).
+// Provenance: black-box; docs/compatibility/update.md UP-10.
 pub(crate) fn reading_skipped(reading: &str, interval: f64, heartbeat: u64) -> bool {
     interval > heartbeat as f64 || reading.starts_with('U')
 }
