@@ -554,43 +554,268 @@ definition records, parameter slots included (`seasonal_smooth_idx` and
 
 ## 12. Sources (prefill)
 
-Rondi supports only a narrow subset of `--source` (one source with the
-same structure and last update) and loses precision in it; every other use
-is refused. These rules record RRDtool's observable behavior; detailed row
-and CDP content is pinned by the vectors (expectation `unsupported`) but
-not specified, and needs its own specification before it is implemented.
+Rondi implements only one source with the same definitions and last update,
+and loses precision there (CR-div-source); every other use is refused. The
+rules below specify RRDtool's results completely enough to reproduce its
+files byte for byte, apart from the open questions of CR-96.
+Implementation pending: the vectors that pin these rules (`590` to `615`
+and the earlier `371` to `395`) are `unsupported`.
+
+The rules were derived by black-box differential testing only. In the
+final run, an independent model of CR-81 to CR-95 was compared with
+RRDtool on 1,200 randomly generated commands (one to three sources, mixed
+steps, mappings, types, `--start`, Holt-Winters archives) on macOS arm64,
+Linux aarch64 and Linux x86_64: 1,192 masked files were byte-identical, 7
+commands were refused by RRDtool as invalid definitions, and 1 differed
+through an open ordering of CR-96. The model also reproduces every source
+vector (`371` to `395` and `590` to `615`) on arm64 and x86_64. The model
+and its random harness are not part of the repository; the committed
+evidence is the vectors.
+
+Terms for this section: the target has step *S* and last update *Lt*; a
+source has step *Ss* and last update *Ls* (whole seconds). A target
+archive has slot length *T = p·S*; a source archive has slot length
+*Tc = p_s·Ss*. Times are integers and *x mod y* is non-negative.
 
 **CR-55** (black-box; must). Each `--source` value is checked when the
 option is read: if it cannot be examined, the command fails with
-`error checking for source RRD <name>: <system error text>`; if it is not
-a regular file, with `Not a regular file: <name>`. Several sources may be
-given.
+`error checking for source RRD <name>: <system error text>` (a missing
+file, a dangling symbolic link and an empty name give
+`No such file or directory`); if it is not a regular file, with
+`Not a regular file: <name>`. A symbolic link to a regular file is
+accepted. Several sources may be given, the same file more than once, and
+`--source=<name>` is the same as `-r <name>`.
 
-**CR-56** (black-box; should). After the definitions are read, each source
-is opened; a failure gives `Cannot open source RRD <name>`. Without
-`--start` the last update of the new file is the latest last update among
-the sources. `--template` and `--source` may be combined.
+**CR-56** (black-box; must). After the definitions are read, each source
+is opened; a failure gives `Cannot open source RRD <name>` (a text file, an
+empty file, a truncated file, a version string RRDtool does not know such
+as `0006`). The target's last update *Lt* is, in order of precedence, the
+`--start` value, the latest *Ls* among the sources, the template's
+(CR-49). `--template` and `--source` may be combined: the template gives
+definitions, the sources give data.
 
-**CR-57** (documentation, black-box; should). A target data source takes its
-data from source data sources with its own name, or with the mapped name of
-`DS:name=mapped[index]`; an index restricts it to the index-th source,
-counted from 1. An index of 0 or beyond the number of sources, a mapped
-name no source has, and a type that differs from the source's, all give an
-unfilled data source without error.
+**CR-57** (documentation, black-box; must). Which source data sources feed
+a target data source is given by CR-81; a target data source with no
+match is left as a fresh data source (CR-92) without error. The source
+data source's type does not matter for rows (CR-81) and matters only for
+the PDP copy (CR-88).
 
-**CR-58** (black-box; should). When a target data source is filled and
-`--start` is not given, its PDP state (`last_ds`, value, unknown seconds)
-is taken from the source data source; when `--start` is given, it is
-`U` / unknown with unknown seconds 0. An unfilled data source gets the
-fresh state of CR-42. Rows and CDP state are filled by a best-effort
-procedure similar to, but not the same as, the back-fill that
-`tune-modify.md` specifies for added archives (TM-38 to TM-47); the
-vectors `-r src.rrd ... RRA:...` pin the results, and the AVERAGE
-arithmetic is fused on arm64 and not on x86_64 (Linux overrides).
+**CR-58** (black-box; must). The target file is first built as without
+sources, with last update *Lt* (sections 9 and 10); prefill then changes
+only the rows (CR-84 to CR-87), the PDP state (CR-88) and the CDP state
+(CR-89 to CR-91, CR-93). Everything else, including the version (CR-37)
+and the microseconds (0), is that of the plain file.
 
-**CR-59** (documentation, black-box; should). The output may be one of the
-sources (`create src.rrd -r src.rrd ...`); the source is read before it is
-replaced.
+**CR-59** (documentation, black-box; must). The output may be one of the
+sources (`create src.rrd -r src.rrd ...`, vector `615`); the source is read
+before it is replaced. With `--no-overwrite` this fails as for any existing
+file: `creating 'src.rrd': File exists`.
+
+**CR-81** (documentation, black-box; must). Data source matching. A
+target `DS:name:...` looks for `name`; `DS:name=mapped:...` looks for
+`mapped`; `DS:name=mapped[i]:...` looks for `mapped` in the *i*-th
+`--source` only, counted from 1 in command-line order (a repeated file
+counts each time). Index 0 or an index beyond the number of sources
+matches nothing. In each eligible source, in command-line order, the first
+data source with that name is a match. The types of the target and
+source data sources are not compared for rows: a `COUNTER` source fills a
+`GAUGE` target and the reverse, with the stored archive values unchanged
+(vector `597`); `COMPUTE` targets match by name like any other (vector `613`). The
+target's minimum and maximum are not applied and heartbeats play no part.
+Mappings and indices across two sources are pinned by vector `598`.
+Matching the same file twice (vector `599`) gives the same rows as
+matching it once.
+
+**CR-82** (black-box; must). What is read from a source: its step, last
+update in whole seconds, data source names and types, archive CFs, PDPs
+per row and row counts, the rows in time order (oldest after the current
+row, CR-46), the 112-byte PDP records and the 80-byte CDP records. The
+microseconds, the version (`0001` with its shorter live header, `0003`,
+`0004`, `0005`) and every xff and Holt-Winters parameter of the source are
+ignored (vectors `611`, `612`, `614`).
+
+**CR-83** (black-box; must). Candidate archives. For a target archive with
+CF *f* and slot length *T*, each matched source contributes, in
+command-line order, its archives whose CF is *f* or `AVERAGE` (for a
+Holt-Winters target, its own CF or `AVERAGE`). Within one source:
+
+1. first the *exact* archives, CF *f* and *Tc = T* (CR-96 for their order
+   when there are several);
+2. then the others, sorted by: `AVERAGE` before CF *f*; *Tc* ascending;
+   rows descending; later archive in the file first.
+
+A coarser archive is not placed last; for example an `AVERAGE` archive
+with *Tc* = 180 comes before a `MIN` archive with *Tc* = 60 for a `MIN`
+target with *T* = 90. With no candidates (no match, or no archive of a
+suitable CF), every row of the target archive is unknown.
+
+**CR-84** (black-box; must). Target row grid. The newest row of a target
+archive with *n* rows ends at *E = Lt − (Lt mod T)*; row *i* (0 oldest)
+covers the interval *(E − (n−i)·T, E − (n−1−i)·T]*. The current row is
+random as in CR-46; rows are stored in time order after it. With
+`--start` later than the sources (vector `596`), rows past the sources'
+data are unknown.
+
+**CR-85** (black-box; must). Source row grid and usability. A candidate's
+newest row ends at *Es = Ls − (Ls mod Tc)* and its oldest starts at
+*Es − rows·Tc*; row *j* covers *(Es − (rows−j)·Tc, Es − (rows−1−j)·Tc]*.
+A candidate is *usable* for a target interval *(a, b]* when *a* and *b*
+lie inside it (*Es − rows·Tc ≤ a* and *b ≤ Es*) and the number of its
+rows that overlap *(a, b]* is smaller than its row count. A candidate
+that would contribute all of its rows is therefore skipped, and a 1-row
+archive is never used (vectors `591`, `592`, `606`, `607`).
+
+**CR-86** (black-box; must). Row values of a classic target archive. For
+each target row *(a, b]* of length *T*, walk the candidates in CR-83 order,
+skipping those not usable for *(a, b]* (CR-85), keeping a set of *gaps*, initially
+*(a, b]*. For each usable candidate, for each gap in time order, for each
+candidate row that overlaps the gap, in time order: let *ov* be the length
+of the overlap. A known value *v* contributes *ov* known seconds; an
+unknown value leaves its overlap as a gap. The gaps that remain after a
+candidate are those unknown overlaps (adjacent pieces merged); later
+candidates fill only them. Stop when no gap remains. With *K* the total
+known seconds:
+
+- the row is unknown if *K* = 0 or *K/T > xff* is false, where xff is the
+  target archive's (so a half-known row with xff 0.5 is unknown);
+- `AVERAGE`: the sum *acc* of *(v/T)·ov* over the contributions in the
+  order above; the first term is a plain product and later terms are added
+  as CR-94 says; the value is *(acc/K)·T*;
+- `MIN`, `MAX`: the smallest or largest contributed *v*, the earlier one
+  on ties;
+- `LAST`: the last contributed *v* in the order above, so a value filled
+  in from a later candidate wins over an earlier candidate's.
+
+Vectors `590` and `593` pin mixed CFs and xff values.
+
+**CR-87** (black-box; must). Row values of a Holt-Winters target archive
+(any of the six CFs): as CR-86 with the candidates of CR-83, but the value
+is *acc* itself (unknown seconds count as zero, no division by *K*), the
+row is known whenever *K* > 0, and xff is not used (vectors `603`, `605`).
+
+**CR-88** (black-box; must). PDP state. For each target data source, the
+112-byte PDP record (CR-42) is copied unchanged from the first match, in
+command-line order, that meets every condition below; otherwise the fresh
+record of CR-42 stays (`last_ds` `U`, unknown seconds *Lt mod S*, value
+unknown):
+
+- the source has an archive whose CF is `AVERAGE` or the CF of some target
+  archive;
+- the source data source's type is the target's (`COMPUTE` only matches
+  `COMPUTE`);
+- the source's `last_ds` is not `U`;
+- *Pt < Ps + Ss ≤ Pt + S*, where *Pt = Lt − (Lt mod S)* and
+  *Ps = Ls − (Ls mod Ss)*: the source's current PDP ends inside the
+  target's current PDP.
+
+The copy happens with `--start` too, and when the steps differ (vector
+`595`).
+
+**CR-89** (black-box; must). CDP copy. For each target archive and data
+source, the 80-byte CDP record is copied unchanged from the first match,
+in command-line order, that satisfies CR-88's last condition and whose
+source has the same step and an archive with the same CF and the same
+PDPs per row (rows may differ); the first such archive in the source file
+is used (vector `594`). A copied record may hold a fresh state if the
+source's did.
+
+**CR-90** (black-box; must). PDP series for CDP state. Where no CDP is
+copied, the state is computed from a series of target PDPs. *P(t)*, the
+PDP that ends at *t*, is the CR-86 `AVERAGE` value of *(t − S, t]* with
+slot length *S* and the candidates of CR-83 for an `AVERAGE` archive with
+*T = S* (only `AVERAGE` source archives), but with the threshold *pxff*
+instead of an archive's xff. *pxff* is the xff of the target's `AVERAGE`
+archive with one PDP per row and the most rows (the first on ties), if
+its row count is at least twice the largest PDPs per row of any target
+archive; otherwise *pxff* = 0.5 (vectors `600`, `601`). With no
+candidates every *P(t)* is unknown.
+
+**CR-91** (black-box; must). Computed CDP state of a classic archive, with
+*Lp = Lt − (Lt mod S)*. Words not named keep their fresh values (CR-45).
+
+- *p* = 1: the primary value (offset 64) is *P(Lp)*.
+- *p* > 1: let *R = Lp − (Lp mod T)*. The value (offset 0) and
+  unknown-PDP count (offset 8) are the fold of *P(R + S)*, *P(R + 2S)*,
+  ..., *P(Lp)* (none when *Lp = R*). The primary value is the finished
+  fold of the *p* PDPs *P(R − T + S)*, ..., *P(R)*, and the secondary
+  value (offset 72) is *P(R)*.
+- Fold: start from `AVERAGE` 0.0, `MIN` +∞, `MAX` −∞, `LAST` unknown;
+  an unknown PDP adds 1 to the count; a known *z* is added (`AVERAGE`,
+  a plain sum), kept if smaller (`MIN`) or larger (`MAX`), or replaces the
+  value (`LAST`).
+- Finish, with count *u*: unknown if *u > xff·p*; `AVERAGE` gives
+  *sum/(p − u)*; `LAST` is unknown when *P(R)* is unknown; `MIN` and
+  `MAX` give the folded value.
+
+**CR-92** (black-box; must). A target data source with no match (vector
+`602`) gets unknown rows, the fresh PDP record and, as CR-90 and CR-91
+say, computed CDP state in which every PDP is unknown: for *p* > 1 the
+unknown-PDP count is the number of folded PDPs and the primary and
+secondary values are unknown.
+
+**CR-93** (black-box; must). Computed CDP state of a Holt-Winters archive:
+the primary value (offset 64) is *P(Lp)*; every other word keeps what
+`create` writes without sources (section 8, vector `604`).
+
+**CR-94** (black-box; must, platform specific). Arithmetic. In the
+`AVERAGE` and Holt-Winters sums of CR-86 and CR-87, each term after the
+first is a fused multiply-add *fma(v/T, ov, acc)* on arm64 and aarch64,
+and *acc + (v/T)·ov* with two roundings on x86_64; this is why
+`expected/create.linux-x86_64.vectors` holds prefill cases. Unknown values
+written by prefill use the platform NaN of CR-74; copied PDP and CDP
+records keep the source's bytes.
+
+**CR-95** (black-box; must). Template precedence (vector `614`): with
+`--template` and `--source` but no `--start`, *Lt* is the sources' latest
+last update, not the template's; definitions come from the template and
+the command line as in section 11.
+
+**CR-96** (black-box; should). Open questions. These orders are
+deterministic and the same on every platform tested, but were not reduced
+to a rule:
+
+- several exact candidates (CR-83 step 1) in one source. Observed orders,
+  as indices into the exact candidates sorted by rows ascending, for *k*
+  exact candidates and *m* other candidates of that source:
+
+  | *k* | *m* = 0 | *m* = 1 | *m* = 2 | *m* = 3 |
+  | --- | --- | --- | --- | --- |
+  | 2 | 0, 1 | 1, 0 | | |
+  | 3 | 1, 0, 2 | 2, 1, 0 | 0, 1, 2 | 0, 2, 1 |
+  | 4 | 2, 1, 0, 3 | 3, 2, 1, 0 | 0, 3, 1, 2 | 0, 1, 2, 3 |
+
+  The order also depends on which other candidates exist (one case with
+  three exact candidates and an unusable 4-row `AVERAGE` gave 1, 2, 0),
+  and exact candidates with equal row counts were not resolved. Vectors
+  `608` to `610` pin the table's common cases.
+- two non-exact candidates of one source with the same CF class, *Tc* and
+  row count: the order observed was not always later-first.
+
+The order only matters when the tied candidates hold different values for
+the same interval. The random current row (CR-46) and the Holt-Winters
+`seasonal_smooth_idx` (HW-2) remain masked as for any created file.
+
+Worked example. Source: `-b 1000000080 -s 60
+DS:a:GAUGE:120:U:U RRA:AVERAGE:0.5:1:10 RRA:AVERAGE:0.5:3:4
+RRA:MAX:0.5:3:4`, updated every 60 s with 1, 2, 3, 4, U, 6, 7, 8, 9, 10,
+so *Ls* = *t0* + 600 with *t0* = 1000000080. Target: `-r s.rrd -s 90
+DS:a:GAUGE:200:U:U RRA:AVERAGE:0.5:1:4 RRA:MAX:0.5:2:3
+RRA:AVERAGE:0.5:2:3`. Times below are relative to *t0*.
+
+- *Lt* = 600 (CR-56). `AVERAGE:1:4`, *T* = 90: rows end at 270, 360, 450,
+  540 (CR-84). Candidates: the 60 s `AVERAGE`, then the 180 s one. Row
+  (180, 270]: 4 for 60 s, then the unknown (240, 300] row leaves the gap
+  (240, 270], filled by the 180 s row (180, 360] = 5: *acc* = 4/90·60 +
+  5/90·30, *K* = 90, value 4.3333. Row (270, 360]: 6 for 60 s, gap
+  (270, 300] from 5, value 5.6667. Then 7.3333 and 8.6667.
+- `MAX:2:3`, *T* = 180: the 180 s `MAX` is exact and first; rows 3, 6, 9.
+- `AVERAGE:2:3`: the 180 s `AVERAGE` is exact; rows 2, 5, 8.
+- PDP: *Ps + Ss* = 660 > *Pt + S* = 630, so the fresh record stays,
+  unknown seconds 60 (CR-88).
+- CDP (CR-90, *pxff* = 0.5 because 4 ≥ 2·2; CR-91, *Lp* = 540): `AVERAGE:1`
+  primary *P(540)* = 8.6667; `MAX:2`, *R* = 540: value −∞, count 0, primary
+  max(*P(450)*, *P(540)*) = 8.6667, secondary 8.6667; `AVERAGE:2`: value
+  0.0, primary (7.3333 + 8.6667)/2 = 8, secondary 8.6667.
 
 ## 13. The output file
 
@@ -685,11 +910,11 @@ as `U`, PDP and CDP values, rows) use the platform's default quiet NaN:
 `0x7ff8000000000000` on arm64 and aarch64, `0xfff8000000000000` on x86_64.
 The tests fold the x86_64 pattern into the arm64 one before comparing.
 
-**CR-75** (black-box; must, platform specific). The prefill AVERAGE
-arithmetic (CR-58) differs between arm64 and x86_64;
+**CR-75** (black-box; must, platform specific). The prefill AVERAGE and
+Holt-Winters sums (CR-94) differ between arm64 and x86_64;
 `expected/create.linux-x86_64.vectors` holds those cases.
 Huge allocations differ as CR-70 states. No other platform difference was
-observed in the 466 cases on macOS arm64, Linux aarch64 and Linux x86_64
+observed in the 616 cases on macOS arm64, Linux aarch64 and Linux x86_64
 (under emulation; CI confirms native x86_64).
 
 ## 17. Defects and undefined behavior
@@ -742,11 +967,13 @@ keep these entry points consistent with this specification:
 ## Summary by class
 
 Must reproduce exactly: CR-1 to CR-20, CR-22 to CR-31, CR-37 to CR-45,
-CR-47 to CR-51, CR-55, CR-60 to CR-65, CR-70 (pinned sizes), CR-73
-(RRDtool's behavior; Rondi diverges), CR-74, CR-75, CR-76 and CR-77.
+CR-47 to CR-51, CR-55 to CR-59, CR-60 to CR-65, CR-70 (pinned sizes),
+CR-73 (RRDtool's behavior; Rondi diverges), CR-74 to CR-77 and CR-81 to
+CR-95.
 
-Should reproduce: CR-21, CR-32 to CR-34, CR-36, CR-46, CR-52, CR-56 to
-CR-59, CR-66, CR-71 and CR-72.
+Should reproduce: CR-21, CR-32 to CR-34, CR-36, CR-46, CR-52, CR-66,
+CR-71, CR-72 and CR-96 (orders pinned by vectors but not reduced to a
+rule).
 
 Reference defects not to copy: CR-35 and CR-78 (unchecked Holt-Winters
 links, zero periods, `Unknown error`), CR-66 (non-atomic no-overwrite),
@@ -768,7 +995,9 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
 - CR-div-source (section 12): Rondi refuses every `--source` use except one
   source with the same definitions and last update, and in that case it
   copies data through the text dump, losing precision (vector `371`).
-  Other source cases are `unsupported`.
+  Other source cases are `unsupported`; CR-81 to CR-96 specify them and
+  their implementation is pending. The notes of vectors `590` to `615`
+  name the rule each pins.
 - CR-div-hw-defects (CR-35): Rondi rejects unchecked links, a zero
   prediction period and extra fields that RRDtool stores or ignores
   (vectors `317`, `318` and `332`, expectation `clean-error`; `314` stays

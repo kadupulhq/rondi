@@ -225,6 +225,25 @@ def build_inputs(rrdtool, tmp):
         cr("-b", "1000000000", "-s", "60", "DS:a:GAUGE:120:U:U", "DS:c:GAUGE:120:U:U",
            "RRA:AVERAGE:0.5:1:10", "RRA:AVERAGE:0.5:4:5"),
         up(series(1000000000, 60, 24, lambda i, t: f"{t}:{100 + i}:{200 + i}"))])
+    # Prefill inputs for create.md CR-81 to CR-96: duplicate archives, a
+    # 90-second step, Holt-Winters archives and a version 0001 layout.
+    make("create", "srcdup", [
+        cr("-b", "1000000000", "-s", "60", "DS:a:GAUGE:120:U:U", "RRA:AVERAGE:0.5:1:30",
+           "RRA:AVERAGE:0.5:1:20", "RRA:AVERAGE:0.5:1:25", "RRA:LAST:0.5:2:12",
+           "RRA:MIN:0.5:1:40", "RRA:MIN:0.5:1:41"),
+        up(series(1000000000, 60, 45,
+                  lambda i, t: f"{t}:{'U' if i % 7 == 3 else i * 1.25 + (i % 4) / 3}"))])
+    make("create", "src90", [
+        cr("-b", "1000000000", "-s", "90", "DS:a:GAUGE:200:U:U", "DS:c:DERIVE:200:U:U",
+           "RRA:AVERAGE:0.5:1:20", "RRA:MAX:0.5:2:10", "RRA:AVERAGE:0.5:1:3",
+           "RRA:LAST:0.5:3:6"),
+        up(series(1000000000, 90, 26, lambda i, t:
+                  f"{t + i % 5}:{'U' if i % 6 == 4 else (i * 37) % 23 / 7}:{i * i * 90}"))])
+    make("create", "srchw", [
+        cr("-b", "1000000000", "-s", "60", "DS:a:GAUGE:120:U:U", "RRA:AVERAGE:0.5:1:20",
+           "RRA:HWPREDICT:20:0.1:0.01:5"),
+        up(series(1000000000, 60, 25, lambda i, t: f"{t}:{10 + (i % 5) * 3.5}"))])
+    made["create"]["srcv1"] = legacy_v1(made["create"]["src"])
     made["create"]["text"] = b"not an rrd file\n"
     make("numbers", "gauge", [cr(*B, "DS:x:GAUGE:120:U:U", "RRA:LAST:0.5:1:2")])
 
@@ -828,6 +847,63 @@ def create_cases():
     # One trailing comma is accepted and not stored; two are not (CP-21).
     for expr in ["a,b,+,", "a,1,", "a,b,+,,"]:
         mk(*two, f"DS:c:COMPUTE:{expr}", RRA)
+
+    # 11a. Prefill rules (create.md CR-81 to CR-96). Appended so that the
+    # positional ids above stay unchanged. Rondi refuses these until the
+    # rules are implemented; each note names the rule the case pins.
+    def pre(*args, rule, out="o.rrd", inputs=("src",)):
+        add(out, *args, inputs=list(inputs), expect="unsupported",
+            note=f"CR-div-source:{rule}")
+
+    da, db = "DS:a:GAUGE:120:U:U", "DS:b:COUNTER:120:U:U"
+    pre("-r", "src.rrd", "-s", "60", da, db, "RRA:AVERAGE:0.5:4:6", "RRA:MIN:0.5:3:5",
+        "RRA:LAST:0.5:2:9", "RRA:MAX:0.5:6:3", rule="CR-86")
+    pre("-r", "src.rrd", "-s", "20", da, db, "RRA:AVERAGE:0.5:1:30", "RRA:MAX:0.5:2:20",
+        "RRA:MIN:0.5:5:8", "RRA:LAST:0.5:3:12", rule="CR-85")
+    pre("-r", "src.rrd", "-s", "90", da, "RRA:AVERAGE:0.5:1:12", "RRA:AVERAGE:0.5:3:5",
+        "RRA:MIN:0.5:2:6", rule="CR-85")
+    pre("-r", "src.rrd", "-s", "60", da, "RRA:AVERAGE:0.1:2:10", "RRA:AVERAGE:0.9:2:10",
+        "RRA:LAST:0.5:2:10", rule="CR-86")
+    pre("-r", "src.rrd", "-b", "1000001759", "-s", "60", da, db, "RRA:AVERAGE:0.5:1:10",
+        "RRA:MAX:0.5:3:4", rule="CR-89")
+    pre("-r", "src.rrd", "-b", "1000001500", "-s", "60", da, db, "RRA:AVERAGE:0.5:2:8",
+        "RRA:MIN:0.5:1:6", rule="CR-88")
+    pre("-r", "src.rrd", "-b", "1000002000", "-s", "60", da, "RRA:AVERAGE:0.5:1:12",
+        "RRA:LAST:0.5:4:5", rule="CR-84")
+    pre("-r", "src.rrd", "-s", "60", "DS:b:GAUGE:120:U:U", "DS:a:DERIVE:120:0:5",
+        "RRA:AVERAGE:0.5:1:10", "RRA:MAX:0.5:3:4", rule="CR-81")
+    pre("-r", "src2.rrd", "-r", "src.rrd", "-s", "60", da, "DS:x=a[2]:GAUGE:120:U:U",
+        "DS:c=c[1]:GAUGE:120:U:U", "RRA:AVERAGE:0.5:1:30", "RRA:AVERAGE:0.5:4:8",
+        rule="CR-81", inputs=("src", "src2"))
+    pre("-r", "src.rrd", "-r", "src.rrd", "-s", "60", da, "RRA:AVERAGE:0.5:1:12",
+        rule="CR-81")
+    pre("-r", "src.rrd", "-s", "120", da, "RRA:AVERAGE:0.75:1:10", "RRA:AVERAGE:0.5:2:4",
+        rule="CR-90")
+    pre("-r", "src.rrd", "-s", "120", da, "RRA:AVERAGE:0.75:1:3", "RRA:AVERAGE:0.5:2:4",
+        rule="CR-90")
+    pre("-r", "src.rrd", "-s", "60", "DS:zz:GAUGE:120:U:U", "RRA:AVERAGE:0.5:3:4",
+        "RRA:MAX:0.5:1:4", rule="CR-92")
+    pre("-r", "src.rrd", "-s", "60", da, db, "RRA:AVERAGE:0.5:1:10",
+        "RRA:HWPREDICT:12:0.1:0.01:4", rule="CR-87")
+    pre("-r", "src.rrd", "-s", "30", da, "RRA:MHWPREDICT:12:0.1:0.01:4", rule="CR-93")
+    pre("-r", "srchw.rrd", "-s", "60", da, "RRA:HWPREDICT:16:0.1:0.01:5",
+        "RRA:AVERAGE:0.5:2:8", rule="CR-87", inputs=("srchw",))
+    pre("-r", "src90.rrd", "-s", "60", "DS:a:GAUGE:200:U:U", "DS:c:DERIVE:200:U:U",
+        "RRA:AVERAGE:0.5:1:30", "RRA:MAX:0.5:2:12", "RRA:LAST:0.5:5:6", rule="CR-85",
+        inputs=("src90",))
+    pre("-r", "src90.rrd", "-s", "270", "DS:a:GAUGE:200:U:U", "RRA:AVERAGE:0.5:1:4",
+        rule="CR-85", inputs=("src90",))
+    for target in ["RRA:AVERAGE:0.5:1:50", "RRA:MIN:0.5:1:50", "RRA:LAST:0.5:2:30"]:
+        pre("-r", "srcdup.rrd", "-s", "60", da, target, rule="CR-83", inputs=("srcdup",))
+    pre("-r", "srcv1.rrd", "-s", "60", da, db, "RRA:AVERAGE:0.5:1:10", "RRA:MAX:0.5:2:6",
+        rule="CR-82", inputs=("srcv1",))
+    pre("-r", "v5.rrd", "-s", "10", "DS:d:DCOUNTER:20:U:U", "DS:e:DDERIVE:20:0:U",
+        "RRA:AVERAGE:0.5:2:4", rule="CR-82", inputs=("v5",))
+    pre("-r", "cp.rrd", "-s", "10", DS, "DS:z=y:COMPUTE:x,3,*", "RRA:AVERAGE:0.5:1:6",
+        rule="CR-81", inputs=("cp",))
+    pre("-t", "tpl.rrd", "-r", "src.rrd", rule="CR-82", inputs=("src", "tpl"))
+    pre("-r", "src.rrd", "-s", "60", da, db, "RRA:MAX:0.5:2:6", "RRA:AVERAGE:0.5:5:4",
+        rule="CR-59", out="src.rrd")
     return c
 
 
