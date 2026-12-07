@@ -362,7 +362,7 @@ newlines in total).
 **CLI-39** (bb; must). `graph` with no output file name, `graph` with only
 a file name, and the other commands with no arguments print help
 (CLI-3); `graph /dev/null` with no graph elements succeeds with empty
-output. A graph that has elements prints `<width>x<height>` first, then
+output and no `0x0` line ([graph.md](graph.md) GR-3). A graph that has elements prints `<width>x<height>` first, then
 one line per `PRINT` ([format-strings.md](format-strings.md));
 `graph /dev/null` with `PRINT` only and no graph elements prints `0x0`.
 
@@ -775,7 +775,6 @@ expectation stays RRDtool's.
 
 | Vectors | Rule | Rondi today |
 |---|---|---|
-| `cli-commands-160` | CLI-39 | `graph /dev/null` with no elements prints `0x0` |
 | `cli-locale-002`, `-006`, `-010` | CLI-49 | `info` ignores the numeric locale |
 | `pipe-session-144` (Linux aarch64 only) | PM-10, PM-27 | keeps the trailing byte but passes it to the command as U+FFFD |
 

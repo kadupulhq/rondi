@@ -119,6 +119,12 @@ impl GraphReport {
         to_stdout: bool,
         size_line: bool,
     ) -> io::Result<()> {
+        // Compatibility: a graph that produced no key at all (no image, no
+        // PRINT, no `--imginfo` line, no data) prints nothing, not `0x0`.
+        // Provenance: black-box; docs/compatibility/graph.md GR-3.
+        if self.keys.is_empty() {
+            return Ok(());
+        }
         if let Some(KeyValue::Blob(image)) = self.find("image") {
             out.write_all(image)?;
         }
@@ -181,6 +187,13 @@ mod tests {
              legend[0] = \"  L\"x\"\nlegend[1] = \"z\\ w\tt\"\nprint[1] = \"again\"\n\
              image = BLOB_SIZE:3\nPNGgraph_step = 60\n"
         );
+    }
+
+    #[test]
+    fn graph_without_keys_prints_nothing() {
+        let report = GraphReport::default();
+        assert_eq!(summary(&report, false, true), "");
+        assert_eq!(keys(&report), "");
     }
 
     #[test]

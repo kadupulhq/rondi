@@ -181,7 +181,15 @@ name: `graph '' ...` renders and then fails with
 and exits 0; no file is written (`grammar-055`, `-056`, `-060`, `-061`,
 `out-008`, `layout-070`, `-071`). `COMMENT` alone does not count as a graph
 element (`layout-071`). `HRULE`, `VRULE`, `LINE`, `AREA`, `TICK` and
-`GPRINT` do (`layout-072`, `scale-196` to `-200`).
+`GPRINT` do (`layout-072`, `scale-196` to `-200`); `SHIFT` and `TEXTALIGN`
+do not. This holds for `graph` and `graphv`, for a file name, `-` and
+`/dev/null`, with `--lazy`, `--title` or `--watermark`, and an existing
+file of that name is left unchanged. In particular `graph` prints no
+`0x0` size line in this case. The size line belongs to the summary that
+`graph` prints when the run produced anything to report: a `PRINT` line
+(GR-4), an `--imginfo` line (`<name> 0 0` without an image, and then no
+size line, GR-83) or `--add-jsontime` data (which prints `0x0` before its
+error). With an unreachable `--daemon` the error is printed alone.
 
 **GR-4** (bb; compat). A graph with print elements (`PRINT`) and no graph
 element computes the prints, writes no image and prints `0x0` as the size
@@ -1934,7 +1942,6 @@ their class; the expectation stays RRDtool's. They are summarized here.
 | Vectors | Rule | Class | Rondi today |
 |---|---|---|---|
 | `imgformat-004` to `-006`, `out-013`, `-016` to `-019` | GR-93 | policy | refuses SVG, PDF, EPS |
-| `grammar-055`, `-056`, `-061`, `out-008`, `order-009`, `-010`, `scan-001`, `-002`, `-009`, `-010`, `-012` to `-014`, `-016`, `-029`, `-031`, `-035`, `-038`, `-039`, `-048`, `-049`, `-057` to `-060`, `-062`, `-072`, `-073`, `-080`, `-087`, `-091`, `repeat-015` | GR-3 | defect | prints `0x0` for a graph with no elements |
 | `def-073` | GR-43 | defect | `-Z` with a missing DS gives `nan`; the reference prints another value (`-5.438596`) |
 | `grid-dash-011`, `line-044`, `-045`, `hrule-027`, `-028`, `vrule-027`, `-028` | GR-24, GR-50, GR-54 | defect | no Cairo warning for zero or negative dashes |
 | `font-003`, `layout-049` (macOS); `font-019` (Linux) | GR-60 | defect | one font's metrics for every family |

@@ -40,11 +40,6 @@ const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 /// sections.
 const KNOWN_DIVERGENCES: &[(&str, &[&str], &str)] = &[
     (
-        "cli-commands-160",
-        ALL,
-        "graph /dev/null with no graph elements prints 0x0",
-    ),
-    (
         "cli-locale-002",
         ALL,
         "info ignores a comma decimal separator in the numeric locale",

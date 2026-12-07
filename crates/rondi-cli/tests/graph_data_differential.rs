@@ -507,6 +507,27 @@ fn print_only_graph_is_not_rendered() {
     ]);
 }
 
+// A graph with nothing to draw or print prints nothing at all, not 0x0;
+// an --imginfo line alone is still printed (graph.md GR-3).
+#[test]
+fn empty_graph_prints_nothing() {
+    let Some(f) = fixture() else { return };
+    let graph = |output: &str, elements: &[&str]| {
+        let mut args = f.graphv(elements);
+        args[0] = String::from("graph");
+        args[1] = String::from(output);
+        args
+    };
+    check_all([
+        f.assert_same(&graph("graph-output.png", &[])),
+        f.assert_same(&graph("/dev/null", &["COMMENT:hi"])),
+        f.assert_same(&graph("-", &["VDEF:v=x,AVERAGE", "SHIFT:x:60"])),
+        f.assert_same(&graph("graph-output.png", &["--lazy", "TEXTALIGN:left"])),
+        f.assert_same(&graph("graph-output.png", &["-f", "<%s %lu %lu>"])),
+        f.assert_same(&f.graphv(&[])),
+    ]);
+}
+
 // graphv reports graph_left..graph_end, value_min/value_max and the
 // legend[n]/coords[n] keys as RRDtool lays out the image (graph.md GR-60
 // to GR-73).
