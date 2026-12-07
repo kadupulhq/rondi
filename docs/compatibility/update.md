@@ -682,11 +682,97 @@ that fail when they are done differently:
 | UP-26 | fma(*z*, *k*, *cv*), not *k* additions | `fp-fused-average` |
 | UP-35 | fused on arm64 and aarch64, unfused on x86_64 | x86_64 overrides |
 
+## 13. Unknown DS types and consolidation functions
+
+A crafted or damaged file can hold a DS type or a consolidation function
+that RRDtool 1.11.0 does not know (any text other than the seven types of
+`create.md` and the ten consolidation and Holt-Winters functions,
+compared exactly, so `gauge` and `HWPREDICT` are unknown types). The file
+still opens, `info`, `dump` and `fetch` report such names as `dump.md`
+DU-13 and `fetch.md` describe, and `update` fails only when a step below reaches the
+unknown name. The *name* in a message is the field's text up to its first
+NUL byte, as `dump.md` DU-13 prints it. Here a reading is *skipped* when
+UP-10 makes its amount unknown without examining it, or when it belongs to
+a `COMPUTE` source; the *first read source* of an argument is the first
+source in DS order whose reading is not skipped. These rules apply after
+UP-7 to UP-9, so a bad count, a bad time and a time in the past fail
+first, and an argument skipped by `--skip-past-updates` changes nothing.
+
+**UP-39** (black-box; must, defect). An argument of a file with an
+unknown DS type that has a first read source fails, and changes nothing
+but the stored texts (UP-13) of the sources before the first read source.
+Its error, prefixed with the file name, is, in this order:
+
+1. `rrd contains unknown DS type : '<name>'` when the first read source's
+   type is unknown;
+2. otherwise, the first read source's reading is converted (UP-11, UP-12,
+   UP-17), and a conversion failure gives its usual error;
+3. otherwise, the pending error of UP-40, when there is one, which a
+   source of unknown type before the first read source always sets;
+4. otherwise, `unknown data acquisition function '<name>'` for the last
+   source of unknown type after the first read source.
+
+So with types (`BOGUS`, `COUNTER`, `GAUGE`), `7:8:9` fails with
+`rrd contains unknown DS type : 'BOGUS'`, `U:8:9` with
+`unknown data acquisition function 'BOGUS'` after storing the text `U`,
+and `Ux:abc:9` with `not a simple unsigned integer: 'abc'` after storing
+`Ux`. With types (`GAUGE`, `HWPREDICT`, `BOGUS`), `7:8:9` fails with
+`unknown data acquisition function 'BOGUS'` and stores nothing (vectors
+`dstype-first-read`, `dstype-first-skipped`, `dstype-first-convert`,
+`dstype-template`, `dstype-skip-past`, `dstype-later-read`,
+`dstype-later-first-unknown`).
+
+**UP-40** (black-box; must, defect). The skipped readings before the first
+read source (every reading, when there is no first read source) leave
+`unknown data acquisition function '<name>'` *pending* for the last of
+their sources whose type is unknown, replacing an error left pending by an
+earlier argument of the command. A pending error stays for the rest of the
+command. An argument with no first read source then proceeds as usual:
+
+- If it completes no PDP (*n* = 0 in UP-37), it is applied completely
+  (UP-33), and the next argument is examined. When the command's last
+  argument has been applied this way, the command fails with the pending
+  error without the file name: exit status 1, and `updatev` prints
+  `return_value = -1` and no row.
+- Otherwise its first run fails before any archive changes. The error is
+  UP-41's when archive 0's consolidation function is unknown, and the
+  pending error, with the file name, otherwise. The stored texts and PDP
+  state are written as UP-38 states for a failing first run (so a split
+  update keeps the state UP-25 gives for *tail* = 0); the live head, the
+  CDP state, the current rows and the rows are not.
+
+An argument with a first read source fails by UP-39 (vectors
+`dstype-skipped-substep`, `dstype-skipped-step`,
+`dstype-skipped-then-read`, `dstype-skipped-heartbeat`,
+`dstype-skipped-split`, `cf-first-before-pending`,
+`cf-pending-before-later`).
+
+**UP-41** (black-box; must, defect). An argument that completes no PDP
+never examines the consolidation functions, so it succeeds in a file with
+an unknown one. The first argument that completes a PDP fails in its first
+run (UP-23) with `<file>: unknown consolidation function '<name>'` for the
+first archive, in archive order, whose function is unknown (after UP-40's
+checks). Before failing, each archive before that one changes its CDP
+state as section 7 states for the first run alone, except that an archive
+with *p* = 1 is left unchanged when the run has one or two PDPs. No row is
+written and no current row moves, so an archive with *p* = 1 and a run of
+*m* ≥ 3 PDPs changes only *primary_value* and *secondary_value*. The
+stored texts and PDP state are written as UP-38 states for a failing first
+run, and the live head is not. Earlier arguments stay applied (UP-34).
+
+In a file that also has Holt-Winters archives, RRDtool changes their
+state and the other archives' before failing in the same way; Rondi
+reports the same error and writes the same stored texts and PDP state, but
+leaves every archive's CDP state unchanged (known divergence) (vectors
+`cf-one-pdp`, `cf-two-pdp`, `cf-three-pdp`, `cf-substep`,
+`cf-substep-then-step`, `cf-split`, `cf-unknown-amount`,
+`cf-first-before-pending`, `cf-holt-winters`).
+
 ## Summary by class
 
 Must reproduce exactly: UP-1 to UP-15, UP-18, UP-19, UP-21, UP-23 to
 UP-31, UP-33, UP-35 and UP-36, and the values of UP-16, UP-17, UP-20,
-UP-22, UP-34, UP-37 and UP-38.
+UP-22, UP-34, UP-37 to UP-41.
 
 Should reproduce: none beyond the usage banner's build date (UP-1).
 
@@ -695,8 +781,9 @@ and unclamped microseconds beyond 2⁶³ on arm64 and aarch64), UP-16 (the
 2³² − 1 wrap constant and the second wrap in doubles), UP-17 (stuck stored
 texts, no `DCOUNTER` direction), UP-20 (*lead* from the rounded *W*),
 UP-22 (the double-counted fraction), UP-32 (printed times), UP-34 (partial
-stored texts), UP-37 (the 32-bit step count) and UP-38 (partial writes to
-a damaged file).
+stored texts), UP-37 (the 32-bit step count), UP-38 (partial writes to
+a damaged file) and UP-39 to UP-41 (the order and partial writes of
+unknown DS type and consolidation function errors).
 
 ## Behavior not pinned
 
@@ -704,7 +791,7 @@ a damaged file).
 - Wall-clock results of `N`: the `now-*` vectors compare masked output only
   and no file.
 - Readings longer than the argument limits of the operating system, and
-  files damaged in other ways than UP-30 and UP-38 describe (for example a
+  files damaged in other ways than UP-30, UP-38 and UP-39 to UP-41 describe (for example a
   row count whose implied size does not wrap back to the file's length is
   pinned only as UP-38's open error).
 - Consolidation with an `xff` stored as NaN (`create.md` CR-77) is not
@@ -712,7 +799,11 @@ a damaged file).
 
 ## Known divergences
 
-The test's `KNOWN_DIVERGENCES` list is empty. When the vectors for UP-8's
+The test's `KNOWN_DIVERGENCES` list holds one case: `cf-holt-winters`
+(UP-41), where Rondi leaves the CDP state of a Holt-Winters file
+unchanged before an unknown consolidation function. No vector pins a DS
+type or function name that is not UTF-8: RRDtool prints its bytes in the
+UP-39 to UP-41 messages, and Rondi prints each invalid sequence as U+FFFD. When the vectors for UP-8's
 out-of-range times, UP-20's rounded *lead*, UP-37 and UP-38 were added,
 Rondi's update did not yet match `time-beyond-range-v`, `time-saturated`,
 `lead-rounded-w`, `lead-huge-low`, `lead-huge-high`, `damaged-rows-whole`,
@@ -732,13 +823,16 @@ and `time-saturated` on Linux x86_64; every other vector matched. (Before `COMPU
   `KNOWN_DIVERGENCES` list holds the divergent cases with their rule; an
   entry that starts matching fails the test.
 - `crates/rondi-cli/tests/data/update/cases.json` lists the seeds (their
-  create commands), the header words patched into the damaged seeds of
-  UP-38 and UP-30 (`seed_patches`: the `rows` word of an archive
-  definition or an archive's `cur_row` word), and the cases: id, UP rules,
-  expectation (`same`, or `now` for wall-clock cases), seed and steps.
+  create commands), the updates RRDtool applies to some seeds before they
+  are patched (`seed_updates`), the header fields patched into the damaged
+  seeds of UP-30, UP-38 and UP-39 to UP-41 (`seed_patches`: the `rows`
+  word of an archive definition, an archive's `cur_row` word, a DS type
+  field `ds_type` or an archive's function field `cf`), and the cases: id,
+  UP rules, expectation (`same`, or `now` for wall-clock cases), seed and
+  steps.
 - `inputs/*.rrd` are the seeds, created once by RRDtool 1.11.0 on macOS
-  (and then patched where `seed_patches` says) and frozen because
-  `create` picks random current rows.
+  (then updated and patched where `seed_updates` and `seed_patches` say)
+  and frozen because `create` picks random current rows.
 - `expected/update.vectors` holds, per case and step, the exit status,
   standard output (usage banner build date removed) and standard error,
   then `file` with the final bytes of `t.rrd` or `same` when unchanged,

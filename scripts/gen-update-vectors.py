@@ -10,8 +10,9 @@ pins.
         Run every case against the reference rrdtool and rewrite cases.json
         and expected/update.vectors. Seed files under inputs/ are created
         only when missing, so a rerun on the same platform changes nothing.
-        The seeds in SEED_PATCHES have header words changed after `create`
-        to model damaged files; cases.json lists those patches.
+        The seeds in SEED_UPDATES are updated after `create`, and those in
+        SEED_PATCHES then have header fields changed to model damaged files;
+        cases.json lists both.
 
     python3 scripts/gen-update-vectors.py --reseed [--rrdtool PATH]
         Recreate every seed file first. `create` picks a random current row,
@@ -596,19 +597,61 @@ LATER_SEEDS = {
     "curhigh": ["--start", "1000000000", "--step", "10", "DS:a:GAUGE:600:U:U",
                 "RRA:AVERAGE:0.5:1:3", "RRA:AVERAGE:0.5:2:3",
                 "RRA:LAST:0.5:1:4"],
+    # DS types and consolidation functions RRDtool does not know;
+    # SEED_UPDATES and SEED_PATCHES change them after `create`.
+    "dstype0": ["--start", "1000000000", "--step", "10",
+                "DS:a:GAUGE:600:U:U", "DS:b:COUNTER:600:U:U",
+                "DS:c:GAUGE:15:U:U", "RRA:AVERAGE:0.5:1:4",
+                "RRA:MAX:0.5:2:3"],
+    "dstype2": ["--start", "1000000000", "--step", "10",
+                "DS:a:GAUGE:600:U:U", "DS:b:COUNTER:600:U:U",
+                "DS:c:GAUGE:15:U:U", "RRA:AVERAGE:0.5:1:4",
+                "RRA:MAX:0.5:2:3"],
+    "cfpart": ["--start", "1000000000", "--step", "10",
+               "DS:a:GAUGE:600:U:U", "DS:b:COUNTER:600:U:U",
+               "RRA:AVERAGE:0.5:2:4", "RRA:MIN:0.5:1:3", "RRA:MAX:0.5:3:3",
+               "RRA:LAST:0.5:1:2", "RRA:AVERAGE:0.5:1:2",
+               "RRA:MAX:0.5:2:2"],
+    "cffirst": ["--start", "1000000000", "--step", "10",
+                "DS:a:GAUGE:600:U:U", "DS:b:GAUGE:600:U:U",
+                "RRA:AVERAGE:0.5:1:3", "RRA:MAX:0.5:2:3"],
+    "cfsecond": ["--start", "1000000000", "--step", "10",
+                 "DS:a:GAUGE:600:U:U", "DS:b:GAUGE:600:U:U",
+                 "RRA:AVERAGE:0.5:1:3", "RRA:MAX:0.5:2:3"],
+    "cfhw": ["--start", "1000000000", "--step", "10", "DS:a:GAUGE:600:U:U",
+             "RRA:AVERAGE:0.5:2:10", "RRA:HWPREDICT:20:0.1:0.0035:5",
+             "RRA:MAX:0.5:1:4"],
 }
 
-# (field, archive, value) written after `create`: `rows` is the row count in
-# the archive definition, `cur_row` the archive's current-row word. A row
-# count of k + 2^61 makes the header's implied file size wrap back to the
-# real size, so the file opens although the archive claims more rows than
-# the file holds.
+# Updates applied by the reference after `create` and before SEED_PATCHES,
+# so the patched seeds start from consolidation state that is not new.
+SEED_UPDATES = {
+    "dstype0": ["1000000010:1:5:1"],
+    "dstype2": ["1000000010:1:5:1"],
+    "cfpart": ["1000000010:1:5", "1000000020:2:6", "1000000030:3:7"],
+    "cffirst": ["1000000010:1:1", "1000000020:2:2"],
+    "cfsecond": ["1000000010:1:1", "1000000020:2:2"],
+    "cfhw": ["1000000010:1", "1000000020:2", "1000000030:3"],
+}
+
+# (field, index, value) written after `create`: `rows` is the row count in
+# the archive definition, `cur_row` the archive's current-row word, `ds_type`
+# a data source's type field and `cf` an archive's consolidation function
+# field (both NUL-padded text). A row count of k + 2^61 makes the header's
+# implied file size wrap back to the real size, so the file opens although
+# the archive claims more rows than the file holds.
 SEED_PATCHES = {
     "dmg": [("rows", 1, 4 + 2**61), ("cur_row", 1, 2)],
     "dmgshort": [("rows", 1, 5)],
     "dmgfirst": [("rows", 0, 3 + 2**61), ("cur_row", 0, 1000)],
     "curhigh": [("cur_row", 0, 7), ("cur_row", 1, 6),
                 ("cur_row", 2, 2**64 - 1)],
+    "dstype0": [("ds_type", 0, "BOGUS")],
+    "dstype2": [("ds_type", 1, "HWPREDICT"), ("ds_type", 2, "BOGUS")],
+    "cfpart": [("cf", 4, "BOGUS")],
+    "cffirst": [("cf", 0, "BOGUS"), ("ds_type", 1, "BOGUS")],
+    "cfsecond": [("cf", 1, "BOGUS"), ("ds_type", 1, "BOGUS")],
+    "cfhw": [("cf", 6, "BOGUS")],
 }
 
 # Gaps of k steps around the 32-bit limits of the step count.
@@ -671,6 +714,49 @@ LATER_CASES = [
     # Stored current rows at or past the row count.
     ("rows-current-high", ["UP-30"], "same", "curhigh",
      [V("1000000010:1", "1000000020:2", "1000000030:3")]),
+    # Unknown DS types: the first source read, skipped readings and the
+    # pending error.
+    ("dstype-first-read", ["UP-39"], "same", "dstype0",
+     [V("1000000020:7:8:9")]),
+    ("dstype-first-skipped", ["UP-39"], "same", "dstype0",
+     [U("1000000020:U:8:9")]),
+    ("dstype-first-convert", ["UP-39"], "same", "dstype0",
+     [U("1000000020:Ux:abc:9")]),
+    ("dstype-template", ["UP-39"], "same", "dstype0",
+     [["update", "t.rrd", "--template", "c:b", "1000000020:9:8"]]),
+    ("dstype-skip-past", ["UP-39"], "same", "dstype0",
+     [["update", "t.rrd", "--skip-past-updates", "1000000005:7:7:7"]]),
+    ("dstype-later-read", ["UP-39"], "same", "dstype2",
+     [U("1000000020:7:8:9")]),
+    ("dstype-later-first-unknown", ["UP-39"], "same", "dstype2",
+     [U("1000000020:U:8:9")]),
+    ("dstype-skipped-substep", ["UP-40"], "same", "dstype0",
+     [V("1000000015:U:U:U", "1000000017:Ux:U:U")]),
+    ("dstype-skipped-step", ["UP-40"], "same", "dstype0",
+     [U("1000000015:U:U:U", "1000000025:U:U:U")]),
+    ("dstype-skipped-then-read", ["UP-40"], "same", "dstype0",
+     [V("1000000015:U:U:U", "1000000017:U:7:7")]),
+    ("dstype-skipped-heartbeat", ["UP-40"], "same", "dstype2",
+     [U("1000000040:U:U:9")]),
+    ("dstype-skipped-split", ["UP-40"], "same", "dstype2",
+     [U("1000000013:U:U:U", "1000000037.5:U:U:U")]),
+    # Unknown consolidation functions: the archives before the first one.
+    ("cf-one-pdp", ["UP-41"], "same", "cfpart", [V("1000000040:4:8")]),
+    ("cf-two-pdp", ["UP-41"], "same", "cfpart", [U("1000000050:4:8")]),
+    ("cf-three-pdp", ["UP-41"], "same", "cfpart", [U("1000000060:4:8")]),
+    ("cf-substep", ["UP-41"], "same", "cfpart",
+     [V("1000000035:4:8", "1000000038:5:9")]),
+    ("cf-substep-then-step", ["UP-41"], "same", "cfpart",
+     [V("1000000035:4:8", "1000000047:5:9")]),
+    ("cf-split", ["UP-41"], "same", "cfpart",
+     [U("1000000033:4:8", "1000000057:5:20")]),
+    ("cf-unknown-amount", ["UP-41"], "same", "cfpart",
+     [U("1000000043:4:U")]),
+    ("cf-first-before-pending", ["UP-40", "UP-41"], "same", "cffirst",
+     [U("1000000030:U:U")]),
+    ("cf-pending-before-later", ["UP-40", "UP-41"], "same", "cfsecond",
+     [U("1000000030:U:U")]),
+    ("cf-holt-winters", ["UP-41"], "same", "cfhw", [U("1000000060:4")]),
 ]
 
 
@@ -752,9 +838,14 @@ def patched(data, patches):
     rra_count = int.from_bytes(data[32:40], "little")
     rra_defs = 128 + 120 * ds_count
     cur_rows = rra_defs + 120 * rra_count + 16 + 112 * ds_count + 80 * ds_count * rra_count
-    for field, archive, value in patches:
-        offset = {"rows": rra_defs + 120 * archive + 24,
-                  "cur_row": cur_rows + 8 * archive}[field]
+    for field, index, value in patches:
+        if field in ("ds_type", "cf"):
+            offset = {"ds_type": 128 + 120 * index + 20,
+                      "cf": rra_defs + 120 * index}[field]
+            data[offset:offset + 20] = value.encode().ljust(20, b"\0")
+            continue
+        offset = {"rows": rra_defs + 120 * index + 24,
+                  "cur_row": cur_rows + 8 * index}[field]
         data[offset:offset + 8] = value.to_bytes(8, "little")
     return bytes(data)
 
@@ -764,6 +855,9 @@ def create_seed(rrdtool, name, args):
     try:
         path = os.path.join(work, "seed.rrd")
         subprocess.run([rrdtool, "create", path] + args, env=ENV, check=True)
+        if name in SEED_UPDATES:
+            subprocess.run([rrdtool, "update", path] + SEED_UPDATES[name],
+                           env=ENV, check=True)
         with open(path, "rb") as handle:
             data = handle.read()
     finally:
@@ -806,6 +900,7 @@ def main():
                        for field, archive, value in patches]
                 for name, patches in sorted(SEED_PATCHES.items())
             },
+            "seed_updates": dict(sorted(SEED_UPDATES.items())),
             "cases": [
                 {"id": case_id, "rules": rules, "expect": expect, "seed": seed,
                  "steps": steps}

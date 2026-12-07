@@ -30,7 +30,12 @@ use serde_json::Value;
 /// Rondi does instead. The architecture limits an entry to one Linux target
 /// (`None` applies everywhere). A listed case that starts matching fails the
 /// test so the entry is removed.
-const KNOWN_DIVERGENCES: &[(&str, Option<&str>, &str)] = &[];
+const KNOWN_DIVERGENCES: &[(&str, Option<&str>, &str)] = &[(
+    "cf-holt-winters",
+    None,
+    "UP-41: in a file with Holt-Winters archives, Rondi leaves the CDP state of the \
+     archives before an unknown consolidation function unchanged",
+)];
 
 type Sections = Vec<(String, Vec<u8>)>;
 

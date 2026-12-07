@@ -34,6 +34,50 @@
    "RRA:LAST:0.5:3:4",
    "RRA:AVERAGE:0.5:1:6"
   ],
+  "cffirst": [
+   "--start",
+   "1000000000",
+   "--step",
+   "10",
+   "DS:a:GAUGE:600:U:U",
+   "DS:b:GAUGE:600:U:U",
+   "RRA:AVERAGE:0.5:1:3",
+   "RRA:MAX:0.5:2:3"
+  ],
+  "cfhw": [
+   "--start",
+   "1000000000",
+   "--step",
+   "10",
+   "DS:a:GAUGE:600:U:U",
+   "RRA:AVERAGE:0.5:2:10",
+   "RRA:HWPREDICT:20:0.1:0.0035:5",
+   "RRA:MAX:0.5:1:4"
+  ],
+  "cfpart": [
+   "--start",
+   "1000000000",
+   "--step",
+   "10",
+   "DS:a:GAUGE:600:U:U",
+   "DS:b:COUNTER:600:U:U",
+   "RRA:AVERAGE:0.5:2:4",
+   "RRA:MIN:0.5:1:3",
+   "RRA:MAX:0.5:3:3",
+   "RRA:LAST:0.5:1:2",
+   "RRA:AVERAGE:0.5:1:2",
+   "RRA:MAX:0.5:2:2"
+  ],
+  "cfsecond": [
+   "--start",
+   "1000000000",
+   "--step",
+   "10",
+   "DS:a:GAUGE:600:U:U",
+   "DS:b:GAUGE:600:U:U",
+   "RRA:AVERAGE:0.5:1:3",
+   "RRA:MAX:0.5:2:3"
+  ],
   "cmm": [
    "--start",
    "1000000000",
@@ -118,6 +162,28 @@
    "DS:c:ABSOLUTE:15:U:U",
    "RRA:AVERAGE:0.5:1:3",
    "RRA:LAST:0.5:1:4"
+  ],
+  "dstype0": [
+   "--start",
+   "1000000000",
+   "--step",
+   "10",
+   "DS:a:GAUGE:600:U:U",
+   "DS:b:COUNTER:600:U:U",
+   "DS:c:GAUGE:15:U:U",
+   "RRA:AVERAGE:0.5:1:4",
+   "RRA:MAX:0.5:2:3"
+  ],
+  "dstype2": [
+   "--start",
+   "1000000000",
+   "--step",
+   "10",
+   "DS:a:GAUGE:600:U:U",
+   "DS:b:COUNTER:600:U:U",
+   "DS:c:GAUGE:15:U:U",
+   "RRA:AVERAGE:0.5:1:4",
+   "RRA:MAX:0.5:2:3"
   ],
   "fp10": [
    "--start",
@@ -422,6 +488,44 @@
   ]
  },
  "seed_patches": {
+  "cffirst": [
+   {
+    "field": "cf",
+    "archive": 0,
+    "value": "BOGUS"
+   },
+   {
+    "field": "ds_type",
+    "archive": 1,
+    "value": "BOGUS"
+   }
+  ],
+  "cfhw": [
+   {
+    "field": "cf",
+    "archive": 6,
+    "value": "BOGUS"
+   }
+  ],
+  "cfpart": [
+   {
+    "field": "cf",
+    "archive": 4,
+    "value": "BOGUS"
+   }
+  ],
+  "cfsecond": [
+   {
+    "field": "cf",
+    "archive": 1,
+    "value": "BOGUS"
+   },
+   {
+    "field": "ds_type",
+    "archive": 1,
+    "value": "BOGUS"
+   }
+  ],
   "curhigh": [
    {
     "field": "cur_row",
@@ -469,6 +573,51 @@
     "archive": 1,
     "value": "5"
    }
+  ],
+  "dstype0": [
+   {
+    "field": "ds_type",
+    "archive": 0,
+    "value": "BOGUS"
+   }
+  ],
+  "dstype2": [
+   {
+    "field": "ds_type",
+    "archive": 1,
+    "value": "HWPREDICT"
+   },
+   {
+    "field": "ds_type",
+    "archive": 2,
+    "value": "BOGUS"
+   }
+  ]
+ },
+ "seed_updates": {
+  "cffirst": [
+   "1000000010:1:1",
+   "1000000020:2:2"
+  ],
+  "cfhw": [
+   "1000000010:1",
+   "1000000020:2",
+   "1000000030:3"
+  ],
+  "cfpart": [
+   "1000000010:1:5",
+   "1000000020:2:6",
+   "1000000030:3:7"
+  ],
+  "cfsecond": [
+   "1000000010:1:1",
+   "1000000020:2:2"
+  ],
+  "dstype0": [
+   "1000000010:1:5:1"
+  ],
+  "dstype2": [
+   "1000000010:1:5:1"
   ]
  },
  "cases": [
@@ -4301,6 +4450,348 @@
      "1000000010:1",
      "1000000020:2",
      "1000000030:3"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-first-read",
+   "rules": [
+    "UP-39"
+   ],
+   "expect": "same",
+   "seed": "dstype0",
+   "steps": [
+    [
+     "updatev",
+     "t.rrd",
+     "1000000020:7:8:9"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-first-skipped",
+   "rules": [
+    "UP-39"
+   ],
+   "expect": "same",
+   "seed": "dstype0",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000020:U:8:9"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-first-convert",
+   "rules": [
+    "UP-39"
+   ],
+   "expect": "same",
+   "seed": "dstype0",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000020:Ux:abc:9"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-template",
+   "rules": [
+    "UP-39"
+   ],
+   "expect": "same",
+   "seed": "dstype0",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "--template",
+     "c:b",
+     "1000000020:9:8"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-skip-past",
+   "rules": [
+    "UP-39"
+   ],
+   "expect": "same",
+   "seed": "dstype0",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "--skip-past-updates",
+     "1000000005:7:7:7"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-later-read",
+   "rules": [
+    "UP-39"
+   ],
+   "expect": "same",
+   "seed": "dstype2",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000020:7:8:9"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-later-first-unknown",
+   "rules": [
+    "UP-39"
+   ],
+   "expect": "same",
+   "seed": "dstype2",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000020:U:8:9"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-skipped-substep",
+   "rules": [
+    "UP-40"
+   ],
+   "expect": "same",
+   "seed": "dstype0",
+   "steps": [
+    [
+     "updatev",
+     "t.rrd",
+     "1000000015:U:U:U",
+     "1000000017:Ux:U:U"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-skipped-step",
+   "rules": [
+    "UP-40"
+   ],
+   "expect": "same",
+   "seed": "dstype0",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000015:U:U:U",
+     "1000000025:U:U:U"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-skipped-then-read",
+   "rules": [
+    "UP-40"
+   ],
+   "expect": "same",
+   "seed": "dstype0",
+   "steps": [
+    [
+     "updatev",
+     "t.rrd",
+     "1000000015:U:U:U",
+     "1000000017:U:7:7"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-skipped-heartbeat",
+   "rules": [
+    "UP-40"
+   ],
+   "expect": "same",
+   "seed": "dstype2",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000040:U:U:9"
+    ]
+   ]
+  },
+  {
+   "id": "dstype-skipped-split",
+   "rules": [
+    "UP-40"
+   ],
+   "expect": "same",
+   "seed": "dstype2",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000013:U:U:U",
+     "1000000037.5:U:U:U"
+    ]
+   ]
+  },
+  {
+   "id": "cf-one-pdp",
+   "rules": [
+    "UP-41"
+   ],
+   "expect": "same",
+   "seed": "cfpart",
+   "steps": [
+    [
+     "updatev",
+     "t.rrd",
+     "1000000040:4:8"
+    ]
+   ]
+  },
+  {
+   "id": "cf-two-pdp",
+   "rules": [
+    "UP-41"
+   ],
+   "expect": "same",
+   "seed": "cfpart",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000050:4:8"
+    ]
+   ]
+  },
+  {
+   "id": "cf-three-pdp",
+   "rules": [
+    "UP-41"
+   ],
+   "expect": "same",
+   "seed": "cfpart",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000060:4:8"
+    ]
+   ]
+  },
+  {
+   "id": "cf-substep",
+   "rules": [
+    "UP-41"
+   ],
+   "expect": "same",
+   "seed": "cfpart",
+   "steps": [
+    [
+     "updatev",
+     "t.rrd",
+     "1000000035:4:8",
+     "1000000038:5:9"
+    ]
+   ]
+  },
+  {
+   "id": "cf-substep-then-step",
+   "rules": [
+    "UP-41"
+   ],
+   "expect": "same",
+   "seed": "cfpart",
+   "steps": [
+    [
+     "updatev",
+     "t.rrd",
+     "1000000035:4:8",
+     "1000000047:5:9"
+    ]
+   ]
+  },
+  {
+   "id": "cf-split",
+   "rules": [
+    "UP-41"
+   ],
+   "expect": "same",
+   "seed": "cfpart",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000033:4:8",
+     "1000000057:5:20"
+    ]
+   ]
+  },
+  {
+   "id": "cf-unknown-amount",
+   "rules": [
+    "UP-41"
+   ],
+   "expect": "same",
+   "seed": "cfpart",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000043:4:U"
+    ]
+   ]
+  },
+  {
+   "id": "cf-first-before-pending",
+   "rules": [
+    "UP-40",
+    "UP-41"
+   ],
+   "expect": "same",
+   "seed": "cffirst",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000030:U:U"
+    ]
+   ]
+  },
+  {
+   "id": "cf-pending-before-later",
+   "rules": [
+    "UP-40",
+    "UP-41"
+   ],
+   "expect": "same",
+   "seed": "cfsecond",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000030:U:U"
+    ]
+   ]
+  },
+  {
+   "id": "cf-holt-winters",
+   "rules": [
+    "UP-41"
+   ],
+   "expect": "same",
+   "seed": "cfhw",
+   "steps": [
+    [
+     "update",
+     "t.rrd",
+     "1000000060:4"
     ]
    ]
   }
