@@ -142,7 +142,7 @@ Estimated at `de820e9`: 9 to 12 engineer-weeks, of which pipe mode, the tokenize
 
 ### What Rondi does
 
-- PNG through the `png` crate with its own rasterizer and font; CSV, TSV, SSV, XML and JSON data output. `--imgformat SVG`, `PDF` and `EPS` exit 1 with `RRDtool graph format X is unsupported`. EXECUTED (macOS probe).
+- PNG through the `png` crate with its own rasterizer and font; CSV, TSV, SSV, XML and JSON data output. `--imgformat SVG`, `PDF` and `EPS` exit 1 with `RRDtool graph format X is unsupported`. EXECUTED (macOS probe). The SVG document is specified (spec only, not implemented) in [compatibility/graph-svg.md](compatibility/graph-svg.md), with 76 vectors recorded on Linux aarch64, Linux x86_64 and macOS that `graph_svg_vectors.rs` holds pending until the writer lands; the same file has PDF and EPS samples and a feasibility estimate.
 - Every option in the RRDtool 1.11.0 table is accepted and validated. EXECUTED (macOS probe): `--logarithmic --slope-mode --right-axis 1:0 --watermark w --utc --x-grid none --units-exponent 0 --no-gridfit --legend-position=east --dynamic-labels` succeed for both and print the same `585x126`.
 - `graphv` output for a 400x100 LINE graph is identical to upstream; the PNG has the same size but different bytes. EXECUTED (macOS probe).
 - Elements parse through an implementation compatible with RRDtool 1.11.0; data preparation and PRINT values follow `data_fetch`, `data_calc` and `print_calc` (#92).
@@ -153,13 +153,13 @@ Estimated at `de820e9`: 9 to 12 engineer-weeks, of which pipe mode, the tokenize
 Pixel identity is a measured property inside one pinned container, not a promise across hosts. Upstream pixels depend on Cairo, Pango, FreeType, fontconfig, and the installed fonts, so two builds of 1.11.0 can disagree.
 
 1. **Exact**: `graphv` keys and values, PRINT values, image width and height, data-format outputs (XML, JSON, CSV, TSV, SSV), exit status, for the full option and element grammar.
-2. **Perceptual**: SSIM of at least 0.98 per image against upstream in the pinned container, and identical text in SVG output. Track the corpus SSIM distribution and treat drops as regressions.
+2. **Perceptual**: SSIM of at least 0.98 per image against upstream in the pinned container, and identical text in SVG output after the normalization of graph-svg.md SV-60 to SV-64 (glyph outlines and process-numbered ids masked). Track the corpus SSIM distribution and treat drops as regressions.
 
 Rondi is pure Rust, so the renderer is a Rust rasterizer and font stack in its own crate, not Cairo and Pango bindings. The rasterizer is Rondi's own; text uses `skrifa` and `harfrust` under the conditions in [DEPENDENCIES.md](DEPENDENCIES.md); the design is in [plans/graph-rendering.md](plans/graph-rendering.md). Byte-identical PNGs, which would need upstream's exact Cairo, Pango and font versions, are not a goal; the AGENTS.md graph rule already prefers measured tolerances over reproducing rendering internals.
 
 ### Gaps
 
-SVG, EPS, PDF; PNG pixels and fonts (tier 2, perceptual); legend `coords` under `--zoom` on Linux (reported in #93); text in fonts other than the default; stroke and gradient rendering; the PREDICT last-row difference.
+SVG (specified in graph-svg.md, not implemented; estimated there at 4 to 6 weeks after the scene of the rendering plan), EPS and PDF (samples and estimates only); PNG pixels and fonts (tier 2, perceptual); legend `coords` under `--zoom` on Linux (reported in #93); text in fonts other than the default; stroke and gradient rendering; the PREDICT last-row difference.
 
 The clean-room specification of the graph front end is [compatibility/graph.md](compatibility/graph.md), with 2,213 frozen cases in `crates/rondi-cli/tests/data/graph_spec_vectors.json` replayed against the live oracle by `graph_spec_vectors.rs`. Its `KNOWN_DIVERGENCES` list holds 49 defect cases (some on one platform only) and 21 policy cases (READ-ONLY: counted in the test source). The option parser was replaced by the clean-room `graph_args.rs` (#125) and the layout by the `layout` module (#128); `graph.rs`, which parses the elements and prepares the data, is the module still to replace. The specification lists its remaining unsettled questions.
 
@@ -170,7 +170,7 @@ Estimated at `de820e9`: 18 to 26 engineer-weeks, mostly a pure Rust renderer com
 ### Verification
 
 - Corpus of graph definitions from upstream `tests/graph*`, `doc/rrdgraph_examples.pod`, and real Cacti and Munin template output, with argv and upstream `graphv` output stored as golden files.
-- Compare `graphv` text exactly, PNG by hash in the pinned container and by SSIM elsewhere, SVG after stripping generated IDs.
+- Compare `graphv` text exactly, PNG by hash in the pinned container and by SSIM elsewhere, SVG as text after the normalization of graph-svg.md (glyph outlines and `source-N` ids; `glyph`, `clip` and `linear-pattern` ids are deterministic and compared).
 - Fuzz the graph argument parser with `cargo-fuzz` for no-panic and for accept or reject parity with a C harness calling `rrd_graph_v`.
 
 ## Surface: RPN, CDEF, VDEF, time (RD-005)
@@ -311,7 +311,7 @@ Status: mostly done. Done: TCP and multiple listeners, `-U`/`-G`, journal format
 Status: not started; the license question in the C ABI section is open.
 
 **M5: graph (18 to 26 weeks).** Pure Rust renderer crate, planned in [plans/graph-rendering.md](plans/graph-rendering.md); all elements, options, formats; `graphv` metadata. Exit: `graphv` output identical for the whole corpus; data formats identical; SSIM of at least 0.98 for the corpus in the pinned container; Cacti, Munin, and Smokeping graph pages render with unchanged templates.
-Status: data preparation, options and `graphv` layout match for the tested cases (#92, #93); the front end is specified in [compatibility/graph.md](compatibility/graph.md). The option parser and layout were replaced from it (#125, #128). Open: the clean-room replacement of the element parser and data preparation in `graph.rs`, the pure Rust renderer, SVG, PDF and EPS, RD-020, and the corpus.
+Status: data preparation, options and `graphv` layout match for the tested cases (#92, #93); the front end is specified in [compatibility/graph.md](compatibility/graph.md). The option parser and layout were replaced from it (#125, #128). Open: the clean-room replacement of the element parser and data preparation in `graph.rs`, the pure Rust renderer, SVG (specified, not implemented), PDF and EPS, RD-020, and the corpus.
 
 **M6: packaging and release (2 to 3 weeks, partly parallel).** Distro packages with alternatives, man pages, tested rollback. Exit: install, run all suites, uninstall, reinstall upstream, in clean containers for four distributions.
 Status: not started; no release exists.
