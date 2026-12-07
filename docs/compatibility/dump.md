@@ -234,7 +234,8 @@ Holt-Winters archives print the items of `holt-winters.md` HW-4 and
 
 **DU-16** (black-box; must). `<database>` prints every row of the archive,
 starting at the row `open.md` OP-10 gives for `dump` (the row after the
-current-row word, or row 0 when that is past the archive) and wrapping at
+current-row word counted in 32 bits, or row 0 when that is past the
+archive or its wrapped offset misses it) and wrapping at
 the end of the archive. Each value is the stored double: rows never
 written are `NaN` because `create` filled them with unknowns (CR-44), not
 because `dump` tracks them. The stamps use unsigned 64-bit arithmetic:

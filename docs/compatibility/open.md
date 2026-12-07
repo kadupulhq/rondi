@@ -175,20 +175,27 @@ commands still open the file (`curptr5`, `curptr99`, `curptr-max`):
   *c* = 0x3FF0000000000000 at row 4). For *c* from 2^63 − 1 to 2^64 − 2
   the result is **undefined**: the reference prints values from outside
   the archive.
-- `dump` starts at row *c* + 1 (mod 2^64) when that is below *n*, and at row
-  0 otherwise: all three inputs start at row 0.
+- `dump` counts the row after *c* in 32 bits: *j* = ((*c* + 1) mod
+  2^64) mod 2^32. Its byte offset into the rows is
+  *o* = ((*c* + 1) × 8 × *ds*) mod 2^64. When *j* is not below *n*,
+  `dump` starts at row 0 (`curptr5`, `curptr99`, `curptr-max`, and
+  *c* + 1 = 2^32 + 9 with *n* = 7). When *j* is below *n* and *o* equals
+  *j* × 8 × *ds*, it starts at row *j* (`curptr-wrap`: *c* + 1 = 2^60 + 3
+  with *ds* = 2 starts at row 3; with *n* = 7 and *ds* = 1,
+  *c* + 1 = 2^61 + 6 starts at row 6). The three platforms agree.
 - `first`, `last` and `lastupdate` do not depend on *c*.
 
-When (*c* + 1) × 8 × *ds* does not fit in 64 bits, `dump`'s result is
-**undefined**: the reference prints values from outside the archive. This
-is what happens to the relabelled files of OP-6, whose current-row words
-are read from the CDP state (the `dump` cases of the four `relabel` inputs,
-tagged `undefined`).
+When *j* is below *n* but *o* is not *j* × 8 × *ds*, `dump`'s result is
+**undefined**: the reference reads rows from outside the file and prints
+stale values in their place until the listing wraps (`curptr-stale`,
+*c* + 1 = 2^32 + 2, and the relabelled files of OP-6, whose current-row
+words are read from the CDP state; these `dump` cases are tagged
+`undefined`). Rondi then starts at row 0 and reads only the archive.
 
 ## 5. Platform differences
 
 On Linux x86_64 an unknown value that `fetch` prints is `-nan`, as for
-every other `fetch` vector; `open.linux-x86_64.vectors` records the 17
+every other `fetch` vector; `open.linux-x86_64.vectors` records the 25
 `fetch` cases that print one. Linux aarch64 needs no override.
 
 ## Known divergences
