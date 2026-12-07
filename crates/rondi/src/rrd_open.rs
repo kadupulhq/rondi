@@ -438,7 +438,7 @@ pub(crate) fn read_info_and_header(
     }
 
     let mut texts = HeaderTexts::new(bytes.span(0..layout.end())?.0);
-    let data_sources = decode_data_sources(bytes, &layout, ds, &mut texts)?;
+    let data_sources = decode_data_sources(bytes, &layout, ds, &mut texts, file)?;
     let archives = decode_archives(bytes, &layout, ds, rra, &data_offsets, &mut texts)?;
     let live_head = bytes.span(layout.live_head.clone())?;
     let info = RrdInfo {
@@ -458,16 +458,39 @@ pub(crate) fn read_info_and_header(
     Ok((info, header, file_len))
 }
 
-/// DS definitions (CR-39, CP-5) with their PDP state (CR-42).
+/// DS definitions (CR-39, CP-5) with their PDP state (CR-42). `file` is
+/// read only for the names of TM-66.
 fn decode_data_sources(
     bytes: Bytes<'_>,
     layout: &Layout,
     ds: usize,
     texts: &mut HeaderTexts<'_>,
+    file: &File,
 ) -> Result<Vec<RrdDataSourceInfo>, StoreError> {
     let defs = bytes.span(layout.ds_defs.clone())?;
     let preps = bytes.span(layout.pdp_preps.clone())?;
     let def_at = |index: usize| layout.ds_defs.start + index * DS_DEF_LEN;
+    // A computed source keeps its expression where the other types keep
+    // heartbeat and bounds (CP-5); an undecodable one has no program and
+    // shows as empty (update.md keeps it unknown). `COMPUTE` ends inside
+    // its field, so the field alone tells.
+    let computed = (0..ds)
+        .map(|index| {
+            let def = defs.record(index, DS_DEF_LEN)?;
+            Ok(until_nul(&def.0[NAME_LEN..2 * NAME_LEN]) == b"COMPUTE")
+        })
+        .collect::<Result<Vec<bool>, StoreError>>()?;
+    let programs = (0..ds)
+        .map(|index| {
+            let params = defs
+                .record(index, DS_DEF_LEN)?
+                .span(PARAMS_AT..DS_DEF_LEN)?;
+            Ok(computed[index]
+                .then(|| ComputeProgram::from_bytes(params.0))
+                .flatten())
+        })
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    let past_end = names_past_end(file, &programs, ds, def_at)?;
     // Rondi policy (OP-12): an expression names a source by its whole text
     // while the file's expressions have together copied at most
     // TEXT_OVERRUN_BUDGET bytes of names, and by its 20-byte field after
@@ -486,31 +509,26 @@ fn decode_data_sources(
     let names = (0..ds)
         .map(|index| texts.text(def_at(index), NAME_LEN))
         .collect::<Result<Vec<_>, _>>()?;
+    let name_of = |index: usize| {
+        names
+            .get(index)
+            .copied()
+            .or_else(|| past_end.get(&index).map(Vec::as_slice))
+            .map(|name| &name[..name_for_expression(name)])
+    };
     (0..ds)
-        .map(|index| {
+        .zip(programs)
+        .map(|(index, program)| {
             let def = defs.record(index, DS_DEF_LEN)?;
             let prep = preps.record(index, PDP_PREP_LEN)?;
             let kind = texts.text(def_at(index) + NAME_LEN, NAME_LEN)?;
             let last_value =
                 texts.text(layout.pdp_preps.start + index * PDP_PREP_LEN, LAST_DS_LEN)?;
             let bound = |at| def.f64(at).map(|value| (!value.is_nan()).then_some(value));
-            // A computed source keeps its expression where the other types
-            // keep heartbeat and bounds (CP-5); an undecodable one has no
-            // program and shows as empty (update.md keeps it unknown).
-            let params = def.span(PARAMS_AT..DS_DEF_LEN)?;
-            let program = (kind == b"COMPUTE")
-                .then(|| ComputeProgram::from_bytes(params.0))
-                .flatten();
-            let cdef = (kind == b"COMPUTE").then(|| {
+            let cdef = computed[index].then(|| {
                 program
                     .as_ref()
-                    .map(|program| {
-                        program.render(|index| {
-                            names
-                                .get(index)
-                                .map(|name| &name[..name_for_expression(name)])
-                        })
-                    })
+                    .map(|program| program.render(name_of))
                     .unwrap_or_default()
             });
             Ok(RrdDataSourceInfo {
@@ -530,6 +548,63 @@ fn decode_data_sources(
             })
         })
         .collect()
+}
+
+/// The names expressions show for indices past the last source.
+// Compatibility: such an index names the text where its definition would
+// start, read to its first NUL into the rest of the file, and nothing at
+// or past the end of the file. Rondi policy: as for OP-12, a text stops
+// after 1 MiB, and after 16 MiB for all of them together.
+// Provenance: black-box; docs/compatibility/tune-modify.md TM-66.
+fn names_past_end(
+    file: &File,
+    programs: &[Option<ComputeProgram>],
+    ds: usize,
+    def_at: impl Fn(usize) -> usize,
+) -> Result<std::collections::BTreeMap<usize, Vec<u8>>, StoreError> {
+    let mut names = std::collections::BTreeMap::new();
+    let mut budget = TEXT_OVERRUN_BUDGET;
+    for index in programs
+        .iter()
+        .flatten()
+        .flat_map(ComputeProgram::variables)
+    {
+        if index < ds || names.contains_key(&index) {
+            continue;
+        }
+        let name = read_text_at(file, def_at(index) as u64, TEXT_OVERRUN_LIMIT.min(budget))?;
+        budget -= name.len();
+        names.insert(index, name);
+    }
+    Ok(names)
+}
+
+/// The bytes of `file` from `at` up to the first NUL, at most `limit` of
+/// them, stopping at the end of the file. The file position is kept.
+fn read_text_at(mut file: &File, at: u64, limit: usize) -> io::Result<Vec<u8>> {
+    let resume = file.stream_position()?;
+    file.seek(SeekFrom::Start(at))?;
+    let mut reader = file.take(limit as u64);
+    let mut text = Vec::new();
+    let mut chunk = [0_u8; 256];
+    loop {
+        let read = match reader.read(&mut chunk) {
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        let piece = &chunk[..read];
+        match piece.iter().position(|&byte| byte == 0) {
+            Some(end) => {
+                text.extend_from_slice(&piece[..end]);
+                break;
+            }
+            None if read == 0 => break,
+            None => text.extend_from_slice(piece),
+        }
+    }
+    file.seek(SeekFrom::Start(resume))?;
+    Ok(text)
 }
 
 /// Archive definitions (CR-40, CR-36) with their CDP state (CR-43, CR-45)
@@ -623,6 +698,22 @@ mod tests {
     use super::*;
 
     const ROWS: u64 = 3;
+
+    #[test]
+    fn texts_past_the_end_stop_at_a_nul_the_limit_or_the_file_end() {
+        let mut file = tempfile::tempfile().unwrap();
+        std::io::Write::write_all(&mut file, b"AVERAGE\0MAX\0tail").unwrap();
+        file.seek(SeekFrom::Start(3)).unwrap();
+        let read = |at, limit| read_text_at(&file, at, limit).unwrap();
+        assert_eq!(read(0, 100), b"AVERAGE");
+        assert_eq!(read(8, 100), b"MAX");
+        assert_eq!(read(1, 3), b"VER");
+        // No NUL before the end of the file: the text ends there.
+        assert_eq!(read(12, 100), b"tail");
+        assert_eq!(read(16, 100), b"");
+        assert_eq!(read(1000, 100), b"");
+        assert_eq!(file.stream_position().unwrap(), 3);
+    }
 
     /// A valid version-3 file: one GAUGE source, one 3-row AVERAGE archive.
     fn valid_file() -> Vec<u8> {

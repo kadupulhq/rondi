@@ -279,7 +279,7 @@
 277-base-ds-z-gauge-600-5-1	base	refuse	DS:z:GAUGE:600:5:1
 278-base-ds-x-gauge-600-u-u-ds-bad	base	clean-error	DS:x:GAUGE:600:U:U	DS:bad
 279-base-rra-0-4294967295	base	clean-error	RRA#0:+4294967295
-280-base-ds-y-compute-g-2	base	unsupported	DS:y:COMPUTE:g,2,*
+280-base-ds-y-compute-g-2	base	same	DS:y:COMPUTE:g,2,*
 281-base-rra-hwpredict-100-0-1-0-0035-10	base	unsupported	RRA:HWPREDICT:100:0.1:0.0035:10
 282-base-rra-0-1	base	same	RRA#0:+1
 283-base-rra-1-1	base	same	RRA#1:+1
@@ -301,77 +301,77 @@
 299-base-rra-0-x	base	same	RRA#0:x
 300-base-rra-1	base	same	RRA#:+1
 301-base-rra-0	base	same	RRA#0:+-
-302-compute-del-a	compute	unsupported	DEL:a
-303-compute-del-b	compute	unsupported	DEL:b
-304-compute-del-c	compute	unsupported	DEL:c
-305-compute-del-d	compute	unsupported	DEL:d
-306-compute-del-e	compute	unsupported	DEL:e
-307-compute-del-a-del-b	compute	unsupported	DEL:a	DEL:b
-308-compute-del-a-del-b-del-d	compute	unsupported	DEL:a	DEL:b	DEL:d
-309-compute-del-c-del-e	compute	unsupported	DEL:c	DEL:e
-310-compute-ds-x-gauge-120-u-u	compute	unsupported	DS:x:GAUGE:120:U:U
-311-compute-ds-f-compute-a-2	compute	unsupported	DS:f:COMPUTE:a,2,*
-312-compute-ds-f-compute-e-c-d	compute	unsupported	DS:f:COMPUTE:e,c,-,d,/
-313-compute-ds-f-compute-a-prev-d	compute	unsupported	DS:f:COMPUTE:a,PREV(d),+
-314-compute-ds-f-compute-32768-a-max-32767-min-inf-neginf-li	compute	unsupported	DS:f:COMPUTE:-32768,a,MAX,32767,MIN,INF,NEGINF,LIMIT
-315-compute-ds-f-compute-a-1-1-1-1-1-1-1-1-1	compute	unsupported	DS:f:COMPUTE:a,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+
-316-compute-ds-f-compute-a-b	compute	unsupported	DS:f:COMPUTE:a,b,+,
-317-compute-ds-f-compute-a-b	compute	unsupported	DS:f:COMPUTE:a,b
-318-compute-ds-f-compute-unkn-a-sin-cos-log-exp-sqrt-addnan	compute	unsupported	DS:f:COMPUTE:UNKN,a,SIN,COS,LOG,EXP,SQRT,ADDNAN
-319-compute-ds-g-gauge-120-u-u-ds-f-compute-g-a	compute	unsupported	DS:g:GAUGE:120:U:U	DS:f:COMPUTE:g,a,+
-320-compute-ds-f-compute-a-2-ds-g-compute-f-e	compute	unsupported	DS:f:COMPUTE:a,2,*	DS:g:COMPUTE:f,e,+
-321-compute-del-a-ds-f-compute-b-2	compute	unsupported	DEL:a	DS:f:COMPUTE:b,2,*
-322-compute-del-c-ds-c-compute-d-1	compute	unsupported	DEL:c	DS:c:COMPUTE:d,1,+
-323-compute-ds-x-zz-compute-a-1	compute	unsupported	DS:x=zz:COMPUTE:a,1,+
-324-compute-ds-f-compute-a-2-rra-average-0-5-2-12	compute	unsupported	DS:f:COMPUTE:a,2,*	RRA:AVERAGE:0.5:2:12
-325-compute-ds-f-compute-a-2-del-d-rra-0-3-delrra-1	compute	unsupported	DS:f:COMPUTE:a,2,*	DEL:d	RRA#0:+3	DELRRA:1
-326-compute-step-30-ds-f-compute-a-2	compute	unsupported	--step	30	DS:f:COMPUTE:a,2,*
-327-compute-delrra-0	compute	unsupported	DELRRA:0
-328-compute-delrra-1-delrra-0	compute	unsupported	DELRRA:1	DELRRA:0
-329-compute-rra-0-5	compute	unsupported	RRA#0:+5
-330-compute-rra-1-4	compute	unsupported	RRA#1:+4
-331-compute-rra-2-2	compute	unsupported	RRA#2:-2
-332-compute-rra-3-10	compute	unsupported	RRA#3:=10
-333-compute-rra-4-6	compute	unsupported	RRA#4:+6
-334-compute-rra-average-0-5-1-20	compute	unsupported	RRA:AVERAGE:0.5:1:20
-335-compute-rra-max-0-5-2-10	compute	unsupported	RRA:MAX:0.5:2:10
-336-compute-rra-min-0-5-3-10	compute	unsupported	RRA:MIN:0.5:3:10
-337-compute-rra-last-0-5-1-12	compute	unsupported	RRA:LAST:0.5:1:12
-338-compute-rra-average-0-5-4-6	compute	unsupported	RRA:AVERAGE:0.5:4:6
-339-compute-del-c-rra-0-3-rra-last-0-5-2-7	compute	unsupported	DEL:c	RRA#0:+3	RRA:LAST:0.5:2:7
-340-compute-delrra-0-rra-1-4	compute	unsupported	DELRRA:0	RRA#1:+4
-341-compute-step-30-rra-0-2	compute	unsupported	--step	30	RRA#0:+2
-342-compute-step-20-del-a	compute	unsupported	--step	20	DEL:a
-343-compute-step-30-rra-average-0-5-3-8	compute	unsupported	--step	30	RRA:AVERAGE:0.5:3:8
-344-compute-ds-a-compute-zz-1	compute	unsupported	DS:a:COMPUTE:zz,1,+
-345-compute-ds-f-compute-a-1-ds-f-compute-zz	compute	unsupported	DS:f:COMPUTE:a,1,+	DS:f:COMPUTE:zz
-346-compute-ds-f-compute-zz-1-ds-a-gauge-120-u-u	compute	unsupported	DS:f:COMPUTE:zz,1,+	DS:a:GAUGE:120:U:U
-347-compute-ds-f-compute-zz-1-rra-average-0-5-1-3	compute	unsupported	DS:f:COMPUTE:zz,1,+	RRA:AVERAGE:0.5:1:3
-348-compute-ds-f-compute-zz-1-rra-foo-0-5-1-3	compute	unsupported	DS:f:COMPUTE:zz,1,+	RRA:FOO:0.5:1:3
-349-compute-ds-f-compute-a-1-1-1-1-1-1-1-1-1-1-rra-average-0	compute	unsupported	DS:f:COMPUTE:a,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+	RRA:AVERAGE:0.5:1:3
-350-compute-step-7-ds-f-compute-zz-1	compute	unsupported	--step	7	DS:f:COMPUTE:zz,1,+
+302-compute-del-a	compute	same	DEL:a
+303-compute-del-b	compute	same	DEL:b
+304-compute-del-c	compute	same	DEL:c
+305-compute-del-d	compute	same	DEL:d
+306-compute-del-e	compute	same	DEL:e
+307-compute-del-a-del-b	compute	same	DEL:a	DEL:b
+308-compute-del-a-del-b-del-d	compute	same	DEL:a	DEL:b	DEL:d
+309-compute-del-c-del-e	compute	same	DEL:c	DEL:e
+310-compute-ds-x-gauge-120-u-u	compute	same	DS:x:GAUGE:120:U:U
+311-compute-ds-f-compute-a-2	compute	same	DS:f:COMPUTE:a,2,*
+312-compute-ds-f-compute-e-c-d	compute	same	DS:f:COMPUTE:e,c,-,d,/
+313-compute-ds-f-compute-a-prev-d	compute	same	DS:f:COMPUTE:a,PREV(d),+
+314-compute-ds-f-compute-32768-a-max-32767-min-inf-neginf-li	compute	same	DS:f:COMPUTE:-32768,a,MAX,32767,MIN,INF,NEGINF,LIMIT
+315-compute-ds-f-compute-a-1-1-1-1-1-1-1-1-1	compute	same	DS:f:COMPUTE:a,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+
+316-compute-ds-f-compute-a-b	compute	same	DS:f:COMPUTE:a,b,+,
+317-compute-ds-f-compute-a-b	compute	same	DS:f:COMPUTE:a,b
+318-compute-ds-f-compute-unkn-a-sin-cos-log-exp-sqrt-addnan	compute	same	DS:f:COMPUTE:UNKN,a,SIN,COS,LOG,EXP,SQRT,ADDNAN
+319-compute-ds-g-gauge-120-u-u-ds-f-compute-g-a	compute	same	DS:g:GAUGE:120:U:U	DS:f:COMPUTE:g,a,+
+320-compute-ds-f-compute-a-2-ds-g-compute-f-e	compute	same	DS:f:COMPUTE:a,2,*	DS:g:COMPUTE:f,e,+
+321-compute-del-a-ds-f-compute-b-2	compute	same	DEL:a	DS:f:COMPUTE:b,2,*
+322-compute-del-c-ds-c-compute-d-1	compute	same	DEL:c	DS:c:COMPUTE:d,1,+
+323-compute-ds-x-zz-compute-a-1	compute	same	DS:x=zz:COMPUTE:a,1,+
+324-compute-ds-f-compute-a-2-rra-average-0-5-2-12	compute	same	DS:f:COMPUTE:a,2,*	RRA:AVERAGE:0.5:2:12
+325-compute-ds-f-compute-a-2-del-d-rra-0-3-delrra-1	compute	same	DS:f:COMPUTE:a,2,*	DEL:d	RRA#0:+3	DELRRA:1
+326-compute-step-30-ds-f-compute-a-2	compute	same	--step	30	DS:f:COMPUTE:a,2,*
+327-compute-delrra-0	compute	same	DELRRA:0
+328-compute-delrra-1-delrra-0	compute	same	DELRRA:1	DELRRA:0
+329-compute-rra-0-5	compute	same	RRA#0:+5
+330-compute-rra-1-4	compute	same	RRA#1:+4
+331-compute-rra-2-2	compute	same	RRA#2:-2
+332-compute-rra-3-10	compute	same	RRA#3:=10
+333-compute-rra-4-6	compute	same	RRA#4:+6
+334-compute-rra-average-0-5-1-20	compute	same	RRA:AVERAGE:0.5:1:20
+335-compute-rra-max-0-5-2-10	compute	same	RRA:MAX:0.5:2:10
+336-compute-rra-min-0-5-3-10	compute	same	RRA:MIN:0.5:3:10
+337-compute-rra-last-0-5-1-12	compute	same	RRA:LAST:0.5:1:12
+338-compute-rra-average-0-5-4-6	compute	same	RRA:AVERAGE:0.5:4:6
+339-compute-del-c-rra-0-3-rra-last-0-5-2-7	compute	same	DEL:c	RRA#0:+3	RRA:LAST:0.5:2:7
+340-compute-delrra-0-rra-1-4	compute	same	DELRRA:0	RRA#1:+4
+341-compute-step-30-rra-0-2	compute	same	--step	30	RRA#0:+2
+342-compute-step-20-del-a	compute	same	--step	20	DEL:a
+343-compute-step-30-rra-average-0-5-3-8	compute	same	--step	30	RRA:AVERAGE:0.5:3:8
+344-compute-ds-a-compute-zz-1	compute	same	DS:a:COMPUTE:zz,1,+
+345-compute-ds-f-compute-a-1-ds-f-compute-zz	compute	same	DS:f:COMPUTE:a,1,+	DS:f:COMPUTE:zz
+346-compute-ds-f-compute-zz-1-ds-a-gauge-120-u-u	compute	same	DS:f:COMPUTE:zz,1,+	DS:a:GAUGE:120:U:U
+347-compute-ds-f-compute-zz-1-rra-average-0-5-1-3	compute	same	DS:f:COMPUTE:zz,1,+	RRA:AVERAGE:0.5:1:3
+348-compute-ds-f-compute-zz-1-rra-foo-0-5-1-3	compute	same	DS:f:COMPUTE:zz,1,+	RRA:FOO:0.5:1:3
+349-compute-ds-f-compute-a-1-1-1-1-1-1-1-1-1-1-rra-average-0	compute	same	DS:f:COMPUTE:a,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+	RRA:AVERAGE:0.5:1:3
+350-compute-step-7-ds-f-compute-zz-1	compute	same	--step	7	DS:f:COMPUTE:zz,1,+
 351-compute-ds-f-compute-zz-1-rra-0-3	compute	same	DS:f:COMPUTE:zz,1,+	RRA#0:*3
-352-compute-ds-f-compute-f-1	compute	unsupported	DS:f:COMPUTE:f,1,+
-353-compute-ds-f-compute-zz-1	compute	unsupported	DS:f:COMPUTE:zz,1,+
-354-compute-ds-f-compute-a-1	compute	unsupported	DS:f:COMPUTE:A,1,+
-355-compute-del-a-ds-f-compute-a-1	compute	unsupported	DEL:a	DS:f:COMPUTE:a,1,+
-356-compute-ds-f-compute-a-1-del-a	compute	unsupported	DS:f:COMPUTE:a,1,+	DEL:a
-357-compute-ds-f-compute-g-1-ds-g-gauge-120-u-u	compute	unsupported	DS:f:COMPUTE:g,1,+	DS:g:GAUGE:120:U:U
-358-compute-ds-x-a-compute-x-1	compute	unsupported	DS:x=a:COMPUTE:x,1,+
-359-compute-ds-f-compute-prev-zz-1	compute	unsupported	DS:f:COMPUTE:PREV(zz),1,+
-360-compute-ds-f-compute-a-time	compute	unsupported	DS:f:COMPUTE:a,TIME,+
-361-compute-ds-f-compute-a-40000	compute	unsupported	DS:f:COMPUTE:a,40000,+
-362-compute-ds-f-compute-a-1	compute	unsupported	DS:f:COMPUTE:a,1
-363-compute-ds-f-compute-a-b	compute	unsupported	DS:f:COMPUTE:a,b,+,,
-364-compute-ds-f-compute-a-b-x	compute	unsupported	DS:f:COMPUTE:a,b,+:x
-365-compute-ds-f-compute-a-1-1-1-1-1-1-1-1-1-1	compute	unsupported	DS:f:COMPUTE:a,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+
-366-compute-ds-f-compute	compute	unsupported	DS:f:COMPUTE:
-367-compute-ds-f-compute-a-1	compute	unsupported	DS:f:compute:a,1,+
-368-compute-ds-g-gauge-120-u-u-ds-f-compute-zz-1	compute	unsupported	DS:g:GAUGE:120:U:U	DS:f:COMPUTE:zz,1,+
-369-compute-ds-f-compute-zz-1-ds-g-compute-a-1	compute	unsupported	DS:f:COMPUTE:zz,1,+	DS:g:COMPUTE:a,1,+
-370-compute-ds-f-compute-zz-1-ds-g-compute-a-1-5	compute	unsupported	DS:f:COMPUTE:zz,1,+	DS:g:COMPUTE:a,1.5,+
-371-compute-ds-f-compute-a-1-5-ds-g-compute-zz-1	compute	unsupported	DS:f:COMPUTE:a,1.5,+	DS:g:COMPUTE:zz,1,+
-372-compute-ds-f-compute-a-1-5-ds-g-compute-a-time-delrra-0	compute	unsupported	DS:f:COMPUTE:a,1.5,+	DS:g:COMPUTE:a,TIME,+	DELRRA:0
-373-compute-ds-bad-ds-f-compute-a-1-5	compute	unsupported	DS:bad	DS:f:COMPUTE:a,1.5,+
-374-computewide-del-g0-del-g1-del-g2-del-g3-del-g4	computewide	unsupported	DEL:g0	DEL:g1	DEL:g2	DEL:g3	DEL:g4
-375-computewide-del-g0-del-g1-del-g2-del-g3-del-g4-del-g5-del-g6	computewide	unsupported	DEL:g0	DEL:g1	DEL:g2	DEL:g3	DEL:g4	DEL:g5	DEL:g6
+352-compute-ds-f-compute-f-1	compute	refuse	DS:f:COMPUTE:f,1,+
+353-compute-ds-f-compute-zz-1	compute	refuse	DS:f:COMPUTE:zz,1,+
+354-compute-ds-f-compute-a-1	compute	refuse	DS:f:COMPUTE:A,1,+
+355-compute-del-a-ds-f-compute-a-1	compute	refuse	DEL:a	DS:f:COMPUTE:a,1,+
+356-compute-ds-f-compute-a-1-del-a	compute	refuse	DS:f:COMPUTE:a,1,+	DEL:a
+357-compute-ds-f-compute-g-1-ds-g-gauge-120-u-u	compute	refuse	DS:f:COMPUTE:g,1,+	DS:g:GAUGE:120:U:U
+358-compute-ds-x-a-compute-x-1	compute	refuse	DS:x=a:COMPUTE:x,1,+
+359-compute-ds-f-compute-prev-zz-1	compute	refuse	DS:f:COMPUTE:PREV(zz),1,+
+360-compute-ds-f-compute-a-time	compute	refuse	DS:f:COMPUTE:a,TIME,+
+361-compute-ds-f-compute-a-40000	compute	refuse	DS:f:COMPUTE:a,40000,+
+362-compute-ds-f-compute-a-1	compute	refuse	DS:f:COMPUTE:a,1
+363-compute-ds-f-compute-a-b	compute	refuse	DS:f:COMPUTE:a,b,+,,
+364-compute-ds-f-compute-a-b-x	compute	refuse	DS:f:COMPUTE:a,b,+:x
+365-compute-ds-f-compute-a-1-1-1-1-1-1-1-1-1-1	compute	refuse	DS:f:COMPUTE:a,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+,1,+
+366-compute-ds-f-compute	compute	refuse	DS:f:COMPUTE:
+367-compute-ds-f-compute-a-1	compute	refuse	DS:f:compute:a,1,+
+368-compute-ds-g-gauge-120-u-u-ds-f-compute-zz-1	compute	refuse	DS:g:GAUGE:120:U:U	DS:f:COMPUTE:zz,1,+
+369-compute-ds-f-compute-zz-1-ds-g-compute-a-1	compute	refuse	DS:f:COMPUTE:zz,1,+	DS:g:COMPUTE:a,1,+
+370-compute-ds-f-compute-zz-1-ds-g-compute-a-1-5	compute	refuse	DS:f:COMPUTE:zz,1,+	DS:g:COMPUTE:a,1.5,+
+371-compute-ds-f-compute-a-1-5-ds-g-compute-zz-1	compute	refuse	DS:f:COMPUTE:a,1.5,+	DS:g:COMPUTE:zz,1,+
+372-compute-ds-f-compute-a-1-5-ds-g-compute-a-time-delrra-0	compute	refuse	DS:f:COMPUTE:a,1.5,+	DS:g:COMPUTE:a,TIME,+	DELRRA:0
+373-compute-ds-bad-ds-f-compute-a-1-5	compute	refuse	DS:bad	DS:f:COMPUTE:a,1.5,+
+374-computewide-del-g0-del-g1-del-g2-del-g3-del-g4	computewide	same	DEL:g0	DEL:g1	DEL:g2	DEL:g3	DEL:g4
+375-computewide-del-g0-del-g1-del-g2-del-g3-del-g4-del-g5-del-g6	computewide	same	DEL:g0	DEL:g1	DEL:g2	DEL:g3	DEL:g4	DEL:g5	DEL:g6

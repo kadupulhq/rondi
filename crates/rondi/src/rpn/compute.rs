@@ -294,6 +294,15 @@ impl ComputeProgram {
         None
     }
 
+    /// The source indices the expression's variables name, in node order.
+    /// `PREV(name)` nodes are left out: they show as empty (CP-8).
+    pub(crate) fn variables(&self) -> impl Iterator<Item = usize> + '_ {
+        self.nodes.iter().filter_map(|node| match *node {
+            Node::Variable(index) => Some(usize::from(index)),
+            _ => None,
+        })
+    }
+
     /// The expression as `info`, `dump` and restore show it (CP-8).
     /// `name_of` gives a data source's stored name by index.
     pub(crate) fn render<'n>(&self, name_of: impl Fn(usize) -> Option<&'n [u8]>) -> Vec<u8> {
@@ -341,8 +350,11 @@ impl ComputeProgram {
             })
             .collect();
         let expression = Expression { tokens };
+        // Compatibility: an index past the last source, which only a
+        // deletion by tune leaves, reads 0.0.
+        // Provenance: black-box; docs/compatibility/tune-modify.md TM-67.
         let mut evaluator = Evaluator::new(&expression, |index| {
-            Source::Constant(values.get(index).copied().unwrap_or_else(rrd_nan))
+            Source::Constant(values.get(index).copied().unwrap_or(0.0))
         });
         // None of the operators a computed source may use reads the row.
         let row = Row {

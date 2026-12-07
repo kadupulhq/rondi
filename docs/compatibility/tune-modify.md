@@ -507,9 +507,8 @@ when the file already holds one, with its own `... not supported by Rondi`
 error, and leaves the file unchanged. The reference accepts them. This
 specification does not describe their effect. The Holt-Winters header
 options are implemented as [`holt-winters.md`](holt-winters.md) section 4
-describes. `COMPUTE` data sources are specified in section 11; until that
-is implemented Rondi refuses them in structure changes in the same way,
-with `COMPUTE data sources are not supported by Rondi`.
+describes. `COMPUTE` data sources are specified in section 11 and are not
+refused.
 
 ## 11. `COMPUTE` data sources
 
@@ -626,11 +625,14 @@ gives the results of CP-12.
 - One `update` command keeps one value per data source for all its
   arguments, starting at 0.0.
 - Each argument that completes at least one step runs one evaluation pass
-  if the last update time before it (with its microseconds) is a multiple
-  of *S*, and otherwise one pass for the first completed step and, when it
-  completes more than one, a second pass for the remaining steps. The
-  computed source's PDP from a pass is used for every step that pass
-  covers. Arguments that complete no step change nothing here.
+  when the update is *whole* and two when it is *split*
+  ([`update.md`](update.md) UP-20): one for the first completed step and
+  one for the remaining steps. In whole seconds an update is split when
+  the last update time before it is not a multiple of *S* and it completes
+  more than one step; a last update less than one second before a step
+  boundary (`T+59.5` with *S* = 60) leaves the update whole, so it runs
+  one pass. The computed source's PDP from a pass is used for every step
+  that pass covers. Arguments that complete no step change nothing here.
 - A pass takes the sources in definition order. An input source's value
   becomes its PDP for the pass's steps (unknown included). A computed
   source's value becomes unknown, its expression is evaluated reading the
@@ -657,10 +659,6 @@ last update at a step boundary *T* (only `d`'s value is shown):
   them; a third argument then reads `d`'s unknown and stores unknown.
 - With `c = c,1,ADDNAN` (a self reference) every step stores 1, and with
   `c = a,c,+` every step stores unknown.
-
-Rondi's `update` currently evaluates such references against the current
-step's values and shows an index past the end as an empty name; both
-differ from RRDtool.
 
 ## Summary by class
 
@@ -695,13 +693,9 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
 - TM-40, no archive at the grown position: RRDtool's result varies between
   runs; Rondi's is stable (not pinned).
 - TM-60: Holt-Winters additions are refused (expectation `unsupported`).
-- TM-61 to TM-67: specified, implementation pending. Rondi refuses
-  structure changes on files with `COMPUTE` sources and words that add one,
-  so these 73 vectors (and `280-base-ds-y-compute-g-2`) are recorded as
-  `unsupported`; `scripts/gen-tune-modify-vectors.py` notes for each the
-  expectation it gets once implemented (51 `same`, 22 `refuse`). Rondi's
-  `update`, `info` and `dump` also differ for the references of TM-66 and
-  TM-67.
+- TM-65 item 4: as for TM-18, Rondi reports a failing `COMPUTE` expression
+  without writing the file (intentional; 22 vectors, expectation
+  `refuse`).
 
 No other difference was found: Rondi matches the other vectors on macOS
 arm64 and, with the Linux overrides, on Linux x86_64 and aarch64, where CI
@@ -732,8 +726,12 @@ also runs every case live against the pinned RRDtool build.
   environment sizes and fails if any byte outside the TM-24 and TM-64 masks
   varies. `append` keeps the committed inputs and vectors and records only
   cases added since; it also rewrites the expectations in `cases.tsv`, which
-  is how the pending `COMPUTE` cases are switched on (`COMPUTE_PENDING`).
-  The Rust tests mask TM-24's bytes only; switching the cases on needs
-  their mask extended to TM-64.
+  is how the `COMPUTE` cases were switched on (`COMPUTE_PENDING`). The
+  Rust tests mask the bytes of TM-24 and TM-64.
+- `crates/rondi-cli/tests/tune_compute_update_differential.rs` runs
+  `update` on files whose computed sources `tune` left referring to
+  themselves, to later sources and past the end, against RRDtool, and
+  compares the files, `fetch` and `info` (TM-67, which the vectors do not
+  pin).
   `scripts/gen-tune-modify-vectors.py overrides --platform linux`, run in a
   Linux container with the pinned build, records the Linux overrides.

@@ -169,7 +169,8 @@ fn added_names(args: &[String]) -> Vec<&str> {
 
 /// The comparison form of a file: the unspecified bytes of every added data
 /// source definition are zeroed (byte 39, the last byte of the type field,
-/// and bytes 64..120, the parameters the type does not use), and on x86_64
+/// then bytes 64..120, the parameters the type does not use (TM-24), or for
+/// a computed source every byte after its end node (TM-64)), and on x86_64
 /// the negative quiet NaN the reference writes for new unknowns is folded
 /// into the positive one the recording platform writes.
 fn comparable(bytes: &[u8], args: &[String]) -> Vec<u8> {
@@ -185,7 +186,16 @@ fn comparable(bytes: &[u8], args: &[String]) -> Vec<u8> {
             let name = &field[..field.iter().position(|b| *b == 0).unwrap_or(20)];
             if added.iter().any(|added| added.as_bytes() == name) {
                 out[offset + 39] = 0;
-                out[offset + 64..offset + 120].fill(0);
+                let unused = if &bytes[offset + 20..offset + 28] == b"COMPUTE\0" {
+                    // Nodes are 4 bytes from 40; code 32 ends the program.
+                    (offset + 40..offset + 120)
+                        .step_by(4)
+                        .find(|node| bytes[*node] == 32)
+                        .map_or(offset + 120, |end| end + 4)
+                } else {
+                    offset + 64
+                };
+                out[unused..offset + 120].fill(0);
             }
         }
     }
