@@ -9,10 +9,11 @@
 //! Both sides are normalized as the capture script does (SV-60 to SV-64):
 //! every glyph outline becomes `{outline}`, the empty masks some hosts write
 //! for blank glyphs are dropped, `source-N` ids are renumbered in order of
-//! appearance, the size after `BLOB_SIZE:` becomes `*` and the work
-//! directory becomes `{CWD}`. PDF and EPS vectors are samples for the
-//! feasibility section of the specification: only their status, standard
-//! error and file signature are compared here.
+//! appearance, the size after `BLOB_SIZE:` is checked against the document
+//! length and becomes `*`, and the work directory becomes `{CWD}`. PDF and
+//! EPS vectors are samples for the feasibility section of the
+//! specification: only their status, standard error and file signature are
+//! compared here.
 #![cfg(unix)]
 
 #[macro_use]
@@ -188,8 +189,13 @@ fn drop_unused_masks(text: &str) -> String {
             .get(1)
             .and_then(|line| line.strip_prefix("<mask id=\""))
             .and_then(|line| line.strip_suffix("\">\n"));
+        // The mask must use the image it follows.
+        let source = line
+            .strip_prefix("<image id=\"")
+            .and_then(|rest| rest.split_once('"'))
+            .map(|(id, _)| id);
         let shaped = pending.len() == 4
-            && pending[2].starts_with("<use xlink:href=\"#source-")
+            && source.is_some_and(|id| pending[2] == format!("<use xlink:href=\"#{id}\"/>\n"))
             && pending[3] == "</mask>\n";
         match mask {
             Some(id) if shaped && !text.contains(&format!("url(#{id})")) => {}
@@ -224,6 +230,37 @@ fn normalize_svg(text: &str) -> String {
     renumber_sources(&drop_unused_masks(&collapse_glyphs(text)))
 }
 
+/// SV-63: every `BLOB_SIZE:<n>` counts the bytes of the document that
+/// follows it, up to and including its closing `</svg>` line.
+fn check_blob_sizes(data: &[u8]) {
+    const KEY: &[u8] = b"BLOB_SIZE:";
+    const END: &[u8] = b"</svg>\n";
+    let find = |haystack: &[u8], needle: &[u8]| {
+        haystack
+            .windows(needle.len())
+            .position(|window| window == needle)
+    };
+    let mut rest = data;
+    while let Some(index) = find(rest, KEY) {
+        let after = &rest[index + KEY.len()..];
+        let digits = after.iter().take_while(|b| b.is_ascii_digit()).count();
+        rest = &after[digits..];
+        let Some(document) = rest.strip_prefix(b"\n") else {
+            continue;
+        };
+        let size: usize = std::str::from_utf8(&after[..digits])
+            .unwrap()
+            .parse()
+            .unwrap();
+        let length = find(document, END).map(|end| end + END.len());
+        assert_eq!(
+            Some(size),
+            length,
+            "BLOB_SIZE:{size} does not match the document length"
+        );
+    }
+}
+
 /// `BLOB_SIZE:<digits>` becomes `BLOB_SIZE:*`.
 fn blob_size(text: &str) -> String {
     const KEY: &str = "BLOB_SIZE:";
@@ -249,6 +286,7 @@ fn normalize_bytes(data: &[u8], work: &Path) -> String {
     if data.starts_with(b"%!PS") {
         return "<EPS>".into();
     }
+    check_blob_sizes(data);
     let mut text: String = data.iter().map(|&b| char::from(b)).collect();
     if text.contains("<svg") {
         text = normalize_svg(&text);
@@ -456,7 +494,7 @@ fn svg_normalization() {
         "<mask id=\"mask-1\">\n<use xlink:href=\"#source-9\"/>\n</mask>\n</defs>\n",
         "<rect mask=\"url(#mask-1)\"/>\n</svg>\n",
     );
-    let data = format!("image = BLOB_SIZE:1234\n{image}");
+    let data = format!("image = BLOB_SIZE:{}\n{image}", image.len());
     let expected = concat!(
         "image = BLOB_SIZE:*\n",
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg>\n<defs>\n<g>\n",
@@ -472,6 +510,19 @@ fn svg_normalization() {
         expected
     );
     assert_eq!(normalize_bytes(b"%PDF-1.7\n", Path::new("/x")), "<PDF>");
+    // A mask whose `<use>` names another image is kept.
+    let crossed = concat!(
+        "<image id=\"source-1\" x=\"0\" y=\"0\" width=\"0\" height=\"0\"/>\n",
+        "<mask id=\"mask-0\">\n<use xlink:href=\"#source-2\"/>\n</mask>\n",
+    );
+    assert_eq!(drop_unused_masks(crossed), crossed);
+}
+
+#[test]
+#[should_panic(expected = "does not match the document length")]
+fn svg_blob_size_is_checked() {
+    let data = b"image = BLOB_SIZE:5\n<svg>\n</svg>\n";
+    normalize_bytes(data, Path::new("/nonexistent-dir"));
 }
 
 /// The table pins every rule group of the specification.

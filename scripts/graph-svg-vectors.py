@@ -28,7 +28,8 @@ Normalization (SV-60 to SV-64 of the specification):
   - an empty image and mask pair that no element refers to any more is
     dropped (macOS writes blank glyphs that way);
   - `source-N` ids are renumbered from 0 in order of first appearance;
-  - the size after `image = BLOB_SIZE:` becomes `*`;
+  - the size after `image = BLOB_SIZE:` is checked against the byte length
+    of the document that follows and then becomes `*`;
   - the work directory becomes `{CWD}`;
   - a PDF or EPS becomes a structural summary (`<PDF>` or `<EPS>` and a few
     lines), since their streams are compressed and carry dates.
@@ -285,6 +286,16 @@ def cases() -> list[dict]:
     svg('eps', 'SV-92', 'LINE1:x#ff0000:xline', fmt='EPS')
     svg('eps', 'SV-92', 'AREA:x#ff0000#0000ff:grad', '-t', 'Title',
         fmt='EPS')
+    # COMMENT-only graphs (graph.md GR-3, GR-4), appended so that the ids
+    # above stay stable.
+    note = SMALL + LIM + RANGE + DEFS + ['COMMENT:hi']
+    out('SV-71', {'args': ['graph', 'c.svg', '--imgformat', 'SVG'] + note,
+                  'inspect': ['c.svg']},
+        {'args': ['graph', 'c.png'] + note, 'inspect': ['c.png']})
+    out('SV-71', {'args': ['graph', 'c.svg', '--imgformat', 'SVG'] + note
+                  + ['PRINT:x:AVERAGE:%.1lf'], 'inspect': ['c.svg']},
+        {'args': ['graph', 'c.png'] + note + ['PRINT:x:AVERAGE:%.1lf'],
+         'inspect': ['c.png']})
     for number, entry in enumerate(CASES, 1):
         entry['id'] = f'svg-{entry["group"]}-{number:03d}'
     return CASES
@@ -297,7 +308,8 @@ MASK = re.compile(r'<image id="(source-\d+)" x="0" y="0" width="0" '
                   r'height="0"/>\n<mask id="(mask-\d+)">\n'
                   r'<use xlink:href="#\1"/>\n</mask>\n')
 SOURCE = re.compile(r'source-(\d+)')
-BLOB = re.compile(r'BLOB_SIZE:\d+')
+BLOB = re.compile(rb'BLOB_SIZE:(\d+)\n')
+SVG_END = b'</svg>\n'
 
 
 def normalize_svg(text: str) -> str:
@@ -352,7 +364,7 @@ def summarize_pdf(data: bytes) -> str:
         'pages: ' + ' '.join(found(rb'/Count (\d+)')),
         'mediabox: ' + ' '.join(found(rb'/MediaBox \[ ([^\]]*) \]')),
         'fonts: ' + ' '.join(found(rb'/BaseFont /([^\s/>]+)')),
-        'font subtypes: ' + ' '.join(found(rb'/Subtype /(\w+)')),
+        'subtypes: ' + ' '.join(found(rb'/Subtype /(\w+)')),
         'font files: ' + ' '.join(found(rb'/(FontFile\d?) ')),
         'text objects: ' + str(len(re.findall(rb'\nBT\n', text))),
         'transparency groups: ' + str(text.count(b'/S /Transparency')),
@@ -375,15 +387,27 @@ def summarize_eps(data: bytes) -> str:
     return '\n'.join(['<EPS>'] + keep + ['</EPS>'])
 
 
+def check_blob_sizes(data: bytes) -> None:
+    """SV-63: every `BLOB_SIZE:<n>` counts the bytes of the document that
+    follows it, up to and including its closing `</svg>` line."""
+    for match in BLOB.finditer(data):
+        end = data.find(SVG_END, match.end())
+        length = end + len(SVG_END) - match.end() if end >= 0 else -1
+        if int(match.group(1)) != length:
+            raise ValueError(f'BLOB_SIZE:{match.group(1).decode()} but the '
+                             f'document has {length} bytes')
+
+
 def normalize_bytes(data: bytes, cwd: Path) -> str:
     if data.startswith(b'%PDF'):
         return summarize_pdf(data)
     if data.startswith(b'%!PS'):
         return summarize_eps(data)
+    check_blob_sizes(data)
     text = data.decode('latin-1')
     if '<svg' in text:
         text = normalize_svg(text)
-    text = BLOB.sub('BLOB_SIZE:*', text)
+    text = re.sub(r'BLOB_SIZE:\d+', 'BLOB_SIZE:*', text)
     for path in sorted({str(cwd), os.path.realpath(cwd)}, key=len,
                        reverse=True):
         text = text.replace(path, '{CWD}')
@@ -533,13 +557,22 @@ def raw(binary: str, out: str) -> int:
     return 0
 
 
+# The positional arguments each mode takes.
+MODES = {'write': ['KEY'], 'record-platform': ['KEY', 'OUT'],
+         'merge-platform': ['KEY', 'FILE'], 'raw': ['DIR']}
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('mode', choices=['write', 'record-platform',
-                                         'merge-platform', 'raw'])
+    # __doc__ is None under -OO.
+    summary = (__doc__ or '').partition('\n')[0]
+    parser = argparse.ArgumentParser(description=summary)
+    parser.add_argument('mode', choices=list(MODES))
     parser.add_argument('args', nargs='*')
     parser.add_argument('--rrdtool', default='rrdtool')
     options = parser.parse_args()
+    expected = MODES[options.mode]
+    if len(options.args) != len(expected):
+        parser.error(f'usage: {options.mode} {" ".join(expected)}')
     if options.mode == 'write':
         return write(options.rrdtool, *options.args)
     if options.mode == 'record-platform':
