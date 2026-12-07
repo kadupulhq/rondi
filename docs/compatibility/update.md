@@ -689,8 +689,8 @@ that RRDtool 1.11.0 does not know (any text other than the seven types of
 `create.md` and the ten consolidation and Holt-Winters functions,
 compared exactly, so `gauge` and `HWPREDICT` are unknown types). The file
 still opens, `info`, `dump` and `fetch` report such names as `dump.md`
-DU-13 and `fetch.md` describe, and `update` fails only when a step below reaches the
-unknown name. The *name* in a message is the field's text up to its first
+DU-13 and `fetch.md` describe, and `update` fails only when a step below
+reaches the unknown name. The *name* in a message is the field's text up to its first
 NUL byte, as `dump.md` DU-13 prints it. Here a reading is *skipped* when
 UP-10 makes its amount unknown without examining it, or when it belongs to
 a `COMPUTE` source; the *first read source* of an argument is the first
@@ -803,7 +803,8 @@ The test's `KNOWN_DIVERGENCES` list holds one case: `cf-holt-winters`
 (UP-41), where Rondi leaves the CDP state of a Holt-Winters file
 unchanged before an unknown consolidation function. No vector pins a DS
 type or function name that is not UTF-8: RRDtool prints its bytes in the
-UP-39 to UP-41 messages, and Rondi prints each invalid sequence as U+FFFD. When the vectors for UP-8's
+UP-39 to UP-41 messages, and Rondi prints each invalid sequence as
+U+FFFD. When the vectors for UP-8's
 out-of-range times, UP-20's rounded *lead*, UP-37 and UP-38 were added,
 Rondi's update did not yet match `time-beyond-range-v`, `time-saturated`,
 `lead-rounded-w`, `lead-huge-low`, `lead-huge-high`, `damaged-rows-whole`,
