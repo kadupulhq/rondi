@@ -1,6 +1,7 @@
 //! Rondi's storage and time-series semantics.
 mod archive;
 pub mod compatibility;
+mod create_prefill;
 mod data_source;
 mod definition;
 mod format;

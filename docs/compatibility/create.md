@@ -554,12 +554,10 @@ definition records, parameter slots included (`seasonal_smooth_idx` and
 
 ## 12. Sources (prefill)
 
-Rondi implements only one source with the same definitions and last update,
-and loses precision there (CR-div-source); every other use is refused. The
-rules below specify RRDtool's results completely enough to reproduce its
-files byte for byte, apart from the open questions of CR-96.
-Implementation pending: the vectors that pin these rules (`590` to `615`
-and the earlier `371` to `395`) are `unsupported`.
+The rules below specify RRDtool's results completely enough to reproduce its
+files byte for byte, apart from the open questions of CR-96. Rondi
+implements them (`crates/rondi/src/create_prefill.rs`); the vectors that pin
+them (`371` to `395` and `590` to `615`) are `same`.
 
 The rules were derived by black-box differential testing only. In the
 final run, an independent model of CR-81 to CR-95 was compared with
@@ -570,7 +568,14 @@ commands were refused by RRDtool as invalid definitions, and 1 differed
 through an open ordering of CR-96. The model also reproduces every source
 vector (`371` to `395` and `590` to `615`) on arm64 and x86_64. The model
 and its random harness are not part of the repository; the committed
-evidence is the vectors.
+evidence is the vectors and the differential test
+`crates/rondi-cli/tests/create_source_differential.rs`. A later run of
+Rondi against RRDtool on macOS arm64 found that a source row which fills
+several gaps contributes once (CR-86); 3,600 resampled rows of sources
+with full-precision values confirmed that order of terms. A final run of
+2,500 commands, whose sources often held several archives of one CF, gave
+2,475 identical outcomes; the 16 masked files that differed all had
+candidates tied in the sense of CR-96, and 9 commands were not generated.
 
 Terms for this section: the target has step *S* and last update *Lt*; a
 source has step *Ss* and last update *Ls* (whole seconds). A target
@@ -668,12 +673,13 @@ archive is never used (vectors `591`, `592`, `606`, `607`).
 **CR-86** (black-box; must). Row values of a classic target archive. For
 each target row *(a, b]* of length *T*, walk the candidates in CR-83 order,
 skipping those not usable for *(a, b]* (CR-85), keeping a set of *gaps*, initially
-*(a, b]*. For each usable candidate, for each gap in time order, for each
-candidate row that overlaps the gap, in time order: let *ov* be the length
-of the overlap. A known value *v* contributes *ov* known seconds; an
-unknown value leaves its overlap as a gap. The gaps that remain after a
+*(a, b]*. For each usable candidate, for each of its rows that overlaps a gap, in
+time order: let *ov* be the total length of the row's overlaps with all the
+gaps. A known value *v* contributes *ov* known seconds, as one term; an
+unknown value leaves its overlaps as gaps. The gaps that remain after a
 candidate are those unknown overlaps (adjacent pieces merged); later
-candidates fill only them. Stop when no gap remains. With *K* the total
+candidates fill only them. Stop when no gap remains. (A row that spans two
+gaps adds one term, not two; the rounding differs.) With *K* the total
 known seconds:
 
 - the row is unknown if *K* = 0 or *K/T > xff* is false, where xff is the
@@ -715,8 +721,10 @@ The copy happens with `--start` too, and when the steps differ (vector
 source, the 80-byte CDP record is copied unchanged from the first match,
 in command-line order, that satisfies CR-88's last condition and whose
 source has the same step and an archive with the same CF and the same
-PDPs per row (rows may differ); the first such archive in the source file
-is used (vector `594`). A copied record may hold a fresh state if the
+PDPs per row (rows may differ). Of several such archives, the one with the
+most rows is used, the first in the file on ties (vector `594`; observed
+with up to five such archives whose records were patched to distinct
+values). A copied record may hold a fresh state if the
 source's did.
 
 **CR-90** (black-box; must). PDP series for CDP state. Where no CDP is
@@ -792,8 +800,18 @@ to a rule:
   row count: the order observed was not always later-first.
 
 The order only matters when the tied candidates hold different values for
-the same interval. The random current row (CR-46) and the Holt-Winters
+the same interval. Rondi uses the table (equal row counts in file
+order), its *m* = 3 column for more other candidates, and outside the table
+(*k* ≥ 5) more rows first, the later archive first on equal rows. The random current row (CR-46) and the Holt-Winters
 `seasonal_smooth_idx` (HW-2) remain masked as for any created file.
+
+Rondi's choices where RRDtool's result was not observed: a source whose
+step is 0 is refused with `Cannot open source RRD <name>`, and an archive
+whose slot length does not fit in 64 bits (source or target) takes no part
+in prefill as a candidate; a target archive with such a slot keeps unknown
+rows and gets only a copied CDP record (CR-89), never a computed one. Memory for a
+source is bounded by its file; rows of the new file are computed while it
+is written.
 
 Worked example. Source: `-b 1000000080 -s 60
 DS:a:GAUGE:120:U:U RRA:AVERAGE:0.5:1:10 RRA:AVERAGE:0.5:3:4
@@ -992,12 +1010,6 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
   reached instead of creating locally; it also prints daemon errors without
   the `rrdcached@<address>: ` prefix and checks `--template` locally before
   contacting the daemon (CR-72, not pinned).
-- CR-div-source (section 12): Rondi refuses every `--source` use except one
-  source with the same definitions and last update, and in that case it
-  copies data through the text dump, losing precision (vector `371`).
-  Other source cases are `unsupported`; CR-81 to CR-96 specify them and
-  their implementation is pending. The notes of vectors `590` to `615`
-  name the rule each pins.
 - CR-div-hw-defects (CR-35): Rondi rejects unchecked links, a zero
   prediction period and extra fields that RRDtool stores or ignores
   (vectors `317`, `318` and `332`, expectation `clean-error`; `314` stays
@@ -1014,6 +1026,9 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
   compares Rondi with it directly, and checks the rules that vectors cannot
   pin: file modes and replacement (CR-64, CR-65), the default start and step
   (CR-11, CR-12) and the random current row (CR-46).
+- `crates/rondi-cli/tests/create_source_differential.rs` builds random
+  sources with RRDtool and compares masked `create --source` files with it
+  (section 12); `RONDI_CREATE_SOURCE_CASES` sets the number of commands.
 - `crates/rondi-cli/tests/data/create/cases.tsv` lists each case: id,
   Rondi expectation (`same`, `unsupported`, `divergent`, `clean-error`,
   `undefined`), divergence note, inputs and the command words. A `divergent`

@@ -761,12 +761,11 @@ def create_cases():
     add("o.rrd", "-t", "tpl.rrd", "-t", "tpl.rrd", inputs=["tpl"])
     add("tpl.rrd", "-t", "tpl.rrd", "-b", "1000000000", inputs=["tpl"])
 
-    # 11. Sources (prefill). Rondi supports only a narrow subset.
-    src = dict(inputs=["src", "src2"], expect="unsupported", note="CR-div-source")
+    # 11. Sources (prefill).
+    src = dict(inputs=["src", "src2"])
     s_defs = ["DS:a:GAUGE:120:U:U", "DS:b:COUNTER:120:U:U"]
     s_rras = ["RRA:AVERAGE:0.5:1:10", "RRA:MAX:0.5:3:4", "RRA:MIN:0.5:2:5", "RRA:LAST:0.5:1:7"]
-    add("o.rrd", "-r", "src.rrd", "-s", "60", *s_defs, *s_rras, inputs=["src", "src2"],
-        expect="divergent", note="CR-div-source")
+    add("o.rrd", "-r", "src.rrd", "-s", "60", *s_defs, *s_rras, inputs=["src", "src2"])
     for extra in ["RRA:AVERAGE:0.5:2:8", "RRA:MAX:0.5:1:12", "RRA:MIN:0.5:4:3",
                   "RRA:LAST:0.5:3:5"]:
         add("o.rrd", "-r", "src.rrd", "-s", "60", *s_defs, *s_rras, extra, **src)
@@ -892,11 +891,10 @@ def create_cases():
         mk(*two, f"DS:c:COMPUTE:{expr}", RRA)
 
     # 11a. Prefill rules (create.md CR-81 to CR-96). Appended so that the
-    # positional ids above stay unchanged. Rondi refuses these until the
-    # rules are implemented; each note names the rule the case pins.
+    # positional ids above stay unchanged; each note names the rule the case
+    # pins.
     def pre(*args, rule, out="o.rrd", inputs=("src",)):
-        add(out, *args, inputs=list(inputs), expect="unsupported",
-            note=f"CR-div-source:{rule}")
+        add(out, *args, inputs=list(inputs), note=rule)
 
     da, db = "DS:a:GAUGE:120:U:U", "DS:b:COUNTER:120:U:U"
     pre("-r", "src.rrd", "-s", "60", da, db, "RRA:AVERAGE:0.5:4:6", "RRA:MIN:0.5:3:5",

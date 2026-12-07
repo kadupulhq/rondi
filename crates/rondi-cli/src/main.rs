@@ -35,8 +35,8 @@ use rondi::time::{
 };
 use rondi::{
     DEFAULT_IDEMPOTENCY_WINDOW, DEFAULT_MAX_ROWS, DatabaseConfig, RrdDumpHeader, RrdResizeAction,
-    Store, StoreOptions, Update, dump_rrd_file_with_header, fetch_rrd_rows, first_rrd_time,
-    parse_rrd_scaled_duration, resize_rrd_file, restore_rrd_file, update_rrd_text,
+    Store, StoreOptions, Update, fetch_rrd_rows, first_rrd_time, parse_rrd_scaled_duration,
+    resize_rrd_file, update_rrd_text,
 };
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -419,23 +419,21 @@ fn rrdtool_create(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         .take()
         .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok())
         .filter(|address| !address.is_empty());
-    if request.source_files.is_empty() && request.daemon_address.is_none() {
+    let Some(address) = request.daemon_address.clone() else {
         let options = rondi::CreateOptions {
             step: request.step_was_set.then_some(request.step),
             start: request.start_was_set.then_some(request.start),
             no_overwrite: request.no_overwrite,
             template: request.template_file.as_deref(),
+            sources: &request.source_files,
         };
         rondi::create_rrd(&filename, &options, &positional)?;
         return Ok(());
-    }
+    };
     let (data_sources, archives) = create_definitions(&mut request, &positional)?;
     if !request.source_files.is_empty() {
-        return create_from_source(&request, &filename, &data_sources, &archives);
+        return Err("create --source with --daemon is unsupported".into());
     }
-    let Some(address) = request.daemon_address.as_deref() else {
-        unreachable!("a local create without --source returned above");
-    };
     let mut fields = vec![
         "CREATE".to_owned(),
         filename.clone(),
@@ -454,7 +452,7 @@ fn rrdtool_create(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         .map(|field| field.replace('\\', "\\\\").replace(' ', "\\ "))
         .collect::<Vec<_>>()
         .join(" ");
-    send_rrdcached_command(address, &command)?;
+    send_rrdcached_command(&address, &command)?;
     Ok(())
 }
 
@@ -548,8 +546,9 @@ fn check_create_source_file(value: &str) -> Result<(), Box<dyn std::error::Error
     }
 }
 
-/// Builds the DS and RRA definitions for a create that cannot go through
-/// `rondi::create_rrd`, filling step and start from `--template` when unset.
+/// Builds the DS and RRA definitions for a create sent to the daemon, which
+/// cannot go through `rondi::create_rrd`, filling step and start from
+/// `--template` when unset.
 fn create_definitions(
     request: &mut CreateRequest,
     positional: &[String],
@@ -654,84 +653,6 @@ fn check_duplicate_data_source_names(
         }
     }
     Ok(())
-}
-
-fn create_from_source(
-    request: &CreateRequest,
-    filename: &str,
-    data_sources: &[String],
-    archives: &[String],
-) -> Result<(), Box<dyn std::error::Error>> {
-    let source_files = &request.source_files;
-    let step = request.step;
-    if source_files.len() != 1 || request.template_file.is_some() {
-        return Err(
-            "create --source currently supports one source file and cannot be combined with --template".into(),
-        );
-    }
-    if request.daemon_address.is_some() {
-        return Err("create --source with --daemon is unsupported".into());
-    }
-    if request.no_overwrite && std::fs::metadata(filename).is_ok() {
-        return Err(format!("creating '{}': File exists", filename).into());
-    }
-    let source_info = inspect_rrd(&source_files[0])
-        .map_err(|_| format!("Cannot open source RRD {}", source_files[0]))?;
-    let rebase_empty_source = step != source_info.step;
-    let mut start = request.start;
-    if !request.start_was_set {
-        start = source_info.last_update;
-    }
-    if start != source_info.last_update {
-        return Err(
-            "create --source currently requires the start time to match the source last update"
-                .into(),
-        );
-    }
-    if data_sources.len() != source_info.data_sources.len()
-        || !data_sources
-            .iter()
-            .zip(&source_info.data_sources)
-            .all(|(definition, source)| rrd_ds_definition_matches(definition, source))
-    {
-        return Err("create --source currently requires matching data source definitions".into());
-    }
-    if archives.len() != source_info.archives.len()
-        || !archives
-            .iter()
-            .zip(&source_info.archives)
-            .all(|(definition, archive)| rrd_archive_definition_matches(definition, archive, step))
-    {
-        return Err("create --source currently requires matching archive definitions".into());
-    }
-    let mut xml = dump_rrd_file_with_header(&source_files[0], RrdDumpHeader::None)?;
-    if rebase_empty_source {
-        xml = rebase_source_dump_step(xml, &source_info, step)?;
-    }
-    restore_rrd_file(&xml, filename, !request.no_overwrite, false)?;
-    Ok(())
-}
-
-fn rebase_source_dump_step(
-    xml: String,
-    source_info: &rondi::RrdInfo,
-    step: u64,
-) -> Result<String, Box<dyn std::error::Error>> {
-    if !source_info
-        .data_sources
-        .iter()
-        .all(|source| source.last_value == "U" && source.pdp_value.is_nan())
-        || !rrd_dump_archive_values_are_unknown(&xml)
-    {
-        return Err(
-            "create --source with a different step currently requires an empty source RRD".into(),
-        );
-    }
-    let source_step = format!("<step>{}</step>", source_info.step);
-    if !xml.contains(&source_step) {
-        return Err("cannot rebase source RRD step in its dump".into());
-    }
-    Ok(xml.replacen(&source_step, &format!("<step>{step}</step>"), 1))
 }
 
 fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
@@ -5114,66 +5035,6 @@ fn parse_scaled_duration_option(
     label: &str,
 ) -> Result<u64, Box<dyn std::error::Error>> {
     Ok(parse_rrd_scaled_duration(value, 1).map_err(|error| format!("{label}: {error}"))?)
-}
-
-fn rrd_dump_archive_values_are_unknown(xml: &str) -> bool {
-    let mut values = xml.split("<v>").skip(1);
-    let mut count = 0_usize;
-    for value in &mut values {
-        let Some((value, _)) = value.split_once("</v>") else {
-            return false;
-        };
-        if !matches!(value.trim(), "NaN" | "nan" | "-nan") {
-            return false;
-        }
-        count += 1;
-    }
-    count > 0
-}
-
-fn rrd_ds_definition_matches(definition: &str, source: &rondi::RrdDataSourceInfo) -> bool {
-    let fields = definition.split(':').collect::<Vec<_>>();
-    if fields.len() != 6 || fields[0] != "DS" {
-        return false;
-    }
-    let bound_matches = |text: &str, expected: Option<f64>| {
-        if text.eq_ignore_ascii_case("U") {
-            expected.is_none()
-        } else {
-            text.parse::<f64>()
-                .ok()
-                .zip(expected)
-                .is_some_and(|(actual, expected)| actual == expected)
-        }
-    };
-    fields[1] == source.name
-        && fields[2] == source.kind
-        && parse_rrd_scaled_duration(fields[3], 1).is_ok_and(|value| value == source.heartbeat)
-        && bound_matches(fields[4], source.minimum)
-        && bound_matches(fields[5], source.maximum)
-}
-
-fn rrd_archive_definition_matches(
-    definition: &str,
-    archive: &rondi::RrdArchiveInfo,
-    base_step: u64,
-) -> bool {
-    let fields = definition.split(':').collect::<Vec<_>>();
-    if fields.len() != 5 || fields[0] != "RRA" || fields[1] != archive.consolidation {
-        return false;
-    }
-    let Some(xff) = fields[2].parse::<f64>().ok() else {
-        return false;
-    };
-    let Some(pdp_per_row) = parse_rrd_scaled_duration(fields[3], base_step).ok() else {
-        return false;
-    };
-    let Some(rows) =
-        parse_rrd_scaled_duration(fields[4], base_step.saturating_mul(pdp_per_row)).ok()
-    else {
-        return false;
-    };
-    xff == archive.xff && pdp_per_row == archive.pdp_per_row && rows == archive.rows
 }
 
 async fn server_mode(

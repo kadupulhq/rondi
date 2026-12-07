@@ -76,7 +76,7 @@ Each behavior change below merged to `main` with differential tests against RRDt
 1. Holt-Winters family: create and tune (`--alpha`, `--beta`, `--gamma`, `--gamma-deviation`, `--window-length`, `--failure-threshold`, `--deltapos`, `--deltaneg`, `--smoothing-window`, `--aberrant-reset`).
 2. COMPUTE data sources. The RPN engine in `crates/rondi/src/rpn/` can be reused.
 3. Non-64-bit and big-endian layouts (i386, armhf, ppc64el, s390x). This needs a layout descriptor computed for the build target, not fixed offsets.
-4. `resize` for v5; `create --source` with several sources and mappings (RD-004), specified in create.md CR-81 to CR-96.
+4. `resize` for v5. (`create --source` prefill is implemented from create.md section 12, RD-004.)
 5. A failed `tune -s`/`-S` does not raise the file to version 0004 (RD-002). EXECUTED (macOS probe).
 6. `update` on a file with an unknown DS type or CF name (RD-021); `dump` with `cur_row` far past `row_cnt` (RD-023, not reproduced).
 

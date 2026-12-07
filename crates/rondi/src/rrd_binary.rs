@@ -81,6 +81,7 @@ pub fn create_rrd_file(
         start: Some(start),
         no_overwrite,
         template: None,
+        sources: &[],
     };
     crate::rrd_create::create_rrd(filename, &options, &argv)
 }
