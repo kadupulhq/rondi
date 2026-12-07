@@ -78,6 +78,14 @@ Both crates: wrap font loading, shaping and drawing in `catch_unwind` at Rondi's
 
 ### Exceptions to the age rule
 
+**`serde_json` 1.0.157**. Published 2026-12-07 and adopted the same day, before the 14 days of rule 5, because RUSTSEC-2026-0649 (deserializing a `RawValue` from a map skipped JSON validation) and RUSTSEC-2026-0650 (parsing a `Value` from untrusted input could overflow the stack) affect 1.0.154 to 1.0.156, so the advisory check failed. Rondi parses untrusted JSON in `import` and the native store. Upgrade review (rule 10) of the 1.0.154 to 1.0.157 diff:
+- `build.rs` now also writes two generated module files into `OUT_DIR`; it opens no network connection, starts no process and reads only Cargo's variables.
+- `RawValue` construction validates its input with a new iterative (non-recursive) skipper.
+- `Display` for `Value` batches writes in a 128-byte buffer. Its one `unsafe` (`from_utf8_unchecked` on whole serializer writes) moved without change, and no new `unsafe` was added.
+- No new dependencies (the dev-dependency `trybuild` moved to 1.0.125).
+
+The exception ends on 2026-12-21, when the release turns 14 days old.
+
 **`pin-project-lite` 0.2.19** (transitive, through `hyper` and `http-body-util`). Published 2026-12-02 and adopted 2026-12-05, before the 14 days of rule 5, because the maintainer yanked every earlier release for a soundness bug in the `pin_project!` macro's parsing, so the advisory check failed on 0.2.17. Upgrade review (rule 10): the changes are in the macro's input validation. It now rejects `project_replace` together with `PinnedDrop`, a handwritten `Drop` when `PinnedDrop` is disabled by `cfg`, `PinnedDrop` for a different type, and unknown trait names in `#[project(!Unpin)]`. The new `unsafe` is a private marker trait implemented by the generated code; one `Pin::new_unchecked` moved without change. No new runtime dependencies (the dev-dependency `rustversion` became `build-context`). The exception ends on 2026-12-16, when the release turns 14 days old.
 
 ### Rejected
