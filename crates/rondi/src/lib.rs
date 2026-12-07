@@ -33,6 +33,7 @@ pub(crate) mod storage;
 pub mod time;
 mod tune_header;
 mod tune_modify;
+mod tune_words;
 mod update;
 pub mod vdef;
 mod xml_reader;
@@ -63,6 +64,8 @@ pub use rrd_restore::{
 };
 pub use storage::{DEFAULT_IDEMPOTENCY_WINDOW, DEFAULT_MAX_ROWS, Store, StoreError, StoreOptions};
 pub use tune_header::{HeaderOption, find_data_source, tune_header, tune_header_file};
+#[cfg(unix)]
+pub use tune_modify::modify_rrd_file_at;
 pub use tune_modify::{RrdRowChange, RrdStructureOp, modify_rrd_file};
 pub use update::{
     RrdRawUpdate, RrdUpdateSummary, update_rrd_file, update_rrd_file_precise, update_rrd_raw_batch,

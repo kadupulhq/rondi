@@ -1,9 +1,9 @@
-//! `TUNE <file> <argc> <argv0> <args...>` (RC-90, RC-91).
+//! `TUNE <file> <argc> <argv0> <args...>` (RC-90 to RC-92).
 
-use super::files::Access;
+use super::files::{Access, Target};
 use super::service::{Answer, Shared};
 use rondi::{HeaderOption, HwTuneOption};
-use std::ffi::OsStr;
+use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -73,10 +73,97 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
     }
     // Every option writes when it is read, through its own handle on the
     // file (TH-1, TH-2, HW-30 to HW-35).
-    let mut file_tune = FileTune { file: &file, path };
-    match read_options(&words[1.min(words.len())..], &mut file_tune) {
+    let mut file_tune = FileTune {
+        file: &file,
+        path,
+        new_step: -1,
+    };
+    let operands = match read_options(&words[1.min(words.len())..], &mut file_tune) {
+        Ok(operands) => operands,
+        Err(text) => return got(text),
+    };
+    let new_step = file_tune.new_step;
+    // The first operand is the file name of `rrdtool tune`'s argument
+    // vector; the request's own file name is the one changed.
+    let changes = operands.get(1..).unwrap_or_default();
+    match change_structure(&target, file, changes, new_step) {
         Ok(()) => Answer::Done(b"0 Success\n".to_vec()),
         Err(text) => got(text),
+    }
+}
+
+// Compatibility: after the options, the words after the argument vector's
+// file name are the structure changes of `rrdtool tune` (TM-8 to TM-59),
+// applied with the last `--step`; the reply is `0 Success` whether they
+// change the file or fail, and a failure leaves the file unchanged (RC-92).
+// Provenance: black-box compatibility test.
+// Rondi policy (RC-92): where the reference writes a partly parsed data
+// source after a `DS:` word fails to parse (TM-18), the file is left
+// unchanged; Rondi's own refusals (TM-60, old file versions, the size
+// limit) are reported as errors
+// instead of being answered with success.
+fn change_structure(
+    target: &Target,
+    file: std::fs::File,
+    words: &[&Vec<u8>],
+    new_step: i32,
+) -> Result<(), String> {
+    if words.is_empty() {
+        return Ok(());
+    }
+    let mut ops = Vec::with_capacity(words.len());
+    for word in words {
+        // Request lines are UTF-8 (RC-16).
+        let Ok(word) = std::str::from_utf8(word) else {
+            return Ok(());
+        };
+        match rondi::RrdStructureOp::parse(word) {
+            Ok(op) => ops.push(op),
+            Err(_) => return Ok(()),
+        }
+    }
+    let Some((directory, name)) = entry_of(target) else {
+        return Ok(());
+    };
+    match rondi::modify_rrd_file_at(
+        &directory,
+        &name,
+        file,
+        &ops,
+        new_step,
+        rondi::DAEMON_CREATE_MAX_BYTES,
+        // Under -B no link is followed (RC-31).
+        matches!(target, Target::Path(_)),
+    ) {
+        Ok(()) => Ok(()),
+        Err(error) if refused_by_rondi(&error) => Err(error.to_string()),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Whether a structure change failed because Rondi does not implement it
+/// or limits it, rather than for a reason the reference shares.
+fn refused_by_rondi(error: &rondi::StoreError) -> bool {
+    matches!(error, rondi::StoreError::RrdUnsupported(_))
+        || error.to_string().ends_with(" not supported by Rondi")
+}
+
+/// The directory holding the file and its name there.
+fn entry_of(target: &Target) -> Option<(std::fs::File, CString)> {
+    match target {
+        Target::Within(Ok(entry)) => {
+            let name = entry.name.clone()?;
+            Some((entry.parent.try_clone().ok()?, name))
+        }
+        Target::Within(Err(_)) => None,
+        Target::Path(path) => {
+            let name = CString::new(path.file_name()?.as_bytes()).ok()?;
+            let parent = match path.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => parent,
+                _ => Path::new("."),
+            };
+            Some((super::files::open_directory_path(parent).ok()?, name))
+        }
     }
 }
 
@@ -84,6 +171,8 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
 struct FileTune<'a> {
     file: &'a std::fs::File,
     path: &'a Path,
+    /// The last `--step` value, read as C `atoi`; -1 when none was given.
+    new_step: i32,
 }
 
 impl FileTune<'_> {
@@ -111,7 +200,11 @@ impl FileTune<'_> {
 }
 
 /// Reads the options and writes each change; stops at the first error.
-fn read_options(words: &[Vec<u8>], target: &mut FileTune<'_>) -> Result<(), String> {
+/// Returns the operands.
+fn read_options<'w>(
+    words: &'w [Vec<u8>],
+    target: &mut FileTune<'_>,
+) -> Result<Vec<&'w Vec<u8>>, String> {
     let mut index = 0;
     let mut positional = Vec::new();
     while index < words.len() {
@@ -133,7 +226,7 @@ fn read_options(words: &[Vec<u8>], target: &mut FileTune<'_>) -> Result<(), Stri
             None => positional.push(word),
         }
     }
-    refuse_structure_words(&positional)
+    Ok(positional)
 }
 
 /// The next word, as an option's argument.
@@ -183,22 +276,6 @@ fn short_option(
     Ok((letter, argument))
 }
 
-// Rondi difference (known defect, RD-019): data source and archive
-// changes are not supported; other words are ignored like upstream.
-fn refuse_structure_words(positional: &[&Vec<u8>]) -> Result<(), String> {
-    for word in positional {
-        for prefix in [&b"DS:"[..], b"DEL:", b"DELRRA:", b"RRA:", b"RRA#"] {
-            if word.starts_with(prefix) {
-                return Err(format!(
-                    "{} is not supported by Rondi",
-                    String::from_utf8_lossy(word)
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 // Compatibility: each header option reads its `name:value` before looking
 // the name up, and reports `invalid arguments for <setting>` or `unknown
 // data source name '<name>'` (RC-90, TH-3, TH-4). Provenance: specification
@@ -211,10 +288,15 @@ fn apply(letter: u8, argument: &[u8], target: &mut FileTune<'_>) -> Result<(), S
         b'a' => target.header(HeaderOption::Maximum(text)),
         b'd' => target.header(HeaderOption::DataSourceType(text)),
         b'r' => target.header(HeaderOption::Rename(text)),
-        // Compatibility: --daemon is ignored and a step of zero or less
-        // leaves the step alone. Provenance: black-box compatibility test.
+        // Compatibility: --daemon is ignored; --step only takes effect with
+        // a structure change, and a step of zero or less leaves the step
+        // alone (TM-49). Provenance: black-box compatibility test.
         b'D' => Ok(()),
-        b't' if rondi::c_strtol(&text, 10).0 <= 0 => Ok(()),
+        b't' => {
+            // C `atoi`: `strtol` narrowed to `int`.
+            target.new_step = rondi::c_strtol(&text, 10).0 as i32;
+            Ok(())
+        }
         b'b' => target.aberrant_reset(&text),
         b'x' | b'y' | b'z' | b'v' | b's' | b'S' | b'f' | b'w' | b'p' | b'n' => {
             target.holt_winters(match letter {
@@ -230,16 +312,6 @@ fn apply(letter: u8, argument: &[u8], target: &mut FileTune<'_>) -> Result<(), S
                 _ => HwTuneOption::FailureThreshold(text),
             })
         }
-        other => Err(unsupported(other)),
+        _ => Ok(()),
     }
-}
-
-/// The refusal of an option Rondi does not support.
-// Rondi difference (known defect, RD-019): step changes are not supported.
-fn unsupported(letter: u8) -> String {
-    let full = OPTIONS
-        .iter()
-        .find(|(short, _)| *short == letter)
-        .map_or("", |(_, full)| full);
-    format!("--{full} is not supported by Rondi")
 }

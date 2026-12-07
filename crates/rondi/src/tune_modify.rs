@@ -77,6 +77,78 @@ pub fn modify_rrd_file(
     Ok(())
 }
 
+/// [`modify_rrd_file`] for rrdcached's `TUNE`: `file` is the RRD already
+/// opened read-write as `name` in `directory`, and the replacement is
+/// staged in a private directory there and renamed over `name` through the
+/// directory descriptor, so no path is resolved again. The rewritten file
+/// may be at most `max_bytes` long, or as long as the original if that is
+/// longer; past that the change is refused with
+/// [`StoreError::RrdUnsupported`] and the file is left alone. Before the
+/// rename the name must still lead to the file that was read; with
+/// `follow_links` false it must be that file itself, not a link to it.
+#[cfg(unix)]
+pub fn modify_rrd_file_at(
+    directory: &std::fs::File,
+    name: &std::ffi::CStr,
+    file: std::fs::File,
+    ops: &[RrdStructureOp],
+    new_step: i32,
+    max_bytes: u64,
+    follow_links: bool,
+) -> Result<(), StoreError> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let original = file.metadata()?;
+    // TM-56: the original stays locked from open until the replacement.
+    let mut file = RrdFileLock::exclusive(file)?;
+    file.seek(SeekFrom::Start(0))?;
+    let mut input = Vec::new();
+    file.read_to_end(&mut input)?;
+    let limit = usize::try_from(max_bytes)
+        .unwrap_or(usize::MAX)
+        .max(input.len());
+    let output = restructure(&input, ops, new_step, limit).map_err(|error| match error {
+        StoreError::Rrd(text) if text == "out of memory" => StoreError::RrdUnsupported(format!(
+            "the file would exceed the daemon's {} MiB limit",
+            max_bytes >> 20
+        )),
+        other => other,
+    })?;
+    // TM-53: the reference's text when no file can be made beside the
+    // original.
+    let staging = crate::safe_fs::PrivateDirectory::create(directory)
+        .map_err(|_| StoreError::Rrd("Cannot create temporary file".into()))?;
+    let mut temporary = crate::safe_fs::open_at(
+        &staging.directory,
+        c"rrd",
+        rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::CREATE | rustix::fs::OFlags::EXCL,
+        rustix::fs::Mode::from_raw_mode(0o600),
+    )?;
+    temporary.write_all(&output)?;
+    // TM-52 applies the original's permission bits; Rondi policy: without
+    // set-user-ID, set-group-ID or sticky bits, which would otherwise pass
+    // to a file the daemon owns.
+    temporary.set_permissions(std::fs::Permissions::from_mode(original.mode() & 0o777))?;
+    temporary.sync_all()?;
+    drop(temporary);
+    // Rondi policy: a name that no longer leads to the file read above is
+    // left alone rather than replaced with content derived from another
+    // file.
+    let flags = if follow_links {
+        rustix::fs::AtFlags::empty()
+    } else {
+        rustix::fs::AtFlags::SYMLINK_NOFOLLOW
+    };
+    let current = rustix::fs::statat(directory, name, flags).map_err(std::io::Error::from)?;
+    if current.st_dev as u64 != original.dev() || current.st_ino as u64 != original.ino() {
+        return Err(std::io::Error::from(rustix::io::Errno::STALE).into());
+    }
+    rustix::fs::renameat(&staging.directory, c"rrd", directory, name)
+        .map_err(std::io::Error::from)?;
+    drop(staging);
+    drop(file);
+    Ok(())
+}
+
 /// The whole change on file contents, without touching the file system.
 /// `max_bytes` bounds the size of any file this builds.
 fn restructure(

@@ -4295,3 +4295,115 @@ fn rrdtool_daemon_fetch_preserves_wire_numbers_like_upstream() {
         assert_eq!(actual.status.code(), expected.status.code());
     }
 }
+
+/// RC-92 Rondi policies for structure changes through `TUNE`, which the
+/// reference cannot show: Rondi's own refusals are errors, a `DS:` word
+/// that fails to parse leaves the file alone, a write never goes through a
+/// hard link or a symbolic link under `-B`, and no staging entry is left.
+#[test]
+fn rrdcached_tune_structure_changes_keep_rondi_policies() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let work = canonical_tempdir();
+    let work = work.path();
+    std::fs::create_dir_all(work.join("b")).unwrap();
+    let daemon = start_journaled_rrdcached(work, true, &["-B"]);
+    let base = work.join("b");
+    let mut stream = UnixStream::connect(work.join("s.sock")).unwrap();
+    stream.set_read_timeout(Some(common::io_timeout())).unwrap();
+    let mut reader = BufReader::new(&mut stream);
+    assert_eq!(
+        rrdcached_request(
+            &mut reader,
+            "CREATE a.rrd -b 1000000000 -s 300 DS:x:GAUGE:600:U:U RRA:AVERAGE:0.5:1:10\n"
+        ),
+        "0 RRD created OK\n"
+    );
+    let file = base.join("a.rrd");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let original = std::fs::read(&file).unwrap();
+    let refusals = [
+        ("TUNE a.rrd 3 tune a.rrd DS:bad\n", "0 Success\n"),
+        (
+            "TUNE a.rrd 3 tune a.rrd DS:n:BOGUS:600:U:U\n",
+            "0 Success\n",
+        ),
+        (
+            "TUNE a.rrd 3 tune a.rrd RRA:HWPREDICT:20:0.1:0.01:5\n",
+            "-1 Got error Holt-Winters consolidation function HWPREDICT is not supported by Rondi\n",
+        ),
+        (
+            "TUNE a.rrd 3 tune a.rrd RRA#0:+20000000\n",
+            "-1 Got error unsupported RRD operation: the file would exceed the daemon's 64 MiB limit\n",
+        ),
+    ];
+    for (request, reply) in refusals {
+        assert_eq!(rrdcached_request(&mut reader, request), reply, "{request}");
+        assert_eq!(std::fs::read(&file).unwrap(), original, "{request}");
+    }
+    // TM-53: no staging entry can be made beside the file. Under root the
+    // daemon serves as 65534, which must own both to reach the write.
+    std::fs::create_dir(base.join("ro")).unwrap();
+    std::fs::copy(&file, base.join("ro/r.rrd")).unwrap();
+    if unsafe { libc::geteuid() } == 0 {
+        let name = std::ffi::CString::new(base.join("ro").into_os_string().into_encoded_bytes());
+        let name = name.unwrap();
+        assert_eq!(unsafe { libc::chown(name.as_ptr(), 65534, 65534) }, 0);
+        let name =
+            std::ffi::CString::new(base.join("ro/r.rrd").into_os_string().into_encoded_bytes());
+        let name = name.unwrap();
+        assert_eq!(unsafe { libc::chown(name.as_ptr(), 65534, 65534) }, 0);
+    }
+    std::fs::set_permissions(base.join("ro"), std::fs::Permissions::from_mode(0o555)).unwrap();
+    assert_eq!(
+        rrdcached_request(
+            &mut reader,
+            "TUNE ro/r.rrd 3 tune r.rrd DS:n:GAUGE:600:U:U\n"
+        ),
+        "0 Success\n"
+    );
+    assert_eq!(std::fs::read(base.join("ro/r.rrd")).unwrap(), original);
+    let staged: Vec<_> = std::fs::read_dir(base.join("ro"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(staged, ["r.rrd"]);
+    std::fs::set_permissions(base.join("ro"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::remove_dir_all(base.join("ro")).unwrap();
+
+    std::fs::hard_link(&file, base.join("h.rrd")).unwrap();
+    std::os::unix::fs::symlink("a.rrd", base.join("l.rrd")).unwrap();
+    let linked = rrdcached_request(&mut reader, "TUNE h.rrd 3 tune h.rrd DEL:x\n");
+    assert!(linked.starts_with("-1 Got error opening '"), "{linked}");
+    let symlinked = rrdcached_request(&mut reader, "TUNE l.rrd 3 tune l.rrd DEL:x\n");
+    assert!(
+        symlinked.ends_with("/l.rrd: Permission denied\n"),
+        "{symlinked}"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    std::fs::remove_file(base.join("h.rrd")).unwrap();
+
+    let inode = std::fs::metadata(&file).unwrap().ino();
+    assert_eq!(
+        rrdcached_request(&mut reader, "TUNE a.rrd 3 tune a.rrd DS:n:GAUGE:600:U:U\n"),
+        "0 Success\n"
+    );
+    let changed = std::fs::metadata(&file).unwrap();
+    assert_ne!(changed.ino(), inode);
+    assert_eq!(changed.mode() & 0o7777, 0o640);
+    let info = rondi::inspect_rrd_file(&file).unwrap();
+    let names: Vec<_> = info
+        .data_sources
+        .iter()
+        .map(|ds| ds.name.as_str())
+        .collect();
+    assert_eq!(names, ["x", "n"]);
+    let mut entries: Vec<_> = std::fs::read_dir(&base)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    entries.sort();
+    assert_eq!(entries, [".rondi.lock", "a.rrd", "l.rrd"]);
+    drop(reader);
+    drop(stream);
+    stop_rrdcached(daemon, libc::SIGTERM);
+}

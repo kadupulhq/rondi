@@ -14,6 +14,7 @@ follows [Semantic Versioning](VERSIONING.md).
 
 ### Changed
 
+- `tune --daemon` sends its whole command line, including `DS:`, `DEL:`, `DELRRA:`, `RRA#` and `RRA:` words, as RRDtool 1.11.0 does, and rrdcached's `TUNE` applies those words and `--step` to the file instead of refusing them (RD-019; `docs/compatibility/rrdcached.md` RC-92, RC-93). Holt-Winters archives stay refused there, as in `tune` (TM-60).
 - The `rrd_queries` benchmark uses a small standard-library harness instead of Criterion, which compiled C through `alloca`. Baselines and filters still work; HTML reports are gone.
 - System calls go through `rustix` instead of hand-written `libc` calls: descriptor-relative file operations, locks, `statvfs`, the `mmap` probe, directory reading, the rrdcached pid file, journal and Unix socket staging. On Linux these reach the kernel directly. Locale and time formatting, C number formatting and parsing, account lookups, privilege changes, signal masks and `getaddrinfo` stay on the C library (see `docs/DEPENDENCIES.md`). `fs2` is no longer a dependency.
 - Breaking: `rondi::safe_fs::open_at` and `open_file` take `rustix::fs::OFlags` and `Mode` instead of C integers, and `safe_fs::custom_flags` converts flags for `OpenOptionsExt::custom_flags`.

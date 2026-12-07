@@ -463,9 +463,13 @@ example in a read-only directory), the command fails with
 **TM-54** (black-box; must). On success or failure no temporary file is left
 in the directory.
 
-**TM-55** (documentation; should). With `--daemon`, the cache daemon is asked
-to flush the file before the change and to forget it afterwards. Concurrent
-updates through the daemon may be lost. This is not covered by the vectors.
+**TM-55** (documentation, black-box; should). With `--daemon`, the cache
+daemon is asked to flush the file, then makes the change itself from the
+command line sent in its `TUNE` request, and is then asked to forget the
+file. Concurrent updates through the daemon may be lost. The daemon answers
+`0 Success` also when the words fail, and leaves the file unchanged then.
+The request, the daemon's handling and Rondi's policies there are
+`rrdcached.md` RC-92 and RC-93; they are not covered by these vectors.
 
 **TM-56** (black-box; should). The original is held under an exclusive lock
 from open until the replacement. A replacement uses a lock that conflicts
