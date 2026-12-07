@@ -3891,6 +3891,11 @@ fn rrdtool_info(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 /// file's fields: type 0 like `%0.10e` (or `NaN`), type 1 as an unsigned
 /// number and type 2 quoted (rrdcached.md RC-60, cli.md CLI-83).
 fn print_daemon_info(body: &str) -> Result<(), Box<dyn std::error::Error>> {
+    // Compatibility: a type-0 value is read with the locale's strtod and
+    // printed with its decimal point, so under a comma locale the daemon's
+    // `5.0e-01` reads as 5 and prints as `5,0000000000e+00`.
+    // Provenance: black-box; docs/compatibility/cli.md CLI-49, CLI-83.
+    let point = print_format::locale_decimal_point();
     let mut out = Vec::new();
     for line in body.lines() {
         let mut fields = line.splitn(3, ' ');
@@ -3898,7 +3903,11 @@ fn print_daemon_info(body: &str) -> Result<(), Box<dyn std::error::Error>> {
         let kind = rondi::c_strtol(fields.next().unwrap_or_default(), 10).0;
         let value = fields.next().unwrap_or_default();
         match kind {
-            0 => writeln!(out, "{key} = {}", format_info_float(c_strtod(value)))?,
+            0 => writeln!(
+                out,
+                "{key} = {}",
+                format_info_float(c_strtod(value), &point)
+            )?,
             // strtoul: a negative number wraps around.
             1 => writeln!(out, "{key} = {}", c_strtoul(value))?,
             2 => writeln!(out, "{key} = \"{value}\"")?,
