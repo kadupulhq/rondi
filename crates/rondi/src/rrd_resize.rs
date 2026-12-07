@@ -388,12 +388,23 @@ pub fn resize_rrd_file(
     // symbolic link is followed, also to a missing target. A failed open or
     // sizing is `Can't create`, and the file is left as the open left it.
     // Provenance: black-box; docs/compatibility/resize.md RZ-12.
-    let mut target = std::fs::OpenOptions::new()
+    let mut options = std::fs::OpenOptions::new();
+    options
         .read(true)
         .write(true)
         .create(true)
         // Truncated below, once it is known not to be the input.
-        .truncate(false)
+        .truncate(false);
+    // A terminal named as the output must not become the controlling
+    // terminal, as for the other command outputs.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(crate::safe_fs::custom_flags(
+            rustix::fs::OFlags::CLOEXEC | rustix::fs::OFlags::NOCTTY,
+        ));
+    }
+    let mut target = options
         .open(output)
         .map_err(|error| cannot_create(&error))?;
     // Rondi policy: RRDtool truncates an output that is its own input and
