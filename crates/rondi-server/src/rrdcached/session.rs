@@ -192,11 +192,26 @@ async fn handle<W: AsyncWrite + Unpin>(
         }
         _ => {}
     }
+    // Rondi policy (RC-80): a CREATE that reads sources or a template
+    // waits for a slot here, without holding a blocking thread, and keeps
+    // it until its file is written.
+    let slot = if command == Command::Create
+        && super::create::reads_inputs(request.fields.get(2..).unwrap_or_default())
+    {
+        let slots = Arc::clone(&shared.create_inputs);
+        Some(slots.acquire_owned().await.map_err(std::io::Error::other)?)
+    } else {
+        None
+    };
     let worker = Arc::clone(shared);
     let owned = line.to_vec();
-    let answer = tokio::task::spawn_blocking(move || worker.execute(command, &owned))
-        .await
-        .map_err(std::io::Error::other)?;
+    let answer = tokio::task::spawn_blocking(move || {
+        let answer = worker.execute(command, &owned);
+        drop(slot);
+        answer
+    })
+    .await
+    .map_err(std::io::Error::other)?;
     match answer {
         Answer::Done(reply) => {
             if batch.is_none() {
@@ -264,6 +279,76 @@ mod tests {
         let mut reader = BufReader::with_capacity(7, exact.as_slice());
         assert!(next_line(&mut reader, &mut line).await.unwrap());
         assert_eq!(line.len(), LINE_MAX);
+    }
+
+    // Rondi policy (RC-80): a CREATE with -r or -t waits while every slot
+    // is taken and runs once one is free; one without them does not wait.
+    #[tokio::test]
+    async fn creates_with_inputs_wait_for_a_slot() {
+        use super::super::files::Names;
+        use super::super::service::Settings;
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let definitions = [
+            "DS:x:GAUGE:600:U:U".to_owned(),
+            "RRA:AVERAGE:0.5:1:10".to_owned(),
+        ];
+        rondi::create_rrd_at(
+            &std::fs::File::open(&base).unwrap(),
+            std::ffi::OsStr::new("a.rrd"),
+            1_000_000_000,
+            300,
+            &definitions,
+            false,
+        )
+        .unwrap();
+        let shared = Arc::new(Shared::new(
+            Names::new(Some(&base), true).unwrap(),
+            Settings {
+                no_overwrite: false,
+                recursive_create: false,
+                write_interval: 3600,
+                flush_at_shutdown: false,
+                max_pending_bytes: 1 << 20,
+            },
+            None,
+        ));
+        let request = |line: String| {
+            let shared = Arc::clone(&shared);
+            tokio::spawn(async move {
+                let mut reply = Vec::new();
+                handle(&shared, None, &mut None, line.as_bytes(), &mut reply)
+                    .await
+                    .unwrap();
+                reply
+            })
+        };
+        let words = definitions.join(" ");
+        let taken = Arc::clone(&shared.create_inputs)
+            .acquire_many_owned(super::super::create::INPUT_SLOTS as u32)
+            .await
+            .unwrap();
+        let plain = request(format!("CREATE p.rrd -b 1000000000 {words}"));
+        assert_eq!(plain.await.unwrap(), b"0 RRD created OK\n");
+        let mut waiting = request(format!("CREATE n.rrd -r a.rrd {words}"));
+        let blocked =
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut waiting).await;
+        assert!(blocked.is_err(), "CREATE -r ran without a slot");
+        assert!(!base.join("n.rrd").exists());
+        drop(taken);
+        assert_eq!(waiting.await.unwrap(), b"0 RRD created OK\n");
+        let template = request("CREATE m.rrd -t a.rrd".to_owned());
+        assert_eq!(template.await.unwrap(), b"0 RRD created OK\n");
+        // A failed request gives its slot back too.
+        let failed = request(format!("CREATE f.rrd -r missing.rrd {words}"));
+        assert_eq!(
+            failed.await.unwrap(),
+            b"-1 RRD Error: Cannot open source RRD missing.rrd\n"
+        );
+        assert_eq!(
+            shared.create_inputs.available_permits(),
+            super::super::create::INPUT_SLOTS
+        );
     }
 
     #[test]

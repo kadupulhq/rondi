@@ -146,6 +146,21 @@ pub(crate) fn create(shared: &Shared, name: &[u8], words: &[Vec<u8>]) -> Answer 
     }
 }
 
+/// How many `CREATE` requests with `-r` or `-t` run at once.
+// Rondi policy (RC-80): each may hold DAEMON_CREATE_MAX_INPUT_BYTES of
+// source data until its file is written, so the slots bound that memory
+// across connections. The reference has no such bound.
+pub(crate) const INPUT_SLOTS: usize = 2;
+
+/// Whether a `CREATE` request's words after its file name may name a
+/// source or template, by the option rule of [`parse`]. A word that is
+/// another option's argument may count too; that only takes a slot.
+pub(crate) fn reads_inputs(words: &[Vec<u8>]) -> bool {
+    words
+        .iter()
+        .any(|word| matches!(word.as_slice(), [b'-', b'r' | b't', ..]))
+}
+
 /// Opens a `-r` or `-t` file for reading. A refusal by `-B` is kept in
 /// `refused`, whose text becomes the reply.
 // Compatibility: a relative name is below the base directory and an
@@ -277,6 +292,8 @@ mod tests {
         let inputs = parse(&words("-r a.rrd -t t.rrd -r b.rrd -t u.rrd DS:a")).unwrap();
         assert_eq!(inputs.sources, ["a.rrd", "b.rrd"]);
         assert_eq!(inputs.template.as_deref(), Some("u.rrd"));
+        assert!(reads_inputs(&words("-b 1 -tx DS:a")));
+        assert!(!reads_inputs(&words("-b 1 -s 2 -O DS:a RRA:b")));
         for refused in [
             "--step 60",
             "-z",

@@ -42,6 +42,9 @@ pub(crate) struct Shared {
     written: Condvar,
     /// Notified when an entry is queued for a write thread.
     pub(crate) queued: Arc<Notify>,
+    /// Slots for `CREATE` requests that read `-r` and `-t` files; a
+    /// connection waits for one before the request runs.
+    pub(crate) create_inputs: Arc<tokio::sync::Semaphore>,
 }
 
 /// What a handler answers.
@@ -117,6 +120,7 @@ impl Shared {
             state: Mutex::new(State::with_journal(journal)),
             written: Condvar::new(),
             queued: Arc::new(Notify::new()),
+            create_inputs: Arc::new(tokio::sync::Semaphore::new(super::create::INPUT_SLOTS)),
         }
     }
 

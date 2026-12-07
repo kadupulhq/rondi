@@ -590,6 +590,14 @@ with the `Cannot open` error; the reference blocks the request on a FIFO.
 A source or template larger than 256 MiB, or a source that would take the
 sources of one request past 256 MiB together, is refused the same way,
 since what is read from them is held in memory while the file is written.
+At most two `CREATE` requests with `-r` or `-t` (any word after the file
+name starting `-r` or `-t`) run at once across all connections; another waits, with no
+time limit, until one finishes, so the daemon holds at most two requests'
+input data in memory. A waiting request holds no worker thread, so other
+commands and writes go on; a request whose input read blocks (for example
+on a lock held elsewhere under `RRD_LOCKING=block`) keeps its slot until
+the read ends, and two such requests hold up every other `CREATE` with
+inputs. At shutdown, waiting requests are dropped with their connections.
 COMPUTE data sources and Holt-Winters archives are created as by
 `rrdtool create` (`create-045`, `create-046`; see compute.md and
 create.md section 8).
