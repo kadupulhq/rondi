@@ -12,8 +12,9 @@
 //! appearance, the size after `BLOB_SIZE:` is checked against the document
 //! length and becomes `*`, and the work directory becomes `{CWD}`. PDF and
 //! EPS vectors are samples for the feasibility section of the
-//! specification: only their status, standard error and file signature are
-//! compared here.
+//! specification: Rondi refuses both formats, which is what is checked
+//! here. Every SVG vector must match unless `PENDING` lists it, with the
+//! reason, for this host.
 #![cfg(unix)]
 
 #[macro_use]
@@ -28,16 +29,109 @@ use std::time::{Duration, SystemTime};
 const VECTORS: &str = include_str!("data/graph_svg_vectors.json");
 const FILE_TIME_SECS: u64 = 1_000_000_000;
 
-/// Rondi refuses `--imgformat SVG`, `PDF` and `EPS` (RD-006, graph.md
-/// GR-93) until the renderer specified in graph-svg.md lands. While this is
-/// true, every vector that asks for one of these formats must still be
-/// refused with the policy text, and the frozen expectations are only
-/// checked against the live oracle. Set it to false in the change that
-/// implements SVG; the replay then requires Rondi to match every SVG
-/// vector.
-const SVG_PENDING: bool = true;
+/// Hosts whose expectations a pending entry covers.
+const ALL: &[&str] = &["linux-aarch64", "linux-x86_64", "macos"];
+const LINUX: &[&str] = &["linux-aarch64", "linux-x86_64"];
 
-/// The policy text Rondi prints while a vector format is refused.
+/// Vectors Rondi's SVG renderer does not match yet, the hosts whose
+/// expectation it misses, and why. Each is still run: a pending vector
+/// that starts to match fails the test so that it is removed from here.
+const PENDING: &[(&str, &[&str], &str)] = &[
+    (
+        "svg-doc-001",
+        &["linux-aarch64", "macos"],
+        "SV-81: these hosts label one more y line just below the top of the autoscaled range",
+    ),
+    (
+        "svg-doc-003",
+        &["linux-aarch64", "macos"],
+        "SV-81: these hosts label one more y line just below the top of the autoscaled range",
+    ),
+    (
+        "svg-line-027",
+        ALL,
+        "SV-81: an extra labelled y line in an autoscaled range",
+    ),
+    (
+        "svg-line-034",
+        ALL,
+        "SV-81: an extra labelled y line in an autoscaled range",
+    ),
+    (
+        "svg-area-040",
+        ALL,
+        "SV-81: an extra labelled y line in an autoscaled range",
+    ),
+    ("svg-doc-012", ALL, "--alt-y-grid is not implemented"),
+    (
+        "svg-doc-013",
+        ALL,
+        "the logarithmic y grid is not implemented",
+    ),
+    (
+        "svg-doc-014",
+        ALL,
+        "the right axis grid and labels are not implemented",
+    ),
+    (
+        "svg-text-062",
+        ALL,
+        "the right axis grid and labels are not implemented",
+    ),
+    (
+        "svg-doc-021",
+        ALL,
+        "graphs too low for labels: RRDtool labels every line and writes empty runs",
+    ),
+    (
+        "svg-area-046",
+        ALL,
+        "gradient areas under --slope-mode are not implemented",
+    ),
+    (
+        "svg-text-058",
+        ALL,
+        "SV-83: fonts named by --font are not read",
+    ),
+    (
+        "svg-text-059",
+        &["macos"],
+        "SV-83: fonts named by --font are not read",
+    ),
+    ("svg-text-060", ALL, "SV-83: RRD_DEFAULT_FONT is not read"),
+    (
+        "svg-text-061",
+        ALL,
+        "--pango-markup weights and styles are not drawn",
+    ),
+    (
+        "svg-doc-018",
+        LINUX,
+        "SV-80: host font metrics of zoomed text; Rondi follows the macOS ones",
+    ),
+    (
+        "svg-doc-019",
+        LINUX,
+        "SV-80: host font metrics of zoomed text; Rondi follows the macOS ones",
+    ),
+    (
+        "svg-out-065",
+        LINUX,
+        "graph.md GR-81: zoomed legend coords differ by host; Rondi follows macOS",
+    ),
+];
+
+/// The pending reason of a vector on this host.
+fn pending_here(id: &str) -> Option<&'static str> {
+    let host = platform_key().unwrap_or("linux-aarch64");
+    PENDING
+        .iter()
+        .find(|(pending, hosts, _)| *pending == id && hosts.contains(&host))
+        .map(|(_, _, reason)| *reason)
+}
+
+/// The policy text Rondi prints for `--imgformat PDF` and `EPS` (RD-006,
+/// graph.md GR-93), which stay refused.
 const REFUSED: &str = "RRDtool graph format ";
 
 struct Vector {
@@ -573,10 +667,11 @@ fn rondi_matches_svg_vectors() {
     let fixture = temp.path().join("fixture");
     setup(&rondi, &fixture, &table);
     let mut failures = Vec::new();
+    let dump = std::env::var_os("RONDI_SVG_DUMP").map(PathBuf::from);
     for vector in &vectors {
         let got = run_vector(&rondi, &fixture, vector);
-        if SVG_PENDING && vector.vector_format().is_some() {
-            // RD-006: the format is refused before any output.
+        if vector.sample() {
+            // RD-006: PDF and EPS are refused before any output.
             let refused = got.as_array().unwrap().iter().any(|step| {
                 step["status"] == json!(1)
                     && step["stderr"]
@@ -586,25 +681,62 @@ fn rondi_matches_svg_vectors() {
             });
             if !refused {
                 failures.push(format!(
-                    "{}: Rondi no longer refuses the format; set SVG_PENDING to false\n  got {got}",
+                    "{}: PDF or EPS is no longer refused\n  got {got}",
                     vector.id
                 ));
             }
             continue;
         }
-        if let Some(frozen) = vector.frozen()
-            && let Err(problem) = compare(vector, frozen, &got)
-        {
-            failures.push(problem);
+        let Some(frozen) = vector.frozen() else {
+            continue;
+        };
+        if let Some(dir) = &dump {
+            std::fs::create_dir_all(dir).unwrap();
+            for (name, value) in [("expect", frozen), ("got", &got)] {
+                let text = serde_json::to_string_pretty(value).unwrap();
+                std::fs::write(dir.join(format!("{}.{name}.json", vector.id)), text).unwrap();
+            }
+        }
+        match (compare(vector, frozen, &got), pending_here(&vector.id)) {
+            (Ok(()), Some(_)) => failures.push(format!(
+                "{}: matches now; remove it from PENDING",
+                vector.id
+            )),
+            (Err(problem), None) => failures.push(problem),
+            _ => {}
         }
     }
     assert!(
         failures.is_empty(),
-        "{} of {} SVG vectors failed:\n{}",
+        "{} of {} SVG vectors failed ({} pending on this host):\n{}",
         failures.len(),
         vectors.len(),
+        vectors
+            .iter()
+            .filter(|vector| pending_here(&vector.id).is_some())
+            .count(),
         failures.join("\n")
     );
+}
+
+/// Every pending vector exists, once, for known hosts, and says why.
+#[test]
+fn pending_svg_vectors_are_listed_with_reasons() {
+    let (_, vectors) = load();
+    let mut seen = std::collections::BTreeSet::new();
+    for (id, hosts, reason) in PENDING {
+        assert!(seen.insert(id), "{id} is listed twice");
+        assert!(!reason.is_empty(), "{id} has no reason");
+        assert!(
+            !hosts.is_empty() && hosts.iter().all(|host| ALL.contains(host)),
+            "{id}: unknown hosts {hosts:?}"
+        );
+        let vector = vectors.iter().find(|vector| vector.id == *id);
+        assert!(
+            vector.is_some_and(|vector| !vector.sample()),
+            "{id} is not an SVG vector"
+        );
+    }
 }
 
 /// The live oracle reproduces the frozen table on the host it was recorded

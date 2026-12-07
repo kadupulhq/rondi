@@ -8,6 +8,7 @@ follows [Semantic Versioning](VERSIONING.md).
 
 ### Added
 
+- `graph` and `graphv` write SVG (`--imgformat SVG`), as `docs/compatibility/graph-svg.md` specifies: the document, colors, lines, areas, gradients, ticks, rules, the automatic grid, axis, labels, title, watermark, tag and legend, from the same layout as PNG. Glyphs are drawn from the built-in bitmap face. The right axis, `--alt-y-grid`, the logarithmic grid, explicit `--x-grid` specs, named fonts and Pango markup weights are not drawn yet. PDF and EPS are still refused.
 - A dependency policy (`docs/DEPENDENCIES.md`), enforced by `cargo deny`: everything Cargo builds, including tests, benchmarks and dev-dependencies, is pure Rust.
 - The plan for the pure Rust graph renderer (`docs/plans/graph-rendering.md`).
 - `tune` structure changes (`DEL:`, `DS:`, `DELRRA:`, `RRA:`, `RRA#`, `--step`) work on files with Holt-Winters archives and can add them, in the CLI and in rrdcached's `TUNE`, as `docs/compatibility/tune-modify.md` TM-68 to TM-74 specify (TM-60 retired). As in RRDtool, `DELRRA` does not renumber the archives' links, added sources and archives get `create`'s Holt-Winters state or the classic consolidation state as RRDtool gives them, and `--step` keeps the archives' CDP records. `update` handles the files with several groups, several PDPs per row or misdirected links that this can produce (`docs/compatibility/holt-winters.md` HW-22 to HW-26), except a group whose archives differ in PDPs per row (HW-23) and a link past the last archive, which it refuses.

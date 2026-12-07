@@ -1,0 +1,763 @@
+//! The SVG writer of `graph --imgformat SVG`.
+//!
+//! Written from docs/compatibility/graph-svg.md (SV-1 to SV-62) and
+//! black-box runs of RRDtool 1.11.0. The writer knows nothing about graphs:
+//! it turns a [`Scene`], the drawing [`crate::graph_scene`] builds from the
+//! layout, into the document RRDtool writes. Text is written as glyph
+//! references, never as characters, so no user text reaches the document
+//! as markup (SV-40); the only other text written is numbers and fixed
+//! keywords.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+/// A colour with channels and alpha from 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Rgba {
+    pub(crate) red: f64,
+    pub(crate) green: f64,
+    pub(crate) blue: f64,
+    pub(crate) alpha: f64,
+}
+
+impl Rgba {
+    pub(crate) const fn new(red: f64, green: f64, blue: f64, alpha: f64) -> Self {
+        Self {
+            red,
+            green,
+            blue,
+            alpha,
+        }
+    }
+
+    /// A colour given as 8-bit channels (`--color`, element colours).
+    pub(crate) fn from_bytes([red, green, blue, alpha]: [u8; 4]) -> Self {
+        let unit = |channel: u8| f64::from(channel) / 255.0;
+        Self::new(unit(red), unit(green), unit(blue), unit(alpha))
+    }
+
+    pub(crate) fn with_alpha(self, alpha: f64) -> Self {
+        Self { alpha, ..self }
+    }
+
+    fn invisible(self) -> bool {
+        self.alpha == 0.0
+    }
+}
+
+/// One step of a path, in unzoomed image coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Segment {
+    Move(f64, f64),
+    Line(f64, f64),
+    Close,
+}
+
+pub(crate) type Path = Vec<Segment>;
+
+/// The closed rectangle path RRDtool writes for boxes: from `(x0, y0)`
+/// through `(x0, y1)`, `(x1, y1)` and `(x1, y0)`.
+pub(crate) fn box_path(x0: f64, y0: f64, x1: f64, y1: f64) -> Path {
+    vec![
+        Segment::Move(x0, y0),
+        Segment::Line(x0, y1),
+        Segment::Line(x1, y1),
+        Segment::Line(x1, y0),
+        Segment::Close,
+    ]
+}
+
+/// A two-point open path.
+pub(crate) fn segment(from: (f64, f64), to: (f64, f64)) -> Path {
+    vec![Segment::Move(from.0, from.1), Segment::Line(to.0, to.1)]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cap {
+    Butt,
+    Round,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Join {
+    Miter,
+    Round,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Pen {
+    pub(crate) width: f64,
+    pub(crate) cap: Cap,
+    pub(crate) join: Join,
+    pub(crate) color: Rgba,
+    /// Dash lengths; empty for a solid line.
+    pub(crate) dashes: Vec<f64>,
+    pub(crate) dash_offset: f64,
+}
+
+impl Pen {
+    /// The 1-wide `butt`/`miter` pen of grid ticks, frames and rules.
+    pub(crate) fn thin(width: f64, color: Rgba) -> Self {
+        Self {
+            width,
+            cap: Cap::Butt,
+            join: Join::Miter,
+            color,
+            dashes: Vec::new(),
+            dash_offset: 0.0,
+        }
+    }
+}
+
+/// Which way a text run reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Orientation {
+    Upright,
+    /// Rotated a quarter turn clockwise: reads from top to bottom.
+    Down,
+    /// Rotated a quarter turn counter-clockwise: reads from bottom to top.
+    Up,
+}
+
+/// A face at a size and orientation (SV-41).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Font {
+    /// Points, at the output scale (`--zoom` included).
+    pub(crate) size: f64,
+    pub(crate) orientation: Orientation,
+}
+
+impl Font {
+    fn key(self) -> (u64, Orientation) {
+        (self.size.to_bits(), self.orientation)
+    }
+}
+
+/// A glyph's origin on the baseline, in output coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Glyph {
+    pub(crate) ch: char,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Item {
+    /// The whole image in one colour (SV-21).
+    Paint(Rgba),
+    Fill {
+        path: Path,
+        color: Rgba,
+        clip: bool,
+    },
+    /// A fill with a linear gradient from `start` (offset 0) at `from` to
+    /// `end` (offset 1) at `to` (SV-34).
+    Gradient {
+        path: Path,
+        from: (f64, f64),
+        to: (f64, f64),
+        start: Rgba,
+        end: Rgba,
+        clip: bool,
+    },
+    Stroke {
+        path: Path,
+        pen: Pen,
+        clip: bool,
+    },
+    Text {
+        font: Font,
+        color: Rgba,
+        glyphs: Vec<Glyph>,
+    },
+}
+
+/// Everything a graph draws, in drawing order (SV-20).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Scene {
+    /// The unzoomed image size.
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) zoom: f64,
+    /// The rectangle data elements are clipped to, unzoomed (SV-13).
+    pub(crate) clip: (f64, f64, f64, f64),
+    pub(crate) items: Vec<Item>,
+}
+
+/// SV-10: `%f` from 0.1 up, six significant digits below, then trailing
+/// zeros and a trailing point removed.
+pub(crate) fn number(value: f64) -> String {
+    if value == 0.0 || !value.is_finite() {
+        return if value.is_nan() {
+            "nan".to_owned()
+        } else if value.is_infinite() {
+            if value > 0.0 { "inf" } else { "-inf" }.to_owned()
+        } else {
+            "0".to_owned()
+        };
+    }
+    let magnitude = value.abs();
+    let decimals = if magnitude >= 0.1 {
+        6
+    } else {
+        // The zeros between the point and the first significant digit.
+        let wide = format!("{magnitude:.40}");
+        let fraction = wide.split_once('.').map_or("", |(_, fraction)| fraction);
+        fraction.bytes().take_while(|&byte| byte == b'0').count() + 6
+    };
+    let mut text = format!("{value:.decimals$}");
+    if text.contains('.') {
+        while text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
+    if text == "-0" { "0".to_owned() } else { text }
+}
+
+/// SV-12: path coordinates go to the nearest 1/256 of an output pixel.
+fn snap(value: f64, zoom: f64) -> f64 {
+    (value * zoom * 256.0).round() / (zoom * 256.0)
+}
+
+/// SV-11.
+fn color(color: Rgba) -> String {
+    format!(
+        "rgb({}%, {}%, {}%)",
+        number(color.red * 100.0),
+        number(color.green * 100.0),
+        number(color.blue * 100.0)
+    )
+}
+
+fn path_data(path: &[Segment], scale: f64, zoom: f64) -> String {
+    let mut out = String::new();
+    let mut first = None;
+    for segment in path {
+        let point = |x: f64, y: f64| {
+            (
+                number(snap(x * scale, zoom / scale)),
+                number(snap(y * scale, zoom / scale)),
+            )
+        };
+        match *segment {
+            Segment::Move(x, y) => {
+                let (x, y) = point(x, y);
+                let _ = write!(out, "M {x} {y} ");
+                first = Some((x, y));
+            }
+            Segment::Line(x, y) => {
+                let (x, y) = point(x, y);
+                let _ = write!(out, "L {x} {y} ");
+            }
+            Segment::Close => {
+                out.push_str("Z ");
+                if let Some((x, y)) = &first {
+                    let _ = write!(out, "M {x} {y} ");
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A rectangle in output pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Rect {
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+}
+
+impl Rect {
+    fn intersect(self, other: Self) -> Self {
+        Self {
+            x0: self.x0.max(other.x0),
+            y0: self.y0.max(other.y0),
+            x1: self.x1.min(other.x1),
+            y1: self.y1.min(other.y1),
+        }
+    }
+
+    fn is_empty(self) -> bool {
+        self.x0 >= self.x1 || self.y0 >= self.y1
+    }
+
+    fn within(self, outer: Self) -> bool {
+        self.x0 >= outer.x0 && self.y0 >= outer.y0 && self.x1 <= outer.x1 && self.y1 <= outer.y1
+    }
+}
+
+/// SV-13: the bounding box of a path's points, widened by `spread` on
+/// every side and rounded outward to whole output pixels.
+fn ink_box(path: &[Segment], spread: f64, zoom: f64) -> Option<Rect> {
+    let mut points = path.iter().filter_map(|segment| match *segment {
+        Segment::Move(x, y) | Segment::Line(x, y) => Some((x, y)),
+        Segment::Close => None,
+    });
+    let (x, y) = points.next()?;
+    let mut bounds = Rect {
+        x0: x,
+        y0: y,
+        x1: x,
+        y1: y,
+    };
+    for (x, y) in points {
+        bounds.x0 = bounds.x0.min(x);
+        bounds.y0 = bounds.y0.min(y);
+        bounds.x1 = bounds.x1.max(x);
+        bounds.y1 = bounds.y1.max(y);
+    }
+    Some(Rect {
+        x0: ((bounds.x0 - spread) * zoom).floor(),
+        y0: ((bounds.y0 - spread) * zoom).floor(),
+        x1: ((bounds.x1 + spread) * zoom).ceil(),
+        y1: ((bounds.y1 + spread) * zoom).ceil(),
+    })
+}
+
+/// What the clip rule decides for one element.
+enum Clipping {
+    Whole,
+    Hidden,
+    Within(Rect),
+}
+
+/// The glyphs and definitions a document needs, numbered as first used.
+#[derive(Default)]
+struct Definitions {
+    /// Fonts in order of first use, each with its glyphs in order of first
+    /// use.
+    fonts: Vec<(Font, Vec<char>)>,
+    font_numbers: HashMap<(u64, Orientation), usize>,
+    glyph_numbers: HashMap<(usize, char), usize>,
+    /// Clip paths and gradients, in order of first use.
+    shapes: String,
+    clips: usize,
+    gradients: usize,
+}
+
+impl Definitions {
+    fn glyph(&mut self, font: Font, ch: char) -> (usize, usize) {
+        let next_font = self.fonts.len();
+        let font_number = *self.font_numbers.entry(font.key()).or_insert(next_font);
+        if font_number == next_font {
+            self.fonts.push((font, Vec::new()));
+        }
+        let glyphs = &mut self.fonts[font_number].1;
+        let next_glyph = glyphs.len();
+        let glyph_number = *self
+            .glyph_numbers
+            .entry((font_number, ch))
+            .or_insert(next_glyph);
+        if glyph_number == next_glyph {
+            glyphs.push(ch);
+        }
+        (font_number, glyph_number)
+    }
+
+    fn clip(&mut self, rect: Rect) -> usize {
+        let id = self.clips;
+        self.clips += 1;
+        let (x0, y0, x1, y1) = (
+            number(rect.x0),
+            number(rect.y0),
+            number(rect.x1),
+            number(rect.y1),
+        );
+        let _ = write!(
+            self.shapes,
+            "<clipPath id=\"clip-{id}\">\n<path clip-rule=\"nonzero\" d=\"M {x0} {y0} L {x1} {y0} L {x1} {y1} L {x0} {y1} Z M {x0} {y0} \"/>\n</clipPath>\n"
+        );
+        id
+    }
+
+    fn gradient(&mut self, from: (f64, f64), to: (f64, f64), start: Rgba, end: Rgba) -> usize {
+        let id = self.gradients;
+        self.gradients += 1;
+        let _ = write!(
+            self.shapes,
+            "<linearGradient id=\"linear-pattern-{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\">\n<stop offset=\"0\" stop-color=\"{}\" stop-opacity=\"{}\"/>\n<stop offset=\"1\" stop-color=\"{}\" stop-opacity=\"{}\"/>\n</linearGradient>\n",
+            number(from.0),
+            number(from.1),
+            number(to.0),
+            number(to.1),
+            color(start),
+            number(start.alpha),
+            color(end),
+            number(end.alpha),
+        );
+        id
+    }
+}
+
+/// Writes the document for `scene` (SV-1 to SV-50).
+pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
+    let zoom = scene.zoom;
+    let (width, height) = (scene.width * zoom, scene.height * zoom);
+    let (w, h) = (number(width), number(height));
+    let clip_rect = Rect {
+        x0: scene.clip.0 * zoom,
+        y0: scene.clip.1 * zoom,
+        x1: scene.clip.2 * zoom,
+        y1: scene.clip.3 * zoom,
+    };
+    let image = Rect {
+        x0: 0.0,
+        y0: 0.0,
+        x1: width.ceil(),
+        y1: height.ceil(),
+    };
+    let mut defs = Definitions::default();
+    let mut body = String::new();
+    let whole = width.fract() == 0.0 && height.fract() == 0.0;
+    let mut paints = 0;
+    let items = drop_hidden_paints(&scene.items, whole);
+    for item in items {
+        match item {
+            Item::Paint(paint) => {
+                if paint.invisible() {
+                    continue;
+                }
+                write_paint(&mut body, *paint, (width, height), whole, paints);
+                paints += 1;
+            }
+            Item::Fill { path, color, clip } => {
+                if color.invisible() {
+                    continue;
+                }
+                let attributes = format!(
+                    "fill-rule=\"nonzero\" fill=\"{}\" fill-opacity=\"{}\"",
+                    self::color(*color),
+                    number(color.alpha)
+                );
+                let line = format!(
+                    "<path {attributes} d=\"{}\"/>\n",
+                    path_data(path, zoom, zoom)
+                );
+                clipped(
+                    &mut body, &mut defs, *clip, path, 0.0, zoom, clip_rect, image, &line,
+                );
+            }
+            Item::Gradient {
+                path,
+                from,
+                to,
+                start,
+                end,
+                clip,
+            } => {
+                let decision = decide(*clip, path, 0.0, zoom, clip_rect, image);
+                if matches!(decision, Clipping::Hidden) {
+                    continue;
+                }
+                let clip_number = match decision {
+                    Clipping::Within(rect) => Some(defs.clip(rect)),
+                    _ => None,
+                };
+                let scaled = |(x, y): (f64, f64)| (x * zoom, y * zoom);
+                let number = defs.gradient(scaled(*from), scaled(*to), *start, *end);
+                let line = format!(
+                    "<path fill-rule=\"nonzero\" fill=\"url(#linear-pattern-{number})\" d=\"{}\"/>\n",
+                    path_data(path, zoom, zoom)
+                );
+                wrap(&mut body, clip_number, &line);
+            }
+            Item::Stroke { path, pen, clip } => {
+                if pen.color.invisible() {
+                    continue;
+                }
+                let line = stroke_line(path, pen, zoom);
+                clipped(
+                    &mut body,
+                    &mut defs,
+                    *clip,
+                    path,
+                    pen.width / 2.0,
+                    zoom,
+                    clip_rect,
+                    image,
+                    &line,
+                );
+            }
+            Item::Text {
+                font,
+                color,
+                glyphs,
+            } => {
+                if color.invisible() || glyphs.is_empty() {
+                    continue;
+                }
+                let _ = writeln!(
+                    body,
+                    "<g fill=\"{}\" fill-opacity=\"{}\">",
+                    self::color(*color),
+                    number(color.alpha)
+                );
+                for glyph in glyphs {
+                    let (font_number, glyph_number) = defs.glyph(*font, glyph.ch);
+                    let _ = writeln!(
+                        body,
+                        "<use xlink:href=\"#glyph-{font_number}-{glyph_number}\" x=\"{}\" y=\"{}\"/>",
+                        // Compatibility: glyph origins are rounded like
+                        // path points.
+                        // Provenance: black-box; docs/compatibility/graph-svg.md SV-12.
+                        number(snap(glyph.x, 1.0)),
+                        number(snap(glyph.y, 1.0))
+                    );
+                }
+                body.push_str("</g>\n");
+            }
+        }
+    }
+    let mut out = String::with_capacity(body.len() + 4096);
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    let _ = writeln!(
+        out,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">"
+    );
+    if !defs.fonts.is_empty() || !defs.shapes.is_empty() {
+        out.push_str("<defs>\n");
+        if !defs.fonts.is_empty() {
+            out.push_str("<g>\n");
+            for (font_number, (font, glyphs)) in defs.fonts.iter().enumerate() {
+                for (glyph_number, &ch) in glyphs.iter().enumerate() {
+                    let _ = writeln!(out, "<g id=\"glyph-{font_number}-{glyph_number}\">");
+                    let outline = crate::graph_glyphs::outline(ch, *font);
+                    if !outline.is_empty() {
+                        let _ = writeln!(out, "<path d=\"{outline}\"/>");
+                    }
+                    out.push_str("</g>\n");
+                }
+            }
+            out.push_str("</g>\n");
+        }
+        out.push_str(&defs.shapes);
+        out.push_str("</defs>\n");
+    }
+    out.push_str(&body);
+    out.push_str("</svg>\n");
+    out.into_bytes()
+}
+
+/// SV-21: in the rectangle form an opaque paint covers the ones before it,
+/// which are then not written.
+fn drop_hidden_paints(items: &[Item], whole: bool) -> Vec<&Item> {
+    let last_opaque = whole
+        .then(|| {
+            items
+                .iter()
+                .rposition(|item| matches!(item, Item::Paint(paint) if paint.alpha >= 1.0))
+        })
+        .flatten();
+    items
+        .iter()
+        .enumerate()
+        .filter(|(index, item)| {
+            !matches!(item, Item::Paint(_)) || last_opaque.is_none_or(|last| *index >= last)
+        })
+        .map(|(_, item)| item)
+        .collect()
+}
+
+fn write_paint(
+    body: &mut String,
+    paint: Rgba,
+    (width, height): (f64, f64),
+    whole: bool,
+    earlier: usize,
+) {
+    let fill = format!(
+        "fill=\"{}\" fill-opacity=\"{}\"",
+        color(paint),
+        number(paint.alpha)
+    );
+    if whole {
+        let _ = writeln!(
+            body,
+            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" {fill}/>",
+            number(-0.1 * width),
+            number(-0.1 * height),
+            number(1.2 * width),
+            number(1.2 * height)
+        );
+    } else {
+        let (w, h) = (number(width), number(height));
+        let d = if earlier == 0 {
+            format!("M 0 0 L 0 {h} L {w} {h} L {w} 0 Z M 0 0 ")
+        } else {
+            format!("M 0 {h} L {w} {h} L {w} 0 L 0 0 Z M 0 {h} ")
+        };
+        let _ = writeln!(body, "<path fill-rule=\"nonzero\" {fill} d=\"{d}\"/>");
+    }
+}
+
+fn stroke_line(path: &[Segment], pen: &Pen, zoom: f64) -> String {
+    let cap = match pen.cap {
+        Cap::Butt => "butt",
+        Cap::Round => "round",
+    };
+    let join = match pen.join {
+        Join::Miter => "miter",
+        Join::Round => "round",
+    };
+    let mut line = format!(
+        "<path fill=\"none\" stroke-width=\"{}\" stroke-linecap=\"{cap}\" stroke-linejoin=\"{join}\" stroke=\"{}\" stroke-opacity=\"{}\"",
+        number(pen.width),
+        color(pen.color),
+        number(pen.color.alpha)
+    );
+    if !pen.dashes.is_empty() {
+        let lengths: Vec<String> = pen.dashes.iter().map(|&length| number(length)).collect();
+        let _ = write!(line, " stroke-dasharray=\"{}\"", lengths.join(" "));
+        if pen.dash_offset != 0.0 {
+            let _ = write!(line, " stroke-dashoffset=\"{}\"", number(pen.dash_offset));
+        }
+    }
+    let _ = write!(
+        line,
+        " stroke-miterlimit=\"10\" d=\"{}\"",
+        path_data(path, 1.0, zoom)
+    );
+    if zoom != 1.0 {
+        let z = number(zoom);
+        let _ = write!(line, " transform=\"matrix({z}, 0, 0, {z}, 0, 0)\"");
+    }
+    line.push_str("/>\n");
+    line
+}
+
+fn decide(
+    clip: bool,
+    path: &[Segment],
+    spread: f64,
+    zoom: f64,
+    clip_rect: Rect,
+    image: Rect,
+) -> Clipping {
+    if !clip {
+        return Clipping::Whole;
+    }
+    let Some(ink) = ink_box(path, spread, zoom) else {
+        return Clipping::Hidden;
+    };
+    let ink = ink.intersect(image);
+    if ink.within(clip_rect) {
+        return Clipping::Whole;
+    }
+    let inside = ink.intersect(clip_rect);
+    if inside.is_empty() {
+        Clipping::Hidden
+    } else {
+        Clipping::Within(inside)
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // The clip rule needs the element, its spread and both rectangles.
+fn clipped(
+    body: &mut String,
+    defs: &mut Definitions,
+    clip: bool,
+    path: &[Segment],
+    spread: f64,
+    zoom: f64,
+    clip_rect: Rect,
+    image: Rect,
+    line: &str,
+) {
+    match decide(clip, path, spread, zoom, clip_rect, image) {
+        Clipping::Hidden => {}
+        Clipping::Whole => body.push_str(line),
+        Clipping::Within(rect) => {
+            let number = defs.clip(rect);
+            wrap(body, Some(number), line);
+        }
+    }
+}
+
+fn wrap(body: &mut String, clip: Option<usize>, line: &str) {
+    match clip {
+        Some(number) => {
+            let _ = writeln!(body, "<g clip-path=\"url(#clip-{number})\">");
+            body.push_str(line);
+            body.push_str("</g>\n");
+        }
+        None => body.push_str(line),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_follow_sv_10() {
+        for (value, text) in [
+            (0.0, "0"),
+            (-0.0, "0"),
+            (1.0, "1"),
+            (-48.1, "-48.1"),
+            (0.01171875, "0.0117188"),
+            (-0.06640625, "-0.0664062"),
+            (1.0 / 255.0, "0.00392157"),
+            (0.000001234567, "0.00000123457"),
+            (0.00000049, "0.00000049"),
+            (94.43359375, "94.433594"),
+            (0.1, "0.1"),
+            (241.2, "241.2"),
+            (-20.1, "-20.1"),
+        ] {
+            assert_eq!(number(value), text, "{value}");
+        }
+    }
+
+    #[test]
+    fn colors_follow_sv_11() {
+        let rgba = Rgba::from_bytes([0x10, 0x20, 0x30, 0x80]);
+        assert_eq!(color(rgba), "rgb(6.27451%, 12.54902%, 18.823529%)");
+        assert_eq!(number(rgba.alpha), "0.501961");
+        assert_eq!(
+            color(Rgba::new(0.95, 0.95, 0.95, 1.0)),
+            "rgb(95%, 95%, 95%)"
+        );
+    }
+
+    #[test]
+    fn coordinates_snap_to_256ths() {
+        assert_eq!(number(snap(94.43359375, 1.0)), "94.433594");
+        assert_eq!(number(snap(114.439453125, 1.0)), "114.441406");
+        assert_eq!(number(snap(90.1777, 2.0)), "90.177734");
+    }
+
+    #[test]
+    fn clip_rule_follows_sv_13() {
+        let clip = Rect {
+            x0: 51.0,
+            y0: 14.0,
+            x1: 291.0,
+            y1: 96.0,
+        };
+        let image = Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 400.0,
+            y1: 200.0,
+        };
+        let path = vec![Segment::Move(54.0, 95.0), Segment::Line(244.0, 17.05)];
+        match decide(true, &path, 1.25, 1.0, clip, image) {
+            Clipping::Within(rect) => assert_eq!(
+                rect,
+                Rect {
+                    x0: 52.0,
+                    y0: 15.0,
+                    x1: 246.0,
+                    y1: 96.0
+                }
+            ),
+            _ => panic!("expected a clip"),
+        }
+    }
+}

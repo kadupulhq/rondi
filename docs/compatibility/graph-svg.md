@@ -12,7 +12,9 @@ It builds on [graph.md](graph.md), which specifies the options, the
 elements, the value range and the layout (`graphv` keys, image size,
 legend positions, GR-60 to GR-73, fonts GR-60 and GR-114). Positions in
 this document are the ones graph.md defines; this document only says how
-they are drawn. Today Rondi refuses the vector formats (GR-93, RD-006).
+they are drawn. Rondi writes SVG from this specification and still
+refuses PDF and EPS (GR-93, RD-006); see Known divergences for the cases
+it does not match yet.
 
 ## Conventions
 
@@ -44,7 +46,7 @@ document, ending in a line feed.
 
 ## Compatibility tests
 
-- `crates/rondi-cli/tests/data/graph_svg_vectors.json` holds 76 frozen
+- `crates/rondi-cli/tests/data/graph_svg_vectors.json` holds 78 frozen
   cases. The fixture is `f.rrd` (step 60, sources `x` = 1..20 and
   `y` = (-1)^i·10·i, row 8 unknown, as in graph.md) and an empty `e.rrd`,
   restored from XML dumps by the program under test. Most cases render
@@ -54,15 +56,16 @@ document, ending in a line feed.
   the pinned container), records other hosts (`record-platform KEY OUT`,
   `merge-platform KEY FILE`) and writes raw outputs for analysis (`raw
   DIR`). Run it with `python3 -I`.
-- `crates/rondi-cli/tests/graph_svg_vectors.rs` replays the table.
-  `SVG_PENDING` is true while Rondi refuses the format: every vector that
-  asks for SVG, PDF or EPS must then still be refused with the RD-006 text,
-  and the live oracle (pinned RRDtool 1.11.0 on `PATH`) must reproduce the
-  frozen expectations, which checks the normalization. The change that
-  implements SVG sets it to false; Rondi must then match every SVG vector
-  of its platform.
-- PDF and EPS vectors are samples for the feasibility section; the Rust
-  test compares only their exit status, standard error and first line.
+- `crates/rondi-cli/tests/graph_svg_vectors.rs` replays the table. Rondi
+  must match every SVG vector of its platform except those its `PENDING`
+  list names for that platform, each with its reason; a pending vector
+  that starts to match fails the test until it is removed from the list.
+  The live oracle (pinned RRDtool 1.11.0 on `PATH`) must reproduce the
+  frozen expectations, which checks the normalization.
+  `RONDI_SVG_DUMP=DIR` writes each vector's expectation and Rondi's result
+  there for diffing.
+- PDF and EPS vectors are samples for the feasibility section; Rondi must
+  still refuse both formats with the RD-006 text.
 
 ## 1. Document
 
@@ -152,8 +155,9 @@ subpath is written as its points, `Z`, and then `M` back to its first
 point: the canvas of a 120×60 graph is
 `d="M 51 75 L 171 75 L 171 15 L 51 15 Z M 51 75 "`. Path coordinates are
 rounded to the nearest 1/256 of an output pixel before they are written
-(`94.43359375` is `94.433594`); gradient end points (SV-34) and text
-positions are not rounded this way beyond SV-10.
+(`94.43359375` is `94.433594`). Text positions (SV-40) are rounded the
+same way (a title baseline at 23.7 is written `23.699219`); gradient end
+points (SV-34) are not rounded beyond SV-10.
 
 **SV-13** (bb; compat). Clipping. The data elements `LINE`, `AREA` and
 `TICK` are clipped to the rectangle from (*L*, *T* − 1) to (*R*, *B* + 1);
@@ -283,7 +287,20 @@ remove the respective lines and labels, `--no-minor` the minor lines.
 **SV-25** (bb; compat). Labels, title, vertical labels, the tag and the
 watermark are text runs (SV-40) in the FONT color, the tag and watermark
 with opacity 0.3 whatever the FONT alpha. Rotated texts (vertical labels,
-the tag) use their own font numbers (SV-41).
+the tag) use their own font numbers (SV-41). Positions for the default
+fonts, as baselines of the first glyph (*asc*, *desc* and *adv* are the
+GR-60 ascent, descent and advance of the text's font, *h* = *asc* +
+*desc*, *w* = characters × *adv*):
+
+| Text | Font | x | y |
+|---|---|---|---|
+| x label | AXIS | grid x − ⌊*w*/2⌋ (SV-104) | *B* + 3 + *asc* |
+| y label | AXIS | *L* − axis size in points − *w* | line *y* − ⌊*h*/2⌋ + *asc* |
+| title | TITLE | ⌊*W*/2⌋ − ⌊*w*/2⌋ | 1.3 × title size + *asc* |
+| watermark | WATERMARK | ⌊*W*/2⌋ − ⌊*w*/2⌋ | *H* − 6 − *desc* |
+| tag, reading down | WATERMARK | *W* − 4 − *asc*; 15 − *asc* with `--legend-position east` | 5, then + *adv* per glyph |
+| left vertical label, reading up | UNIT | 10 − ⌊*h*/2⌋ + *asc* | ⌊(*T*+*B*)/2⌋ + ⌊*w*/2⌋, then − *adv* per glyph |
+| legend text | LEGEND | the entry's `coords` left | its bottom − *desc* |
 
 **SV-26** (bb; compat). Legend markers, each right after the text of its
 legend item. For a `LINE`, `AREA`, `TICK`, `HRULE` or `VRULE` with a
@@ -346,11 +363,17 @@ base, along the base to the last column, then back along the values in
 reverse order, `Z`: `M 54 94.433594 L 54 95 L 124 95 L 124 70.320312
 L 114 70.320312 … L 64 94.433594 Z M 54 94.433594`. The base is the
 position of the value 0 kept within the graph (the bottom when 0 lies
-below it), or the previous element's values for `STACK`; with values on
-both sides of the base, or stacked, the vertex order is pinned by the
-vectors (`svg-area-040`) rather than a general rule (unsettled). Values
-above the graph make the path extend past the top; the clip of SV-13
-applies.
+below it), or the previous element's values for `STACK`. In general the
+path follows two step outlines over the run: the *upper* edge (per column
+the higher of value and base) and the *lower* edge (the lower of the two).
+It starts at the upper edge's first point, goes down to the lower edge,
+along the lower edge to the end of the run, up to the upper edge and back
+along it, then `Z` (`svg-area-040`). Columns at either end of a run
+where value and base coincide are left out, so a run that starts with
+zeros starts at its first non-zero column. A `STACK` column is unknown
+when its own value is unknown; an unknown value below it counts as 0
+(the same holds for stacked lines, `svg-line-034`). Values above the
+graph make the path extend past the top; the clip of SV-13 applies.
 
 **SV-34** (bb; compat). `AREA` with a second color (gradient). Each step
 of the area is its own quadrilateral
@@ -367,8 +390,10 @@ definition is
 </linearGradient>
 ```
 
-where *yt* is the step's value position (unrounded, `70.319149`, while the
-path has `70.320312`) and *gradheight* *g* (default 50) decides the
+where *xl* of the first step of each run is one pixel right of the run's
+first column (`M 58 75 L 58 71.800781 L 53 71.800781 L 53 75` for a run
+starting at column 52), *yt* is the step's value position (unrounded,
+`70.319149`, while the path has `70.320312`) and *gradheight* *g* (default 50) decides the
 vector: for *g* > 0, Y1 = *yt* + *g* and Y2 = *yt*; for *g* = 0, Y1 = *B*
 and Y2 = *yt*; for *g* < 0, Y1 = *B* and Y2 = *B* + *g*. The first color
 is at offset 1, the second at offset 0, each with its own alpha.
@@ -403,7 +428,10 @@ glyphs, which the marker covers; a `COMMENT` has none. Combining
 sequences are composed first (`e` with U+0301 is one glyph, as `é`). Characters such as `<`, `&`, `"` and `'` therefore need no
 escaping: they are glyphs. A tab ends the run; the text after it is a new
 `<g>` at the tab stop. Characters are counted after UTF-8 decoding, so
-`café` is four uses. For the default font the x positions advance by the
+`café` is four uses. The run after a tab starts at the item's left edge
+plus the width the legend layout gives the text up to and including the
+tab (graph.md GR-64: 112 px for `spaces  and` + tab at the default
+sizes, `svg-text-055`). For the default font the x positions advance by the
 GR-60 character width (6 px for axis labels, 7 for the legend, 5 for the
 rotated tag at the default sizes); centered text can start at a half
 pixel (`x="112.5"`).
@@ -534,6 +562,84 @@ writes a document of the full image size (`width="40081"`, the height
 depending on the legend) and exits 0 (PNG fails above 32767 pixels,
 graph.md GR-91).
 
+## 8a. Grid placement and pixel sampling
+
+**SV-100** (bb; compat). Pixel columns. Data column *k* (0 to
+`graph_width` − 1, at x = *L* + *k*) draws the value of the row whose
+interval, closed at its start and open at its end, holds the time
+start + (*k* + 1) × (end − start) / `graph_width`. A time (a grid line, a
+`VRULE`) is at x = *L* + trunc((*t* − start) × `graph_width` / (end −
+start)); a value at y = *B* − (*v* − min) × `graph_height` / (max − min),
+not rounded beyond SV-12. A `TICK` of column *k* is at x = *L* + *k* + 1.
+The last column (*k* = `graph_width` − 1) draws nothing: a run of known
+values that reaches it ends at x = *R* − 1 (SV-30, SV-33), so such a line
+needs no clip, and a graph one column wide draws no data.
+
+**SV-101** (bb; compat). Automatic x grid. Lines fall on multiples of
+their unit counted in local time (weeks and steps of several days from a
+Sunday 00:00, probed in the C locale), from the start time up to but not
+including the end time; a label may also sit at the end time, and its
+text is the time it is centred on (`Week 37` for the week from Sunday
+9 September 2001); a minor line where a
+major line falls is not drawn. The row is chosen by seconds per pixel
+*s* = (end − start) / `graph_width`; each row is minor, major and label
+spacing, the label offset (the label is centred that far after its line
+time, halved; graph.md `--x-grid`) and the `strftime` format:
+
+| *s* from | Minor | Major | Labels | Offset | Format |
+|---|---|---|---|---|---|
+| 0 | 1 s | 5 s | 5 s | 0 | `%H:%M:%S` |
+| 0.08 | 1 s | 5 s | 10 s | 0 | `%H:%M:%S` |
+| 0.15 | 5 s | 15 s | 30 s | 0 | `%H:%M:%S` |
+| 0.4 | 10 s | 1 min | 1 min | 0 | `%H:%M` |
+| 0.7 | 20 s | 1 min | 1 min | 0 | `%H:%M` |
+| 1 | 30 s | 1 min | 2 min | 0 | `%H:%M` |
+| 2 | 1 min | 5 min | 5 min | 0 | `%H:%M` |
+| 5 | 2 min | 10 min | 10 min | 0 | `%H:%M` |
+| 10 | 5 min | 20 min | 20 min | 0 | `%H:%M` |
+| 30 | 10 min | 30 min | 1 h | 0 | `%H:%M` |
+| 60 | 30 min | 1 h | 2 h | 0 | `%H:%M` |
+| 140 | 1 h | 2 h | 4 h | 0 | `%a %H:%M` |
+| 180 | 1 h | 3 h | 6 h | 0 | `%a %H:%M` |
+| about 301.5 | 2 h | 6 h | 12 h | 0 | `%a %H:%M` |
+| about 666 | 6 h | 1 day | 1 day | 1 day | `%a %d %b` |
+| 1200 | 6 h | 1 day | 1 day | 1 day | `%d %b` |
+| 1800 | 12 h | 1 day | 2 days | 1 day | `%a %d %b` |
+| 2400 | 12 h | 1 day | 2 days | 1 day | `%d %b` |
+| 3600 | 1 day | 7 days | 1 week | 1 week | `Week %V` |
+
+The boundaries were bisected at `-w 400` over spans from 4 s to 4·10^9 s,
+and the vectors confirm the rows at 10, 20, 120 and 400 pixels for a
+1200 s span. The row also depends on the width: at `-w 1000` and 100 s
+per pixel RRDtool labels every 3 hours with `%a %H:%M`, a row the
+400-pixel scan never chose, so the table is only known to hold at 400
+pixels and for short spans.
+Below 0.015 s per pixel, between 285 and 302 and between 594 and 666 the
+probe could not match a row exactly, so those boundaries are approximate;
+from 12000 s per pixel on (month and year rows) the rows were not
+settled, and Rondi draws no automatic x grid there.
+
+**SV-102** (bb; compat). Automatic linear y grid. With *p* = pixels per
+unit, the minor step is the smallest of 1, 2 and 5 times a power of ten
+whose lines are at least 5 pixels apart. Labels go on multiples of the
+minor step times a factor: for a step 1·10^n the first of 2 and 5, for
+2·10^n always 5, for 5·10^n the first of 2 and 4, whose spacing in pixels
+is at least twice the axis font size in points (probed for sizes 5 to 9;
+sizes 10 to 12 give a slightly lower threshold). Lines are drawn from the
+bottom up at every multiple of the minor step within the range; a
+labelled line is major. On graphs lower than about 50 px RRDtool can
+label every line, and on autoscaled ranges it can label one more line
+near the top on some hosts (SV-81); neither is modelled.
+
+**SV-103** (bb; compat). y labels. With *m* the SI magnitude
+(⌊log10(max(|min|, |max|)) / 3⌋, a power of 1000), labels are the value
+divided by 1000^*m*, written `%4.0f`, or `%4.1f` when (max + minor step)
+/ 1000^*m* is below 10; for *m* ≠ 0 a space and the SI prefix follow
+(`' 200 m'`), a space in place of the prefix for 0 (`'   0  '`).
+
+**SV-104** (bb; compat). x labels are centred on their time: they start
+⌊*w*/2⌋ left of its pixel (*w* = characters × advance).
+
 ## 9. Platform variation
 
 **SV-80** (bb; platform-specific). After normalization the documents of
@@ -593,9 +699,16 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 
 ## Known divergences
 
-Rondi refuses all three formats today (graph.md GR-93, RD-006). Every
-vector of this table that asks for SVG, PDF or EPS is pending; `-a svg`
-(SV-71) is the only case Rondi already matches.
+Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
+the shared layout and matches 59 of the 74 SVG vectors on macOS and on
+Linux x86_64. Glyph outlines come from the built-in 8×8 bitmap face. Not
+implemented yet, each pending in the replay test with its reason: the
+right axis (`--right-axis` grid, labels, axis line), `--alt-y-grid`, the
+logarithmic grid, explicit `--x-grid` specs and the month and year rows of
+the automatic x grid, gradient areas under `--slope-mode`, Pango markup
+weights, fonts named by `--font` or `RRD_DEFAULT_FONT` (SV-83), the
+per-host metrics of zoomed text (SV-80) and the extra y labels of SV-81
+and SV-102. A `--y-grid` of more than 65535 lines is not drawn.
 
 ## Unsettled questions
 
@@ -603,9 +716,11 @@ vector of this table that asks for SVG, PDF or EPS is pending; `-a svg`
    single-segment strokes are clipped in the corpus.
 2. **Legend marker size** (SV-26): 8.4 px at size 8 and 9.6 px at size 10;
    no formula from the font metrics was found.
-3. **Grid placement** (SV-24, SV-81): which values get minor, major and
-   labelled lines is pinned by vectors only. graph.md does not yet specify
-   the grid.
+3. **Grid placement** (SV-24, SV-81, SV-101 to SV-103): the rules found
+   cover the automatic linear y grid and the x grid up to 12000 seconds
+   per pixel; the extra labels near the top of autoscaled ranges and on
+   low graphs, the month and year rows and the y threshold at larger axis
+   fonts are open.
 4. **Native x86_64** (SV-81): recorded under emulation only.
 5. **AREA vertex order** (SV-33) for values on both sides of the base and
    for stacks.

@@ -78,14 +78,10 @@ const DEFECT: Class = Class::Defect;
 /// stays RRDtool's; listed ids are reported instead of failing. The same
 /// list, grouped, is in graph.md under "Known divergences".
 const KNOWN_DIVERGENCES: &[Divergence] = &[
-    div("graph-imgformat-004", ALL, RD006, "SVG is refused"),
     div("graph-imgformat-005", ALL, RD006, "EPS is refused"),
     div("graph-imgformat-006", ALL, RD006, "PDF is refused"),
-    div("graph-out-013", ALL, RD006, "SVG is refused"),
-    div("graph-out-016", ALL, RD006, "SVG is refused"),
     div("graph-out-017", ALL, RD006, "PDF is refused"),
     div("graph-out-018", ALL, RD006, "EPS is refused"),
-    div("graph-out-019", ALL, RD006, "SVG is refused"),
     div("graph-def-073", ALL, DEFECT, "GR-43: -Z with a missing DS"),
     div(
         "graph-grid-dash-011",
