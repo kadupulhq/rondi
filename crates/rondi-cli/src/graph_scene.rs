@@ -3,9 +3,9 @@
 //! legend. Written from docs/compatibility/graph-svg.md (SV-13 to SV-36)
 //! and black-box runs of RRDtool 1.11.0.
 
-use crate::graph_args::{ColorTag, GraphArgs, LegendPlacement, YGrid};
-use crate::graph_grid;
-use crate::graph_svg::{
+use super::graph_args::{ColorTag, GraphArgs, LegendPlacement, YGrid};
+use super::graph_grid;
+use super::graph_svg::{
     Cap, Font, Glyph, Item, Join, Orientation, Path, Pen, Rgba, Scene, Segment, box_path, segment,
 };
 use rondi::graph::{Graph, Kind};

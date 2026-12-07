@@ -7,7 +7,7 @@
 //! advance and line height, each run of set pixels a rectangle. A blank
 //! glyph has an empty outline.
 
-use crate::graph_svg::{Font, Orientation, number};
+use super::graph_svg::{Font, Orientation, number};
 use std::fmt::Write as _;
 
 /// The bitmap of `ch`, or of `?` when the face lacks it.

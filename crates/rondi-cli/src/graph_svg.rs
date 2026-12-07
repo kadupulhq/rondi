@@ -2,7 +2,7 @@
 //!
 //! Written from docs/compatibility/graph-svg.md (SV-1 to SV-62) and
 //! black-box runs of RRDtool 1.11.0. The writer knows nothing about graphs:
-//! it turns a [`Scene`], the drawing [`crate::graph_scene`] builds from the
+//! it turns a [`Scene`], the drawing [`super::graph_scene`] builds from the
 //! layout, into the document RRDtool writes. Text is written as glyph
 //! references, never as characters, so no user text reaches the document
 //! as markup (SV-40); the only other text written is numbers and fixed
@@ -526,7 +526,7 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
             for (font_number, (font, glyphs)) in defs.fonts.iter().enumerate() {
                 for (glyph_number, &ch) in glyphs.iter().enumerate() {
                     let _ = writeln!(out, "<g id=\"glyph-{font_number}-{glyph_number}\">");
-                    let outline = crate::graph_glyphs::outline(ch, *font);
+                    let outline = super::graph_glyphs::outline(ch, *font);
                     if !outline.is_empty() {
                         let _ = writeln!(out, "<path d=\"{outline}\"/>");
                     }

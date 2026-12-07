@@ -5,7 +5,7 @@
 //! the x grid rows for up to 12000 seconds per pixel are known; the
 //! callers decline the other cases.
 
-use crate::print_format::{local_tm, strftime_text};
+use super::print_format::{local_tm, strftime_text};
 
 /// A grid line or label position: its value or time and pixel.
 #[derive(Clone, Debug, PartialEq)]
