@@ -2,7 +2,8 @@
 //! cannot be reached, and when a reachable daemon answers with an error
 //! (docs/compatibility/cli.md CLI-81 to CLI-86), and of `create --source`
 //! and `--template` through upstream and Rondi rrdcached from both clients
-//! (docs/compatibility/rrdcached.md RC-80).
+//! (docs/compatibility/rrdcached.md RC-80), and of the FETCH reads of
+//! `graph`, `graphv` and `xport` (graph.md GR-37, GR-115).
 //!
 //! Each case runs RRDtool 1.11.0 and Rondi in their own copy of the same
 //! fixture directory and compares the exit status, both output streams and
@@ -898,6 +899,236 @@ fn create_inputs_through_rrdcached_match_rrdtool() {
                     "{label} {args:?} created {name}"
                 );
             }
+        }
+    }
+}
+
+/// A counter from the daemon's STATS reply.
+fn daemon_stat(daemon: &Daemon, name: &str) -> u64 {
+    use std::io::{BufRead, BufReader};
+    let path = daemon.address.strip_prefix("unix:").unwrap();
+    let mut stream = std::os::unix::net::UnixStream::connect(path).unwrap();
+    stream.write_all(b"STATS\n").unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut status = String::new();
+    reader.read_line(&mut status).unwrap();
+    let count: usize = status.split(' ').next().unwrap().parse().unwrap();
+    let prefix = format!("{name}: ");
+    let mut value = None;
+    for _ in 0..count {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        if let Some(number) = line.trim_end().strip_prefix(&prefix) {
+            value = Some(number.parse().unwrap());
+        }
+    }
+    value.unwrap()
+}
+
+/// `graph`, `graphv` and `xport` read every DEF with one FETCH through a
+/// daemon that still holds updates, and never FLUSH (graph.md GR-37,
+/// GR-115).
+#[test]
+fn graphs_fetch_through_the_daemon_like_rrdtool() {
+    if !available(true) {
+        return;
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temporary.path()).unwrap();
+    let template = root.join("template");
+    fixture(&template);
+    let base = root.join("live");
+    std::fs::create_dir_all(&base).unwrap();
+    // Updates stay queued in the daemon until a FETCH writes them.
+    let daemon = Daemon::start(&base, &["-w", "3600"]);
+    let window = ["-s", "1000000000", "-e", "1000000300"];
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["xport", "--step", "60", "DEF:x=a.rrd:x:AVERAGE", "XPORT:x"],
+        vec![
+            "xport",
+            "--step",
+            "120",
+            "DEF:x=a.rrd:x:AVERAGE",
+            "DEF:y=a.rrd:x:MAX:reduce=MAX",
+            "XPORT:x",
+            "XPORT:y",
+        ],
+        // The second DEF reuses the first one's fetch (GR-98).
+        vec![
+            "xport",
+            "--step",
+            "60",
+            "DEF:x=a.rrd:x:AVERAGE",
+            "DEF:y=a.rrd:x:AVERAGE",
+            "CDEF:z=x,y,+",
+            "XPORT:z",
+        ],
+        vec![
+            "graphv",
+            "/dev/null",
+            "DEF:x=a.rrd:x:AVERAGE",
+            "DEF:m=sub/b.rrd:x:MAX:step=60",
+            "VDEF:v=x,AVERAGE",
+            "VDEF:w=m,MAXIMUM",
+            "PRINT:v:%lf",
+            "PRINT:w:%lf",
+        ],
+        vec![
+            "graph",
+            "out.png",
+            "DEF:x=a.rrd:x:AVERAGE",
+            "LINE1:x#ff0000",
+            "VDEF:v=x,LAST",
+            "PRINT:v:%lf",
+        ],
+        // Errors the daemon answers, a path the client cannot translate and
+        // a missing data source.
+        vec!["xport", "DEF:x=missing.rrd:x:AVERAGE", "XPORT:x"],
+        vec!["xport", "DEF:x=nodir/a.rrd:x:AVERAGE", "XPORT:x"],
+        vec!["xport", "DEF:x=a.rrd:nope:AVERAGE", "XPORT:x"],
+        // -Z reads unknown values instead.
+        vec![
+            "graphv",
+            "/dev/null",
+            "-Z",
+            "DEF:x=missing.rrd:x:AVERAGE",
+            "DEF:y=a.rrd:x:AVERAGE",
+            "VDEF:v=y,AVERAGE",
+            "PRINT:v:%lf",
+        ],
+        // A later DEF that its daemon answers clears the error of an
+        // unreachable one.
+        vec![
+            "graphv",
+            "/dev/null",
+            "DEF:x=a.rrd:x:AVERAGE:daemon=/nonexistent/rondi.sock",
+            "DEF:y=a.rrd:x:MAX",
+            "VDEF:v=x,AVERAGE",
+            "PRINT:v:%lf",
+        ],
+    ];
+    for (index, args) in cases.iter().enumerate() {
+        let case = base.join(format!("case-{index}"));
+        let [upstream, rondi] = sides(&case, &template);
+        let rondi = Side {
+            program: rondi_alias(&case, "rrdtool"),
+            ..rondi
+        };
+        let mut args = args.clone();
+        args.splice(2.min(args.len())..2.min(args.len()), window);
+        args.extend(["--daemon", daemon.address.as_str()]);
+        let mut observed = Vec::new();
+        for side in [&upstream, &rondi] {
+            let queued = side.run(
+                &[
+                    "update",
+                    "a.rrd",
+                    "1000000180:3",
+                    "1000000240:4",
+                    "--daemon",
+                    &daemon.address,
+                ],
+                &[],
+                None,
+            );
+            assert_eq!(queued.status, Some(0), "{queued:?}");
+            let mut result = side.run(&args, &[], None);
+            result.stdout = result.stdout.replace(&daemon.address, "<daemon>");
+            result.stderr = result.stderr.replace(&daemon.address, "<daemon>");
+            // The PNG bytes differ (RD-006).
+            result.files.remove("out.png");
+            observed.push(result);
+        }
+        assert_eq!(observed[1], observed[0], "args={args:?}");
+    }
+    assert_eq!(daemon_stat(&daemon, "FlushesReceived"), 0);
+}
+
+/// A daemon that answers every request line with `reply`, for replies a
+/// real rrdcached never sends.
+fn scripted_daemon(socket: &Path, reply: &'static [u8]) {
+    use std::io::{BufRead, BufReader};
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = Vec::new();
+            while reader
+                .read_until(b'\n', &mut line)
+                .is_ok_and(|read| read > 0)
+            {
+                if stream.write_all(reply).is_err() {
+                    break;
+                }
+                line.clear();
+            }
+        }
+    });
+}
+
+/// `graph` and `xport` read scripted FETCH replies as RRDtool does: a
+/// refusal's bytes are printed as sent, a reply without rows is refused,
+/// and a Start that is not a multiple of the step keeps PRINT's values
+/// (graph.md GR-115).
+#[test]
+fn graphs_read_scripted_replies_like_rrdtool() {
+    if !available(false) {
+        return;
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temporary.path()).unwrap();
+    let alias = rondi_alias(&root, "rrdtool");
+    let replies: [&'static [u8]; 4] = [
+        b"-1 bad \xff name\n",
+        b"7 Success\nFlush\xffVersion: 1\nStart: 1000000000\nEnd: 1000000300\nStep: 300\nDSCount: 1\nDSName: y\n1: 4\n",
+        b"6 Success\nFlushVersion: 1\nStart: 1000000000\nEnd: 1000000300\nStep: 1000\nDSCount: 1\nDSName: y\n",
+        b"11 Success\nFlushVersion: 1\nStart: 1000000000\nEnd: 1000000300\nStep: 60\nDSCount: 1\nDSName: y\n1: 1\n2: 3\n3: 5\n4: 7\n5: 9\n",
+    ];
+    for (index, reply) in replies.into_iter().enumerate() {
+        let socket = root.join(format!("{index}.sock"));
+        scripted_daemon(&socket, reply);
+        let address = format!("unix:{}", socket.display());
+        let window = ["--start", "1000000000", "--end", "1000000300"];
+        let cases: [Vec<&str>; 2] = [
+            [
+                &["xport", "--step", "60"][..],
+                &window,
+                &["DEF:v=a.rrd:y:AVERAGE", "XPORT:v"],
+            ]
+            .concat(),
+            [
+                &["graph", "/dev/null"][..],
+                &window,
+                &[
+                    "DEF:v=a.rrd:y:AVERAGE",
+                    "PRINT:v:AVERAGE:%lf",
+                    "VDEF:f=v,FIRST",
+                    "PRINT:f:%s:strftime",
+                ],
+            ]
+            .concat(),
+        ];
+        for mut args in cases {
+            args.extend(["--daemon", address.as_str()]);
+            let run = |program: &Path| {
+                Command::new(program)
+                    .current_dir(&root)
+                    .args(&args)
+                    .env("LC_ALL", "C")
+                    .env("TZ", "UTC")
+                    .env_remove("RRDCACHED_ADDRESS")
+                    .output()
+                    .unwrap()
+            };
+            let expected = run(Path::new("rrdtool"));
+            let actual = run(&alias);
+            assert_eq!(
+                (actual.status.code(), &actual.stdout, &actual.stderr),
+                (expected.status.code(), &expected.stdout, &expected.stderr),
+                "reply={:?} args={args:?}",
+                String::from_utf8_lossy(reply)
+            );
         }
     }
 }

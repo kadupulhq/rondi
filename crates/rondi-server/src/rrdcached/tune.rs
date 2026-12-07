@@ -29,6 +29,16 @@ const OPTIONS: &[(u8, &str)] = &[
     (b'D', "daemon"),
 ];
 
+/// The argument count of a `TUNE` request, if it is valid.
+// Compatibility: the count is a whole decimal field from 1 to 2147483647
+// (`2x`, `3.0`, `0x3` and `0` are invalid) (RC-94). Provenance:
+// black-box; docs/compatibility/rrdcached.md RC-94.
+fn argument_count(field: &[u8]) -> Option<usize> {
+    super::protocol::int_field(field)
+        .filter(|&count| count > 0)
+        .and_then(|count| usize::try_from(count).ok())
+}
+
 // Compatibility: the argument count must be a positive number and match
 // the words sent; the file is opened read-write before the options are
 // read; options are read like getopt_long, letting other words through;
@@ -39,28 +49,33 @@ const OPTIONS: &[(u8, &str)] = &[
 // with the count error instead of reading past the request.
 pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
     let failed = |text: String| Answer::Failed(text.into_bytes());
-    let count_text = String::from_utf8_lossy(&fields[2]).into_owned();
+    let invalid_count = || {
+        let mut text = b"Invalid argument count specified: ".to_vec();
+        text.extend_from_slice(&fields[2]);
+        Answer::Failed(text)
+    };
     let words = &fields[3..];
-    let count = rondi::c_strtol(&count_text, 10);
-    let count = match count {
-        (value, end) if end > 0 && value > 0 => value as usize,
-        _ => return failed(format!("Invalid argument count specified: {count_text}")),
+    let Some(count) = argument_count(&fields[2]) else {
+        return invalid_count();
     };
     if words.len() > count {
         return failed(format!("Too many arguments (expected {count})"));
     }
     if words.len() < count {
-        return failed(format!("Invalid argument count specified: {count_text}"));
+        return invalid_count();
     }
     let joined = shared.names.join(&fields[1]);
     let target = match shared.locate(&joined) {
         Ok(target) => target,
         Err(answer) => return answer,
     };
-    let got = |text: String| failed(format!("Got error {text}"));
+    // The reader's texts spell a name that is not UTF-8 with replacement
+    // characters; naming puts its bytes back (RC-16).
+    let got = |text: &[u8]| Answer::Failed([b"Got error ".as_slice(), text].concat());
+    let named = |text: String| got(&super::service::naming(text, &joined));
     let file = match target.open(Access::Write) {
         Ok(file) => file,
-        Err(error) => return got(super::service::opening(&joined, &error)),
+        Err(error) => return got(&super::service::opening(&joined, &error)),
     };
     let path = Path::new(OsStr::from_bytes(&joined));
     // The file must be a readable RRD before any option is read.
@@ -69,7 +84,7 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
         .map_err(rondi::StoreError::from)
         .and_then(|reader| rondi::inspect_rrd_open_file(reader, path))
     {
-        return got(error.to_string());
+        return named(error.to_string());
     }
     // Every option writes when it is read, through its own handle on the
     // file (TH-1, TH-2, HW-30 to HW-35).
@@ -80,7 +95,8 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
     };
     let operands = match read_options(&words[1.min(words.len())..], &mut file_tune) {
         Ok(operands) => operands,
-        Err(text) => return got(text),
+        Err(OptionError::Option(text)) => return got(&text),
+        Err(OptionError::Change(text)) => return named(text),
     };
     let new_step = file_tune.new_step;
     // The first operand is the file name of `rrdtool tune`'s argument
@@ -88,7 +104,7 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
     let changes = operands.get(1..).unwrap_or_default();
     match change_structure(&target, file, changes, new_step) {
         Ok(()) => Answer::Done(b"0 Success\n".to_vec()),
-        Err(text) => got(text),
+        Err(text) => named(text),
     }
 }
 
@@ -113,7 +129,8 @@ fn change_structure(
     }
     let mut ops = Vec::with_capacity(words.len());
     for word in words {
-        // Request lines are UTF-8 (RC-16).
+        // A word that is not UTF-8 is no valid structure word: its names
+        // and numbers are ASCII. It fails like any unparsable word.
         let Ok(word) = std::str::from_utf8(word) else {
             return Ok(());
         };
@@ -199,12 +216,20 @@ impl FileTune<'_> {
     }
 }
 
+/// Why reading the options stopped.
+enum OptionError {
+    /// An option word or its argument was refused, with the text as sent.
+    Option(Vec<u8>),
+    /// Writing a change failed, with the reader's text.
+    Change(String),
+}
+
 /// Reads the options and writes each change; stops at the first error.
 /// Returns the operands.
 fn read_options<'w>(
     words: &'w [Vec<u8>],
     target: &mut FileTune<'_>,
-) -> Result<Vec<&'w Vec<u8>>, String> {
+) -> Result<Vec<&'w Vec<u8>>, OptionError> {
     let mut index = 0;
     let mut positional = Vec::new();
     while index < words.len() {
@@ -215,14 +240,18 @@ fn read_options<'w>(
             break;
         }
         let option = match word.strip_prefix(b"--") {
-            Some(long) => Some(long_option(long, words, &mut index)?),
+            Some(long) => Some(long_option(long, words, &mut index).map_err(OptionError::Option)?),
             None => match word.as_slice() {
-                [b'-', letter, rest @ ..] => Some(short_option(*letter, rest, words, &mut index)?),
+                [b'-', letter, rest @ ..] => Some(
+                    short_option(*letter, rest, words, &mut index).map_err(OptionError::Option)?,
+                ),
                 _ => None,
             },
         };
         match option {
-            Some((letter, argument)) => apply(letter, &argument, target)?,
+            Some((letter, argument)) => {
+                apply(letter, &argument, target).map_err(OptionError::Change)?;
+            }
             None => positional.push(word),
         }
     }
@@ -237,21 +266,27 @@ fn take_argument(words: &[Vec<u8>], index: &mut usize) -> Option<Vec<u8>> {
 }
 
 /// `--name` or `--name=value`: the option's letter and its argument.
-fn long_option(long: &[u8], words: &[Vec<u8>], index: &mut usize) -> Result<(u8, Vec<u8>), String> {
+fn long_option(
+    long: &[u8],
+    words: &[Vec<u8>],
+    index: &mut usize,
+) -> Result<(u8, Vec<u8>), Vec<u8>> {
     let (name, attached) = match long.iter().position(|&byte| byte == b'=') {
         Some(at) => (&long[..at], Some(long[at + 1..].to_vec())),
         None => (long, None),
     };
     let Some(&(letter, full)) = OPTIONS.iter().find(|(_, full)| full.as_bytes() == name) else {
-        return Err(format!(
-            "invalid option -- '{}'",
-            String::from_utf8_lossy(long)
-        ));
+        return Err(invalid_option(long));
     };
     let argument = attached
         .or_else(|| take_argument(words, index))
-        .ok_or_else(|| format!("option requires argument -- '{full}'"))?;
+        .ok_or_else(|| format!("option requires argument -- '{full}'").into_bytes())?;
     Ok((letter, argument))
+}
+
+/// `invalid option -- '<text>'`, with the text as sent.
+fn invalid_option(text: &[u8]) -> Vec<u8> {
+    [b"invalid option -- '".as_slice(), text, b"'"].concat()
 }
 
 /// `-x` with its argument attached or in the next word.
@@ -260,16 +295,14 @@ fn short_option(
     rest: &[u8],
     words: &[Vec<u8>],
     index: &mut usize,
-) -> Result<(u8, Vec<u8>), String> {
+) -> Result<(u8, Vec<u8>), Vec<u8>> {
     if !OPTIONS.iter().any(|(short, _)| *short == letter) {
-        return Err(format!(
-            "invalid option -- '{}'",
-            String::from_utf8_lossy(&[letter])
-        ));
+        return Err(invalid_option(&[letter]));
     }
     let argument = if rest.is_empty() {
-        take_argument(words, index)
-            .ok_or_else(|| format!("option requires an argument -- '{}'", char::from(letter)))?
+        take_argument(words, index).ok_or_else(|| {
+            format!("option requires an argument -- '{}'", char::from(letter)).into_bytes()
+        })?
     } else {
         rest.to_vec()
     };
@@ -313,5 +346,20 @@ fn apply(letter: u8, argument: &[u8], target: &mut FileTune<'_>) -> Result<(), S
             })
         }
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::argument_count;
+
+    // RC-94: a count is a whole decimal field and at least 1.
+    #[test]
+    fn counts_are_positive_whole_fields() {
+        assert_eq!(argument_count(b"3"), Some(3));
+        assert_eq!(argument_count(b"+3"), Some(3));
+        for text in [&b"0"[..], b"-0", b"2x", b"1x", b"3\t", b"\xe9"] {
+            assert_eq!(argument_count(text), None, "{text:?}");
+        }
     }
 }

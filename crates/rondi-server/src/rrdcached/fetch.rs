@@ -1,4 +1,4 @@
-//! `FETCH` and `FETCHBIN` (RC-70 to RC-74).
+//! `FETCH` and `FETCHBIN` (RC-70 to RC-75).
 
 use super::files::Access;
 use super::service::{Answer, Shared};
@@ -62,6 +62,15 @@ fn text_value(value: Option<f64>) -> String {
     c_exponent(value, 17)
 }
 
+/// A time as the reply prints it.
+// Compatibility: `Start`, `End` and row times are printed as unsigned
+// 64-bit numbers, so a time before 1970 appears as 2^64 plus the time;
+// row times are right-aligned in ten characters (RC-75). Provenance:
+// black-box; docs/compatibility/rrdcached.md RC-75.
+fn unsigned_time(time: i64) -> u64 {
+    time.cast_unsigned()
+}
+
 /// Reads an integer time the way C `strtol` with base 0 does: optional
 /// white space and sign, a `0x` or `0` prefix choosing hexadecimal or
 /// octal, trailing text ignored.
@@ -83,7 +92,7 @@ fn parse_time(text: &[u8], now: i64) -> Option<i64> {
 
 /// Answers `FETCH`/`FETCHBIN <file> <CF> [<start> [<end>] [<column>...]]`.
 pub(crate) fn fetch(shared: &Shared, fields: &[Vec<u8>], binary: bool) -> Answer {
-    let failed = |text: String| Answer::Failed(text.into_bytes());
+    let failed = |text: Vec<u8>| Answer::Failed(text);
     let joined = shared.names.join(&fields[1]);
     let target = match shared.locate(&joined) {
         Ok(target) => target,
@@ -96,10 +105,7 @@ pub(crate) fn fetch(shared: &Shared, fields: &[Vec<u8>], binary: bool) -> Answer
         match parse_time(text, now) {
             Some(time) => start = time,
             None => {
-                return failed(format!(
-                    "Cannot parse start time `{}': Only simple integers are allowed.",
-                    String::from_utf8_lossy(text)
-                ));
+                return failed(cannot_parse(b"start", text));
             }
         }
     }
@@ -107,36 +113,34 @@ pub(crate) fn fetch(shared: &Shared, fields: &[Vec<u8>], binary: bool) -> Answer
         match parse_time(text, now) {
             Some(time) => end = time,
             None => {
-                return failed(format!(
-                    "Cannot parse end time `{}': Only simple integers are allowed.",
-                    String::from_utf8_lossy(text)
-                ));
+                return failed(cannot_parse(b"end", text));
             }
         }
     }
     // Compatibility: pending values are written first (RC-73).
     // Provenance: black-box compatibility test.
     shared.write_entry(&joined);
-    let failed_fetch = |text: String| failed(format!("rrd_fetch_r failed: {text}"));
+    let failed_fetch = |text: &[u8]| failed([b"rrd_fetch_r failed: ".as_slice(), text].concat());
     let cf = &fields[2];
     if let Some(error) = rondi::cf_conv_error(cf) {
-        return failed_fetch(String::from_utf8_lossy(&error).into_owned());
+        return failed_fetch(&error);
     }
     let file = match target.open(Access::Read) {
         Ok(file) => file,
-        Err(error) => return failed_fetch(super::service::opening(&joined, &error)),
+        Err(error) => return failed_fetch(&super::service::opening(&joined, &error)),
     };
+    // cf_conv_error accepted the name, so it is ASCII.
     let cf = String::from_utf8_lossy(cf);
     let path = Path::new(OsStr::from_bytes(&joined));
     let rows = match rondi::fetch_rrd_open_rows(file, path, &cf, start, end, 1) {
         Ok(rows) => rows,
-        Err(error) => return failed_fetch(error.to_string()),
+        Err(error) => return failed_fetch(&super::service::naming(error, &joined)),
     };
     // Rondi policy (RCD-60): a reply is bounded like a collected fetch.
     if rows.len() > ROWS_MAX {
-        return failed_fetch(format!(
-            "RRD fetch output exceeds the {ROWS_MAX} row safety limit"
-        ));
+        return failed_fetch(
+            format!("RRD fetch output exceeds the {ROWS_MAX} row safety limit").as_bytes(),
+        );
     }
     let columns = match select_columns(&rows.data_sources, &fields[5.min(fields.len())..], &joined)
     {
@@ -150,6 +154,18 @@ pub(crate) fn fetch(shared: &Shared, fields: &[Vec<u8>], binary: bool) -> Answer
     }))
 }
 
+/// `Cannot parse <which> time `<text>': ...` (RC-71).
+fn cannot_parse(which: &[u8], text: &[u8]) -> Vec<u8> {
+    [
+        b"Cannot parse ".as_slice(),
+        which,
+        b" time `",
+        text,
+        b"': Only simple integers are allowed.",
+    ]
+    .concat()
+}
+
 /// The data sources a request selects (RC-72).
 // Compatibility: more names than data sources is refused before anything
 // else; an empty name is skipped; no name selects every data source.
@@ -158,24 +174,20 @@ fn select_columns(
     sources: &[String],
     names: &[Vec<u8>],
     joined: &[u8],
-) -> Result<Vec<usize>, String> {
+) -> Result<Vec<usize>, Vec<u8>> {
     if names.len() > sources.len() {
-        return Err("too many fields given - duplicates!".to_owned());
+        return Err(b"too many fields given - duplicates!".to_vec());
     }
     let mut columns = Vec::new();
     for name in names.iter().filter(|name| !name.is_empty()) {
-        let shown = String::from_utf8_lossy(name);
         let Some(index) = sources
             .iter()
             .position(|source| source.as_bytes() == name.as_slice())
         else {
-            return Err(format!(
-                "field {shown} not found in {}",
-                String::from_utf8_lossy(joined)
-            ));
+            return Err([b"field ".as_slice(), name, b" not found in ", joined].concat());
         };
         if columns.contains(&index) {
-            return Err(format!("field {shown} already used"));
+            return Err([b"field ".as_slice(), name, b" already used"].concat());
         }
         columns.push(index);
     }
@@ -215,7 +227,7 @@ impl FetchReply {
             }))
         } else {
             Box::new(self.rows.rows().map(move |row| {
-                let mut line = format!("{}:", row.timestamp);
+                let mut line = format!("{:>10}:", unsigned_time(row.timestamp));
                 for &column in &self.columns {
                     line.push(' ');
                     line.push_str(&text_value(row.values[column]));
@@ -246,8 +258,8 @@ impl FetchReply {
         };
         let mut header = format!(
             "{lines} Success\nFlushVersion: 1\nStart: {}\nEnd: {}\nStep: {}\nDSCount: {}\n",
-            rows.start,
-            rows.end,
+            unsigned_time(rows.start),
+            unsigned_time(rows.end),
             rows.step,
             self.columns.len()
         );
@@ -284,6 +296,19 @@ mod tests {
             "-nan"
         );
         assert_eq!(text_value(Some(f64::NAN)), "nan");
+    }
+
+    // RC-75: a time before 1970 is the unsigned 64-bit number with the
+    // same bits; times print right-aligned in ten characters.
+    #[test]
+    fn times_print_unsigned() {
+        assert_eq!(unsigned_time(-3_375_000), 18_446_744_073_706_176_616);
+        assert_eq!(unsigned_time(-1), u64::MAX);
+        assert_eq!(unsigned_time(300), 300);
+        assert_eq!(
+            format!("{:>10}:", unsigned_time(900_000_300)),
+            " 900000300:"
+        );
     }
 
     #[test]
@@ -328,15 +353,15 @@ mod tests {
         );
         assert_eq!(
             select_columns(&sources, &names(&["x", "x"]), b"f").unwrap_err(),
-            "field x already used"
+            b"field x already used"
         );
         assert_eq!(
             select_columns(&sources, &names(&["x", "y", ""]), b"f").unwrap_err(),
-            "too many fields given - duplicates!"
+            b"too many fields given - duplicates!"
         );
         assert_eq!(
             select_columns(&sources, &names(&["z"]), b"/b/a.rrd").unwrap_err(),
-            "field z not found in /b/a.rrd"
+            b"field z not found in /b/a.rrd"
         );
     }
 }

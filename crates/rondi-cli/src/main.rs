@@ -13,6 +13,9 @@ mod frontend;
 /// docs/compatibility/graph.md. Options that only change pixels are
 /// checked and then left unused.
 mod graph_args;
+/// The rrdcached reads of `graph`, `graphv` and `xport`, written from
+/// docs/compatibility/graph.md.
+mod graph_daemon;
 /// What `graph` and `graphv` print once a graph is done, written from
 /// docs/compatibility/graph.md.
 mod graph_report;
@@ -955,7 +958,7 @@ fn graph_data_output(
     if !to_memory {
         let _ = write_output_file(output.filename, &[]);
     }
-    flush_and_prepare_data(im)?;
+    prepare_data(im, DaemonFetches::default())?;
     let data = im.export(true)?;
     output.report.integer("graph_start", data.start);
     output.report.integer("graph_end", data.end);
@@ -990,7 +993,7 @@ fn graph_image_output(
     output: &mut GraphOutput,
 ) -> Result<std::ops::ControlFlow<()>, Box<dyn std::error::Error>> {
     use std::ops::ControlFlow;
-    flush_and_prepare_data(im)?;
+    prepare_data(im, DaemonFetches::default())?;
     let graph_elements = match print_format::format_print_items(
         im,
         options.base,
@@ -1626,38 +1629,110 @@ fn prepare_graph_image(
     }
 }
 
-/// Reads every DEF, flushing its file through its rrdcached first, and
-/// computes the CDEFs, VDEFs and SHIFTs (GR-26, GR-47 to GR-49).
-fn flush_and_prepare_data(im: &mut rondi::graph::Graph) -> Result<(), Box<dyn std::error::Error>> {
-    let mut flushed = std::collections::HashSet::new();
-    let mut flush_error = None::<Box<dyn std::error::Error>>;
-    let mut hook = |address: &str, filename: &str| {
-        let key = (address.to_owned(), filename.to_owned());
-        if flushed.contains(&key) {
-            return Ok(None);
-        }
-        match send_rrdcached_flush(address, filename) {
-            Ok(()) => {
-                flushed.insert(key);
-                Ok(None)
-            }
-            // A daemon that cannot be reached counts as no daemon: the local
-            // file is read and the error stays set (GR-26).
-            Err(error) if error.is::<RrdcachedConnectError>() => Ok(Some(error.to_string())),
-            Err(error) => {
-                let message = error.to_string();
-                flush_error = Some(error);
-                Err(rondi::StoreError::RrdExpression(message))
-            }
-        }
-    };
-    let fetched = im.fetch(&mut hook);
-    if let Some(error) = flush_error {
-        return Err(error);
+/// Reads every DEF, through its rrdcached when it has one, and computes
+/// the CDEFs, VDEFs and SHIFTs (GR-26, GR-37, GR-47 to GR-49).
+fn prepare_data(
+    im: &mut rondi::graph::Graph,
+    mut daemons: DaemonFetches,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Err(error) = im.fetch(&mut |request| daemons.fetch(request)) {
+        // Compatibility: a daemon's reply is printed as the bytes it sent.
+        // Provenance: black-box; docs/compatibility/graph.md GR-115.
+        return Err(match daemons.raw_error.take() {
+            Some((text, raw)) if error.to_string() == text => Box::new(RawMessage(raw)),
+            _ => error.into(),
+        });
     }
-    fetched?;
     im.compute()?;
     Ok(())
+}
+
+/// The daemon connection of one graph (GR-37).
+// Compatibility: one connection is open at a time; a DEF whose address
+// differs from the previous DEF's closes it and connects anew.
+// Provenance: black-box; docs/compatibility/graph.md GR-37.
+#[derive(Default)]
+struct DaemonFetches {
+    #[cfg(unix)]
+    open: Option<(String, std::io::BufReader<Box<dyn RrdcachedStream>>)>,
+    /// The error of the last FETCH as text and as the bytes it holds.
+    raw_error: Option<(String, Vec<u8>)>,
+}
+
+impl DaemonFetches {
+    #[cfg(unix)]
+    fn fetch(
+        &mut self,
+        request: &rondi::graph::DaemonRequest<'_>,
+    ) -> Result<rondi::graph::DaemonRead, rondi::StoreError> {
+        self.raw_error = None;
+        let address = request.address;
+        let connection = match &mut self.open {
+            Some((open, connection)) if open == address => connection,
+            _ => {
+                self.open = None;
+                match connect_rrdcached(address) {
+                    Ok(stream) => {
+                        let (_, connection) = self
+                            .open
+                            .insert((address.to_owned(), std::io::BufReader::new(stream)));
+                        connection
+                    }
+                    // A daemon that cannot be reached counts as no daemon:
+                    // the local file is read and the error is kept (GR-26).
+                    Err(error) if error.is::<RrdcachedConnectError>() => {
+                        return Ok(rondi::graph::DaemonRead::Unreachable(error.to_string()));
+                    }
+                    Err(error) => return Err(rondi::StoreError::Rrd(error.to_string())),
+                }
+            }
+        };
+        let mut sent = false;
+        let result = (|| {
+            let path = rrdcached_client_path(address, request.file)?;
+            if path.contains(['\n', '\r', '\0']) {
+                return Err("invalid rrdcached socket or filename".into());
+            }
+            sent = true;
+            let line = format!(
+                "FETCH {} {} {} {}\n",
+                escape_rrdcached_field(&path),
+                request.cf,
+                request.start,
+                request.end
+            );
+            connection.get_mut().write_all(line.as_bytes())?;
+            graph_daemon::read_fetch_reply(connection, address, request.ds)
+        })();
+        result.map_err(|error| {
+            // After anything but a refusal the reply may be partly unread,
+            // so the next DEF connects anew. A name that failed before
+            // anything was sent keeps the connection.
+            if sent && !error.is::<graph_daemon::Refusal>() {
+                self.open = None;
+            }
+            let text = error.to_string();
+            let raw = if let Some(refusal) = error.downcast_ref::<graph_daemon::Refusal>() {
+                Some(refusal.0.clone())
+            } else {
+                error.downcast_ref::<RawMessage>().map(|raw| raw.0.clone())
+            };
+            if let Some(raw) = raw {
+                self.raw_error = Some((text.clone(), raw));
+            }
+            rondi::StoreError::Rrd(text)
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn fetch(
+        &mut self,
+        _request: &rondi::graph::DaemonRequest<'_>,
+    ) -> Result<rondi::graph::DaemonRead, rondi::StoreError> {
+        Err(rondi::StoreError::Rrd(
+            "rrdcached Unix socket commands are unavailable on this platform".into(),
+        ))
+    }
 }
 
 /// Why an output file could not be written. `Refused` is Rondi's own
@@ -1770,12 +1845,14 @@ fn write_xport(
         return Err("can't make an xport without contents".into());
     }
     // Unlike graph, RRDtool's xport connects to the image-wide daemon up front
-    // and gives up when that fails.
+    // and gives up when that fails. The DEFs then use that connection.
+    let mut daemons = DaemonFetches::default();
     #[cfg(unix)]
     if let Some(address) = im.daemon.as_deref().filter(|address| !address.is_empty()) {
-        connect_rrdcached(address)?;
+        let stream = connect_rrdcached(address)?;
+        daemons.open = Some((address.to_owned(), std::io::BufReader::new(stream)));
     }
-    flush_and_prepare_data(&mut im)?;
+    prepare_data(&mut im, daemons)?;
     let data = im.export(false)?;
     let style = ExportStyle::xport(json, show_time, enum_ds);
     let prepared = prepare_export(&mut im, &data, &style, 1000);
@@ -4897,7 +4974,21 @@ fn read_bounded_line<R: BufRead>(
     max_bytes: usize,
 ) -> std::io::Result<usize> {
     line.clear();
-    let mut bytes = Vec::with_capacity(max_bytes.min(4096));
+    let mut bytes = Vec::new();
+    let length = read_bounded_bytes(reader, &mut bytes, max_bytes)?;
+    *line = String::from_utf8(bytes)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    Ok(length)
+}
+
+/// Reads one line, with its line end, into `bytes`; returns its length,
+/// 0 at the end of the stream.
+fn read_bounded_bytes<R: BufRead>(
+    reader: &mut R,
+    bytes: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<usize> {
+    bytes.clear();
     loop {
         let available = reader.fill_buf()?;
         if available.is_empty() {
@@ -4920,10 +5011,7 @@ fn read_bounded_line<R: BufRead>(
             break;
         }
     }
-    let length = bytes.len();
-    *line = String::from_utf8(bytes)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    Ok(length)
+    Ok(bytes.len())
 }
 
 const MAX_RRDCACHED_LINE_BYTES: usize = 1024 * 1024;

@@ -63,7 +63,10 @@ contract and the conflict is noted.
   the `rondi-restore-oracle` images, which hold the pinned 1.11.0 build), and
   `--record-rondi PATH` records Rondi's result wherever it differs from the
   reference, classified by the script's `DIVERGENCE_RULES` (with
-  `--platform KEY`, per-platform variants of those results).
+  `--platform KEY`, per-platform variants of those results). With
+  `--only ID,...` each recording mode runs only those cases (and, when
+  recording the reference, any new ones) and keeps the stored results of
+  the others.
 - `--make-fixtures` rebuilds the two fixture files with `rrdtool create`.
 
 ### Fixture tree
@@ -116,17 +119,17 @@ input resets it on Linux and closes it normally on macOS.
 
 ### Vector table
 
-961 cases: 855 protocol sessions and 106 daemon cases.
+1028 cases: 922 protocol sessions and 106 daemon cases.
 
 | Group | Cases | Covers | Rules |
 |---|---|---|---|
-| `frame` | 32 | framing, field splitting, escapes, limits | RC-1 to RC-18 |
+| `frame` | 36 | framing, field splitting, escapes, limits, bytes that are not UTF-8 | RC-1 to RC-18 |
 | `help` | 28 | `HELP` for every command | RC-20 to RC-22 |
 | `p-*` | 250 | every file command against up to 19 path forms | RC-30 |
 | `pB-*` | 250 | the same with `-B` | RC-31 |
 | `nobase` | 8 | no `-b` | RC-32 |
-| `update`, `cache`, `info`, `fetch` | 27, 16, 6, 9 | `UPDATE`, cache commands, `INFO`/`LAST`/`FIRST`, `FETCH`/`FETCHBIN` | RC-40 to RC-74 |
-| `create`, `createsrc`, `tune`, `dump`, `list` | 57, 54, 39, 8, 55 | per command | RC-80 to RC-100 |
+| `update`, `cache`, `info`, `fetch` | 27, 16, 7, 10 | `UPDATE`, cache commands, `INFO`/`LAST`/`FIRST`, `FETCH`/`FETCHBIN` | RC-40 to RC-75 |
+| `create`, `createsrc`, `tune`, `dump`, `list` | 57, 54, 40, 8, 61 | per command | RC-80 to RC-101 |
 | `suspend`, `batch`, `perm` | 14, 27, 20 | `SUSPEND`/`RESUME`, `BATCH`, `-P` | RC-110 to RC-130 |
 | `journal-001` to `journal-003`, `tcp`, `multi` | 3, 4, 2 | `STATS` with `-j`, TCP, shared state | RC-2, RC-3, RC-55 |
 | `opt`, `pid`, `signal`, `journal-004` on, `timer` | 52, 5, 19, 27, 3 | daemon behavior | rrdcached-daemon.md |
@@ -242,12 +245,32 @@ one write or on one connection (500 `PING` lines in one write are all
 answered). (`frame-019` to `frame-023`, `frame-026` to `frame-028`.)
 
 **RC-16** (black-box; must). Request bytes are not required to be UTF-8.
-Bytes 0x80 to 0xFF are ordinary characters, echoed unchanged in error
-replies (`-1 Unknown command: PING\xff`) and used unchanged in file names.
-(`frame-024`.)
-*Rondi policy (intentional difference)*: Rondi closes a connection whose
-request line is not valid UTF-8, without a reply. This is listed in
-`docs/COMPATIBILITY_DEFECTS.md` under RD-007 and pinned by `frame-024`.
+Bytes 0x80 to 0xFF are ordinary characters in every field: a request
+holding them is answered like any other and the connection stays open.
+They are echoed unchanged wherever a reply repeats request text: the
+command word (`-1 Unknown command: PING\xff`), a file name in every
+command's replies and errors (`No such file: <base>/\xe9.rrd`,
+`opening '<base>/\xe9.rrd': ...`, `<base>/\xe9.rrd - No such file or
+directory`, the `LIST` path), the `FIRST` index and `TUNE` count
+(`Invalid index specified: \xe9`), `FETCH` times and consolidation
+function, an `UPDATE` value (`Cannot find timestamp in '\xe9'!`), a value
+queued and shown by `PENDING`, a `TUNE` option (`invalid option --
+'heart\xe9beat=x:1'`), the `CREATE -r` and `-t` names (`Cannot open source
+RRD \xe9.rrd`) and the batch error lines. File names are used as bytes, so
+on a file system that accepts them (Linux) `CREATE \xe9.rrd` makes that
+file and every command then works on it; macOS refuses names that are
+not UTF-8, so there `CREATE` answers `-1 RRD Error: Cannot create
+temporary file` and the other commands find no such file. `-B` confines
+these names like any other. Where a `TUNE` option reads a data source
+name, the name ends at the first byte that cannot be part of one
+(`-b z\xe9` gives `unknown data source name 'z'`, and `-r x:a\xe9b`
+renames `x` to `a`); a structure word holding such bytes is invalid and
+leaves the file unchanged. A `CREATE` DS definition holding a byte of
+0x80 or above fails with `invalid DS format`, checked in the order of the
+definitions; an RRA definition keeps such bytes, so its errors quote them
+(`Invalid row count 5\xe9: value has trailing garbage`), and a CF name
+ends before them (`Unrecognized consolidation function AV`).
+(`frame-024`, `frame-033` to `frame-036`.)
 
 **RC-17** (black-box; must). There is no per-connection request count limit
 and replies are not batched or delayed: 100 requests in one write produce
@@ -484,7 +507,7 @@ flushed first. Without a name: `-1 Usage: LAST <filename>`.
 **RC-62** (documentation, black-box; must). `FIRST <file> <index>` answers
 `0 <time>`, the time of the oldest row of archive *index*. A missing index
 gives `-1 Usage: FIRST <filename> <rra index>`; an index that is not a
-non-negative decimal integer, or does not fit, gives
+whole decimal field from 0 to 2147483647 (RC-94) gives
 `-1 Invalid index specified: <text>`; an index past the last archive gives
 `-1 RRD Error: invalid rraindex number`. The manual's "default is RRA zero"
 does not hold: the index is required (doc conflict).
@@ -535,6 +558,16 @@ to `DSCount`, then for each selected data source a line
 `DSName-<name>: BinaryData <rows> 8 <ENDIAN>` (`LITTLE` on the tested
 targets) followed by *rows* native 8-byte IEEE-754 doubles and an LF. *n*
 counts the text lines only (header lines plus one per data source).
+
+**RC-75** (black-box; must). The `Start:` and `End:` header lines and the
+row times of `FETCH` print a time as an unsigned 64-bit decimal number: a
+time before 1970 (a start or end that counts back past the epoch, RC-71)
+appears as 2^64 plus the time, so -3375000 prints `18446744073706176616`.
+A row time is right-aligned with spaces in at least ten characters, so
+`FETCH a.rrd AVERAGE 900000000 900000600` gives rows ` 900000300: ...` and
+a start of 1 gives `       300: ...`; longer times are printed whole
+(`99999999300: ...`). The header lines have no padding (`Start: 0`).
+`FETCHBIN` prints its header lines the same way. (`fetch-010`.)
 
 ## 9. CREATE
 
@@ -624,7 +657,8 @@ startup without `-B` (rrdcached-daemon.md).
 `rrdtool tune` option parser on the given argument vector: *argc* is the
 number of words that follow, starting with an arbitrary program name
 (`tune`). It answers `0 Success`, or `-1 Got error <message>` with the
-message of `rrdtool tune`; a non-numeric or zero *argc* gives
+message of `rrdtool tune`; an *argc* that is not a whole positive
+decimal field (RC-94) gives
 `-1 Invalid argument count specified: <argc>`; more words than *argc*
 gives `-1 Too many arguments (expected <argc>)`. Settings before a failing
 option are written. Pending values are not flushed. (`tune-*`.)
@@ -704,6 +738,21 @@ reads the first operand as the option's value; Rondi's refuses the count
 either daemon reads the same way the reference daemon reads the
 reference's request.
 
+**RC-94** (black-box; must). The `TUNE` argument count and the `FIRST`
+index are read as a whole decimal field: optional leading white space
+(space excluded, as it separates fields: tab, VT, FF), an optional `+` or
+`-`, decimal digits, and nothing after them. Leading zeros are decimal
+(`010` is ten). The value must lie from 0 to 2147483647, and the count
+must also be at least 1. Anything else gives the command's error with the
+field as sent: `2x`, `1x`, `3.0`, `0x3`, `3<TAB>`, an empty field, `00`,
+`-0`, `-3` and `2147483648` give `-1 Invalid argument count specified:
+<field>` for `TUNE`, while `+3`, `03` and `<TAB>3` are three; for
+`FIRST`, `-0` and `+1` are valid and `1<TAB>`, `0x1`, `1.0`, `-1` and
+`2147483648` give `-1 Invalid index specified: <field>`. No other request
+takes a count: `BATCH` reads none, `CREATE` reads `-b` and `-s` as C
+`atol` does (RC-80) and `FETCH` its times as RC-71 says. (`info-007`,
+`tune-040`.)
+
 **RC-140** (black-box; should). In the foreground the reference prints a
 summary of the data sources to its standard output after each successful
 `TUNE` (`DS[x] typ: GAUGE\thbt: 900\tmin: nan\tmax: nan`) and logs some
@@ -756,6 +805,29 @@ Normalization).
 symbolic link inside the listed tree with `RECURSIVE` (`list-003`), and a
 listed path whose links lead out of the base directory lists nothing
 (`0 RRDs`).
+
+**RC-101** (black-box; must). Special files (FIFOs, Unix sockets and
+devices) are listed like `.rrd` regular files but whatever their name:
+`LIST /` gives `fifo`, `fifo.rrd`, `sock` and `sock.rrd` next to the
+directories and `.rrd` files, and `LIST RECURSIVE /` gives them at every
+level (`sub/s2`, `lnk/f2.rrd`) while still leaving out directories.
+Symbolic links to special files are not listed, with or without
+`RECURSIVE`. A listed path ending in `.rrd` (without a final `/`) that
+names a special file gives `-1 List <path>: ` and the ENXIO text, as a
+directory does; one without `.rrd` gives `Not a directory`. A listed path
+that is a symbolic link is judged by what it points to: ending in `.rrd`,
+a link to nothing gives `No such file or directory`, a link to a regular
+file lists nothing (`0 RRDs`) and a link to anything else gives ENXIO;
+without `.rrd`, a link to a directory lists that directory, a link to
+nothing gives `No such file or directory` and a link to anything else
+gives `Not a directory`. `-B` changes none of this. (`list-056` to
+`list-061`.)
+
+*Rondi policy (intentional difference)*: under `-B` a listed path that is
+a symbolic link is followed only when it leads to a directory below the
+base directory; any other link lists nothing (`0 RRDs`), so Rondi never
+reports what lies behind a link it would not follow (`list-059`,
+`list-061`).
 
 ## 13. SUSPEND and RESUME
 
@@ -858,7 +930,7 @@ removed).
 `scripts/rrdcached-spec-vectors.py --record-rondi` assigns each case to the
 first matching entry of `DIVERGENCE_RULES` and fails on a divergence no
 entry explains; the note of each entry is stored with the case. At the time
-of writing (107 cases):
+of writing (108 cases):
 
 | Class | Cases | Rule | Difference |
 |---|---|---|---|
@@ -866,13 +938,13 @@ of writing (107 cases):
 | policy | `pB-dump-007`, `pB-dump-008`, `pB-dump-014` | RC-31, RC-95 | `-B` applies to `DUMP` |
 | policy | `p-create-003`, `pB-create-003` | RC-31 | `CREATE` does not replace a directory, link or special file |
 | policy | `p-create-019`, `pB-create-019` | RC-31 | `CREATE` with an empty name refused |
-| policy | `frame-024` | RC-16 | a request line that is not UTF-8 closes the connection |
 | policy | `frame-022` | RC-49 | `UPDATE` longer than 4095 bytes refused |
 | policy | `frame-029` | RC-18 | replies longer than 4095 bytes sent whole (reference undefined) |
 | policy | `frame-030` | RC-12a | trailing backslash answered deterministically (reference undefined) |
 | policy | `tune-036` | RC-91 | `TUNE` with too large an argument count answered (reference hangs) |
 | policy | `fetch-009` | RC-71a | `FETCH` with start a step after end answered with the reader error (reference undefined) |
 | policy | `list-003` | RC-100 | no symbolic links followed by `LIST RECURSIVE` under `-B` |
+| policy | `list-059`, `list-061` | RC-100, RC-101 | under `-B` a listed `.rrd` link, and any other link to anything but a directory below the base, lists nothing |
 | policy | 17 `opt-*` cases, `opt-037` | RCD-3, RCD-5 | Unix sockets 0600 without `-m`/`-s`; new `-b` directories 0750 |
 | policy | `pid-005` | RCD-11 | a live socket is refused, not replaced |
 | policy | 29 `signal-*` and `journal-*` cases | RCD-30 | journal files 0600 |
@@ -976,7 +1048,8 @@ pinned by the vector or test named.
   joined to the base with one `/` (`LIST RECURSIVE sub`). A path holding
   `..` anywhere is refused with `-1 List <path>: Permission denied`; under
   `-B` one holding `../` gives `Cannot read:` first. A path ending in
-  `.rrd` that names a symbolic link answers `0 RRDs`. Names starting with
+  `.rrd` that names a symbolic link to a regular file answers `0 RRDs`
+  (other links: RC-101). Names starting with
   `.` are listed like any other.
 - **RC-112, shutdown.** A suspended entry is not written at shutdown, by
   SIGTERM or SIGUSR1 (see rrdcached-daemon.md RCD-20).

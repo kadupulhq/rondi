@@ -1,7 +1,10 @@
 //! Fetching, reducing, computing and exporting the series of a graph
 //! (GR-47 to GR-49).
 
-use super::{Cf, DaemonHook, DefSpec, Element, Graph, Kind, Offset, Series, VdefValue};
+use super::{
+    Cf, DaemonHook, DaemonRead, DaemonRequest, DefSpec, Element, Graph, Kind, Offset, Series,
+    VdefValue,
+};
 use crate::StoreError;
 use crate::rpn::{Evaluator, Row, Source};
 use crate::rrd_binary::rrd_nan;
@@ -82,6 +85,14 @@ fn row_count(start: i64, end: i64, step: u64) -> Result<usize, StoreError> {
     usize::try_from(rows).map_err(|_| too_many_rows())
 }
 
+/// `value` rounded down to a multiple of `span`.
+fn round_down(value: i64, span: i64) -> Result<i64, StoreError> {
+    value
+        .div_euclid(span)
+        .checked_mul(span)
+        .ok_or_else(too_many_rows)
+}
+
 /// `value` rounded up to a multiple of `span`.
 fn round_up(value: i64, span: i64) -> Result<i64, StoreError> {
     ceil_div(value, span)
@@ -130,40 +141,148 @@ impl ReuseKey {
             daemon: daemon.cloned(),
         }
     }
+
+    /// Whether two keys differ at most in their step: a fetch for one may
+    /// be reused for the other.
+    fn same_fetch(&self, other: &Self) -> bool {
+        Self {
+            step: other.step,
+            ..self.clone()
+        } == *other
+    }
+}
+
+/// Where a DEF's rows came from, kept for the DEFs that reuse them.
+enum Origin {
+    /// Its file was read.
+    File,
+    /// Its daemon sent these rows: the columns of the data sources asked
+    /// for. An error when the daemon refused the fetch.
+    Daemon(Result<Rows, String>),
+}
+
+/// The rows of a daemon fetch.
+struct Rows {
+    start: i64,
+    step: u64,
+    columns: Vec<(String, Option<Vec<f64>>)>,
+}
+
+impl Rows {
+    fn series(&self, def: &DefSpec) -> Result<Series, ReadError> {
+        let values = self
+            .columns
+            .iter()
+            .find(|(name, _)| *name == def.ds)
+            .and_then(|(_, values)| values.clone());
+        fetched(def, self.start, self.step, values)
+    }
 }
 
 pub(super) fn fetch(graph: &mut Graph, daemon: DaemonHook<'_>) -> Result<(), StoreError> {
-    let mut done: Vec<(ReuseKey, DefSpec)> = Vec::new();
+    let address_of = |def: &DefSpec| {
+        def.daemon
+            .clone()
+            .or_else(|| graph.daemon.clone())
+            .filter(|address| !address.is_empty())
+    };
+    let keys: Vec<Option<ReuseKey>> = graph
+        .elements
+        .iter()
+        .map(|element| {
+            let def = element.def.as_ref()?;
+            Some(ReuseKey::new(def, def.fetch_step, address_of(def).as_ref()))
+        })
+        .collect();
+    let mut done: Vec<(ReuseKey, DefSpec, Origin)> = Vec::new();
     for index in 0..graph.elements.len() {
         let Some(def) = graph.elements[index].def.clone() else {
             continue;
         };
-        let address = def
-            .daemon
-            .clone()
-            .or_else(|| graph.daemon.clone())
-            .filter(|address| !address.is_empty());
-        let wanted = ReuseKey::new(&def, def.fetch_step, address.as_ref());
+        let address = address_of(&def);
+        let Some(wanted) = keys[index].clone() else {
+            continue;
+        };
         // A reused fetch is the earlier DEF's, reduced as it was, with this
-        // DEF's own data source taken from it.
+        // DEF's own data source taken from it; no new request is made.
         let reused = done
             .iter()
-            .find(|(key, _)| *key == wanted)
-            .map(|(_, earlier)| {
+            .find(|(key, _, _)| *key == wanted)
+            .map(|(_, earlier, source)| {
                 let mut spec = earlier.clone();
                 spec.ds.clone_from(&def.ds);
-                spec
+                (spec, source)
             });
-        // GR-37: every DEF still makes its own daemon request.
-        if !def.file.starts_with(CALLBACK_PREFIX)
-            && let Some(address) = &address
-            && let Some(message) = daemon(address, &def.file)?
-        {
-            graph.pending_error = Some(message);
-        }
-        let fresh = reused.is_none();
-        let spec = reused.unwrap_or_else(|| def.clone());
-        let series = match read(&spec) {
+        let (spec, outcome, source) = match reused {
+            Some((spec, Origin::File)) => {
+                let outcome = read(&spec);
+                (spec, outcome, None)
+            }
+            Some((spec, Origin::Daemon(rows))) => {
+                let outcome = match rows {
+                    Ok(rows) => rows.series(&spec),
+                    Err(message) => Err(ReadError::File(StoreError::Rrd(message.clone()))),
+                };
+                (spec, outcome, None)
+            }
+            None => match &address {
+                Some(address) if !def.file.starts_with(CALLBACK_PREFIX) => {
+                    // The data sources of the later DEFs that may reuse this
+                    // fetch are kept from the same reply.
+                    let mut names = vec![def.ds.clone()];
+                    for (later, key) in graph.elements[index + 1..].iter().zip(&keys[index + 1..]) {
+                        if let (Some(later), Some(key)) = (&later.def, key)
+                            && key.same_fetch(&wanted)
+                            && !names.contains(&later.ds)
+                        {
+                            names.push(later.ds.clone());
+                        }
+                    }
+                    let wanted_ds: Vec<&str> = names.iter().map(String::as_str).collect();
+                    let request = DaemonRequest {
+                        address,
+                        file: &def.file,
+                        cf: def.cf.name(),
+                        start: def.start,
+                        end: def.end,
+                        ds: &wanted_ds,
+                    };
+                    match daemon(&request) {
+                        Ok(DaemonRead::Fetched {
+                            start,
+                            step,
+                            columns,
+                        }) => {
+                            // Compatibility: a DEF its daemon answers clears
+                            // an earlier unreachable-daemon error.
+                            // Provenance: black-box; docs/compatibility/graph.md GR-37.
+                            graph.pending_error = None;
+                            let rows = Rows {
+                                start,
+                                step,
+                                columns: wanted_ds
+                                    .iter()
+                                    .map(|name| (*name).to_owned())
+                                    .zip(columns)
+                                    .collect(),
+                            };
+                            let outcome = rows.series(&def);
+                            (def.clone(), outcome, Some(Origin::Daemon(Ok(rows))))
+                        }
+                        Ok(DaemonRead::Unreachable(message)) => {
+                            graph.pending_error = Some(message);
+                            (def.clone(), read(&def), Some(Origin::File))
+                        }
+                        Err(error) => {
+                            let source = Origin::Daemon(Err(error.to_string()));
+                            (def.clone(), Err(ReadError::File(error)), Some(source))
+                        }
+                    }
+                }
+                _ => (def.clone(), read(&def), Some(Origin::File)),
+            },
+        };
+        let series = match outcome {
             Ok(series) => series,
             // Compatibility: with -Z a file or data source that cannot be
             // read gives unknown values over the DEF's window, and a file
@@ -181,8 +300,12 @@ pub(super) fn fetch(graph: &mut Graph, daemon: DaemonHook<'_>) -> Result<(), Sto
             Err(ReadError::File(error) | ReadError::DataSource(error)) => return Err(error),
         };
         let series = reduce(series, spec.step, spec.reduce)?;
-        if fresh {
-            done.push((ReuseKey::new(&def, series.step, address.as_ref()), def));
+        if let Some(source) = source {
+            done.push((
+                ReuseKey::new(&def, series.step, address.as_ref()),
+                def,
+                source,
+            ));
         }
         graph.elements[index].series = series;
     }
@@ -228,6 +351,34 @@ fn read(def: &DefSpec) -> Result<Series, ReadError> {
     })
 }
 
+/// The DEF's data source as its daemon sent it (GR-37).
+fn fetched(
+    def: &DefSpec,
+    start: i64,
+    step: u64,
+    values: Option<Vec<f64>>,
+) -> Result<Series, ReadError> {
+    let mut values = values.ok_or_else(|| {
+        ReadError::DataSource(StoreError::Rrd(format!(
+            "No DS called '{}' in '{}'",
+            def.ds, def.file
+        )))
+    })?;
+    // Every unknown value reads as the one NaN the graph code uses.
+    for value in &mut values {
+        if value.is_nan() {
+            *value = rrd_nan();
+        }
+    }
+    // A start that is not a multiple of the step, which only a daemon can
+    // send, is kept for reduce().
+    Ok(Series {
+        start,
+        step: step.max(1),
+        values,
+    })
+}
+
 /// Unknown values over the DEF's window, at its wanted step.
 fn unknown_series(def: &DefSpec) -> Result<Series, StoreError> {
     let step = def.step.max(1);
@@ -243,16 +394,26 @@ fn unknown_series(def: &DefSpec) -> Result<Series, StoreError> {
 
 /// Combines rows when the archive step is finer than the wanted step
 /// (GR-47).
-fn reduce(series: Series, wanted: u64, cf: Cf) -> Result<Series, StoreError> {
+// Compatibility: rows whose start is not a multiple of their step (a
+// daemon reply's Start) are kept as they are without reduction. With
+// reduction they are combined from the multiple before that start, the
+// bucket that holds the given start is unknown, and the buckets run to
+// the given end rounded up to the new step.
+// Provenance: black-box; docs/compatibility/graph.md GR-115.
+fn reduce(mut series: Series, wanted: u64, cf: Cf) -> Result<Series, StoreError> {
     let step = series.step.max(1);
+    let archive_step = signed_step(step)?;
     if wanted <= step {
         return Ok(series);
     }
+    let base = round_down(series.start, archive_step)?;
     let factor = wanted.div_ceil(step);
     let new_step = factor.checked_mul(step).ok_or_else(too_many_rows)?;
     let span = signed_step(new_step)?;
-    let archive_step = signed_step(step)?;
-    let (first, last) = (series.start, series.end());
+    let first = series.start;
+    let given_end = series.end();
+    series.start = base;
+    let last = series.end();
     let full = last.div_euclid(span) - ceil_div(first, span);
     if full < 0 {
         // Compatibility: the row count is printed as an unsigned number,
@@ -263,18 +424,18 @@ fn reduce(series: Series, wanted: u64, cf: Cf) -> Result<Series, StoreError> {
             "SANITY CHECK: {rows} rows cannot be reduced by {factor} \n"
         )));
     }
-    let start = first.div_euclid(span) * span;
-    let end = round_up(last, span)?;
+    let start = round_down(first, span)?;
+    let end = round_up(given_end, span)?;
     let buckets = row_count(start, end, new_step)?;
     let per_bucket = usize::try_from(factor).unwrap_or(usize::MAX);
     let values = (0..buckets)
         .map(|bucket| {
             // Every bucket ends by `end`, so its start fits.
             let bucket_start = start + bucket as i64 * span;
-            if bucket_start < first || last - span < bucket_start {
+            if bucket_start < first || last.saturating_sub(span) < bucket_start {
                 return rrd_nan();
             }
-            let from = usize::try_from((bucket_start - first) / archive_step).unwrap_or(0);
+            let from = usize::try_from((bucket_start - base) / archive_step).unwrap_or(0);
             let rows = series.values.iter().skip(from).take(per_bucket);
             cf.apply(rows.copied())
         })
@@ -597,8 +758,8 @@ mod tests {
         graph
     }
 
-    fn no_daemon(_: &str, _: &str) -> Result<Option<String>, StoreError> {
-        Ok(None)
+    fn no_daemon(_: &DaemonRequest<'_>) -> Result<DaemonRead, StoreError> {
+        unreachable!("no DEF reads through a daemon")
     }
 
     #[test]
@@ -719,21 +880,119 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_daemon_flush_stops_the_fetch() {
+    fn a_refused_daemon_fetch_stops_the_fetch() {
         let mut graph = graph(&["DEF:a=missing.rrd:x:AVERAGE", "DEF:b=other.rrd:x:AVERAGE"]);
         graph.daemon = Some("unix:/nowhere".into());
-        graph.allow_missing_ds = true;
         let mut calls = Vec::new();
-        let mut hook = |address: &str, file: &str| {
-            calls.push((address.to_owned(), file.to_owned()));
-            Err(StoreError::Rrd("flush refused".into()))
+        let mut hook = |request: &DaemonRequest<'_>| {
+            calls.push((request.address.to_owned(), request.file.to_owned()));
+            Err(StoreError::Rrd("fetch refused".into()))
         };
         assert_eq!(
             graph.fetch(&mut hook).unwrap_err().to_string(),
-            "flush refused"
+            "fetch refused"
         );
         assert_eq!(calls, [("unix:/nowhere".into(), "missing.rrd".into())]);
         assert!(graph.elements[0].series.values.is_empty());
+    }
+
+    #[test]
+    fn daemon_fetches_give_the_reply_rows() {
+        let mut graph = graph(&[
+            "DEF:a=f.rrd:x:AVERAGE",
+            "DEF:b=f.rrd:y:AVERAGE",
+            "DEF:c=g.rrd:x:MAX:daemon=/other",
+            "DEF:d=gone.rrd:x:AVERAGE",
+        ]);
+        graph.daemon = Some("unix:/d".into());
+        graph.allow_missing_ds = true;
+        let mut requests = Vec::new();
+        let mut hook = |request: &DaemonRequest<'_>| {
+            requests.push(format!(
+                "{} {} {} {} {} {}",
+                request.address,
+                request.file,
+                request.cf,
+                request.start,
+                request.end,
+                request.ds.join(",")
+            ));
+            match request.file {
+                "gone.rrd" => Err(StoreError::Rrd("rrdcached@unix:/d: gone".into())),
+                _ => Ok(DaemonRead::Fetched {
+                    start: T - 60,
+                    step: 60,
+                    columns: request
+                        .ds
+                        .iter()
+                        .map(|ds| (*ds == "x").then(|| vec![-f64::NAN; 6]))
+                        .collect(),
+                }),
+            }
+        };
+        graph.fetch(&mut hook).unwrap();
+        assert_eq!(
+            requests,
+            [
+                // b reuses a's fetch (GR-98): its data source is asked for
+                // with a's, and it sends no request of its own.
+                format!("unix:/d f.rrd AVERAGE {T} {} x,y", T + 1200),
+                format!("/other g.rrd MAX {T} {} x", T + 1200),
+                format!("unix:/d gone.rrd AVERAGE {T} {} x", T + 1200),
+            ]
+        );
+        // The 60 s rows are reduced to the 300 s image step, and unknown
+        // values read as the graph's own NaN.
+        let a = &graph.elements[0].series;
+        assert_eq!((a.start, a.step, a.values.len()), (T - 300, 300, 2));
+        assert!(a.values.iter().all(|v| v.to_bits() == rrd_nan().to_bits()));
+        let c = &graph.elements[2].series;
+        assert_eq!((c.start, c.step), (T - 300, 300));
+        // -Z: a missing data source and a refused fetch read as unknown.
+        assert!(graph.elements[1].series.values.iter().all(|v| v.is_nan()));
+        assert!(graph.elements[3].series.values.iter().all(|v| v.is_nan()));
+        assert_eq!(graph.pending_error, None);
+    }
+
+    #[test]
+    fn unaligned_daemon_rows() {
+        // GR-115: without reduction the rows keep the given start.
+        let rows = Series {
+            start: T + 10,
+            step: 60,
+            values: vec![1.0, 2.0],
+        };
+        let kept = reduce(rows.clone(), 60, Cf::Average).unwrap();
+        assert_eq!((kept.start, kept.values), (T + 10, vec![1.0, 2.0]));
+        // With reduction the bucket holding the start is unknown, and the
+        // buckets run to the given end rounded up.
+        let reduced = reduce(rows, 120, Cf::Average).unwrap();
+        assert_eq!(reduced.start, T);
+        assert!(reduced.values[0].is_nan());
+        assert_eq!(reduced.end(), T + 240);
+        // Starts at the ends of the time range fail or pass without overflow.
+        for start in [i64::MIN + 1, i64::MAX - 1] {
+            let rows = Series {
+                start,
+                step: 60,
+                values: vec![1.0; 4],
+            };
+            let _ = reduce(rows.clone(), 60, Cf::Average);
+            let _ = reduce(rows, 600, Cf::Average);
+        }
+    }
+
+    #[test]
+    fn an_unreachable_daemon_reads_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = rrd_file(dir.path());
+        let mut graph = graph(&[&format!("DEF:a={file}:x:AVERAGE")]);
+        graph.daemon = Some("unix:/nowhere".into());
+        let mut hook =
+            |_: &DaemonRequest<'_>| Ok(DaemonRead::Unreachable("Unable to connect".into()));
+        graph.fetch(&mut hook).unwrap();
+        assert!(!graph.elements[0].series.values.is_empty());
+        assert_eq!(graph.pending_error.as_deref(), Some("Unable to connect"));
     }
 
     #[test]

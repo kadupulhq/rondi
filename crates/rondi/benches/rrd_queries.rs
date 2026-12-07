@@ -63,7 +63,9 @@ impl Fixture {
         let mut image = Graph::new(self.start, self.end, 1);
         let resolve = |_: Option<&str>, _: Option<&str>, start: i64, end: i64| Ok((start, end));
         image.parse_elements(script, &resolve).unwrap();
-        image.fetch(&mut |_, _| Ok(None)).unwrap();
+        image
+            .fetch(&mut |_| unreachable!("no DEF reads through a daemon"))
+            .unwrap();
         image.compute().unwrap();
         let data = image.export(false).unwrap();
         // The export reads its rows as they are written; read every one.

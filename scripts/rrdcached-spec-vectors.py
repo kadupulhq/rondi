@@ -2,7 +2,7 @@
 """Capture rrdcached protocol and daemon vectors from a reference rrdcached.
 
 Usage:
-  scripts/rrdcached-spec-vectors.py [--rrdcached PATH] [--out FILE]
+  scripts/rrdcached-spec-vectors.py [--rrdcached PATH] [--out FILE] [--only ID,...]
   scripts/rrdcached-spec-vectors.py --make-fixtures [--rrdtool PATH]
   scripts/rrdcached-spec-vectors.py --check PATH [--only ID,...]
   scripts/rrdcached-spec-vectors.py --probe [--options=OPTS] 'REQUEST' ...
@@ -218,6 +218,38 @@ def build_cases() -> None:
     session(g, 'RC-8', 'PING\r\r\n', 'PI\rNG\n', 'PING\rx\n', 'HELP PING\r\n',
             '\r\n', 'LAST a.rrd \r\n')
     session(g, 'RC-13', 'PING\nPING\\', end='linger')
+    # Bytes that are not UTF-8 in every place a request can hold them. macOS
+    # refuses such file names, so creating one fails there and works on
+    # Linux (recorded per platform).
+    session(g, 'RC-16', 'LAST \xe9.rrd\nINFO \xe9.rrd\nFIRST \xe9.rrd 0\nFIRST a.rrd \xe9\n'
+            'FLUSH \xe9.rrd\nFORGET \xe9.rrd\nPENDING \xe9.rrd\n'
+            'UPDATE \xe9.rrd 1000000300:1:2\nUPDATE a.rrd 1000000300:\xe9:1\n'
+            'UPDATE a.rrd \xe9\nPENDING a.rrd\nFETCH \xe9.rrd AVERAGE\nFETCH a.rrd \xe9\n'
+            'FETCH a.rrd AVERAGE \xe9\nFETCH a.rrd AVERAGE 1000000000 \xe9\n'
+            'FETCHBIN a.rrd \xe9\nDUMP \xe9.rrd\nHELP \xe9\nHELP PING\xe9\nLIST /\xe9\n'
+            'LIST /\xe9.rrd\nWROTE \xe9\n',
+            'TUNE \xe9.rrd 3 tune -h x:900\nTUNE a.rrd \xe9 tune\nTUNE a.rrd 3 tune -b z\xe9\n'
+            'TUNE a.rrd 2 tune --heart\xe9beat=x:1\nTUNE a.rrd 2 tune -\xe9\n'
+            'TUNE a.rrd 3 tune -r x:a\xe9b\nTUNE a.rrd 2 tune DS:q\xe9:GAUGE:600:U:U\n'
+            'INFO a.rrd\n')
+    for opts in ([], ['-B']):
+        session(g, 'RC-16', 'CREATE n.rrd -r \xe9.rrd ' + D1 + '\nCREATE n.rrd -t \xe9.rrd\n'
+                'CREATE \xe9.rrd -b 1000000000 ' + D1 + '\nLAST \xe9.rrd\n'
+                'UPDATE \xe9.rrd 1000000300:1\nPENDING \xe9.rrd\nFLUSH \xe9.rrd\n'
+                'FETCH \xe9.rrd AVERAGE 1000000000 1000000600\nLIST /\n'
+                'CREATE m.rrd -r \xe9.rrd -b 1000000000 ' + D1 + '\nLAST m.rrd\n'
+                'CREATE \xe9.rrd -O -b 1000000000 ' + D1 + '\nLAST ../\xe9.rrd\n'
+                'LAST {ROOT}/\xe9.rrd\nBATCH\nNOPE\xe9\nUPDATE \xe8.rrd 1:1\n.\n'
+                'SUSPEND \xe9.rrd\nRESUME \xe9.rrd\nSUSPEND \xe8.rrd\n', opts=opts,
+                end='none')
+    # A DS definition holding such bytes is invalid; an RRA definition's
+    # error quotes them.
+    session(g, 'RC-16', 'CREATE n1.rrd DS:x:GAUGE:1\xe92:U:U RRA:AVERAGE:0.5:1:5\n'
+            'CREATE n2.rrd DS:x:GAUGE:120:U:U RRA:AVERAGE:0.5:1:5\xe9\n'
+            'CREATE n3.rrd DS:x:GAUGE:120:U:U RRA:AV\xe9:0.5:1:5\n'
+            'CREATE n4.rrd DS:x:GAUGE:120:U:U DS:y:COMPUTE:x,1,+\xe9 RRA:MAX:0.5:1:5\n'
+            'CREATE n5.rrd RRA:MAX:0.5:1:5 DS:\xe9 RRA:MAX:0.5\xe9:1:5\n'
+            'CREATE n6.rrd DS:x:GAUGE:120:U:U RRA:MAX:0.5\xe9:1:5\n')
 
     # ---- HELP
     g = 'help'
@@ -373,6 +405,10 @@ def build_cases() -> None:
             'FIRST a.rrd 1\n', 'FIRST a.rrd 2\n', 'FIRST a.rrd -1\n',
             'FIRST a.rrd x\n', 'FIRST a.rrd 1x\n', 'FIRST a.rrd 0 x\n',
             'FIRST s7.rrd 0\n', 'FIRST a.rrd 99999999999999999999\n')
+    session(g, 'RC-62 RC-94', 'FIRST a.rrd +1\nFIRST a.rrd \t1\nFIRST a.rrd 01\n'
+            'FIRST a.rrd -0\nFIRST a.rrd 1\t\nFIRST a.rrd 0x1\nFIRST a.rrd 1.0\n'
+            'FIRST a.rrd 2147483647\nFIRST a.rrd 2147483648\n'
+            'FIRST a.rrd 4294967296\nFIRST a.rrd -2147483648\n')
 
     # ---- FETCH and FETCHBIN
     g = 'fetch'
@@ -418,6 +454,14 @@ def build_cases() -> None:
     session(g, 'RC-71a', 'FETCH a.rrd AVERAGE 1000000600 1000000000\n',
             'FETCH a.rrd MAX 1000003000 1000000000\n',
             'FETCHBIN a.rrd AVERAGE 1000000600 1000000000\n', tags=('undefined',))
+    # Row times are right-aligned in ten characters; times past 2^63 print
+    # as unsigned numbers.
+    session(g, 'RC-75', 'FETCH a.rrd AVERAGE 1 600\n',
+            'FETCH a.rrd AVERAGE 900000000 900000600\n',
+            'FETCH s7.rrd LAST 999999990 1000000010\n',
+            'FETCH a.rrd AVERAGE 99999999000 99999999600\n',
+            'FETCH a.rrd AVERAGE 9223372036854775000 9223372036854775200\n',
+            'FETCHBIN a.rrd AVERAGE 900000000 900000600\n')
 
     # ---- CREATE
     g = 'create'
@@ -565,6 +609,16 @@ def build_cases() -> None:
         hangs = text.startswith('TUNE a.rrd 9 ')
         session(g, 'RC-90 RC-91' if hangs else 'RC-90', text, opts=['-B'],
                 tags=('undefined',) if hangs else ())
+    session(g, 'RC-90 RC-94', 'TUNE a.rrd 2x tune -h\nTUNE a.rrd 3x tune -h x:900\n'
+            'TUNE a.rrd 1x tune\nTUNE a.rrd 3.0 tune -h x:901\nTUNE a.rrd 0x3 tune -h x:902\n'
+            'TUNE a.rrd 3\t tune -h x:903\nTUNE a.rrd 00 tune\nTUNE a.rrd -0 tune\n'
+            'TUNE a.rrd -3 tune -h x:904\nTUNE a.rrd 4294967299 tune -h x:905\n'
+            'TUNE a.rrd 2147483651 tune -h x:906\nTUNE a.rrd  3 tune -h x:907\n'
+            'TUNE a.rrd 1 tune -h x:908\nTUNE a.rrd 3 tune -h x:909 \nINFO a.rrd\n',
+            'TUNE a.rrd +3 tune -h x:910\nTUNE a.rrd 03 tune -h x:911\n'
+            'TUNE a.rrd \t3 tune -h x:912\n'
+            'TUNE a.rrd 010 tune -h x:913 -h x:914 -h x:915 -h x:916 --\nINFO a.rrd\n',
+            opts=['-B'])
 
     # ---- DUMP
     g = 'dump'
@@ -591,6 +645,25 @@ def build_cases() -> None:
         for text in lists:
             session(g, 'RC-100', text, opts=opts)
     session(g, 'RC-100', 'CREATE n.rrd -b 1000000000 ' + D1 + '\nLIST /\n', opts=['-B'])
+    # FIFOs and sockets, and links to them, to a directory and to nothing.
+    specials = [make('b/fifo', 'fifo'), make('b/fifo.rrd', 'fifo'),
+                make('b/sub/f2.rrd', 'fifo'), make('b/sock', 'socket'),
+                make('b/sock.rrd', 'socket'), make('b/sub/s2', 'socket'),
+                make('b/lfifo.rrd', 'symlink', 'fifo'),
+                make('b/lsock', 'symlink', 'sock'),
+                make('b/ldir.rrd', 'symlink', 'sub'),
+                make('b/broken', 'symlink', 'nowhere'),
+                make('b/broken.rrd', 'symlink', 'nowhere.rrd')]
+    special_lists = [
+        'LIST /\nLIST RECURSIVE /\nLIST /sub\nLIST /lnk\n',
+        'LIST /fifo.rrd\nLIST /sock.rrd\nLIST /fifo\nLIST /sock\nLIST /sub/f2.rrd\n'
+        + 'LIST RECURSIVE /fifo.rrd\nLIST /fifo.rrd/\n',
+        'LIST /lfifo.rrd\nLIST /ldir.rrd\nLIST /broken.rrd\nLIST /link.rrd\n'
+        + 'LIST /lsock\nLIST /broken\nLIST /ldir.rrd/\n',
+    ]
+    for opts in ([], ['-B']):
+        for text in special_lists:
+            case(g, 'RC-101', specials + [daemon(opts), conn(text), quiet_stop()])
 
     # ---- SUSPEND and RESUME
     g = 'suspend'
@@ -934,8 +1007,6 @@ DIVERGENCE_RULES: list[tuple[object, str, str]] = [
     (lambda c: 'undefined' in c['tags'], 'policy',
      'The reference sends uninitialized memory in replies longer than 4095 '
      'bytes (RC-18); Rondi sends the whole reply.'),
-    (lambda c: c['id'].startswith('frame') and _has(c, '\xff', '\xe9'), 'policy',
-     'Rondi closes a connection whose request line is not UTF-8 (RC-16).'),
     (lambda c: c['id'].startswith('frame') and len(_sends(c)) > 4096, 'policy',
      'Rondi refuses an UPDATE longer than 4095 bytes after the command word '
      '(RC-49).'),
@@ -952,6 +1023,10 @@ DIVERGENCE_RULES: list[tuple[object, str, str]] = [
               ' lnk/', ' sub/../'), 'policy',
      'Under -B Rondi confines CREATE -r and -t names like the new file '
      '(RC-80, RC-31).'),
+    (lambda c: c['id'].startswith('list') and '-B' in _argv(c)
+     and any('make' in s for s in c['steps']), 'policy',
+     'Under -B Rondi follows a symbolic link only to a directory below the base '
+     'directory, and none when listing RECURSIVE (RC-100, RC-101).'),
     (lambda c: _has(c, 'LIST RECURSIVE /\n') and '-B' in _argv(c), 'policy',
      'Under -B Rondi does not follow symbolic links when listing (RC-100).'),
     (lambda c: '{ROOT}/new/base' in _argv(c), 'policy',
@@ -1174,6 +1249,10 @@ def run_case(program: str, item: dict) -> list:
                 os.chmod(target, 0o644)
                 results.append(None)
                 continue
+            if 'make' in step:
+                make_entry(root, step)
+                results.append(None)
+                continue
             if os.geteuid() == 0 and not procs:
                 give_to_nobody(root)
             results.append(run_step(program, step, root, ctx, procs))
@@ -1185,6 +1264,26 @@ def run_case(program: str, item: dict) -> list:
         reap_pidfile(root)
         shutil.rmtree(temp, ignore_errors=True)
     return results
+
+
+def make_entry(root: Path, step: dict) -> None:
+    """A `make` step: a FIFO, a Unix socket or a symbolic link (`to`)."""
+    target = root / step['make']
+    if step['kind'] == 'fifo':
+        os.mkfifo(target, 0o644)
+    elif step['kind'] == 'socket':
+        # The path must fit a socket address (104 bytes on macOS).
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(str(target))
+    else:
+        os.symlink(step['to'], target)
+
+
+def make(path: str, kind: str, to: str = '') -> dict:
+    step = {'make': path, 'kind': kind}
+    if to:
+        step['to'] = to
+    return step
 
 
 def reap_pidfile(root: Path) -> None:
@@ -1316,13 +1415,21 @@ def version(program: str) -> str:
     return (proc.stdout + proc.stderr).decode('latin-1').splitlines()[0]
 
 
-def record(program: str, out: Path, jobs: int) -> int:
+def record(program: str, out: Path, jobs: int, only: set[str]) -> int:
+    """Records every case, or with ONLY just those cases and new ones,
+    keeping the stored results of the others."""
     cases = all_cases()
     old = {item['id']: item for item in load_table(out)['cases']} if out.exists() else {}
-    results = capture(program, cases, jobs)
+    fresh = [item for item in cases
+             if not only or item['id'] in only or item['id'] not in old]
+    results = capture(program, fresh, jobs)
     rows = []
     unstable = 0
     for item in cases:
+        if item['id'] not in results:
+            rows.append(old[item['id']])
+            unstable += 'unstable' in old[item['id']]['tags']
+            continue
         result = results[item['id']]
         row = dict(item)
         if not result['stable']:
@@ -1389,18 +1496,22 @@ def check(program: str, table_path: Path, only: set[str], jobs: int,
     return 1 if failures else 0
 
 
-def record_platform(program: str, key: str, out: Path, jobs: int) -> int:
+def record_platform(program: str, key: str, out: Path, jobs: int,
+                    only: set[str]) -> int:
+    """Records the cases (or with ONLY those cases) whose result on this
+    platform differs from the frozen one."""
     table = load_table(TABLE)
-    results = capture(program, table['cases'], jobs)
+    cases = [c for c in table['cases'] if not only or c['id'] in only]
+    results = capture(program, cases, jobs)
     differing = {}
-    for item in table['cases']:
+    for item in cases:
         result = results[item['id']]
         if canonical(item, result['expect']) != canonical(item, item['expect']):
             differing[item['id']] = {'expect': result['expect'],
                                      'stable': result['stable']}
     with open(out, 'w', encoding='utf-8') as handle:
-        json.dump({'key': key, 'oracle': version(program), 'cases': differing},
-                  handle, indent=1)
+        json.dump({'key': key, 'oracle': version(program), 'cases': differing,
+                   'checked': sorted(only)}, handle, indent=1)
     print(f'{len(differing)} cases differ on {key}', file=sys.stderr)
     return 0
 
@@ -1409,7 +1520,11 @@ def merge_platform(key: str, path: Path) -> int:
     table = load_table(TABLE)
     with open(path, encoding='utf-8') as handle:
         platform = json.load(handle)
+    # A file recorded with --only replaces the variants of those cases only.
+    checked = set(platform.get('checked', []))
     for item in table['cases']:
+        if checked and item['id'] not in checked:
+            continue
         item.get('expect_platform', {}).pop(key, None)
         found = platform['cases'].get(item['id'])
         if found:
@@ -1422,14 +1537,17 @@ def merge_platform(key: str, path: Path) -> int:
     return 0
 
 
-def record_rondi(program: str, jobs: int, platform: str | None) -> int:
-    """Records Rondi's result for every case where it differs from the
-    reference, classified by DIVERGENCE_RULES. With a platform key, only
-    platform variants of existing entries are recorded."""
+def record_rondi(program: str, jobs: int, platform: str | None,
+                 only: set[str]) -> int:
+    """Records Rondi's result for every case (or with ONLY those cases)
+    where it differs from the reference, classified by DIVERGENCE_RULES.
+    With a platform key, only platform variants of existing entries are
+    recorded."""
     table = load_table(TABLE)
-    results = capture(program, table['cases'], jobs)
+    cases = [c for c in table['cases'] if not only or c['id'] in only]
+    results = capture(program, cases, jobs)
     problems = []
-    for item in table['cases']:
+    for item in cases:
         result = results[item['id']]
         if not result['stable']:
             problems.append(f"{item['id']}: unstable under Rondi")
@@ -1543,16 +1661,17 @@ def main() -> int:
         only = {x for x in args.only.split(',') if x}
         return check(args.check, args.out, only, args.jobs, args.platform,
                      args.rondi)
+    only = {x for x in args.only.split(',') if x}
     if args.record_platform:
         if not args.platform_out:
             parser.error('--record-platform needs --platform-out')
         return record_platform(args.rrdcached, args.record_platform,
-                               args.platform_out, args.jobs)
+                               args.platform_out, args.jobs, only)
     if args.merge_platform:
         return merge_platform(args.merge_platform[0], Path(args.merge_platform[1]))
     if args.record_rondi:
-        return record_rondi(args.record_rondi, args.jobs, args.platform)
-    return record(args.rrdcached, args.out, args.jobs)
+        return record_rondi(args.record_rondi, args.jobs, args.platform, only)
+    return record(args.rrdcached, args.out, args.jobs, only)
 
 
 if __name__ == '__main__':

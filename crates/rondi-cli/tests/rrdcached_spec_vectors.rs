@@ -449,6 +449,23 @@ fn write_step(ctx: &Context, step: &Map<String, Value>, path: &Value) {
     std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
 }
 
+/// A `make` step: a FIFO, a Unix socket or a symbolic link (`to`).
+fn make_step(ctx: &Context, step: &Map<String, Value>, path: &Value) {
+    let target = ctx.root.join(path.as_str().unwrap());
+    match step["kind"].as_str().unwrap() {
+        "fifo" => {
+            let name = std::ffi::CString::new(target.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: `name` is a valid NUL-terminated path.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o644) }, 0);
+        }
+        "socket" => {
+            // The path must fit a socket address (104 bytes on macOS).
+            drop(std::os::unix::net::UnixListener::bind(&target).unwrap());
+        }
+        _ => std::os::unix::fs::symlink(step["to"].as_str().unwrap(), &target).unwrap(),
+    }
+}
+
 fn read_pid(root: &Path) -> Option<String> {
     std::fs::read_to_string(root.join("pid"))
         .ok()
@@ -593,6 +610,11 @@ fn run_case(program: &Path, case: &Value) -> Vec<Value> {
         let step = step.as_object().unwrap();
         if let Some(path) = step.get("write") {
             write_step(&ctx, step, path);
+            results.push(Value::Null);
+            continue;
+        }
+        if let Some(path) = step.get("make") {
+            make_step(&ctx, step, path);
             results.push(Value::Null);
             continue;
         }
