@@ -855,7 +855,7 @@ file does (GR-43). A data source missing from the reply is reported as
 `ERROR: No DS called '<ds>' in '<file>'` with the file name as written.
 A daemon that cannot be reached is GR-26: the DEF reads the file, and the
 error is reported after the output unless a later DEF is answered by its
-daemon, which clears it. The reply itself is read as GR-114 describes.
+daemon, which clears it. The reply itself is read as GR-115 describes.
 Provenance: black-box runs of the reference against `rrdcached` 1.11.0
 with pending updates, through a logging proxy on its Unix socket
 (`graphs_fetch_through_the_daemon_like_rrdtool` in
@@ -1888,7 +1888,7 @@ a source named `abcdefghijklmnopqrs`. A name that matches none fails with
 character prints U+FFFD in Rondi where RRDtool prints the raw byte
 (`COMPATIBILITY_DEFECTS.md` RD-022).
 
-**GR-114** (bb; compat). The FETCH reply of GR-37 as the client reads
+**GR-115** (bb; compat). The FETCH reply of GR-37 as the client reads
 it. The status line's number is the count of lines that follow; a
 negative status is the daemon's refusal (CLI-84). The lines must then be
 `FlushVersion`, `Start`, `End`, `Step`, `DSCount` and `DSName`, in this
@@ -2091,7 +2091,7 @@ provenance.
     1.1, the range of a graph without data (`prep-083` to `-086`). Why the
     image width changes the result when the graph area does not was not
     settled; the vectors pin the three cases.
-14. **rrdcached details** are settled by GR-37 and GR-114, except the
+14. **rrdcached details** are settled by GR-37 and GR-115, except the
     exact text of daemon-side fetch errors, which comes from the daemon
     (rrdcached.md).
 15. **`debug=` beyond a DEF at level 1.** Other values on a DEF, and

@@ -1,5 +1,5 @@
 //! The rrdcached reads of `graph`, `graphv` and `xport`: one `FETCH` per
-//! DEF, written from docs/compatibility/graph.md GR-37 and GR-114.
+//! DEF, written from docs/compatibility/graph.md GR-37 and GR-115.
 
 use std::error::Error;
 use std::io::BufRead;
@@ -30,7 +30,7 @@ impl<R: BufRead> Reply<'_, R> {
     /// The next announced line, without its line end.
     // Compatibility: a reply that announces or sends fewer lines than it
     // needs fails with this text.
-    // Provenance: black-box; docs/compatibility/graph.md GR-114.
+    // Provenance: black-box; docs/compatibility/graph.md GR-115.
     fn next(&mut self) -> Result<&str, Box<dyn Error>> {
         if self.left <= 0 {
             return Err(refused("Premature end of response packet"));
@@ -45,7 +45,7 @@ impl<R: BufRead> Reply<'_, R> {
     /// The value text of the header line `key`.
     // Compatibility: header names are compared without regard to case, and
     // the space after the colon is optional.
-    // Provenance: black-box; docs/compatibility/graph.md GR-114.
+    // Provenance: black-box; docs/compatibility/graph.md GR-115.
     fn header(&mut self, key: &str) -> Result<String, Box<dyn Error>> {
         let line = self.next()?;
         let Some((name, value)) = line.split_once(':') else {
@@ -106,7 +106,7 @@ pub(crate) fn read_fetch_reply<R: BufRead>(
     };
     // Compatibility: the headers come in this order and are checked as
     // they are read; the step and the data source count must be positive.
-    // Provenance: black-box; docs/compatibility/graph.md GR-114.
+    // Provenance: black-box; docs/compatibility/graph.md GR-115.
     let version = reply.number("FlushVersion")?;
     if version != 1 {
         return Err(refused(format!(
@@ -139,7 +139,7 @@ pub(crate) fn read_fetch_reply<R: BufRead>(
     }
     // Compatibility: only the first DSCount names count, and of two equal
     // names the later one is read.
-    // Provenance: black-box; docs/compatibility/graph.md GR-114.
+    // Provenance: black-box; docs/compatibility/graph.md GR-115.
     let wanted: Vec<Option<usize>> = ds
         .iter()
         .map(|ds| names[..count].iter().rposition(|name| name == ds))
@@ -177,7 +177,7 @@ pub(crate) fn read_fetch_reply<R: BufRead>(
 /// `row`. The time is not used.
 // Compatibility: the row's time is ignored, values past the count are
 // ignored, and each value is read with RRDtool's number parser.
-// Provenance: black-box; docs/compatibility/graph.md GR-114.
+// Provenance: black-box; docs/compatibility/graph.md GR-115.
 fn row_values(line: &str, count: usize, row: &mut Vec<f64>) -> Result<(), Box<dyn Error>> {
     let bad = || refused("Cannot parse value line");
     let (time, values) = line.split_once(':').ok_or_else(bad)?;

@@ -3,7 +3,7 @@
 //! (docs/compatibility/cli.md CLI-81 to CLI-86), and of `create --source`
 //! and `--template` through upstream and Rondi rrdcached from both clients
 //! (docs/compatibility/rrdcached.md RC-80), and of the FETCH reads of
-//! `graph`, `graphv` and `xport` (graph.md GR-37, GR-114).
+//! `graph`, `graphv` and `xport` (graph.md GR-37, GR-115).
 //!
 //! Each case runs RRDtool 1.11.0 and Rondi in their own copy of the same
 //! fixture directory and compares the exit status, both output streams and
@@ -927,7 +927,7 @@ fn daemon_stat(daemon: &Daemon, name: &str) -> u64 {
 
 /// `graph`, `graphv` and `xport` read every DEF with one FETCH through a
 /// daemon that still holds updates, and never FLUSH (graph.md GR-37,
-/// GR-114).
+/// GR-115).
 #[test]
 fn graphs_fetch_through_the_daemon_like_rrdtool() {
     if !available(true) {

@@ -398,7 +398,7 @@ fn unknown_series(def: &DefSpec) -> Result<Series, StoreError> {
 // daemon reply's Start) are placed from the multiple before it. Without
 // reduction the first row is then read twice; with reduction the
 // bucket that holds the given start is unknown.
-// Provenance: black-box; docs/compatibility/graph.md GR-114.
+// Provenance: black-box; docs/compatibility/graph.md GR-115.
 fn reduce(mut series: Series, wanted: u64, cf: Cf) -> Result<Series, StoreError> {
     let step = series.step.max(1);
     let archive_step = signed_step(step)?;
@@ -964,7 +964,7 @@ mod tests {
 
     #[test]
     fn unaligned_daemon_rows() {
-        // GR-114: without reduction the first row is read twice from the
+        // GR-115: without reduction the first row is read twice from the
         // multiple of the step before the start.
         let rows = Series {
             start: T + 10,
