@@ -84,8 +84,8 @@ enum Expect {
 #[derive(Clone, Copy)]
 enum Refuse {
     Never,
-    /// Every file but `xperiod0`, whose links are all in range: `update`
-    /// (HW-26, HW-27) and files with archives of 0 rows (HW-28).
+    /// Every file but `xperiod0`, whose links are all in range: an
+    /// `update` argument that completes a PDP (HW-26 to HW-28).
     UnlessLinked,
     /// Files with an archive of 0 rows (HW-28).
     ZeroRows,
@@ -99,6 +99,18 @@ const COMMANDS: &[(&str, Refuse)] = &[
     ),
     ("update {f} 1000000010:1", Refuse::UnlessLinked),
     ("update {f} 1000000200:5", Refuse::UnlessLinked),
+    // Arguments that complete no PDP, and the errors that come before one,
+    // behave as on any other file (HW-27, HW-28).
+    ("update {f} 1000000001:1 1000000005:2", Refuse::Never),
+    ("updatev {f} 1000000001:1 1000000009:2", Refuse::Never),
+    ("update {f} 999999990:1", Refuse::Never),
+    ("update {f} 1000000000:1", Refuse::Never),
+    ("update {f} 1000000001:1 1000000001:2", Refuse::Never),
+    ("update {f} 1000000015:abc", Refuse::Never),
+    (
+        "update --skip-past-updates {f} 999999990:1 1000000003:4",
+        Refuse::Never,
+    ),
     (
         "updatev {f} 1000000010:1 1000000020:2",
         Refuse::UnlessLinked,
@@ -306,6 +318,26 @@ fn crafted_files_stay_safe() {
                     }
                 }
             }
+        }
+        // The arguments before the one that completes a PDP are kept, as
+        // for any argument that fails (update.md UP-34).
+        if *name != "xperiod0" {
+            let label = format!("{name}: partial update");
+            let dir = bench.workdir("safe", &input);
+            let first = run(
+                &bench.rondi,
+                &dir,
+                &words("update f.rrd 1000000001:1 1000000005:2", ""),
+            );
+            assert_eq!(first.status, Some(0), "{label}");
+            let kept = std::fs::read(dir.join("f.rrd")).unwrap();
+            let dir = bench.workdir("safe", &input);
+            let result = run(
+                &bench.rondi,
+                &dir,
+                &words("update f.rrd 1000000001:1 1000000005:2 1000000015:3", ""),
+            );
+            assert_refused(&label, &result, &dir, &kept);
         }
         // `restore` of the file's dump: RRDtool refuses a database of no
         // rows (restore.md RS-63), so a file with an archive of 0 rows does

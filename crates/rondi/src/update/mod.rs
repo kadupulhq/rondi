@@ -639,22 +639,45 @@ impl Run {
     }
 }
 
+/// Why an argument that completes a PDP is refused, although the
+/// arguments before it, and those that complete none, are applied.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Blocked {
+    /// An archive has no rows.
+    EmptyArchive,
+    /// Holt-Winters links that Rondi does not model (HW-26, HW-27).
+    Links,
+}
+
+impl Blocked {
+    fn error(self) -> StoreError {
+        match self {
+            Blocked::EmptyArchive => divides_by_zero(),
+            Blocked::Links => StoreError::RrdUnsupported(
+                "Holt-Winters archives whose dependency links name an archive of a type, or an \
+                 index, that Rondi does not model are not supported by Rondi"
+                    .into(),
+            ),
+        }
+    }
+}
+
 /// The Holt-Winters groups of a file, after the checks that let Rondi
-/// update them; empty for a file without Holt-Winters archives.
-fn holt_winters_groups(info: &RrdInfo, kinds: &[ArchiveKind]) -> Result<Vec<Group>, StoreError> {
+/// update them; empty for a file without Holt-Winters archives, and
+/// `None` for links Rondi does not model.
+fn holt_winters_groups(
+    info: &RrdInfo,
+    kinds: &[ArchiveKind],
+) -> Result<Option<Vec<Group>>, StoreError> {
     if !kinds
         .iter()
         .any(|kind| matches!(kind, ArchiveKind::HoltWinters(_)))
     {
-        return Ok(Vec::new());
+        return Ok(Some(Vec::new()));
     }
-    let groups = Group::find_all(kinds, &info.archives).ok_or_else(|| {
-        StoreError::RrdUnsupported(
-            "Holt-Winters archives whose dependency links name an archive of a type, or an \
-             index, that Rondi does not model are not supported by Rondi"
-                .into(),
-        )
-    })?;
+    let Some(groups) = Group::find_all(kinds, &info.archives) else {
+        return Ok(None);
+    };
     // Compatibility: a group whose archives differ in PDPs per row, some 1
     // and some more, updates in a way no rule found reproduces; Rondi
     // refuses such a file before writing anything. A group whose archives
@@ -684,8 +707,8 @@ fn holt_winters_groups(info: &RrdInfo, kinds: &[ArchiveKind]) -> Result<Vec<Grou
     }
     // Links that name an archive of another type are followed as
     // Group::find_all describes (HW-26); the shapes it does not model, and
-    // links past the last archive, were refused above.
-    Ok(groups)
+    // links past the last archive, block every PDP (see Blocked).
+    Ok(Some(groups))
 }
 
 /// The most bytes [`write_range`] writes at once.
@@ -797,21 +820,32 @@ fn apply(
             }
         }
     }
-    if info.step == 0
-        || info
-            .archives
-            .iter()
-            .any(|archive| archive.pdp_per_row == 0 || archive.rows == 0)
-    {
+    if info.step == 0 || info.archives.iter().any(|archive| archive.pdp_per_row == 0) {
         return Err(divides_by_zero());
     }
+    // Compatibility: an archive of 0 rows, or Holt-Winters links outside
+    // what Rondi models, matter only once a PDP is completed; arguments
+    // that complete none, and the time and value errors before that point,
+    // behave as for any other file. The argument that would complete a PDP
+    // is refused before any archive is read (safety divergence: RRDtool
+    // then reads outside its arrays or the file).
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-27, HW-28.
     // Every run stops at an unknown consolidation function, so no
-    // Holt-Winters group is ever updated in such a file.
+    // Holt-Winters group is ever updated in such a file; an empty archive
+    // still blocks the first PDP, before any archive is consolidated.
     let groups = if unknown_cf.is_some() {
-        Vec::new()
+        Some(Vec::new())
     } else {
         holt_winters_groups(&info, &archive_kinds)?
     };
+    let blocked = if info.archives.iter().any(|archive| archive.rows == 0) {
+        Some(Blocked::EmptyArchive)
+    } else if groups.is_none() {
+        Some(Blocked::Links)
+    } else {
+        None
+    };
+    let groups = groups.unwrap_or_default();
 
     let layout = Layout::new(&info);
     // The header read_info_and_header validated is normally exactly the
@@ -842,7 +876,7 @@ fn apply(
         .map(|source| source.is_computed().then(|| source.program.clone()))
         .collect();
     let pass_values = vec![0.0; programs.len()];
-    let seasons = if groups.is_empty() {
+    let seasons = if groups.is_empty() || blocked.is_some() {
         Seasons::default()
     } else {
         Seasons::load(&mut file, &info, &groups)?
@@ -870,6 +904,7 @@ fn apply(
         pass_values,
         seasons,
         triggered: false,
+        blocked,
     };
     let mut result = apply_arguments(&mut command, input, skip_past_updates, summaries);
     // The archives' CDP entries and current rows are encoded once, after
@@ -966,6 +1001,8 @@ struct Command<'a> {
     seasons: Seasons,
     /// Set when a season counter reaches a smoothing point (HW-17).
     triggered: bool,
+    /// Set when no PDP may be completed (see [`Blocked`]).
+    blocked: Option<Blocked>,
     writes: Writes,
     scratch: Scratch,
 }
@@ -1156,6 +1193,11 @@ impl Command<'_> {
             runs,
         } = scratch;
         self.read_amounts(argument, plan, amounts)?;
+        if plan.n > 0
+            && let Some(blocked) = self.blocked
+        {
+            return Err(blocked.error());
+        }
 
         // Provenance: specification (docs/compatibility/update.md UP-19 to
         // UP-25; compute.md CP-15).
