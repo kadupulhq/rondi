@@ -1,7 +1,7 @@
 //! Consolidation of PDP runs into archive rows (UP-26 to UP-30, UP-32).
 
 use super::RrdUpdateSummary;
-use super::holt_winters::{Group, GroupRows, Seasons, consolidate_group};
+use super::holt_winters::{Group, GroupRows, Seasons, consolidate_group, count_season};
 use super::pdp::Run;
 use crate::holt_winters::Role;
 use crate::rrd_binary::{RrdArchiveInfo, RrdCdpPrepInfo, cf_conv_error, rrd_mul_add, rrd_nan};
@@ -497,10 +497,70 @@ fn write_group_rows(
     Ok(())
 }
 
+/// Consolidates one run into an archive of a group whose archives all take
+/// more than one PDP per row: as a `LAST` archive, except that a season
+/// archive writes no row when the run completes two or more, and that its
+/// season counter steps once per PDP. `season` says whether the archive is
+/// SEASONAL or DEVSEASONAL.
+// Compatibility: such a group does no prediction, learning, prefetch or
+// failure check; each archive consolidates as LAST with its own PDPs per
+// row and xff, keeping CDP words 2 to 7 but for the season counter, which
+// steps through the positions r0 + 1, r0 + 2, ... for at most a row count
+// of the run's PDPs. A season archive whose run completes several rows
+// only moves its current row.
+// Provenance: black-box; docs/compatibility/holt-winters.md HW-22.
+#[allow(clippy::too_many_arguments)]
+fn consolidate_stretched(
+    index: usize,
+    archive: &mut RrdArchiveInfo,
+    season: bool,
+    run: &Run,
+    step: u64,
+    early_first_row: bool,
+    rows_in_file: u64,
+    rows_out: &mut RowQueue,
+    summaries: Option<&mut Vec<RrdUpdateSummary>>,
+    seasons: &mut Seasons,
+    triggered: &mut bool,
+) -> Result<(), RowPastEnd> {
+    let first = next_row(archive.current_row, archive.rows);
+    let completed = place(run, step, archive.pdp_per_row.max(1)).completed;
+    // A season archive's run that completes two or more rows moves its
+    // current row without writing or printing them.
+    let mut unwritten = RowQueue::default();
+    let (rows_in_file, rows_out, summaries) = if season && completed >= 2 {
+        (u64::MAX, &mut unwritten, None)
+    } else {
+        (rows_in_file, rows_out, summaries)
+    };
+    let result = consolidate_run(
+        index,
+        archive,
+        ArchiveKind::Classic(Cf::Last),
+        run,
+        step,
+        early_first_row,
+        rows_in_file,
+        rows_out,
+        summaries,
+    );
+    if !season {
+        return result;
+    }
+    if completed == 1 && result.is_ok() {
+        // The smoothing pass reads the row just written.
+        for (ds, cdp) in archive.cdp_prep.iter().enumerate() {
+            seasons.set(index, archive.current_row, ds, cdp.primary_value);
+        }
+    }
+    *triggered |= count_season(archive, first, run.len.min(archive.rows));
+    result
+}
+
 /// Consolidates one run into every archive, in archive order (UP-28). This
 /// is the only entry point the update loop uses.
 ///
-/// `hw` carries the file's Holt-Winters archives, their season rows and
+/// `hw` carries the file's Holt-Winters groups, their season rows and
 /// whether a season counter triggered. The group's state changes for the
 /// whole run before any row is written, as every classic archive's does;
 /// each Holt-Winters row is then written at its archive's place in archive
@@ -515,7 +575,7 @@ pub(crate) fn consolidate_all(
     rows_in_file: &[u64],
     rows_out: &mut RowQueue,
     mut summaries: Option<&mut Vec<RrdUpdateSummary>>,
-    hw: Option<(&Group, &mut Seasons, &mut bool)>,
+    hw: Option<(&[Group], &mut Seasons, &mut bool)>,
 ) -> Result<(), RowPastEnd> {
     // Provenance: specification (docs/compatibility/update.md UP-38). Every
     // archive's CDP state changes for the run, but rows are written archive
@@ -534,12 +594,36 @@ pub(crate) fn consolidate_all(
     } else {
         Vec::new()
     };
-    let mut group_rows = match hw {
-        Some((group, seasons, triggered)) => {
-            consolidate_group(group, archives, seasons, run, triggered)
-        }
+    let (groups, mut hw_state) = match hw {
+        Some((groups, seasons, triggered)) => (groups, Some((seasons, triggered))),
+        None => (&[][..], None),
+    };
+    let mut group_rows: Vec<GroupRows> = match hw_state.as_mut() {
+        Some((seasons, triggered)) => groups
+            .iter()
+            .filter(|group| !group.stretched)
+            .flat_map(|group| consolidate_group(group, archives, seasons, run, triggered))
+            .collect(),
         None => Vec::new(),
     };
+    // Where each archive's rows are in `group_rows`; empty, without
+    // allocating, for a file without Holt-Winters groups.
+    let mut rows_at: Vec<Option<usize>> = Vec::new();
+    if !group_rows.is_empty() {
+        rows_at.resize(archives.len(), None);
+        for (at, rows) in group_rows.iter().enumerate() {
+            rows_at[rows.archive] = Some(at);
+        }
+    }
+    // The archives of groups updated as HW-22 says; empty, without
+    // allocating, when there are none.
+    let mut stretched = Vec::new();
+    for group in groups.iter().filter(|group| group.stretched) {
+        stretched.resize(archives.len(), false);
+        for index in group.archives() {
+            stretched[index] = true;
+        }
+    }
     let mut stopped = None;
     for (index, (archive, &kind)) in archives.iter_mut().zip(kinds).enumerate() {
         let fit = rows_in_file.get(index).copied().unwrap_or(u64::MAX);
@@ -557,22 +641,38 @@ pub(crate) fn consolidate_all(
             ),
             // An archive without rows has nothing to write (UP-28).
             ArchiveKind::HoltWinters(_) if archive.rows == 0 => Ok(()),
-            ArchiveKind::HoltWinters(_) => {
-                match group_rows.iter_mut().find(|row| row.archive == index) {
-                    Some(row) => write_group_rows(
+            ArchiveKind::HoltWinters(role) if stretched.get(index) == Some(&true) => {
+                match hw_state.as_mut() {
+                    Some((seasons, triggered)) => consolidate_stretched(
                         index,
                         archive,
-                        fit,
-                        row,
+                        matches!(role, Role::Seasonal | Role::DevSeasonal),
                         run,
                         step,
                         early_first_row,
+                        fit,
                         rows_out,
                         summaries.as_deref_mut(),
+                        seasons,
+                        triggered,
                     ),
                     None => Ok(()),
                 }
             }
+            ArchiveKind::HoltWinters(_) => match rows_at.get(index).copied().flatten() {
+                Some(at) => write_group_rows(
+                    index,
+                    archive,
+                    fit,
+                    &mut group_rows[at],
+                    run,
+                    step,
+                    early_first_row,
+                    rows_out,
+                    summaries.as_deref_mut(),
+                ),
+                None => Ok(()),
+            },
         };
         if result.is_err() && stopped.is_none() {
             let reported = summaries.as_deref().map_or(0, Vec::len);

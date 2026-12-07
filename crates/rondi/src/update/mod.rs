@@ -20,7 +20,7 @@ use consolidate::{ArchiveKind, RowQueue, RowRange, consolidate_all};
 use holt_winters::{Group, Seasons, smooth};
 use pdp::{Completed, PdpState, StepPlan, Time, advance, plan, runs_into};
 
-use crate::holt_winters::{MAX_WINDOW_LEN, Role, param};
+use crate::holt_winters::{MAX_WINDOW_LEN, param};
 use crate::rpn::ComputeProgram;
 use crate::rrd_binary::{
     CDP_PREP_LEN, DS_DEF_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RRA_PTR_LEN, RrdArchiveInfo, RrdFileLock,
@@ -544,10 +544,10 @@ impl Writes {
             }
             let archive = &archives[range.archive];
             let slot = &mut runs[range.archive];
-            let continues = slot.as_ref().is_some_and(|run| {
-                run.next_row(archive.rows) == range.first_row
-                    && run.rows + range.count <= archive.rows
-            });
+            let continues = range.count <= archive.rows
+                && slot
+                    .as_ref()
+                    .is_some_and(|run| run.next_row(archive.rows) == range.first_row);
             if !continues {
                 if let Some(run) = slot.take() {
                     run.store(file, archive, row_len)?;
@@ -561,11 +561,12 @@ impl Writes {
                 *slot = Some(Run {
                     first_row: range.first_row,
                     rows: 0,
+                    written: 0,
                     bytes: Vec::new(),
                 });
             }
             if let Some(run) = slot {
-                run.push(values, range.count);
+                run.push(values, range.count, archive.rows);
             }
         }
         for (run, archive) in runs.into_iter().zip(archives) {
@@ -578,32 +579,46 @@ impl Writes {
 }
 
 /// Consecutive rows of one archive, in ring order from `first_row`,
-/// waiting to be stored together.
+/// waiting to be stored together. Once the run has gone round the whole
+/// archive, later rows replace the copies they overwrite in the file, so
+/// the run holds at most one copy of each row and is stored in at most two
+/// writes however many rows the command wrote.
 struct Run {
     first_row: u64,
+    /// The rows `bytes` holds: at most the archive's row count.
     rows: u64,
+    /// The rows pushed, counting the ones overwritten.
+    written: u64,
     bytes: Vec<u8>,
 }
 
 impl Run {
     /// The row after the run's last one.
     fn next_row(&self, archive_rows: u64) -> u64 {
-        (self.first_row + self.rows) % archive_rows
+        // first_row < archive_rows, so the sum stays in range for any
+        // count of rows a command can write.
+        ((u128::from(self.first_row) + u128::from(self.written)) % u128::from(archive_rows)) as u64
     }
 
-    /// Appends `count` rows of `values`.
-    fn push(&mut self, values: &[f64], count: u64) {
-        let start = self.bytes.len();
-        self.bytes.extend(
-            values
-                .iter()
-                .flat_map(|value| value.to_bits().to_le_bytes()),
-        );
-        let row_len = self.bytes.len() - start;
-        for _ in 1..count {
-            self.bytes.extend_from_within(start..start + row_len);
+    /// Appends `count` rows of `values`, `count` at most `archive_rows`.
+    fn push(&mut self, values: &[f64], count: u64, archive_rows: u64) {
+        let row: Vec<u8> = values
+            .iter()
+            .flat_map(|value| value.to_bits().to_le_bytes())
+            .collect();
+        let row_len = row.len();
+        for _ in 0..count {
+            if self.rows < archive_rows {
+                self.bytes.extend_from_slice(&row);
+                self.rows += 1;
+            } else {
+                // Slot i holds row first_row + i, so the row after a full
+                // ring goes where its earlier copy was.
+                let at = (self.written % archive_rows) as usize * row_len;
+                self.bytes[at..at + row_len].copy_from_slice(&row);
+            }
+            self.written += 1;
         }
-        self.rows += count;
     }
 
     /// Writes the run: once, or twice when it wraps past the archive's
@@ -624,33 +639,34 @@ impl Run {
     }
 }
 
-/// The group of a file's Holt-Winters archives, after the checks that let
-/// Rondi update it; `None` for a file without them.
-fn holt_winters_group(info: &RrdInfo, kinds: &[ArchiveKind]) -> Result<Option<Group>, StoreError> {
+/// The Holt-Winters groups of a file, after the checks that let Rondi
+/// update them; empty for a file without Holt-Winters archives.
+fn holt_winters_groups(info: &RrdInfo, kinds: &[ArchiveKind]) -> Result<Vec<Group>, StoreError> {
     if !kinds
         .iter()
         .any(|kind| matches!(kind, ArchiveKind::HoltWinters(_)))
     {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let group = Group::find(kinds).ok_or_else(|| {
+    let groups = Group::find_all(kinds, &info.archives).ok_or_else(|| {
         StoreError::RrdUnsupported(
-            "Holt-Winters archives without exactly one prediction archive and at most one \
-             archive of each other type are not supported by Rondi"
+            "Holt-Winters archives whose dependency links name an archive of a type, or an \
+             index, that Rondi does not model are not supported by Rondi"
                 .into(),
         )
     })?;
-    // Compatibility: `rrdtool create` gives every Holt-Winters archive one
-    // PDP per row; another count comes only from a restored, edited dump.
-    // Rondi models one row per PDP, so it refuses such a file before
-    // writing anything instead of storing rows RRDtool would not.
-    // Provenance: specification (docs/compatibility/holt-winters.md, update
-    // refusals).
-    if kinds.iter().zip(&info.archives).any(|(kind, archive)| {
-        matches!(kind, ArchiveKind::HoltWinters(_)) && archive.pdp_per_row != 1
+    // Compatibility: a group whose archives differ in PDPs per row, some 1
+    // and some more, updates in a way no rule found reproduces; Rondi
+    // refuses such a file before writing anything. A group whose archives
+    // all take more than one PDP per row is updated as HW-22 says.
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-22, HW-23.
+    if groups.iter().any(|group| {
+        group
+            .archives()
+            .any(|index| (info.archives[index].pdp_per_row > 1) != group.stretched)
     }) {
         return Err(StoreError::RrdUnsupported(
-            "Holt-Winters archives with more than one PDP per row are not supported by Rondi"
+            "a Holt-Winters group whose archives differ in PDPs per row is not supported by Rondi"
                 .into(),
         ));
     }
@@ -658,7 +674,7 @@ fn holt_winters_group(info: &RrdInfo, kinds: &[ArchiveKind]) -> Result<Option<Gr
     // fails the update before anything is written, where RRDtool would
     // overwrite the CDP state beyond the history.
     // Provenance: specification (docs/compatibility/holt-winters.md HW-5).
-    if let Some(index) = group.failures {
+    for &index in groups.iter().flat_map(|group| &group.failures) {
         let window_len = info.archives[index].param_u64(param::WINDOW_LEN);
         if window_len > MAX_WINDOW_LEN {
             return Err(StoreError::Rrd(format!(
@@ -666,26 +682,10 @@ fn holt_winters_group(info: &RrdInfo, kinds: &[ArchiveKind]) -> Result<Option<Gr
             )));
         }
     }
-    // Compatibility: a prediction, SEASONAL or DEVSEASONAL link that names
-    // an archive of another type changes what RRDtool computes in ways no
-    // vector pins; Rondi refuses such a file before writing anything.
-    // `rrdtool create` stores a misnumbered rra-num as given (create.md
-    // CR-35), so an ordinary create can produce one, not only a crafted
-    // file. DEVPREDICT and FAILURES links are followed.
-    // Provenance: black-box compatibility test (hwimp with each link
-    // patched); docs/compatibility/holt-winters.md Open questions.
-    if !group.season_links_match_types(&info.archives) {
-        return Err(StoreError::RrdUnsupported(
-            "Holt-Winters prediction or season archives whose dependent_rra_idx names an \
-             archive of another type are not supported by Rondi"
-                .into(),
-        ));
-    }
-    debug_assert!(matches!(
-        kinds[group.prediction],
-        ArchiveKind::HoltWinters(Role::Prediction { .. })
-    ));
-    Ok(Some(group))
+    // Links that name an archive of another type are followed as
+    // Group::find_all describes (HW-26); the shapes it does not model, and
+    // links past the last archive, were refused above.
+    Ok(groups)
 }
 
 /// The most bytes [`write_range`] writes at once.
@@ -782,7 +782,7 @@ fn apply(
     {
         return Err(divides_by_zero());
     }
-    let group = holt_winters_group(&info, &archive_kinds)?;
+    let groups = holt_winters_groups(&info, &archive_kinds)?;
 
     let layout = Layout::new(&info);
     // The header read_info_and_header validated is normally exactly the
@@ -813,9 +813,10 @@ fn apply(
         .map(|source| source.is_computed().then(|| source.program.clone()))
         .collect();
     let pass_values = vec![0.0; programs.len()];
-    let seasons = match &group {
-        Some(group) => Seasons::load(&mut file, &info, group)?,
-        None => Seasons::default(),
+    let seasons = if groups.is_empty() {
+        Seasons::default()
+    } else {
+        Seasons::load(&mut file, &info, &groups)?
     };
     let row_len = source_count * VALUE_LEN;
     let mut command = Command {
@@ -831,7 +832,7 @@ fn apply(
         order,
         kinds,
         archive_kinds,
-        group,
+        groups,
         rows_in_file,
         computed,
         programs,
@@ -839,7 +840,7 @@ fn apply(
         seasons,
         triggered: false,
     };
-    let result = apply_arguments(&mut command, input, skip_past_updates, summaries);
+    let mut result = apply_arguments(&mut command, input, skip_past_updates, summaries);
     // The archives' CDP entries and current rows are encoded once, after
     // the last argument. An argument that fails before consolidating has
     // not changed them, and only header spans marked by an argument are
@@ -852,12 +853,12 @@ fn apply(
     // Provenance: specification (docs/compatibility/holt-winters.md HW-18;
     // the failure rule is the Holt-Winters plan's ruling on HW-18's open
     // point).
-    if let Some(group) = &command.group
-        && result.is_ok()
-        && command.triggered
-    {
-        smooth(
-            group,
+    // Compatibility: a smoothing pass that fails (HW-26) still stores the
+    // command's updates and the rows it smoothed before failing.
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-26.
+    if result.is_ok() && command.triggered {
+        result = smooth(
+            &command.groups,
             &mut command.info.archives,
             &mut command.seasons,
             &command.info.version,
@@ -915,7 +916,8 @@ struct Command<'a> {
     order: Option<Vec<usize>>,
     kinds: Vec<DsKind>,
     archive_kinds: Vec<ArchiveKind>,
-    group: Option<Group>,
+    /// The Holt-Winters groups; empty without Holt-Winters archives.
+    groups: Vec<Group>,
     rows_in_file: Vec<u64>,
     computed: Vec<bool>,
     programs: Vec<Option<Option<ComputeProgram>>>,
@@ -1201,9 +1203,11 @@ impl Command<'_> {
                 &self.rows_in_file,
                 &mut self.writes.rows,
                 written.as_deref_mut(),
-                self.group
-                    .as_ref()
-                    .map(|group| (group, &mut self.seasons, &mut self.triggered)),
+                (!self.groups.is_empty()).then_some((
+                    self.groups.as_slice(),
+                    &mut self.seasons,
+                    &mut self.triggered,
+                )),
             );
             if consolidated.is_err() {
                 // Compatibility: a split update failing in its first run

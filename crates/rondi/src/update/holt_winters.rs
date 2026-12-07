@@ -1,6 +1,7 @@
 //! Holt-Winters archives in `update`: the six archive types learn together,
 //! one PDP or run at a time, and a smoothing pass may follow the command
-//! (docs/compatibility/holt-winters.md HW-10 to HW-21).
+//! (docs/compatibility/holt-winters.md HW-10 to HW-21, and HW-22 to HW-26
+//! for other files).
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -11,73 +12,226 @@ use crate::holt_winters::{MAX_WINDOW_LEN, Role, cdp, param};
 use crate::rrd_binary::{RrdArchiveInfo, RrdCdpPrepInfo, RrdInfo, VALUE_LEN, rrd_mul_add, rrd_nan};
 use crate::storage::StoreError;
 
-/// The Holt-Winters archives of a file, by archive index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One Holt-Winters group of a file, by archive index: a prediction
+/// archive, the season archives linked to it, the DEVPREDICT and FAILURES
+/// archives that read them, and season archives whose links name no
+/// prediction archive.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Group {
-    pub prediction: usize,
+    /// The prediction archive; none in the one group of a file that has
+    /// Holt-Winters archives but no prediction archive (HW-26).
+    pub prediction: Option<usize>,
+    /// The archive the prediction archive's link names, whose words 2 and 3
+    /// the prediction uses as its coefficient: the SEASONAL archive, or
+    /// another archive of the group (HW-26).
+    pub source: Option<usize>,
     pub seasonal: Option<usize>,
     pub dev_seasonal: Option<usize>,
-    pub dev_predict: Option<usize>,
-    pub failures: Option<usize>,
+    pub dev_predict: Vec<usize>,
+    pub failures: Vec<usize>,
+    /// SEASONAL and DEVSEASONAL archives whose links name no prediction
+    /// archive (HW-26).
+    pub detached: Vec<usize>,
     pub multiplicative: bool,
+    /// Whether the prediction archive takes more than one PDP per row; the
+    /// group is then updated as HW-22 says.
+    pub stretched: bool,
 }
 
 impl Group {
-    /// The group of archive kinds; `None` without a prediction archive or
-    /// with two archives of one type.
-    // Compatibility: the archives are found by type; a file has at most one
-    // archive of each type.
-    // Provenance: specification (docs/compatibility/holt-winters.md HW-10).
-    pub fn find(kinds: &[ArchiveKind]) -> Option<Group> {
-        let mut prediction = None;
-        let mut seasonal = None;
-        let mut dev_seasonal = None;
-        let mut dev_predict = None;
-        let mut failures = None;
-        let mut multiplicative = false;
-        for (index, kind) in kinds.iter().enumerate() {
-            let ArchiveKind::HoltWinters(role) = *kind else {
-                continue;
-            };
-            let slot = match role {
-                Role::Prediction { multiplicative: m } => {
-                    multiplicative = m;
-                    &mut prediction
-                }
-                Role::Seasonal => &mut seasonal,
-                Role::DevSeasonal => &mut dev_seasonal,
-                Role::DevPredict => &mut dev_predict,
-                Role::Failures => &mut failures,
-            };
-            if slot.replace(index).is_some() {
-                return None;
+    /// The groups of a file, in the order of their prediction archives, or
+    /// `None` when its Holt-Winters archives do not form groups Rondi
+    /// updates. An empty list means the file has no Holt-Winters archive.
+    // Compatibility: every prediction archive starts a group, which reads
+    // no other group's archives. Its SEASONAL is the archive its
+    // link names when that links back to it; its DEVSEASONAL is the one
+    // linking to it. A DEVPREDICT or FAILURES archive belongs to the group
+    // holding the archive its link names; in a file with one group it
+    // belongs to that group whatever its link names.
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-24.
+    // Compatibility: a season archive whose link names no prediction
+    // archive is detached: it belongs to the group whose prediction archive
+    // names it, or to the only group. A prediction archive may name a
+    // detached archive or its own DEVSEASONAL. Rondi refuses the other
+    // wrong-type links (a prediction archive naming any other archive, a
+    // SEASONAL naming a prediction archive that does not name it back) and
+    // links past the last archive.
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-26.
+    pub fn find_all(kinds: &[ArchiveKind], archives: &[RrdArchiveInfo]) -> Option<Vec<Group>> {
+        let role = |index: usize| match kinds[index] {
+            ArchiveKind::HoltWinters(role) => Some(role),
+            ArchiveKind::Classic(_) => None,
+        };
+        let link = |index: usize| Group::dependent(archives, index);
+        let is_prediction =
+            |index: Option<usize>| matches!(index.and_then(role), Some(Role::Prediction { .. }));
+        let is_season =
+            |index: usize| matches!(role(index), Some(Role::Seasonal | Role::DevSeasonal));
+        // A link past the last archive makes RRDtool read outside the
+        // archive definitions; Rondi refuses such a file.
+        if (0..kinds.len()).any(|index| role(index).is_some() && link(index).is_none()) {
+            return None;
+        }
+        // The DEVSEASONAL archives linked to each archive.
+        let mut deviations: Vec<Vec<usize>> = vec![Vec::new(); kinds.len()];
+        for index in 0..kinds.len() {
+            if let (Some(Role::DevSeasonal), Some(target)) = (role(index), link(index)) {
+                deviations[target].push(index);
             }
         }
-        Some(Group {
-            prediction: prediction?,
-            seasonal,
-            dev_seasonal,
-            dev_predict,
-            failures,
-            multiplicative,
-        })
-    }
-
-    /// Whether the prediction archive's `dependent_rra_idx` names SEASONAL
-    /// and the season archives' name the prediction archive. Rondi updates
-    /// only such files; the links of DEVPREDICT and FAILURES may name any
-    /// archive (see [`Group::dependent`]).
-    pub fn season_links_match_types(&self, archives: &[RrdArchiveInfo]) -> bool {
-        let names = |index: Option<usize>, target: Option<usize>| match (index, target) {
-            (Some(index), Some(target)) => {
-                archives[index].param_u64(param::DEPENDENT) == target as u64
+        let mut owner: Vec<Option<usize>> = vec![None; kinds.len()];
+        let mut groups = Vec::new();
+        for (prediction, archive) in archives.iter().enumerate() {
+            let Some(Role::Prediction { multiplicative }) = role(prediction) else {
+                continue;
+            };
+            // Besides a season archive, the source may be the prediction
+            // archive itself or an archive whose words 2 and 3 no update
+            // changes: a classic or DEVPREDICT archive, or a FAILURES archive
+            // that checks nothing.
+            let source = link(prediction).filter(|&source| {
+                is_season(source)
+                    || source == prediction
+                    || match role(source) {
+                        None | Some(Role::DevPredict) => true,
+                        Some(Role::Failures) => !is_prediction(link(source).and_then(link)),
+                        Some(_) => false,
+                    }
+            })?;
+            let seasonal = (role(source) == Some(Role::Seasonal)
+                && link(source) == Some(prediction))
+            .then_some(source);
+            let dev_seasonal = match deviations[prediction][..] {
+                [] => None,
+                [index] => Some(index),
+                _ => return None,
+            };
+            let detached = (is_season(source) && !is_prediction(link(source))).then_some(source);
+            if is_season(source)
+                && seasonal.is_none()
+                && detached.is_none()
+                && dev_seasonal != Some(source)
+            {
+                return None;
             }
-            (Some(_), None) => false,
-            (None, _) => true,
+            for index in [Some(prediction), seasonal, dev_seasonal, detached]
+                .into_iter()
+                .flatten()
+            {
+                if owner[index].replace(groups.len()).is_some() {
+                    return None;
+                }
+            }
+            groups.push(Group {
+                prediction: Some(prediction),
+                source: Some(source),
+                seasonal,
+                dev_seasonal,
+                dev_predict: Vec::new(),
+                failures: Vec::new(),
+                detached: detached.into_iter().collect(),
+                multiplicative,
+                stretched: archive.pdp_per_row > 1,
+            });
+        }
+        // Compatibility: a file with Holt-Winters archives but no prediction
+        // archive (as `tune DELRRA` of the prediction archive leaves it)
+        // updates them as one group without a prediction: its season
+        // archives are detached and its FAILURES archives check nothing.
+        // Provenance: black-box; docs/compatibility/holt-winters.md HW-26.
+        if groups.is_empty() {
+            let first = (0..kinds.len()).find(|&index| role(index).is_some());
+            if let Some(first) = first {
+                groups.push(Group {
+                    prediction: None,
+                    source: None,
+                    seasonal: None,
+                    dev_seasonal: None,
+                    dev_predict: Vec::new(),
+                    failures: Vec::new(),
+                    detached: Vec::new(),
+                    multiplicative: false,
+                    stretched: archives[first].pdp_per_row > 1,
+                });
+            }
+        }
+        // Archives whose updates read no other group member's words may
+        // join any group: a detached season archive, a DEVPREDICT archive
+        // linked to a classic or DEVPREDICT archive, and a FAILURES archive
+        // that checks nothing.
+        let free_group = |index: usize, groups: &[Group]| {
+            let stretched = archives[index].pdp_per_row > 1;
+            groups
+                .iter()
+                .position(|group| group.stretched == stretched)
+                .or((!groups.is_empty()).then_some(0))
         };
-        names(Some(self.prediction), self.seasonal)
-            && names(self.seasonal, Some(self.prediction))
-            && names(self.dev_seasonal, Some(self.prediction))
+        let mut pending: Vec<usize> = (0..kinds.len())
+            .filter(|&index| role(index).is_some() && owner[index].is_none())
+            .collect();
+        // Each pass places the archives linked to placed ones, so a chain of
+        // leaves joins the group at its end.
+        loop {
+            let mut placed = false;
+            for index in std::mem::take(&mut pending) {
+                let leaves: fn(&mut Group) -> &mut Vec<usize> = match role(index) {
+                    Some(Role::DevPredict) => |group: &mut Group| &mut group.dev_predict,
+                    Some(Role::Failures) => |group: &mut Group| &mut group.failures,
+                    // A season archive linked to a prediction archive must be
+                    // in that archive's group.
+                    _ if is_prediction(link(index)) => return None,
+                    _ => |group: &mut Group| &mut group.detached,
+                };
+                let number = match role(index) {
+                    // A FAILURES archive checks values against the
+                    // prediction archive its link's link names, and
+                    // otherwise only stores them (HW-14 and the links rule).
+                    Some(Role::Failures) => match link(index).and_then(link) {
+                        Some(checked) if is_prediction(Some(checked)) => link(index)
+                            .and_then(|target| owner[target])
+                            .or(owner[checked]),
+                        _ => free_group(index, &groups),
+                    },
+                    // DEVPREDICT reads words that no update changes in a
+                    // classic or DEVPREDICT archive.
+                    Some(Role::DevPredict) => match link(index) {
+                        Some(target) if matches!(role(target), None | Some(Role::DevPredict)) => {
+                            free_group(index, &groups)
+                        }
+                        target => target.and_then(|target| owner[target]),
+                    },
+                    _ => free_group(index, &groups),
+                };
+                match number {
+                    Some(number) => {
+                        leaves(&mut groups[number]).push(index);
+                        owner[index] = Some(number);
+                        placed = true;
+                    }
+                    None => pending.push(index),
+                }
+            }
+            if !placed || pending.is_empty() {
+                break;
+            }
+        }
+        // In a file with one group, the rest belong to it whatever their
+        // links name.
+        let only = (groups.len() == 1).then_some(0);
+        for index in pending {
+            let number = only?;
+            match role(index) {
+                Some(Role::DevPredict) => groups[number].dev_predict.push(index),
+                Some(Role::Failures) => groups[number].failures.push(index),
+                _ => return None,
+            }
+        }
+        for group in &mut groups {
+            group.dev_predict.sort_unstable();
+            group.failures.sort_unstable();
+            group.detached.sort_unstable();
+        }
+        Some(groups)
     }
 
     /// The archive that the `dependent_rra_idx` of archive `index` names,
@@ -91,6 +245,24 @@ impl Group {
         usize::try_from(archives[index].param_u64(param::DEPENDENT))
             .ok()
             .filter(|&dependent| dependent < archives.len())
+    }
+
+    /// Every archive of the group.
+    pub fn archives(&self) -> impl Iterator<Item = usize> {
+        [self.prediction, self.seasonal, self.dev_seasonal]
+            .into_iter()
+            .flatten()
+            .chain(self.dev_predict.iter().copied())
+            .chain(self.failures.iter().copied())
+            .chain(self.detached.iter().copied())
+    }
+
+    /// The SEASONAL and DEVSEASONAL archives linked to the prediction
+    /// archive, with whether each is SEASONAL.
+    pub fn seasons(&self) -> impl Iterator<Item = (usize, bool)> {
+        [(self.seasonal, true), (self.dev_seasonal, false)]
+            .into_iter()
+            .filter_map(|(index, seasonal)| Some((index?, seasonal)))
     }
 }
 
@@ -122,7 +294,8 @@ impl SeasonRows {
         }
     }
 
-    /// Reads the rows of `archive` that fit in a file of `file_len` bytes.
+    /// Reads the rows of `archive` that fit in a file of `file_len` bytes,
+    /// at most `budget` bytes of them.
     // Compatibility: a damaged row count can place rows past the end of the
     // file; those read as unknown, and writing one fails the update.
     // Provenance: specification (docs/compatibility/update.md UP-38).
@@ -131,15 +304,16 @@ impl SeasonRows {
         archive: &RrdArchiveInfo,
         sources: usize,
         file_len: u64,
+        budget: u64,
     ) -> Result<SeasonRows, StoreError> {
         let row_bytes = (sources * VALUE_LEN) as u64;
         if row_bytes == 0 {
             return Ok(SeasonRows::default());
         }
         let room = file_len.saturating_sub(archive.data_offset);
-        let fit = archive.rows.min(room / row_bytes);
-        // fit * row_bytes <= room <= file_len, so the buffer is bounded by
-        // the file.
+        let fit = archive.rows.min(room.min(budget) / row_bytes);
+        // fit * row_bytes <= budget <= file_len, so the buffer is bounded
+        // by the file.
         let mut bytes = vec![0u8; (fit * row_bytes) as usize];
         if fit > 0 {
             file.seek(SeekFrom::Start(archive.data_offset))?;
@@ -155,27 +329,55 @@ impl SeasonRows {
     }
 }
 
-/// The SEASONAL and DEVSEASONAL rows of a group, kept in step with the rows
-/// the update writes.
+/// The rows of every SEASONAL and DEVSEASONAL archive, by archive index,
+/// kept in step with the rows the update writes.
 #[derive(Debug, Default)]
 pub(crate) struct Seasons {
-    seasonal: SeasonRows,
-    deviation: SeasonRows,
+    archives: Vec<SeasonRows>,
 }
 
 impl Seasons {
-    /// Reads the SEASONAL and DEVSEASONAL rows, and no others.
-    pub fn load(file: &mut File, info: &RrdInfo, group: &Group) -> Result<Seasons, StoreError> {
+    /// Reads the rows of the season archives of `groups`, and no others.
+    pub fn load(file: &mut File, info: &RrdInfo, groups: &[Group]) -> Result<Seasons, StoreError> {
         let file_len = file.metadata()?.len();
+        // The archives' rows lie apart in a file that is not damaged, so
+        // together they hold at most its length; a crafted file whose
+        // archives overlap reads its excess rows as unknown.
+        let mut budget = file_len;
         let sources = info.data_sources.len();
-        let mut load = |index: Option<usize>| match index {
-            Some(index) => SeasonRows::load(file, &info.archives[index], sources, file_len),
-            None => Ok(SeasonRows::default()),
-        };
-        Ok(Seasons {
-            seasonal: load(group.seasonal)?,
-            deviation: load(group.dev_seasonal)?,
-        })
+        let mut archives: Vec<SeasonRows> = info
+            .archives
+            .iter()
+            .map(|_| SeasonRows::default())
+            .collect();
+        let detached = groups
+            .iter()
+            .flat_map(|group| group.detached.iter().copied());
+        for index in groups
+            .iter()
+            .flat_map(Group::seasons)
+            .map(|(index, _)| index)
+            .chain(detached)
+        {
+            let rows = SeasonRows::load(file, &info.archives[index], sources, file_len, budget)?;
+            budget -= (rows.values.len() * VALUE_LEN) as u64;
+            archives[index] = rows;
+        }
+        Ok(Seasons { archives })
+    }
+
+    /// The value of DS `ds` in row `row` of season archive `archive`;
+    /// unknown for a row outside the file.
+    fn get(&self, archive: usize, row: u64, ds: usize) -> f64 {
+        self.archives
+            .get(archive)
+            .map_or_else(rrd_nan, |rows| rows.get(row, ds))
+    }
+
+    pub(super) fn set(&mut self, archive: usize, row: u64, ds: usize, value: f64) {
+        if let Some(rows) = self.archives.get_mut(archive) {
+            rows.set(row, ds, value);
+        }
     }
 }
 
@@ -248,51 +450,89 @@ fn rotated(rows: &[f64], sources: usize, period: usize) -> Vec<f64> {
 // divided for MHWPREDICT) and the intercept gains m (added for both). An
 // archive holding an unknown for any DS is left unchanged for every DS.
 // Provenance: specification (docs/compatibility/holt-winters.md HW-18).
+// Compatibility: the pass is file-wide: once any season archive of any
+// group triggers, it runs over every SEASONAL and DEVSEASONAL archive of the
+// file, each with its own window and period, and each SEASONAL moves its mean
+// into the prediction archive of its own group.
+// Provenance: black-box; docs/compatibility/holt-winters.md HW-24.
+// Compatibility: a detached SEASONAL archive that the pass would smooth
+// (its window smooths and its rows are known) fails the pass with RRDtool's
+// message naming the type of the archive its link names; the archives
+// before it in the file stay smoothed and the ones after it are not.
+// Provenance: black-box; docs/compatibility/holt-winters.md HW-26.
 pub(crate) fn smooth(
-    group: &Group,
+    groups: &[Group],
     archives: &mut [RrdArchiveInfo],
     seasons: &mut Seasons,
     version: &str,
     rows_out: &mut RowQueue,
-) {
-    let model = Model {
-        multiplicative: group.multiplicative,
-    };
-    for (index, store, seasonal) in [
-        (group.seasonal, &mut seasons.seasonal, true),
-        (group.dev_seasonal, &mut seasons.deviation, false),
-    ] {
-        let Some(index) = index else { continue };
-        let target = Smoothed {
-            index,
-            seasonal,
-            model,
+) -> Result<(), StoreError> {
+    let mut targets: Vec<Smoothed> = Vec::new();
+    for group in groups {
+        let model = Model {
+            multiplicative: group.multiplicative,
         };
-        smooth_archive(group, archives, store, &target, version, rows_out);
+        for (index, seasonal) in group.seasons() {
+            let mean = group
+                .prediction
+                .filter(|_| seasonal)
+                .map(|prediction| (prediction, model));
+            targets.push(Smoothed::Linked { index, mean });
+        }
+        for &index in &group.detached {
+            targets.push(if archives[index].consolidation == "SEASONAL" {
+                let linked = Group::dependent(archives, index)
+                    .map_or_else(String::new, |link| archives[link].consolidation.clone());
+                Smoothed::Invalid { index, linked }
+            } else {
+                Smoothed::Linked { index, mean: None }
+            });
+        }
     }
+    targets.sort_by_key(Smoothed::index);
+    for target in &targets {
+        if let Some(store) = seasons.archives.get_mut(target.index()) {
+            smooth_archive(archives, store, target, version, rows_out)?;
+        }
+    }
+    Ok(())
 }
 
 /// The season archive the smoothing pass is on.
-struct Smoothed {
-    index: usize,
-    seasonal: bool,
-    model: Model,
+enum Smoothed {
+    /// A season archive; a SEASONAL one names the prediction archive that
+    /// takes its mean, and that archive's model.
+    Linked {
+        index: usize,
+        mean: Option<(usize, Model)>,
+    },
+    /// A detached SEASONAL archive, with the consolidation function of the
+    /// archive its link names.
+    Invalid { index: usize, linked: String },
+}
+
+impl Smoothed {
+    fn index(&self) -> usize {
+        match self {
+            Smoothed::Linked { index, .. } | Smoothed::Invalid { index, .. } => *index,
+        }
+    }
 }
 
 /// Smooths the rows `store` holds for one season archive, when its window
 /// and rows allow it, and queues them in `rows_out`.
 fn smooth_archive(
-    group: &Group,
     archives: &mut [RrdArchiveInfo],
     store: &mut SeasonRows,
     target: &Smoothed,
     version: &str,
     rows_out: &mut RowQueue,
-) {
-    let archive = &archives[target.index];
+) -> Result<(), StoreError> {
+    let index = target.index();
+    let archive = &archives[index];
     let period = archive.rows;
     let Some(window) = window(archive, version) else {
-        return;
+        return Ok(());
     };
     // Every row must lie in the file and be known.
     let sources = store.sources;
@@ -300,8 +540,16 @@ fn smooth_archive(
         && store.values.len() as u64 == period.saturating_mul(sources as u64)
         && store.values.iter().all(|value| !value.is_nan());
     if !complete {
-        return;
+        return Ok(());
     }
+    let mean_to = match target {
+        Smoothed::Linked { mean, .. } => *mean,
+        Smoothed::Invalid { linked, .. } => {
+            return Err(StoreError::Rrd(format!(
+                "apply smoother: SEASONAL rra doesn't have valid dependency: {linked}"
+            )));
+        }
+    };
     let period = period as usize;
     let mut smoothed = match window {
         Window::Half(_) => vec![0.0; store.values.len()],
@@ -311,17 +559,18 @@ fn smooth_archive(
         if let Window::Half(half) = window {
             running_mean(&store.values, &mut smoothed, sources, period, half, ds);
         }
-        if target.seasonal {
-            let mean = remove_mean(&mut smoothed, sources, period, ds, target.model);
-            if let Some(prep) = archives[group.prediction].cdp_prep.get_mut(ds) {
+        if let Some((prediction, model)) = mean_to {
+            let mean = remove_mean(&mut smoothed, sources, period, ds, model);
+            if let Some(prep) = archives[prediction].cdp_prep.get_mut(ds) {
                 prep.set_f64(cdp::INTERCEPT, prep.word_f64(cdp::INTERCEPT) + mean);
             }
         }
     }
     store.values = smoothed;
     for (row, values) in store.values.chunks(sources).enumerate() {
-        rows_out.push(target.index, row as u64, 1, values);
+        rows_out.push(index, row as u64, 1, values);
     }
+    Ok(())
 }
 
 /// Fills DS `ds` of `smoothed` with the centred circular running mean of
@@ -416,6 +665,11 @@ impl Model {
         }
     }
 
+    /// The coefficient that leaves a level unchanged.
+    fn identity(self) -> f64 {
+        if self.multiplicative { 1.0 } else { 0.0 }
+    }
+
     /// *a* ⊗ *b*: the level with the season put in.
     fn apply(self, a: f64, b: f64) -> f64 {
         if self.multiplicative { a * b } else { a + b }
@@ -445,6 +699,16 @@ impl Level {
         }
     }
 
+    /// The intercept, slope and NaN count (words 2, 4 and 6).
+    fn current(&self) -> (f64, f64, u64) {
+        (self.intercept, self.slope, self.nan_count)
+    }
+
+    /// The last intercept, slope and NaN count (words 3, 5 and 7).
+    fn previous(&self) -> (f64, f64, u64) {
+        (self.last_intercept, self.last_slope, self.last_nan_count)
+    }
+
     fn write(&self, prep: &mut RrdCdpPrepInfo) {
         prep.set_f64(cdp::INTERCEPT, self.intercept);
         prep.set_f64(cdp::LAST_INTERCEPT, self.last_intercept);
@@ -459,9 +723,6 @@ impl Level {
 struct Learned {
     /// The prediction *p* the prediction archive writes.
     written: f64,
-    /// The prediction *p̂* the deviation and failure check use; `None` when
-    /// HW-12 gives none.
-    used: Option<f64>,
     /// The new coefficient *s'*.
     season: f64,
 }
@@ -490,7 +751,6 @@ fn learn(
         if x.is_nan() {
             return Learned {
                 written: rrd_nan(),
-                used: None,
                 season: s,
             };
         }
@@ -501,16 +761,8 @@ fn learn(
         level.nan_count = 1;
         level.last_nan_count = 1;
         let deseasoned = model.remove(x, level.intercept);
-        // Compatibility: with the coefficient unknown there is no
-        // prediction for the deviation, which is then the unknown value
-        // itself rather than one derived from it; on x86_64 the two differ
-        // in sign.
-        // Provenance: black-box compatibility test (x86_64 probes of
-        // hwtune after tune --aberrant-reset and with patched intercept,
-        // season and deviation words).
         return Learned {
             written: rrd_nan(),
-            used: (!s.is_nan()).then(|| model.apply(x, s)),
             season: if s.is_nan() {
                 deseasoned
             } else {
@@ -523,14 +775,12 @@ fn learn(
     if level.slope.is_nan() {
         return Learned {
             written: rrd_nan(),
-            used: None,
             season: if x.is_nan() { s } else { rrd_nan() },
         };
     }
     if s.is_nan() {
         return Learned {
             written: rrd_nan(),
-            used: None,
             season: model.remove(x, level.intercept),
         };
     }
@@ -538,7 +788,6 @@ fn learn(
     let prediction = model.apply(base, s);
     let learned = |season| Learned {
         written: prediction,
-        used: Some(prediction),
         season,
     };
     if x.is_nan() {
@@ -553,6 +802,25 @@ fn learn(
     );
     level.nan_count = 1;
     learned(blend(gamma, model.remove(x, level.intercept), s))
+}
+
+/// The prediction *p̂* from an intercept, slope and NaN count and the
+/// coefficient `s`; `None` when any of the three values is unknown.
+// Compatibility: the deviation and the failure check compute the prediction
+// from the prediction archive's words, so a level made by this PDP (HW-12
+// case 1) predicts x ⊗ s, and an unknown intercept, slope or coefficient
+// leaves no prediction.
+// Provenance: black-box; docs/compatibility/holt-winters.md HW-12, HW-25.
+// Compatibility: with no prediction the deviation is the unknown value
+// itself rather than one derived from it; on x86_64 the two differ in sign.
+// Provenance: black-box compatibility test (x86_64 probes of hwtune after
+// tune --aberrant-reset and with patched intercept, season and deviation
+// words).
+fn predict((intercept, slope, nan_count): (f64, f64, u64), s: f64, model: Model) -> Option<f64> {
+    if intercept.is_nan() || slope.is_nan() || s.is_nan() {
+        return None;
+    }
+    Some(model.apply(rrd_mul_add(nan_count as f64, slope, intercept), s))
 }
 
 /// The new deviation from the value `x`, the prediction `p` the deviation
@@ -611,7 +879,7 @@ fn record_failure(prep: &mut RrdCdpPrepInfo, window: u64, threshold: u64, violat
 // Compatibility: the archive has one counter, the first DS's entry; the
 // other entries keep their value (vector 058 leaves the second DS at 1).
 // Provenance: black-box compatibility test (vector 058, hw2ds).
-fn count_season(archive: &mut RrdArchiveInfo, first: u64, count: u64) -> bool {
+pub(super) fn count_season(archive: &mut RrdArchiveInfo, first: u64, count: u64) -> bool {
     let rows = archive.rows;
     let smooth_at = archive.param_u64(param::SMOOTH_IDX);
     // At most `rows` positions, all distinct, so each row is reached at
@@ -656,27 +924,24 @@ fn store_result(prep: &mut RrdCdpPrepInfo, pdp: u64, len: u64, value: f64) {
 
 /// Every archive of `group`, in archive order, with nothing written yet.
 fn empty_rows(group: &Group) -> Vec<GroupRows> {
-    let mut rows: Vec<GroupRows> = [
-        Some(group.prediction),
-        group.seasonal,
-        group.dev_seasonal,
-        group.dev_predict,
-        group.failures,
-    ]
-    .into_iter()
-    .flatten()
-    .map(|archive| GroupRows {
-        archive,
-        spans: Vec::new(),
-        skipped: 0,
-    })
-    .collect();
+    let mut rows: Vec<GroupRows> = group
+        .archives()
+        .map(|archive| GroupRows {
+            archive,
+            spans: Vec::new(),
+            skipped: 0,
+        })
+        .collect();
     rows.sort_by_key(|row| row.archive);
     rows
 }
 
-fn rows_of(rows: &mut [GroupRows], archive: Option<usize>) -> Option<&mut GroupRows> {
-    rows.iter_mut().find(|row| Some(row.archive) == archive)
+/// The rows of `archive` in `rows`, which [`empty_rows`] sorts by archive.
+fn rows_of(rows: &mut [GroupRows], archive: usize) -> Option<&mut GroupRows> {
+    let at = rows
+        .binary_search_by_key(&archive, |row| row.archive)
+        .ok()?;
+    rows.get_mut(at)
 }
 
 /// Processes a run for every Holt-Winters archive of `group`: updates their
@@ -706,13 +971,20 @@ pub(crate) fn consolidate_group(
 
 /// The values each archive of a group writes for one PDP, one list per
 /// archive, in DS order.
-type PdpValues = Vec<(Option<usize>, Vec<f64>)>;
+type PdpValues = Vec<(usize, Vec<f64>)>;
 
-/// Adds `value` to the list of `archive`, when the group has it.
-fn put(values: &mut PdpValues, archive: Option<usize>, value: f64) {
-    if let Some((_, row)) = values.iter_mut().find(|(index, _)| *index == archive) {
-        row.push(value);
+/// Adds `value` to the list of `archive`.
+/// `values` is sorted by archive.
+fn put(values: &mut PdpValues, archive: usize, value: f64) {
+    if let Ok(at) = values.binary_search_by_key(&archive, |(index, _)| *index) {
+        values[at].1.push(value);
     }
+}
+
+/// The row PDP `pdp` of a run reaches in `archive`: row pdp + 1 after the
+/// current one (HW-11).
+fn reached_row(archive: &RrdArchiveInfo, pdp: u64) -> u64 {
+    advance_rows(archive.current_row, archive.rows, pdp + 1)
 }
 
 /// What PDP `pdp` of a run shares across the data sources.
@@ -728,33 +1000,32 @@ struct PdpStep<'a> {
     beta: f64,
     gamma: f64,
     gamma_dev: f64,
+    /// The archive each DEVPREDICT archive's link names.
+    dev_predict: Vec<(usize, Option<usize>)>,
+    failures: Vec<FailureCheck>,
+}
+
+/// One FAILURES archive's parameters and the archive its link names.
+struct FailureCheck {
+    index: usize,
+    source: Option<usize>,
     delta_pos: f64,
     delta_neg: f64,
     window: u64,
     threshold: u64,
-    dev_predict_source: Option<usize>,
-    failures_source: Option<usize>,
 }
 
 impl<'a> PdpStep<'a> {
+    /// The row of archive `index` this PDP reaches.
+    fn reached(&self, archives: &[RrdArchiveInfo], index: usize) -> u64 {
+        reached_row(&archives[index], self.pdp)
+    }
+
     fn new(group: &'a Group, archives: &[RrdArchiveInfo], run: &'a Run, pdp: u64) -> PdpStep<'a> {
-        // This PDP reaches the row pdp + 1 after the current one (HW-11).
-        let reached = |index: Option<usize>| {
-            index.map(|index| {
-                let archive = &archives[index];
-                advance_rows(archive.current_row, archive.rows, pdp + 1)
-            })
-        };
+        let reached = |index: Option<usize>| index.map(|index| reached_row(&archives[index], pdp));
         let param = |index: Option<usize>, slot: usize| {
             index.map_or_else(rrd_nan, |index| archives[index].param_f64(slot))
         };
-        let (window, threshold) = group.failures.map_or((0, 0), |index| {
-            let archive = &archives[index];
-            (
-                archive.param_u64(param::WINDOW_LEN),
-                archive.param_u64(param::THRESHOLD),
-            )
-        });
         PdpStep {
             group,
             run,
@@ -765,20 +1036,30 @@ impl<'a> PdpStep<'a> {
             },
             seasonal_row: reached(group.seasonal),
             deviation_row: reached(group.dev_seasonal),
-            alpha: param(Some(group.prediction), param::ALPHA),
-            beta: param(Some(group.prediction), param::BETA),
+            alpha: param(group.prediction, param::ALPHA),
+            beta: param(group.prediction, param::BETA),
             gamma: param(group.seasonal, param::GAMMA),
             gamma_dev: param(group.dev_seasonal, param::GAMMA),
-            delta_pos: param(group.failures, param::DELTA_POS),
-            delta_neg: param(group.failures, param::DELTA_NEG),
-            window,
-            threshold,
-            dev_predict_source: group
+            dev_predict: group
                 .dev_predict
-                .and_then(|index| Group::dependent(archives, index)),
-            failures_source: group
+                .iter()
+                .map(|&index| (index, Group::dependent(archives, index)))
+                .collect(),
+            failures: group
                 .failures
-                .and_then(|index| Group::dependent(archives, index)),
+                .iter()
+                .map(|&index| {
+                    let archive = &archives[index];
+                    FailureCheck {
+                        index,
+                        source: Group::dependent(archives, index),
+                        delta_pos: archive.param_f64(param::DELTA_POS),
+                        delta_neg: archive.param_f64(param::DELTA_NEG),
+                        window: archive.param_u64(param::WINDOW_LEN),
+                        threshold: archive.param_u64(param::THRESHOLD),
+                    }
+                })
+                .collect(),
         }
     }
 }
@@ -800,28 +1081,31 @@ fn learn_pdp(
     triggered: &mut bool,
 ) {
     let step = PdpStep::new(group, archives, run, pdp);
-    let mut values: PdpValues = [
-        Some(group.prediction),
-        group.seasonal,
-        group.dev_seasonal,
-        group.dev_predict,
-        group.failures,
-    ]
-    .into_iter()
-    .map(|index| (index, Vec::with_capacity(run.values.len())))
-    .collect();
+    let mut values: PdpValues = group
+        .archives()
+        .map(|index| (index, Vec::with_capacity(run.values.len())))
+        .collect();
+    values.sort_unstable_by_key(|(index, _)| *index);
 
     for (ds, &x) in run.values.iter().enumerate() {
         learn_source(&step, archives, seasons, &mut values, ds, x);
     }
 
+    let detached = group
+        .detached
+        .iter()
+        .map(|&index| (Some(index), Some(step.reached(archives, index))))
+        .collect::<Vec<_>>();
     for (index, row) in [
         (group.seasonal, step.seasonal_row),
         (group.dev_seasonal, step.deviation_row),
-    ] {
+    ]
+    .into_iter()
+    .chain(detached)
+    {
         if let (Some(index), Some(row)) = (index, row) {
             *triggered |= count_season(&mut archives[index], row, 1);
-            if let (false, Some(rows)) = (step.lone, rows_of(rows, Some(index))) {
+            if let (false, Some(rows)) = (step.lone, rows_of(rows, index)) {
                 rows.skipped += 1;
             }
         }
@@ -852,44 +1136,185 @@ fn learn_source(
             .map_or_else(rrd_nan, |prep| prep.word_f64(cdp::SEASONAL))
     };
     let (s, d) = (coefficient(group.seasonal), coefficient(group.dev_seasonal));
-    let Some(prep) = archives[group.prediction].cdp_prep.get_mut(ds) else {
-        return;
+    // Words 2 and 3 of the archive each DEVPREDICT and FAILURES link names,
+    // before this PDP changes them (HW-25).
+    let dev_predict_sources: Vec<[f64; 2]> = step
+        .dev_predict
+        .iter()
+        .map(|&(_, source)| season_words(archives, source, ds))
+        .collect();
+    let failure_sources: Vec<[f64; 2]> = step
+        .failures
+        .iter()
+        .map(|check| season_words(archives, check.source, ds))
+        .collect();
+    let turn = match (group.prediction, group.source) {
+        (Some(prediction), Some(source)) => {
+            learn_prediction(step, archives, values, ds, x, prediction, source)
+        }
+        _ => None,
     };
+    let seen_by = |reader: usize| turn.as_ref().and_then(|turn| turn.seen_by(reader));
+    let season = turn.as_ref().map_or_else(rrd_nan, |turn| turn.season);
+    let deviation = group.dev_seasonal.map_or_else(rrd_nan, |index| {
+        deviate(x, seen_by(index), d, step.gamma_dev)
+    });
+    let season_writes = [
+        SeasonWrite {
+            index: group.seasonal,
+            row: step.seasonal_row,
+            value: season,
+            used: s,
+        },
+        SeasonWrite {
+            index: group.dev_seasonal,
+            row: step.deviation_row,
+            value: deviation,
+            used: d,
+        },
+    ];
+    for write in &season_writes {
+        carry_season(step, archives, seasons, write, ds, values);
+    }
+    carry_detached(step, archives, seasons, values, ds, x);
+    // The DEVPREDICT and FAILURES archives take their turns in file order,
+    // so a DEVPREDICT linked to an earlier FAILURES archive reads the
+    // history this PDP left (HW-25).
+    let mut dev_predict = step.dev_predict.iter().zip(dev_predict_sources).peekable();
+    let mut failures = step.failures.iter().zip(failure_sources).peekable();
+    loop {
+        let next_failure = failures.peek().map(|(check, _)| check.index);
+        match dev_predict.peek() {
+            Some(&(&(index, _), _)) if next_failure.is_none_or(|failure| index < failure) => {
+                if let Some((&(index, source), before)) = dev_predict.next() {
+                    carry_dev_predict(step, archives, values, ds, (index, source), before);
+                }
+            }
+            _ => {
+                let Some((check, before)) = failures.next() else {
+                    break;
+                };
+                let seen = Seen {
+                    x,
+                    prediction: seen_by(check.index),
+                    source_before: before,
+                };
+                carry_failures(step, check, archives, values, ds, &seen);
+            }
+        }
+    }
+}
+
+/// What the prediction archive's update for one PDP and DS leaves for the
+/// archives that read it.
+struct PredictionTurn {
+    prediction: usize,
+    source: usize,
+    /// Words 2 and 3 of `source` before this PDP.
+    words: [f64; 2],
+    /// Whether `source` is the group's SEASONAL or DEVSEASONAL archive.
+    linked: bool,
+    before: Level,
+    after: Level,
+    /// The SEASONAL archive's new coefficient.
+    season: f64,
+    model: Model,
+}
+
+impl PredictionTurn {
+    /// The prediction archive `reader` sees at its own turn in file order
+    /// (HW-25).
+    fn seen_by(&self, reader: usize) -> Option<f64> {
+        // Compatibility: the prediction uses word 2 or 3 of the archive the
+        // prediction archive's link names as the coefficient, as it stands
+        // at the reader's turn: word 3 of an archive before the reader in
+        // the file, else word 2. A linked season archive's word 3 is then
+        // the word 2 it had; any other archive keeps both words, but a
+        // prediction archive linked to itself has changed its own for the
+        // readers after it.
+        // Provenance: black-box; docs/compatibility/holt-winters.md HW-26.
+        let coefficient = if self.source == self.prediction && reader > self.prediction {
+            self.after.last_intercept
+        } else if self.source < reader && !self.linked {
+            self.words[1]
+        } else {
+            self.words[0]
+        };
+        let level = if reader < self.prediction {
+            self.before.current()
+        } else {
+            self.after.previous()
+        };
+        predict(level, coefficient, self.model)
+    }
+}
+
+/// Updates the prediction archive for the PDP value `x` of DS `ds`, with
+/// the coefficient from `source`.
+fn learn_prediction(
+    step: &PdpStep<'_>,
+    archives: &mut [RrdArchiveInfo],
+    values: &mut PdpValues,
+    ds: usize,
+    x: f64,
+    prediction: usize,
+    source: usize,
+) -> Option<PredictionTurn> {
+    let group = step.group;
+    // The prediction archive reads its source at its own turn (see
+    // PredictionTurn::seen_by).
+    let words = season_words(archives, Some(source), ds);
+    let linked = [group.seasonal, group.dev_seasonal].contains(&Some(source));
+    let s_used = if source < prediction && !linked {
+        words[1]
+    } else {
+        words[0]
+    };
+    let prep = archives[prediction].cdp_prep.get_mut(ds)?;
     let mut level = Level::read(prep);
+    let before = level;
     let learned = learn(
-        &mut level, x, s, step.alpha, step.beta, step.gamma, step.model,
+        &mut level, x, s_used, step.alpha, step.beta, step.gamma, step.model,
     );
-    let season = learned.season;
+    // Compatibility: a SEASONAL archive that comes before its prediction
+    // archive in the file sees the intercept before this PDP; when that is
+    // unknown and the value known, the new coefficient is the identity of
+    // the model (0, or 1 for MHWPREDICT), unblended.
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-25.
+    let season = if group.seasonal.is_some_and(|seasonal| seasonal < prediction)
+        && before.intercept.is_nan()
+        && !x.is_nan()
+    {
+        step.model.identity()
+    } else {
+        learned.season
+    };
     level.write(prep);
     store_result(prep, step.pdp, step.run.len, learned.written);
-    put(values, Some(group.prediction), learned.written);
+    put(values, prediction, learned.written);
 
-    let deviation = deviate(x, learned.used, d, step.gamma_dev);
-    let season_writes = [
-        (
-            SeasonWrite {
-                index: group.seasonal,
-                row: step.seasonal_row,
-                value: season,
-                used: s,
-            },
-            &mut seasons.seasonal,
-        ),
-        (
-            SeasonWrite {
-                index: group.dev_seasonal,
-                row: step.deviation_row,
-                value: deviation,
-                used: d,
-            },
-            &mut seasons.deviation,
-        ),
-    ];
-    for (write, store) in season_writes {
-        carry_season(step, archives, store, &write, ds, values);
-    }
-    carry_dev_predict(step, archives, values, ds);
-    carry_failures(step, archives, values, ds, x, learned.used);
+    Some(PredictionTurn {
+        prediction,
+        source,
+        words,
+        linked,
+        before,
+        after: level,
+        season,
+        model: step.model,
+    })
+}
+
+/// Words 2 and 3 of DS `ds` of archive `index`; unknown without it.
+fn season_words(archives: &[RrdArchiveInfo], index: Option<usize>, ds: usize) -> [f64; 2] {
+    index
+        .and_then(|index| archives[index].cdp_prep.get(ds))
+        .map_or([rrd_nan(); 2], |prep| {
+            [
+                prep.word_f64(cdp::SEASONAL),
+                prep.word_f64(cdp::LAST_SEASONAL),
+            ]
+        })
 }
 
 /// The new coefficient or deviation of one season archive for one DS.
@@ -907,7 +1332,7 @@ struct SeasonWrite {
 fn carry_season(
     step: &PdpStep<'_>,
     archives: &mut [RrdArchiveInfo],
-    store: &mut SeasonRows,
+    seasons: &mut Seasons,
     write: &SeasonWrite,
     ds: usize,
     values: &mut PdpValues,
@@ -920,14 +1345,38 @@ fn carry_season(
     // reads the row after it (HW-15, HW-16); a pair reads two rows
     // ahead and writes no row (HW-20).
     if step.lone {
-        store.set(row, ds, write.value);
-        put(values, Some(index), write.value);
+        seasons.set(index, row, ds, write.value);
+        put(values, index, write.value);
     }
-    let ahead = store.get(advance_rows(row, archive.rows, step.run.len), ds);
+    let ahead = seasons.get(index, advance_rows(row, archive.rows, step.run.len), ds);
     if let Some(prep) = archive.cdp_prep.get_mut(ds) {
         prep.set_f64(cdp::LAST_SEASONAL, write.used);
         prep.set_f64(cdp::SEASONAL, ahead);
         store_result(prep, step.pdp, step.run.len, write.value);
+    }
+}
+
+/// Stores the PDP value `x` of DS `ds` in each detached season archive.
+// Compatibility: a season archive whose link names no prediction archive
+// stores the PDP value as its row (a lone PDP) and in words 8 and 9, and
+// keeps words 2 and 3: it prefetches nothing.
+// Provenance: black-box; docs/compatibility/holt-winters.md HW-26.
+fn carry_detached(
+    step: &PdpStep<'_>,
+    archives: &mut [RrdArchiveInfo],
+    seasons: &mut Seasons,
+    values: &mut PdpValues,
+    ds: usize,
+    x: f64,
+) {
+    for &index in &step.group.detached {
+        if step.lone {
+            seasons.set(index, step.reached(archives, index), ds, x);
+            put(values, index, x);
+        }
+        if let Some(prep) = archives[index].cdp_prep.get_mut(ds) {
+            store_result(prep, step.pdp, step.run.len, x);
+        }
     }
 }
 
@@ -938,23 +1387,37 @@ fn carry_season(
 // stored word otherwise (0 in vectors 037 to 046).
 // Provenance: black-box compatibility test (vectors 037 to 046;
 // hwimp with the DEVPREDICT link patched to each archive).
+// Compatibility: that holds when the linked archive comes before
+// DEVPREDICT in the file (or is DEVPREDICT itself); when it comes after,
+// DEVPREDICT writes its word 2 as it stood before this PDP (`before`):
+// the same deviation or coefficient, but
+// the intercept for a prediction archive.
+// Provenance: black-box; docs/compatibility/holt-winters.md HW-25.
 fn carry_dev_predict(
     step: &PdpStep<'_>,
     archives: &mut [RrdArchiveInfo],
     values: &mut PdpValues,
     ds: usize,
+    (index, source): (usize, Option<usize>),
+    before: [f64; 2],
 ) {
-    let Some(index) = step.group.dev_predict else {
-        return;
+    let used = match source {
+        Some(source) if source > index => before[0],
+        _ => season_words(archives, source, ds)[1],
     };
-    let used = step
-        .dev_predict_source
-        .and_then(|source| archives[source].cdp_prep.get(ds))
-        .map_or_else(rrd_nan, |prep| prep.word_f64(cdp::LAST_SEASONAL));
     if let Some(prep) = archives[index].cdp_prep.get_mut(ds) {
         store_result(prep, step.pdp, step.run.len, used);
-        put(values, Some(index), used);
+        put(values, index, used);
     }
+}
+
+/// What one FAILURES archive sees of a PDP at its turn.
+struct Seen {
+    x: f64,
+    /// The prediction, from the prediction archive's words (HW-25).
+    prediction: Option<f64>,
+    /// Words 2 and 3 of the linked archive before this PDP.
+    source_before: [f64; 2],
 }
 
 // Compatibility: FAILURES checks the value against the prediction
@@ -966,36 +1429,49 @@ fn carry_dev_predict(
 // Provenance: black-box compatibility test (vectors 037 to 046;
 // hwimp, hwfail and hwsw0 with the DEVPREDICT and FAILURES links
 // patched to each archive).
+// Compatibility: the archives take their turn in file order, so FAILURES
+// sees the linked archive's words as they stand at its own turn, and reads
+// word 3 when the SEASONAL archive (or the archive the prediction archive's
+// link names) comes before FAILURES in the file and word 2 when it comes
+// after.
+// Provenance: black-box; docs/compatibility/holt-winters.md HW-25.
 fn carry_failures(
     step: &PdpStep<'_>,
+    check: &FailureCheck,
     archives: &mut [RrdArchiveInfo],
     values: &mut PdpValues,
     ds: usize,
-    x: f64,
-    used: Option<f64>,
+    seen: &Seen,
 ) {
-    let Some(index) = step.group.failures else {
-        return;
-    };
-    let band = step
-        .failures_source
-        .filter(|&source| Group::dependent(archives, source) == Some(step.group.prediction))
+    let index = check.index;
+    // The season archive the prediction archive's link names decides, which
+    // is the SEASONAL archive in a group with valid links (HW-26).
+    let word = usize::from(step.group.source.is_some_and(|source| source < index));
+    let band = check
+        .source
+        .filter(|&source| {
+            step.group.prediction.is_some()
+                && Group::dependent(archives, source) == step.group.prediction
+        })
         .map(|source| {
-            archives[source]
-                .cdp_prep
-                .get(ds)
-                .map_or_else(rrd_nan, |prep| prep.word_f64(cdp::LAST_SEASONAL))
+            let words = if source > index {
+                seen.source_before
+            } else {
+                season_words(archives, Some(source), ds)
+            };
+            words[word]
         });
     if let Some(prep) = archives[index].cdp_prep.get_mut(ds) {
         let flag = match band {
             Some(d) => {
-                let violated = violates(x, used, d, step.delta_pos, step.delta_neg);
-                record_failure(prep, step.window, step.threshold, violated)
+                let violated =
+                    violates(seen.x, seen.prediction, d, check.delta_pos, check.delta_neg);
+                record_failure(prep, check.window, check.threshold, violated)
             }
-            None => x,
+            None => seen.x,
         };
         store_result(prep, step.pdp, step.run.len, flag);
-        put(values, Some(index), flag);
+        put(values, index, flag);
     }
 }
 
@@ -1023,52 +1499,58 @@ fn skip_run(
     let sources = run.values.len();
     let written = |archive: &RrdArchiveInfo| len.min(archive.rows);
 
-    let prediction = &mut archives[group.prediction];
-    for prep in prediction.cdp_prep.iter_mut().take(sources) {
-        prep.set_u64(
-            cdp::NAN_COUNT,
-            prep.word_u64(cdp::NAN_COUNT).wrapping_add(len),
-        );
-        prep.set_u64(
-            cdp::LAST_NAN_COUNT,
-            prep.word_u64(cdp::LAST_NAN_COUNT).wrapping_add(len - 1),
-        );
-        prep.set_f64(cdp::PRIMARY, rrd_nan());
-        prep.set_f64(cdp::SECONDARY, rrd_nan());
-    }
-    let count = written(prediction);
-    if let Some(rows) = rows_of(rows, Some(group.prediction)) {
-        rows.spans.push(Span {
-            values: vec![rrd_nan(); sources],
-            count,
-        });
+    if let Some(index) = group.prediction {
+        let prediction = &mut archives[index];
+        for prep in prediction.cdp_prep.iter_mut().take(sources) {
+            prep.set_u64(
+                cdp::NAN_COUNT,
+                prep.word_u64(cdp::NAN_COUNT).wrapping_add(len),
+            );
+            prep.set_u64(
+                cdp::LAST_NAN_COUNT,
+                prep.word_u64(cdp::LAST_NAN_COUNT).wrapping_add(len - 1),
+            );
+            prep.set_f64(cdp::PRIMARY, rrd_nan());
+            prep.set_f64(cdp::SECONDARY, rrd_nan());
+        }
+        let count = written(prediction);
+        if let Some(rows) = rows_of(rows, index) {
+            rows.spans.push(Span {
+                values: vec![rrd_nan(); sources],
+                count,
+            });
+        }
     }
 
-    for (index, store) in [
-        (group.seasonal, &seasons.seasonal),
-        (group.dev_seasonal, &seasons.deviation),
-    ] {
-        let Some(index) = index else { continue };
+    // Compatibility: a detached season archive moves through a run as a
+    // linked one does.
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-26.
+    let detached = group.detached.iter().copied();
+    for index in group.seasons().map(|(index, _)| index).chain(detached) {
         let archive = &mut archives[index];
         let (current, period) = (archive.current_row, archive.rows);
         let last = advance_rows(current, period, len);
         let after = next_row(last, period);
         for (ds, prep) in archive.cdp_prep.iter_mut().enumerate().take(sources) {
-            prep.set_f64(cdp::LAST_SEASONAL, store.get(last, ds));
-            prep.set_f64(cdp::SEASONAL, store.get(after, ds));
+            prep.set_f64(cdp::LAST_SEASONAL, seasons.get(index, last, ds));
+            prep.set_f64(cdp::SEASONAL, seasons.get(index, after, ds));
         }
         let count = written(archive);
         *triggered |= count_season(archive, next_row(current, period), count);
-        if let Some(rows) = rows_of(rows, Some(index)) {
+        if let Some(rows) = rows_of(rows, index) {
             rows.skipped = count;
         }
     }
 
-    for (index, value) in [(group.dev_predict, rrd_nan()), (group.failures, 0.0)] {
-        let Some(index) = index else { continue };
+    let leaves = group
+        .dev_predict
+        .iter()
+        .map(|&index| (index, rrd_nan()))
+        .chain(group.failures.iter().map(|&index| (index, 0.0)));
+    for (index, value) in leaves {
         let archive = &mut archives[index];
         let window = archive.param_u64(param::WINDOW_LEN).min(MAX_WINDOW_LEN) as usize;
-        let failures = Some(index) == group.failures;
+        let failures = group.failures.contains(&index);
         for prep in archive.cdp_prep.iter_mut().take(sources) {
             if failures {
                 clear_history(prep, window);
@@ -1077,7 +1559,7 @@ fn skip_run(
             prep.set_f64(cdp::SECONDARY, value);
         }
         let count = written(archive);
-        if let Some(rows) = rows_of(rows, Some(index)) {
+        if let Some(rows) = rows_of(rows, index) {
             rows.spans.push(Span {
                 values: vec![value; sources],
                 count,
@@ -1220,17 +1702,29 @@ mod tests {
         ]
     }
 
+    /// Season rows for SEASONAL archive 1 and DEVSEASONAL archive 2.
     fn seasons(seasonal: &[f64], deviation: &[f64]) -> Seasons {
-        Seasons {
-            seasonal: SeasonRows {
-                values: seasonal.to_vec(),
+        seasons_at(&[(1, seasonal), (2, deviation)])
+    }
+
+    /// One-source season rows for the given archives.
+    fn seasons_at(stores: &[(usize, &[f64])]) -> Seasons {
+        let mut archives: Vec<SeasonRows> = Vec::new();
+        for &(index, values) in stores {
+            archives.resize_with(archives.len().max(index + 1), SeasonRows::default);
+            archives[index] = SeasonRows {
+                values: values.to_vec(),
                 sources: 1,
-            },
-            deviation: SeasonRows {
-                values: deviation.to_vec(),
-                sources: 1,
-            },
+            };
         }
+        Seasons { archives }
+    }
+
+    /// The one group of `archives`.
+    fn find(archives: &[RrdArchiveInfo]) -> Group {
+        let mut groups = Group::find_all(&kinds(archives), archives).unwrap();
+        assert_eq!(groups.len(), 1);
+        groups.remove(0)
     }
 
     /// The values of the one row an archive writes for a lone PDP.
@@ -1251,30 +1745,170 @@ mod tests {
     }
 
     #[test]
-    fn find_requires_one_prediction_archive_per_file() {
+    fn groups_follow_prediction_archives() {
         let group = additive_group();
-        let found = Group::find(&kinds(&group)).unwrap();
+        let found = find(&group);
         assert_eq!(
             found,
             Group {
-                prediction: 0,
+                prediction: Some(0),
+                source: Some(1),
                 seasonal: Some(1),
                 dev_seasonal: Some(2),
-                dev_predict: Some(3),
-                failures: Some(4),
+                dev_predict: vec![3],
+                failures: vec![4],
+                detached: Vec::new(),
                 multiplicative: false,
+                stretched: false,
             }
         );
-        assert_eq!(Group::find(&kinds(&group[1..])), None);
+        // Without the prediction archive, as `tune DELRRA` of it leaves the
+        // group (HW-26), the rest form one group without a prediction: both
+        // season archives are detached.
+        let rest = &group[1..];
+        assert_eq!(
+            find(rest),
+            Group {
+                prediction: None,
+                source: None,
+                seasonal: None,
+                dev_seasonal: None,
+                dev_predict: vec![2],
+                failures: vec![3],
+                detached: vec![0, 1],
+                multiplicative: false,
+                stretched: false,
+            }
+        );
+        // A SEASONAL archive that no prediction archive links to.
         let mut twice = group.clone();
         twice.push(group[1].clone());
-        assert_eq!(Group::find(&kinds(&twice)), None);
+        assert_eq!(Group::find_all(&kinds(&twice), &twice), None);
+        // Extra DEVPREDICT and FAILURES archives join the group.
+        let mut leaves = group.clone();
+        leaves.push(group[3].clone());
+        leaves.push(group[4].clone());
+        let found = find(&leaves);
+        assert_eq!(
+            (found.dev_predict, found.failures),
+            (vec![3, 5], vec![4, 6])
+        );
+    }
+
+    #[test]
+    fn groups_follow_their_links() {
+        // HW-24: two groups, the second's links shifted past the first.
+        let mut archives = additive_group();
+        let mut second = multiplicative_group();
+        for archive in &mut second {
+            archive.param_words[param::DEPENDENT] += 5;
+        }
+        archives.extend(second);
+        let groups = Group::find_all(&kinds(&archives), &archives).unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[1].prediction, Some(5));
+        assert_eq!(groups[1].dev_predict, vec![8]);
+        assert_eq!(groups[1].failures, vec![9]);
+        assert!(groups[1].multiplicative);
+        // A leaf whose link names no archive has no group when there are
+        // several.
+        archives[9].param_words[param::DEPENDENT] = 20;
+        assert_eq!(Group::find_all(&kinds(&archives), &archives), None);
+    }
+
+    /// The group with its links as `tune DELRRA` leaves them when it
+    /// deletes one archive before it: each names the archive after the one
+    /// it named.
+    fn shifted_group() -> Vec<RrdArchiveInfo> {
+        let mut archives = additive_group();
+        for archive in &mut archives {
+            archive.param_words[param::DEPENDENT] += 1;
+        }
+        archives
+    }
+
+    #[test]
+    fn season_archives_linked_elsewhere_are_detached() {
+        // HW-26: the prediction archive names DEVSEASONAL, SEASONAL names
+        // itself and DEVSEASONAL names SEASONAL.
+        let group = find(&shifted_group());
+        assert_eq!(
+            (group.source, group.seasonal, group.dev_seasonal),
+            (Some(2), None, None)
+        );
+        assert_eq!(group.detached, vec![1, 2]);
+        assert_eq!((group.dev_predict, group.failures), (vec![3], vec![4]));
+        // A SEASONAL archive naming a prediction archive that names another
+        // archive is refused.
+        let mut archives = additive_group();
+        archives[0].param_words[param::DEPENDENT] = 2;
+        assert_eq!(Group::find_all(&kinds(&archives), &archives), None);
+        // So is a link past the last archive.
+        let mut archives = additive_group();
+        archives[3].param_words[param::DEPENDENT] = 5;
+        assert_eq!(Group::find_all(&kinds(&archives), &archives), None);
+    }
+
+    #[test]
+    fn detached_season_archives_store_the_value() {
+        let mut archives = shifted_group();
+        let group = find(&archives);
+        let mut rows = seasons(&[7.0, 8.0, 9.0, 10.0], &[5.0, 6.0, 7.0, 8.0]);
+        let words = |archives: &[RrdArchiveInfo], index: usize| {
+            season_words(archives, Some(index), 0).map(f64::to_bits)
+        };
+        let before = (words(&archives, 1), words(&archives, 2));
+        let mut triggered = false;
+        let written = consolidate_group(
+            &group,
+            &mut archives,
+            &mut rows,
+            &one_pdp(1_000_000_000, 14.0),
+            &mut triggered,
+        );
+        assert_eq!(lone(&written[1]), vec![14.0]);
+        assert_eq!(lone(&written[2]), vec![14.0]);
+        assert_eq!((words(&archives, 1), words(&archives, 2)), before);
+        assert_eq!(archives[1].cdp_prep[0].primary_value, 14.0);
+    }
+
+    #[test]
+    fn detached_seasonal_fails_the_smoothing_pass() {
+        let mut archives = shifted_group();
+        archives[1].param_words[param::SMOOTHING_WINDOW] = 1.0f64.to_bits();
+        let group = find(&archives);
+        let mut rows = seasons(&[7.0, 8.0, 9.0, 10.0], &[5.0, 6.0, 7.0, 8.0]);
+        let mut out = RowQueue::default();
+        let result = smooth(
+            std::slice::from_ref(&group),
+            &mut archives,
+            &mut rows,
+            "0004",
+            &mut out,
+        );
+        match result {
+            Err(StoreError::Rrd(message)) => assert_eq!(
+                message,
+                "apply smoother: SEASONAL rra doesn't have valid dependency: SEASONAL"
+            ),
+            other => panic!("{other:?}"),
+        }
+        // With an unknown row the archive is skipped before the check.
+        rows.set(1, 0, 0, rrd_nan());
+        let result = smooth(
+            std::slice::from_ref(&group),
+            &mut archives,
+            &mut rows,
+            "0004",
+            &mut RowQueue::default(),
+        );
+        assert!(result.is_ok(), "{result:?}");
     }
 
     #[test]
     fn single_pdp_learns_like_hw_12() {
         let mut archives = additive_group();
-        let group = Group::find(&kinds(&archives)).unwrap();
+        let group = find(&archives);
         let mut rows = seasons(&[7.0, 8.0, 9.0, 10.0], &[5.0, 6.0, 7.0, 8.0]);
         let mut triggered = false;
 
@@ -1314,12 +1948,12 @@ mod tests {
 
         // The archives write row 1 (HW-11); the prefetch reads row 2 (HW-16).
         let seasonal = &archives[1].cdp_prep[0];
-        assert_eq!(rows.seasonal.get(1, 0), 2.25);
+        assert_eq!(rows.archives[1].get(1, 0), 2.25);
         assert_eq!(seasonal.word_f64(cdp::SEASONAL), 9.0);
         assert_eq!(seasonal.word_f64(cdp::LAST_SEASONAL), 2.0);
         assert_eq!(seasonal.primary_value, 2.25);
         let deviation = &archives[2].cdp_prep[0];
-        assert_eq!(rows.deviation.get(1, 0), 1.0);
+        assert_eq!(rows.archives[2].get(1, 0), 1.0);
         assert_eq!(deviation.word_f64(cdp::SEASONAL), 7.0);
         assert_eq!(deviation.word_f64(cdp::LAST_SEASONAL), 1.0);
         assert_eq!(archives[3].cdp_prep[0].primary_value, 1.0);
@@ -1351,7 +1985,7 @@ mod tests {
             archives[index].cdp_prep[0].set_f64(cdp::SEASONAL, rrd_nan());
             archives[index].cdp_prep[0].set_f64(cdp::LAST_SEASONAL, rrd_nan());
         }
-        let group = Group::find(&kinds(&archives)).unwrap();
+        let group = find(&archives);
         let nan = rrd_nan();
         let mut rows = seasons(&[nan; 4], &[nan; 4]);
         let mut triggered = false;
@@ -1381,7 +2015,7 @@ mod tests {
         rows: &mut Seasons,
         x: f64,
     ) -> Vec<(usize, Vec<f64>)> {
-        let group = Group::find(&kinds(archives)).unwrap();
+        let group = find(archives);
         let mut triggered = false;
         consolidate_group(
             &group,
@@ -1416,6 +2050,59 @@ mod tests {
             let written = learn_one(&mut archives, &mut rows, 14.0);
             assert_eq!(written[2].1[0].to_bits(), rrd_nan().to_bits(), "d = {d}");
         }
+    }
+
+    /// The additive group stored as SEASONAL, DEVSEASONAL, HWPREDICT,
+    /// FAILURES, DEVPREDICT, with its links renumbered.
+    fn reordered_group() -> Vec<RrdArchiveInfo> {
+        let mut group = additive_group();
+        let mut archives = vec![
+            group[1].clone(),
+            group[2].clone(),
+            group[0].clone(),
+            group.remove(4),
+            group.remove(3),
+        ];
+        for (index, link) in [(0, 2), (1, 2), (2, 0), (3, 1), (4, 1)] {
+            archives[index].param_words[param::DEPENDENT] = link;
+        }
+        archives
+    }
+
+    #[test]
+    fn archives_before_the_prediction_see_its_old_intercept() {
+        // HW-25: with I unknown and x known, SEASONAL before the prediction
+        // archive writes the identity coefficient unblended, and
+        // DEVSEASONAL and FAILURES before it have no prediction.
+        let mut archives = reordered_group();
+        let prep = &mut archives[2].cdp_prep[0];
+        prep.set_f64(cdp::INTERCEPT, rrd_nan());
+        let mut rows = seasons_at(&[(0, &[7.0, 8.0, 9.0, 10.0]), (1, &[5.0, 6.0, 7.0, 8.0])]);
+        let written = learn_one(&mut archives, &mut rows, 14.0);
+        assert_eq!(written[0], (0, vec![0.0]));
+        assert!(written[1].1[0].is_nan());
+        assert!(written[2].1[0].is_nan());
+        assert_eq!(written[3], (3, vec![0.0]));
+        assert_eq!(archives[2].cdp_prep[0].word_f64(cdp::INTERCEPT), 14.0);
+    }
+
+    #[test]
+    fn failures_read_the_deviation_at_their_turn() {
+        // HW-25: FAILURES before DEVSEASONAL, with SEASONAL before it, reads
+        // DEVSEASONAL's word 3, the previous PDP's deviation (0.25), so
+        // |14 − 13| = 1 exceeds 2 · 0.25 and is a violation; in file order
+        // of section 2 the deviation used is 1 and it is not.
+        let mut archives = additive_group();
+        archives.swap(2, 4);
+        for (index, link) in [(0, 1), (1, 0), (2, 4), (3, 4), (4, 0)] {
+            archives[index].param_words[param::DEPENDENT] = link;
+        }
+        let mut rows = seasons_at(&[(1, &[7.0, 8.0, 9.0, 10.0]), (4, &[5.0, 6.0, 7.0, 8.0])]);
+        learn_one(&mut archives, &mut rows, 14.0);
+        assert_eq!(
+            crate::holt_winters::failure_history(&archives[2].cdp_prep[0], 9)[0],
+            1
+        );
     }
 
     #[test]
@@ -1535,16 +2222,17 @@ mod tests {
         for index in [1, 2] {
             archives[index].param_words[param::SMOOTHING_WINDOW] = f(0.5);
         }
-        let group = Group::find(&kinds(&archives)).unwrap();
+        let group = find(&archives);
         let mut rows = seasons(&[-1.0, -2.0, -4.0, 1.0], &[3.0, 1.0, 2.0, 6.0]);
         smooth(
-            &group,
+            std::slice::from_ref(&group),
             &mut archives,
             &mut rows,
             "0004",
             &mut RowQueue::default(),
-        );
-        assert!(rows.seasonal.values.iter().all(|v| v.is_nan()));
+        )
+        .unwrap();
+        assert!(rows.archives[1].values.iter().all(|v| v.is_nan()));
         // The mean −1.5 is still added to the intercept.
         let intercept = archives[0].cdp_prep[0].word_f64(cdp::INTERCEPT);
         assert!(close(&[intercept], &[8.5]), "{intercept}");
@@ -1560,9 +2248,9 @@ mod tests {
             let second = archive.cdp_prep[0].clone();
             archive.cdp_prep.push(second);
         }
-        let group = Group::find(&kinds(&archives)).unwrap();
+        let group = find(&archives);
         let mut rows = seasons(&[7.0, 8.0, 9.0, 10.0], &[5.0, 6.0, 7.0, 8.0]);
-        for store in [&mut rows.seasonal, &mut rows.deviation] {
+        for store in &mut rows.archives[1..=2] {
             store.values = store.values.iter().flat_map(|&v| [v, v]).collect();
             store.sources = 2;
         }
@@ -1590,7 +2278,7 @@ mod tests {
     fn failure_history_shifts_newest_first() {
         let mut archives = additive_group();
         // Far above p + 2·d = 15, a violation.
-        let group = Group::find(&kinds(&archives)).unwrap();
+        let group = find(&archives);
         let mut history = [1u8, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
         history[9] = 1; // outside the window of 9: never counted or moved
         let failures = &mut archives[4].cdp_prep[0];
@@ -1641,7 +2329,7 @@ mod tests {
         let (mut archives, mut rows) = period_five_group();
         // The newest failure result is 1; two shifts move it to byte 2.
         archives[4].cdp_prep[0].set_u64(0, 1);
-        let group = Group::find(&kinds(&archives)).unwrap();
+        let group = find(&archives);
         let mut triggered = false;
         let written = consolidate_group(
             &group,
@@ -1675,8 +2363,8 @@ mod tests {
         assert_eq!(deviation.word_f64(cdp::SEASONAL), 5.0);
         assert_eq!(deviation.word_f64(cdp::LAST_SEASONAL), 9.0);
         // The season rows are unchanged and nothing is written to them.
-        assert_eq!(rows.seasonal.values, vec![7.0, 8.0, 9.0, 10.0, 11.0]);
-        assert_eq!(rows.deviation.values, vec![5.0, 6.0, 7.0, 8.0, 9.0]);
+        assert_eq!(rows.archives[1].values, vec![7.0, 8.0, 9.0, 10.0, 11.0]);
+        assert_eq!(rows.archives[2].values, vec![5.0, 6.0, 7.0, 8.0, 9.0]);
         for index in [1, 2] {
             assert!(written[index].spans.is_empty());
             assert_eq!(written[index].skipped, 2);
@@ -1703,7 +2391,7 @@ mod tests {
             }
             archives[4].cdp_prep[0].set_u64(0, 0x0101_0001_0100_0101);
             archives[4].cdp_prep[0].set_u64(1, 0x01);
-            let group = Group::find(&kinds(&archives)).unwrap();
+            let group = find(&archives);
             let mut triggered = false;
             let written = consolidate_group(
                 &group,
@@ -1745,7 +2433,7 @@ mod tests {
         let deviation = &archives[2].cdp_prep[0];
         assert_eq!(deviation.word_f64(cdp::LAST_SEASONAL), 8.0);
         assert_eq!(deviation.word_f64(cdp::SEASONAL), 9.0);
-        assert_eq!(rows.seasonal.values, vec![7.0, 8.0, 9.0, 10.0, 11.0]);
+        assert_eq!(rows.archives[1].values, vec![7.0, 8.0, 9.0, 10.0, 11.0]);
         // Words 8 and 9 of the season archives are unchanged.
         assert!(seasonal.primary_value.is_nan());
         let failures = &archives[4].cdp_prep[0];
@@ -1767,7 +2455,7 @@ mod tests {
     #[test]
     fn run_crossing_no_smoothing_point_does_not_trigger() {
         let (mut archives, mut rows) = period_five_group();
-        let group = Group::find(&kinds(&archives)).unwrap();
+        let group = find(&archives);
         let mut triggered = false;
         // Rows 2 and 3 only.
         consolidate_group(
@@ -1879,22 +2567,29 @@ mod tests {
         for index in [1, 2] {
             archives[index].param_words[param::SMOOTHING_WINDOW] = f(0.5);
         }
-        let group = Group::find(&kinds(&archives)).unwrap();
+        let group = find(&archives);
         let seasonal = [1.0, 2.0, 4.0, 9.0];
         let deviation = [3.0, 1.0, 2.0, 6.0];
         let mut rows = seasons(&seasonal, &deviation);
         let mut out = RowQueue::default();
-        smooth(&group, &mut archives, &mut rows, "0004", &mut out);
+        smooth(
+            std::slice::from_ref(&group),
+            &mut archives,
+            &mut rows,
+            "0004",
+            &mut out,
+        )
+        .unwrap();
 
         let smoothed = centred(&seasonal, 1);
         let mean = smoothed.iter().sum::<f64>() / 4.0;
         let expected: Vec<f64> = smoothed.iter().map(|v| v - mean).collect();
         assert!(
-            close(&rows.seasonal.values, &expected),
+            close(&rows.archives[1].values, &expected),
             "{:?}",
-            rows.seasonal.values
+            rows.archives[1].values
         );
-        assert!(close(&rows.deviation.values, &centred(&deviation, 1)));
+        assert!(close(&rows.archives[2].values, &centred(&deviation, 1)));
         let intercept = archives[0].cdp_prep[0].word_f64(cdp::INTERCEPT);
         assert!(close(&[intercept], &[10.0 + mean]));
         // Every row of both archives is queued once, in row order; the
@@ -1927,17 +2622,18 @@ mod tests {
         for index in [1, 2] {
             archives[index].param_words[param::SMOOTHING_WINDOW] = f(0.5);
         }
-        let group = Group::find(&kinds(&archives)).unwrap();
+        let group = find(&archives);
         let mut rows = seasons(&seasonal, &deviation);
         smooth(
-            &group,
+            std::slice::from_ref(&group),
             &mut archives,
             &mut rows,
             "0004",
             &mut RowQueue::default(),
-        );
+        )
+        .unwrap();
         let expected: Vec<f64> = smoothed.iter().map(|v| v / mean).collect();
-        assert!(close(&rows.seasonal.values, &expected));
+        assert!(close(&rows.archives[1].values, &expected));
         let intercept = archives[0].cdp_prep[0].word_f64(cdp::INTERCEPT);
         assert!(close(&[intercept], &[10.0 + mean]));
 
@@ -1948,9 +2644,16 @@ mod tests {
         }
         let mut rows = seasons(&seasonal, &deviation);
         let mut out = RowQueue::default();
-        smooth(&group, &mut archives, &mut rows, "0003", &mut out);
+        smooth(
+            std::slice::from_ref(&group),
+            &mut archives,
+            &mut rows,
+            "0003",
+            &mut out,
+        )
+        .unwrap();
         assert!(out.ranges.is_empty());
-        assert_eq!(rows.seasonal.values, seasonal.to_vec());
+        assert_eq!(rows.archives[1].values, seasonal.to_vec());
     }
 
     #[test]
@@ -1963,26 +2666,32 @@ mod tests {
         for index in [1, 2] {
             archives[index].param_words[param::SMOOTHING_WINDOW] = f(0.5);
         }
-        let group = Group::find(&kinds(&archives)).unwrap();
+        let group = find(&archives);
         // Row-major, two DSs: DS 1 of SEASONAL row 2 is unknown.
         let seasonal = [1.0, 5.0, 2.0, 6.0, 4.0, rrd_nan(), 9.0, 8.0];
         let deviation = [3.0, 1.0, 1.0, 2.0, 2.0, 3.0, 6.0, 4.0];
         let mut rows = seasons(&seasonal, &deviation);
-        rows.seasonal.sources = 2;
-        rows.deviation.sources = 2;
+        rows.archives[1].sources = 2;
+        rows.archives[2].sources = 2;
         let mut out = RowQueue::default();
-        smooth(&group, &mut archives, &mut rows, "0004", &mut out);
+        smooth(
+            std::slice::from_ref(&group),
+            &mut archives,
+            &mut rows,
+            "0004",
+            &mut out,
+        )
+        .unwrap();
         // SEASONAL is left alone for both DSs, and so is the intercept.
         let bits = |values: &[f64]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
-        assert_eq!(bits(&rows.seasonal.values), bits(&seasonal));
+        assert_eq!(bits(&rows.archives[1].values), bits(&seasonal));
         assert_eq!(archives[0].cdp_prep[0].word_f64(cdp::INTERCEPT), 10.0);
         assert_eq!(archives[0].cdp_prep[1].word_f64(cdp::INTERCEPT), 10.0);
         // DEVSEASONAL is judged on its own rows and smoothed for both.
         assert!(out.ranges.iter().all(|range| range.archive == 2));
         assert_eq!(out.len(), 4);
-        let ds0: Vec<f64> = rows.deviation.values.iter().step_by(2).copied().collect();
-        let ds1: Vec<f64> = rows
-            .deviation
+        let ds0: Vec<f64> = rows.archives[2].values.iter().step_by(2).copied().collect();
+        let ds1: Vec<f64> = rows.archives[2]
             .values
             .iter()
             .skip(1)
@@ -2087,10 +2796,11 @@ mod tests {
     }
 
     #[test]
-    fn hw_archive_with_several_pdps_per_row_is_refused_untouched() {
+    fn hw_group_with_mixed_pdps_per_row_is_refused_untouched() {
+        // HW-23 is open: each Holt-Winters archive of hwimp (1 to 5) in
+        // turn with two PDPs per row, as a restored, edited dump can give
+        // it, is refused before anything is written.
         let temp = tempfile::tempdir().unwrap();
-        // Each Holt-Winters archive of hwimp (1 to 5) in turn, with two PDPs
-        // per row, as a restored, edited dump can give it.
         for archive in 1..6 {
             let path = patched(
                 temp.path(),
@@ -2102,13 +2812,21 @@ mod tests {
                 update_rrd_text(&path, None, &["1000000010:10", "1000000020:20"], false);
             match &result {
                 Err(StoreError::RrdUnsupported(message)) => {
-                    assert!(message.contains("PDP per row"), "{message}")
+                    assert!(message.contains("PDPs per row"), "{message}")
                 }
                 other => panic!("archive {archive}: {other:?}"),
             }
             assert!(rows.is_empty());
             assert_eq!(std::fs::read(&path).unwrap(), before);
         }
+        // HW-22: with every one of them at two PDPs per row the group
+        // updates.
+        let all: Vec<(usize, u64)> = (1..6)
+            .map(|archive| (rows_offset(archive) + 8, 2))
+            .collect();
+        let path = patched(temp.path(), "pdp2-all", &all);
+        let (_, result) = update_rrd_text(&path, None, &["1000000010:10", "1000000020:20"], false);
+        assert!(result.is_ok(), "{result:?}");
     }
 
     /// Row ranges as (first row, count, value bits) and summaries as
@@ -2150,9 +2868,12 @@ mod tests {
         let mut alone = vec![average()];
         let mut mixed = vec![average()];
         mixed.extend(additive_group());
+        for archive in &mut mixed[1..] {
+            archive.param_words[param::DEPENDENT] += 1;
+        }
         let alone_kinds = kinds(&alone);
         let mixed_kinds = kinds(&mixed);
-        let group = Group::find(&mixed_kinds).unwrap();
+        let group = find(&mixed);
         let mut rows = seasons(&[7.0, 8.0, 9.0, 10.0], &[5.0, 6.0, 7.0, 8.0]);
         let mut triggered = false;
         let (mut alone_rows, mut alone_summaries) = (RowQueue::default(), Vec::new());
@@ -2183,7 +2904,7 @@ mod tests {
                 &[],
                 &mut mixed_rows,
                 Some(&mut mixed_summaries),
-                Some((&group, &mut rows, &mut triggered)),
+                Some((std::slice::from_ref(&group), &mut rows, &mut triggered)),
             )
             .unwrap();
         }
@@ -2287,6 +3008,41 @@ mod tests {
                 vec![
                     (param_offset(5, param::THRESHOLD), u64::MAX),
                     (param_offset(5, param::WINDOW_LEN), 0),
+                ],
+            ),
+            (
+                "stretched-pdp-max",
+                (1..6)
+                    .map(|archive| (rows_offset(archive) + 8, u64::MAX))
+                    .collect(),
+            ),
+            (
+                "stretched-huge-rows",
+                (1..6)
+                    .flat_map(|archive| {
+                        [
+                            (rows_offset(archive) + 8, 3),
+                            (rows_offset(archive), 1 << 61),
+                        ]
+                    })
+                    .collect(),
+            ),
+            (
+                // Every archive linked to itself: detached season archives
+                // and a prediction archive reading its own words (HW-26).
+                "linked-to-self",
+                (1..6)
+                    .map(|archive| (param_offset(archive, param::DEPENDENT), archive as u64))
+                    .collect(),
+            ),
+            (
+                "detached-huge-rows",
+                vec![
+                    (param_offset(1, param::DEPENDENT), 3),
+                    (param_offset(2, param::DEPENDENT), 0),
+                    (param_offset(3, param::DEPENDENT), 0),
+                    (rows_offset(2), u64::MAX),
+                    (rows_offset(3), 1 << 61),
                 ],
             ),
             (

@@ -1374,24 +1374,23 @@ def hw_cases():
     add("update", "mhwsm10.rrd", *readings([10, *[-5, -6, -7] * 3, *["U"] * 8]),
         inputs=["mhwsm10"])
 
-    # Stage 6 (HW-22 to HW-26): files RRDtool updates but Rondi refuses or
-    # gets wrong (holt-winters.md, implementation pending).
-    pend = dict(expect="unsupported")
+    # Stage 6 (HW-22 to HW-26): several PDPs per row, several groups, other
+    # archive orders and links to the wrong type (holt-winters.md section 5).
     add("update", "hwppr2.rrd", *wave(40, start=1000000480), inputs=["hwppr2"],
-        note="HW-22", **pend)
+        note="HW-22")
     add("update", "hwppr2.rrd", *wave(30, start=1000000480, gap=(8, 13)),
-        inputs=["hwppr2"], note="HW-22", **pend)
+        inputs=["hwppr2"], note="HW-22")
     add("update", "hwppr2.rrd", "1000000480:12", "1000000630:30", "1000000660:U",
-        "1000000930:18", inputs=["hwppr2"], note="HW-22", **pend)
-    add("update", "hwtwo.rrd", *wave(40), inputs=["hwtwo"], note="HW-24", **pend)
+        "1000000930:18", inputs=["hwppr2"], note="HW-22")
+    add("update", "hwtwo.rrd", *wave(40), inputs=["hwtwo"], note="HW-24")
     add("update", "hwtwo.rrd", *wave(30, spike=(20, 23)), inputs=["hwtwo"],
-        note="HW-24", **pend)
-    # Rondi updates hwperm but reads the deviation of HW-25 differently, so
-    # FAILURES rows differ.
+        note="HW-24")
+    # FAILURES reads the deviation in file order (HW-25), which the spikes
+    # show.
     add("update", "hwperm.rrd", *wave(40, spike=(25, 27)), inputs=["hwperm"],
-        expect="divergent", note="HW-25")
+        note="HW-25")
     add("update", "hwperm.rrd", *wave(40), inputs=["hwperm"], note="HW-25")
-    add("update", "hwshift.rrd", *wave(40), inputs=["hwshift"], note="HW-26", **pend)
+    add("update", "hwshift.rrd", *wave(40), inputs=["hwshift"], note="HW-26")
     return c
 
 
