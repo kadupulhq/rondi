@@ -77,7 +77,7 @@ Each behavior change below merged to `main` with differential tests against RRDt
 2. COMPUTE data sources. The RPN engine in `crates/rondi/src/rpn/` can be reused.
 3. Non-64-bit and big-endian layouts (i386, armhf, ppc64el, s390x). This needs a layout descriptor computed for the build target, not fixed offsets.
 4. `resize` for v5. (`create --source` prefill is implemented from create.md section 12, RD-004.)
-5. A failed `tune -s`/`-S` does not raise the file to version 0004 (RD-002). EXECUTED (macOS probe).
+5. `tune` of version 0001 and 0002 files: options after a `-s`/`-S` that raised the version, and `--aberrant-reset` (RD-002).
 6. `update` of a Holt-Winters file with an unknown CF name: the CDP state of the archives before it (RD-021).
 
 ### Effort
@@ -299,7 +299,7 @@ Effort is for one engineer with IDE support, estimated at `de820e9` (58 to 82 en
 Status: partly done. Fuzz targets exist and CI replays their seeds; `RONDI_REQUIRE_ORACLE=1` makes a missing oracle fail. No upstream `tests/` job, no golden corpus, no macOS CI job.
 
 **M1: format, update, fetch byte parity (13 to 17 weeks).** All data source types including COMPUTE; all consolidation functions including Holt-Winters; non-64-bit and big-endian layouts; resize v5. Exit: seeded differential streams for every DS and CF pair give identical bytes on every target in CI; cross-continuation passes; 24 hours of fuzzing per format target without a crash; update throughput within 1.2 times upstream.
-Status: in progress. Done: legacy 0001/0002 reads, `--locking`, no per-update sync, `tune` modify forms (#91), damaged-header handling (#94), COMPUTE sources in `create`, `update` and `tune`. Holt-Winters `create`, `info`, `dump`, `update`, the `tune` options and `tune` structure changes are done. Open: Holt-Winters `update` of the files of `holt-winters.md` section 5, other layouts, resize v5, the Holt-Winters case of RD-021, the `tune -s`/`-S` version bump.
+Status: in progress. Done: legacy 0001/0002 reads, `--locking`, no per-update sync, `tune` modify forms (#91), damaged-header handling (#94), COMPUTE sources in `create`, `update` and `tune`. Holt-Winters `create`, `info`, `dump`, `update`, the `tune` options and `tune` structure changes are done. Open: Holt-Winters `update` of the files of `holt-winters.md` section 5, other layouts, resize v5, the Holt-Winters case of RD-021, `tune` of version 0001 and 0002 files.
 
 **M2: CLI parity (9 to 12 weeks).** Full pipe mode and tokenizer; all non-graph options; `rrdupdate`; `RRDCACHED_STRIPPATH`; local-fallback text; time parser; error corpus. Exit: every upstream `tests/` script that passes with upstream passes with Rondi (graph scripts wait for M5); a golden corpus of at least 2,000 argv cases matches; Cacti poller and maintenance flows pass unchanged in a disposable Kadupul install (closes RD-011 except graphs).
 Status: in progress. Done: pipe mode and tokenizer, `rrdupdate`, `RRDCACHED_STRIPPATH`, daemon address parsing (#96), restore error text (#98). Open: local fallback (RD-010), RD-022, the error corpus, and the exit criteria, none of which has been run.
