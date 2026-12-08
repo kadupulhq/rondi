@@ -316,15 +316,26 @@ PDPs per row, more rows first.
 **TM-40** (reference-source-inspection, confirmed black-box; must). New row
 *r* (counting from 0 at the oldest new row) of a target with *n'* rows and
 slot length *T* ends at *E − ((c − r) mod n')·T*, where *E* is the end of
-the target's newest slot and *c* is a row pointer. For an added archive and
+the target's newest slot, *c* is a row pointer and the remainder is taken
+in 0 to *n'* − 1 (so *c* − *r* = −1 gives *n'* − 1). For an added archive and
 for a grown archive with no deleted archive before it, *c = n' − 1*, so the
 new rows are the oldest slots of the target. For a grown archive at input
 position *j* when archives before it were deleted, *c* is the `cur_row` of
-the output archive at position *j*, which is a different archive. The
-vectors pin this (`DELRRA:0 RRA#1:+4`, `DELRRA:1 RRA#4:+5`). If there is no
-output archive at position *j*, the reference reads an unrelated value and
-the result varies between runs: a replacement may use *n' − 1* there, and
-tests do not pin it.
+the kept archive at output position *j*, which is a different archive:
+its new row count minus 1, after its own resize. When that *c* is smaller
+than *r*, the row wraps to an older slot: with *c* = 4 and *n'* = 15, new
+rows 0 to 6 end 4, 3, 2, 1, 0, 14 and 13 slots before *E*. The vectors pin
+this (`DELRRA:0 RRA#1:+4`, `DELRRA:1 RRA#4:+5`, and with the wrap
+`DELRRA:0 RRA#1:+7`, `DELRRA:0 RRA#1:+3 RRA#2:-3`,
+`DELRRA:0 RRA#1:+7 RRA#2:+1`, `DELRRA:0 RRA#6:+8`,
+`DELRRA:1 DELRRA:2 RRA#4:+10`).
+
+If output position *j* holds an added archive (kept archives come first,
+so *j* is at or past their count) or no archive at all, the reference
+reads a value it has not set, and the result varies between runs and with
+the size of the environment: usually as if *c* were 0, sometimes as if it
+were 1 to 13. A replacement may use *n' − 1* there; Rondi does, and tests
+do not pin it.
 
 **TM-41** (reference-source-inspection, confirmed black-box; must). The row
 interval is *(start − 1, end]* with *start = end − T + 1*. For one candidate
@@ -915,8 +926,8 @@ Should reproduce: TM-43, TM-44 and TM-57 (per platform), TM-55 and TM-56.
 Reference defects not to copy: TM-18 (write garbage then fail, also for
 the `COMPUTE` errors of TM-65), TM-19 (misleading duplicate-name text),
 TM-36 (crash on huge growth), TM-37 (unfilled rows after a wrapped shrink),
-the unrelated read in TM-40 when no archive sits at the grown archive's
-position, and the uninitialised bytes of TM-24 and TM-64. TM-35, TM-62,
+the unset value TM-40 reads when an added archive or no archive sits at
+the grown archive's position, and the uninitialised bytes of TM-24 and TM-64. TM-35, TM-62,
 TM-66 and TM-67 are deterministic reference defects that are reproduced.
 
 ## Known divergences
@@ -932,8 +943,8 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
   (intentional; expectation `clean-error`).
 - TM-37: both write 11 rows for `RRA#0:-4294967295`, with different row
   content (undefined in the reference; not pinned).
-- TM-40, no archive at the grown position: RRDtool's result varies between
-  runs; Rondi's is stable (not pinned).
+- TM-40, an added archive or no archive at the grown position: RRDtool's
+  result varies between runs; Rondi's is stable (not pinned).
 - TM-71, files with an archive of 0 rows: RRDtool on macOS drops the
   empty archives a structure change keeps (TM-31) and on Linux aborts
   with heap corruption; Rondi refuses such changes with the file
@@ -952,14 +963,6 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
   the file, dies from a signal or loops up to 2^31 times (safety
   divergence, ID-009; vectors `433` to `436`, `439`, `440`, `442`,
   `443`).
-- TM-40, a grown archive after a deletion, found by the random tests of
-  TM-76 and not pinned (open): when the pointer *c* of the output archive
-  at position *j* is smaller than a new row's index *r*, Rondi takes
-  (*c* − *r*) mod 2^64 mod *n'* and fills a row RRDtool leaves unknown
-  (`DELRRA:0 RRA#1:+7` with a 2-row archive at position 1); and when the
-  output archive at position *j* is an added one, RRDtool's row times
-  match a pointer of 0, not *n'* − 1 (`RRA:LAST:0.5:5:4 RRA#1:+1
-  DELRRA:0`).
 
 No other difference was found: Rondi matches the other vectors on macOS
 arm64 and, with the Linux overrides, on Linux x86_64 and aarch64, where CI
@@ -1004,8 +1007,8 @@ also runs every case live against the pinned RRDtool build.
   the version 0001 layout (`curv1`). Before they were frozen, Rondi was
   compared with RRDtool on macOS arm64 on random files (one to three
   sources, one to four archives, pointers patched in each of the forms
-  above, random structure words and `--step`, leaving out the TM-40 cases
-  above, and before the read budget of TM-77 was added): 2,000 files,
+  above, random structure words and `--step`, leaving out archives grown after a
+  deletion (TM-40), and before the read budget of TM-77 was added): 2,000 files,
   no difference; Rondi refused 26 of them by TM-77,
   where RRDtool read past the end of the file (seven, which Rondi matches
   when the file is padded with zeros) or before its start (on Linux
@@ -1016,3 +1019,11 @@ also runs every case live against the pinned RRDtool build.
   x86_64 image also in its NaN sign (TM-29) and TM-24's masked bytes.
   `scripts/gen-tune-modify-vectors.py overrides --platform linux`, run in a
   Linux container with the pinned build, records the Linux overrides.
+- TM-40 was settled on macOS arm64 by growing archives after deletions in
+  random files (one to three sources, two to seven archives, other
+  archives resized, archives added), each RRDtool run repeated with three
+  environment sizes. In the 121 files where every grown archive had a kept
+  archive at its position, RRDtool's result was stable and Rondi's file
+  matched it byte for byte (42 of them differed before the change). Where
+  an added archive or none sat there, RRDtool's result changed with the
+  environment size in 97 of 239 files (and in 25 of 50 targeted probes).
