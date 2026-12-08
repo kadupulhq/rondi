@@ -806,6 +806,30 @@ fn non_finite_label_angles_stop_the_drawing() {
         // The title, legend and axis come later and are not drawn.
         assert!(!document.contains(arrow), "{extra:?}");
     }
+    // A left label drawn before a bad right angle is kept.
+    let output = Command::new(&rondi)
+        .args(base)
+        .args([
+            "--vertical-label",
+            "V",
+            "--right-axis",
+            "1:0",
+            "--right-axis-label",
+            "R",
+            "--right-axis-label-angle",
+            "nan",
+        ])
+        .current_dir(&fixture)
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    let document = String::from_utf8(output.stdout).unwrap();
+    assert!(!output.stderr.is_empty());
+    // The left label is the last run: one glyph, `V`, in the UNIT font.
+    let last_run = document.rsplit("<g fill=").next().unwrap();
+    assert_eq!(last_run.matches("<use ").count(), 1);
+    assert!(!document.contains(arrow) && !document.contains("nan"));
     // A finite angle draws the whole graph.
     let output = Command::new(&rondi)
         .args(base)

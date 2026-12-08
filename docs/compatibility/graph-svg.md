@@ -922,6 +922,9 @@ cut document, and the exit status is 0. A non-finite angle with no label
 or an empty one changes nothing. The cut documents are the same on
 linux-aarch64, linux-x86_64 and macOS apart from glyph outlines (probes,
 no vector).
+RRDtool also stops this way for some huge finite angles (2e307, 5e307
+and 1e308, either sign, on macOS; not 1e307); where the limit lies and
+why was not settled, and Rondi draws those labels.
 
 ## 9. Platform variation
 
@@ -1034,7 +1037,8 @@ stand on the graph bottom also for `STACK`, which no vector covers. A `--y-grid`
    for stacks.
 6. **Degenerate options**: `dashes=0` (SV-31) and a negative `--border`
    (SV-23) give a Cairo error or saturated coordinates; whether Rondi
-   should reproduce them is not decided.
+   should reproduce them is not decided. Huge finite label angles
+   (SV-118) are another.
 7. **Right-axis magnitude** (SV-108): the rule is a fit to bisected
    thresholds, not a documented formula. A shift that cancels the scaled
    middle (`0.001:-0.0125` over 0..25) leaves a tiny floating-point *X*

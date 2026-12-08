@@ -852,6 +852,9 @@ mod tests {
             &axis,
         );
         assert_eq!(long[0], "€".repeat(29));
+        // Four-byte characters fill the bytes read up to the cut exactly.
+        let wide = right_labels(&accented(&format!("{}%.1lf", "😀".repeat(40))), &axis);
+        assert_eq!(wide[0], "😀".repeat(29));
         let timestamp = RightAxis {
             formatter: AxisFormatter::Timestamp,
             format: Some("aééééééééééééééé%Y"),
