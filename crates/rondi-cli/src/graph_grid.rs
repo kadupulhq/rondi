@@ -708,11 +708,11 @@ fn thousands(value: f64) -> i32 {
 }
 
 /// `value` divided by its power of 1000, written with `format`, then a
-/// space and the prefix of that power.
-fn si_label(format: &str, value: f64) -> String {
+/// space and the prefix of that power from `prefixes`.
+fn si_label(format: &str, value: f64, prefixes: &[char]) -> String {
     let power = thousands(value);
     let number = label_printf(format, value / 1000_f64.powf(f64::from(power)));
-    label_text(&format!("{number} {}", prefix(&LEFT_PREFIXES, power)))
+    label_text(&format!("{number} {}", prefix(prefixes, power)))
 }
 
 /// The left label of a logarithmic grid line.
@@ -721,7 +721,7 @@ fn log_label(value: f64, si: bool) -> String {
     // of 1000 as `%3.0f` and the prefix of SV-103.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-121.
     if si {
-        si_label("%3.0f", value)
+        si_label("%3.0f", value, &LEFT_PREFIXES)
     } else {
         label_printf("%.0e", value)
     }
@@ -808,13 +808,14 @@ impl RightAxis<'_> {
     pub(crate) fn logarithmic_label(&self, value: f64, si: bool) -> String {
         // Compatibility: under `--logarithmic` the right value is written
         // with `--right-axis-format`, else `%.0e`, else under `--units=si`
-        // in its own power of 1000 as `%4.0f` with the prefix of SV-103;
+        // in its own power of 1000 as `%4.0f` with the prefix of SV-107
+        // (`a` to `E`, `?` beyond);
         // the formatter and `--right-axis-range` are ignored.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-123.
         let right = value * self.scale + self.shift;
         match self.format {
             Some(format) => label_printf(format, right),
-            None if si => si_label("%4.0f", right),
+            None if si => si_label("%4.0f", right, &RIGHT_PREFIXES),
             None => label_printf("%.0e", right),
         }
     }
@@ -1363,6 +1364,14 @@ mod tests {
         assert_eq!(label(-2.5, 0.0, 1.0, true), "  -2  ");
         assert_eq!(label(-2.5, 0.0, 1000.0, true), "  -2 k");
         assert_eq!(label(1e30, 0.0, 1.0, true), "   1 ?");
+        // SV-123: the right prefixes stop at `a` and `E` (SV-107), while
+        // the left ones go on to `y` and `Y`.
+        assert_eq!(label(1.0, 0.0, 1e-22, true), " 100 ?");
+        assert_eq!(label(1.0, 0.0, 1e-18, true), "   1 a");
+        assert_eq!(label(1.0, 0.0, 1e18, true), "   1 E");
+        assert_eq!(label(1.0, 0.0, 1e21, true), "   1 ?");
+        assert_eq!(label(-1.0, 0.0, 1e-19, true), "-100 ?");
+        assert_eq!(log_label(1e-22, true), "100 y");
         // The format wins, also under `--units=si`; formatter and range are
         // ignored.
         let formatted = RightAxis {

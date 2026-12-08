@@ -301,6 +301,7 @@ def cases() -> list[dict]:
     log_grid_cases()
     log_data_cases()
     gradient_cases()
+    log_right_prefix_cases()
     for number, entry in enumerate(CASES, 1):
         entry['id'] = f'svg-{entry["group"]}-{number:03d}'
     return CASES
@@ -530,6 +531,19 @@ def gradient_cases() -> None:
          '--slope-mode')
     grad('-l', '0', '-u', '10', '-r', 'AREA:x#ff0000#0000ff:grad',
          '--slope-mode')
+
+
+def log_right_prefix_cases() -> None:
+    """The SI prefixes of the right labels of a logarithmic grid (SV-123),
+    which stop at `a` and `E` while the left ones go on to `y` and `Y`."""
+    def log(low: str, high: str, height: str, scale: str) -> None:
+        svg('log', 'SV-121 SV-123', 'LINE1:x#ff0000', '--logarithmic', '-l',
+            low, '-u', high, '-r', '--right-axis', scale, '--units=si',
+            lim=False, size=['-w', '120', '-h', height])
+
+    log('1e-24', '1e-15', '250', '1:0')
+    log('1e18', '1e26', '250', '1:0')
+    log('1e-20', '1e-3', '500', '-1:0')
 
 
 # ------------------------------------------------------- normalization
