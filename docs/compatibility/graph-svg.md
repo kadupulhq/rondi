@@ -883,6 +883,17 @@ labels `10` at the top and 1.03..7 draws the line 1 just below *B*
 pixel is a likely cause of the host-dependent extra labels of SV-81 and
 SV-102, but this was not checked.
 
+**SV-117** (bb; compat). Label length. Every y label, left or right, with
+any formatter, is cut to its first 29 bytes, whatever width or precision
+`--left-axis-format` or `--right-axis-format` asks for: `%28.1lf` draws
+28 glyphs, `%30.1lf`, `%-999999999.1lf` and `ab%.40lf` draw 29, and a
+two-copy `%Y-%m-%d %H:%M:%S` timestamp is cut after 29 glyphs (probes on
+linux-aarch64, linux-x86_64 and macOS, no vector). The run is then placed
+as SV-25 and SV-105 say. A label that the cut leaves blank, such as the
+first 29 bytes of `%999999999.1lf`, draws no glyph in RRDtool, and left
+glyphs that start left of the image are not drawn either; Rondi still
+writes those glyphs (not specified further).
+
 ## 9. Platform variation
 
 **SV-80** (bb; platform-specific). After normalization the documents of
@@ -954,6 +965,9 @@ extra labelled line of SV-113 on Linux aarch64 and macOS (it draws the
 Linux x86_64 result, `svg-alty-144`), the offset of about 0.002 px of
 glyph origins at angles other than multiples of 90° (SV-111,
 `svg-raxis-109`), or the right labels of the logarithmic grid (SV-110).
+Rondi writes the blank and off-image label glyphs that RRDtool leaves out
+(SV-117), and draws no y grid where an extreme `--units-exponent` or a
+range near the smallest double makes the steps of SV-112 not finite.
 `--left-axis-format` is applied only under `--alt-y-grid`, and the
 `timestamp` and `duration` left formatters are not. Not
 implemented yet (those the vectors exercise are pending in the replay test

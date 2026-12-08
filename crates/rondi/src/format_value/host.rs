@@ -59,8 +59,16 @@ pub fn host_number(spec: &NumberSpec, value: f64, decimal_point: &str) -> Field 
 /// conversion, such as `%0.10e` or `x=%.0f`; `%%` prints `%`. A format
 /// without a usable conversion is returned with only `%%` collapsed.
 pub fn printf_number(format: &str, value: f64, decimal_point: &str) -> String {
+    printf_field(format, value, decimal_point)
+        .to_string_within(u64::MAX)
+        .unwrap_or_default()
+}
+
+/// [`printf_number`] as a [`Field`], so that a huge width or precision can
+/// be measured or cut without being allocated.
+pub fn printf_field(format: &str, value: f64, decimal_point: &str) -> Field {
     let bytes = format.as_bytes();
-    let mut out = String::new();
+    let mut out = Field::new();
     let mut at = 0;
     let mut converted = false;
     while at < bytes.len() {
@@ -72,19 +80,18 @@ pub fn printf_number(format: &str, value: f64, decimal_point: &str) -> String {
             break;
         }
         if bytes.get(next + 1) == Some(&b'%') {
-            out.push('%');
+            out.push_str("%");
             at = next + 2;
             continue;
         }
         match NumberSpec::parse_prefix(&bytes[next + 1..], true) {
             Some((spec, used)) if !converted => {
-                let field = host_number(&spec, value, decimal_point);
-                out.push_str(&field.to_string_within(u64::MAX).unwrap_or_default());
+                out.append(host_number(&spec, value, decimal_point));
                 converted = true;
                 at = next + 1 + used;
             }
             _ => {
-                out.push('%');
+                out.push_str("%");
                 at = next + 1;
             }
         }
@@ -237,7 +244,7 @@ fn general_digits(magnitude: f64, precision: u64, alternate: bool, upper: bool) 
 
 #[cfg(test)]
 mod tests {
-    use super::{NanSign, host_number, non_finite, printf_number};
+    use super::{NanSign, host_number, non_finite, printf_field, printf_number};
     use crate::format_value::spec::NumberSpec;
 
     fn show(format: &str, value: f64) -> String {
@@ -311,5 +318,14 @@ mod tests {
         assert_eq!(printf_number("x=%.0f%%", 2.5, "."), "x=2%");
         assert_eq!(printf_number("%d", 2.5, "."), "%d");
         assert_eq!(printf_number("%f %f", 2.0, "."), "2.000000 %f");
+    }
+
+    #[test]
+    fn printf_field_measures_huge_widths_without_writing_them() {
+        let field = printf_field("x%999999999.1f", 2.0, ".");
+        assert_eq!(field.len(), 1_000_000_000);
+        let mut start = Vec::new();
+        field.write_prefix(&mut start, 4);
+        assert_eq!(start, b"x   ");
     }
 }

@@ -7,8 +7,10 @@
 //! and the other x rows are not known; the callers decline them.
 
 use super::graph_args::AxisFormatter;
-use super::print_format::{local_tm, locale_decimal_point, printf_double, strftime_text};
-use rondi::format_value::format_duration;
+use super::print_format::{local_tm, locale_decimal_point, strftime_text};
+use rondi::format_value::{
+    Field, Notation, NumberSpec, format_duration, host_number, printf_field,
+};
 
 /// A grid line or label position: its value or time and pixel.
 #[derive(Clone, Debug, PartialEq)]
@@ -189,6 +191,32 @@ const RIGHT_PREFIXES: [char; 13] = [
     'a', 'f', 'p', 'n', 'u', 'm', ' ', 'k', 'M', 'G', 'T', 'P', 'E',
 ];
 
+/// The most bytes of an axis label that are drawn.
+// Compatibility: axis labels are cut to their first 29 bytes, whatever
+// the format asks for; this also bounds what a huge width or precision
+// in `--left-axis-format` or `--right-axis-format` produces.
+// Provenance: black-box; docs/compatibility/graph-svg.md SV-117.
+const MOST_LABEL_BYTES: u64 = 29;
+
+/// The first [`MOST_LABEL_BYTES`] of `field`.
+fn label(field: &Field) -> String {
+    let mut bytes = Vec::new();
+    field.write_prefix(&mut bytes, MOST_LABEL_BYTES);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// `text` cut as a label is.
+fn label_text(text: &str) -> String {
+    let mut field = Field::new();
+    field.push_str(text);
+    label(&field)
+}
+
+/// `value` written with a C format, cut as a label is.
+fn label_printf(format: &str, value: f64) -> String {
+    label(&printf_field(format, value, &locale_decimal_point()))
+}
+
 /// The prefix of `power` in a table centred on power 0, `?` outside it.
 fn prefix(table: &[char], power: i32) -> char {
     let centre = (table.len() / 2) as i32;
@@ -307,7 +335,7 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
     let left_decimal = (max + step) / 1000_f64.powi(automatic_magnitude(axis)) < 10.0;
     if labelled {
         let text = |value: f64| match (axis.alternative, axis.left_format) {
-            (true, Some(format)) => printf_double(format, value),
+            (true, Some(format)) => label_printf(format, value),
             (true, None) => alternative_label(axis, label_step, value),
             (false, _) => automatic_label(axis, left_decimal, value),
         };
@@ -386,7 +414,7 @@ fn left_magnitude(axis: &YAxis<'_>) -> i32 {
 fn automatic_label(axis: &YAxis<'_>, decimal: bool, value: f64) -> String {
     let magnitude = automatic_magnitude(axis);
     let format = if decimal { "%4.1f" } else { "%4.0f" };
-    let number = printf_double(format, value / 1000_f64.powi(magnitude));
+    let number = label_printf(format, value / 1000_f64.powi(magnitude));
     if magnitude == 0 {
         return number;
     }
@@ -397,7 +425,7 @@ fn automatic_label(axis: &YAxis<'_>, decimal: bool, value: f64) -> String {
     } else {
         prefix(&LEFT_PREFIXES, magnitude)
     };
-    format!("{number} {shown}")
+    label_text(&format!("{number} {shown}"))
 }
 
 /// The minor and major steps of `--alt-y-grid`.
@@ -432,17 +460,27 @@ fn alternative_label(axis: &YAxis<'_>, label_step: f64, value: f64) -> String {
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-114.
     let magnitude = left_magnitude(axis);
     let unit = axis.base.powi(magnitude);
-    let decimals = (-(label_step / unit).log10().floor()).max(0.0) as i64;
-    let digits = (largest(axis) / unit).log10().ceil().max(1.0) as i64;
-    let width = digits + decimals + 1;
-    let number = printf_double(&format!("%{width}.{decimals}f"), value / unit);
-    if magnitude == 0 {
-        number
-    } else if value == 0.0 {
-        format!("{number}  ")
-    } else {
-        format!("{number} {}", prefix(&LEFT_PREFIXES, magnitude))
+    // Digit counts as unsigned integers: a NaN count (from a zero or
+    // infinite unit) is 0 and a huge one saturates; the label cut keeps
+    // the text short either way.
+    let count = |digits: f64| digits.max(0.0) as u64;
+    let decimals = count(-(label_step / unit).log10().floor());
+    let digits = count((largest(axis) / unit).log10().ceil()).max(1);
+    let spec = NumberSpec {
+        width: digits.saturating_add(decimals).saturating_add(1),
+        precision: Some(decimals),
+        ..NumberSpec::new(Notation::Fixed)
+    };
+    let mut text = host_number(&spec, value / unit, &locale_decimal_point());
+    if magnitude != 0 {
+        let shown = if value == 0.0 {
+            ' '
+        } else {
+            prefix(&LEFT_PREFIXES, magnitude)
+        };
+        text.push_str(&format!(" {shown}"));
     }
+    label(&text)
 }
 
 /// What the right axis labels depend on (`--right-axis` and the options
@@ -517,17 +555,22 @@ impl RightAxis<'_> {
         // 0.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-107, SV-110.
         match (self.formatter, self.format) {
-            (AxisFormatter::Numeric, Some(format)) => Some(printf_double(format, value)),
+            (AxisFormatter::Numeric, Some(format)) => Some(label_printf(format, value)),
             (AxisFormatter::Numeric, None) => {
                 let format = if decimal { "%5.1f" } else { "%5.0f" };
-                let number = printf_double(format, value / self.base.powi(magnitude));
-                Some(format!("{number} {}", prefix(&RIGHT_PREFIXES, magnitude)))
+                let number = label_printf(format, value / self.base.powi(magnitude));
+                Some(label_text(&format!(
+                    "{number} {}",
+                    prefix(&RIGHT_PREFIXES, magnitude)
+                )))
             }
-            (AxisFormatter::Timestamp, format) => Some(timestamp(format.unwrap_or(""), value)),
+            (AxisFormatter::Timestamp, format) => {
+                Some(label_text(&timestamp(format.unwrap_or(""), value)))
+            }
             (AxisFormatter::Duration, format) => {
                 format_duration(format.unwrap_or(""), value, &locale_decimal_point())
                     .ok()
-                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                    .map(|bytes| label_text(&String::from_utf8_lossy(&bytes)))
             }
         }
     }
@@ -545,7 +588,7 @@ fn timestamp(format: &str, value: f64) -> String {
     const TIME_RANGE: f64 = 9_223_372_036_854_775_808.0;
     let seconds = value.trunc();
     if !(-TIME_RANGE..TIME_RANGE).contains(&seconds) {
-        return printf_double("%.0f", value);
+        return label_printf("%.0f", value);
     }
     strftime_text(
         format,
@@ -745,6 +788,59 @@ mod tests {
             ..right(1000.0, 0.0)
         };
         assert_eq!(right_labels(&duration, &axis)[1], "0:00:10");
+    }
+
+    #[test]
+    fn labels_are_cut_to_29_bytes() {
+        let axis = axis(0.0, 25.0, 60.0);
+        for format in ["%999999999.1lf", "%-2147483648.1lf", "%.999999999lf"] {
+            let huge = RightAxis {
+                format: Some(format),
+                ..right(1.0, 0.0)
+            };
+            let shown = right_labels(&huge, &axis);
+            assert_eq!(shown.len(), 3, "{format}");
+            assert!(shown.iter().all(|text| text.len() == 29), "{format}");
+        }
+        let formatted = YAxis {
+            left_format: Some("%.40lf"),
+            ..alternative(0.0, 1.0)
+        };
+        assert_eq!(labels_of(&formatted)[1], format!("1.{}", "0".repeat(27)));
+    }
+
+    #[test]
+    fn alternative_labels_of_extreme_ranges_stay_short() {
+        // A unit of 0 or infinity, or a label step that underflows, gives
+        // digit counts that are NaN or huge; they must neither overflow
+        // nor build a long text.
+        for (min, max, exponent) in [
+            (1e-300, 2e-300, None),
+            (0.0, 1e300, None),
+            (0.0, 25.0, Some(3000)),
+            (0.0, 25.0, Some(-3000)),
+            (0.0, 25.0, Some(300)),
+        ] {
+            let extreme = YAxis {
+                units_exponent: exponent,
+                ..alternative(min, max)
+            };
+            for step in [0.0, f64::MIN_POSITIVE, 1e-320, 1.0, f64::INFINITY] {
+                let text = alternative_label(&extreme, step, max);
+                assert!(
+                    text.len() <= 29,
+                    "{min}..{max} {exponent:?} {step}: {text:?}"
+                );
+            }
+            if let Some(grid) = y_grid(&extreme) {
+                assert!(
+                    grid.lines
+                        .iter()
+                        .filter_map(|line| line.label.as_ref())
+                        .all(|text| text.len() <= 29)
+                );
+            }
+        }
     }
 
     #[test]
