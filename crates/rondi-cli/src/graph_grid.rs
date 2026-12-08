@@ -317,10 +317,15 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
     // in units of the SI magnitude of the range, is a whole number of
     // tenths; the others are left out, labelled or not.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-102.
-    let tenths = |value: f64| !automatic || whole_tenths(value, largest(axis));
+    let every = if automatic {
+        tenth_lines(step, largest(axis))
+    } else {
+        Every::All
+    };
     let mut lines: Vec<Line> = (first..=last)
+        .filter(|&index| every.keeps(index))
         .map(|index| index as f64 * step)
-        .filter(|&value| drawn(value) && tenths(value))
+        .filter(|&value| drawn(value))
         .map(|value| {
             let ratio = value / label_step;
             Line {
@@ -433,27 +438,56 @@ fn inside_graph(axis: &YAxis<'_>, value: f64) -> bool {
     let offset = value - axis.min;
     let per_unit = height / (axis.max - axis.min);
     // Compatibility: the row is the bottom minus the offset times the
-    // pixels per unit. The aarch64 builds (macOS and Linux) round that
-    // product and the subtraction once, x86_64 rounds each, so a line
-    // at the top edge can fall a rounding error above it on one host
-    // and exactly on it on another.
+    // pixels per unit. RRDtool on aarch64 hosts (macOS and Linux) rounds
+    // that product and the subtraction once, on x86_64 each, so a line at
+    // the top edge can fall a rounding error above it on one host and
+    // exactly on it on another; Rondi rounds as its target does.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-81.
     let row = if cfg!(target_arch = "aarch64") {
         (-offset).mul_add(per_unit, bottom)
     } else {
         bottom - offset * per_unit
     };
-    // Compatibility: a major line up to half a pixel below the bottom
-    // still counts, one above the top does not.
+    // Compatibility: only the top edge bounds the test, so a line drawn up
+    // to half a pixel below the bottom (SV-116) counts as inside.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-102.
     row >= top
 }
 
-/// Whether `value` is a whole number of tenths in the units of the SI
-/// magnitude of `largest` (SV-102).
-fn whole_tenths(value: f64, largest: f64) -> bool {
-    let tenths = value / 1000_f64.powi(si_magnitude(largest)) * 10.0;
-    !tenths.is_finite() || (tenths - tenths.round()).abs() < 1e-6
+/// Which multiples of the step the automatic grid draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Every {
+    All,
+    /// Only multiples of this many steps.
+    Nth(i64),
+    /// Only the line at 0.
+    Zero,
+}
+
+impl Every {
+    fn keeps(self, index: i64) -> bool {
+        match self {
+            Self::All => true,
+            Self::Nth(count) => index.rem_euclid(count) == 0,
+            Self::Zero => index == 0,
+        }
+    }
+}
+
+/// The lines whose value is a whole number of tenths of the SI unit of
+/// `largest` (SV-102), as multiples of `step`.
+fn tenth_lines(step: f64, largest: f64) -> Every {
+    // A step of 1, 2 or 5 times a power of ten below a tenth divides it, so
+    // the kept lines are every so many steps; counting them avoids the
+    // rounding of the line values of very short ranges.
+    let steps = (0.1 * 1000_f64.powi(si_magnitude(largest)) / step).round();
+    if !steps.is_finite() || steps <= 1.0 {
+        Every::All
+    } else if steps >= 1e15 {
+        Every::Zero
+    } else {
+        Every::Nth(steps as i64)
+    }
 }
 
 /// The larger magnitude of the two ends of the range.
@@ -468,8 +502,7 @@ fn automatic_magnitude(axis: &YAxis<'_>) -> i32 {
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-103, SV-109.
     match axis.units_exponent {
         Some(exponent) => exponent / 3,
-        None if largest(axis) > 0.0 => (largest(axis).log10() / 3.0).floor() as i32,
-        None => 0,
+        None => si_magnitude(largest(axis)),
     }
 }
 
@@ -1080,6 +1113,9 @@ mod tests {
             assert_eq!(grid.lines.len(), 1, "{min}..{max}");
         }
         assert_eq!(y_grid(&axis(100.0, 105.0, 60.0)).unwrap().lines.len(), 11);
+        // Lines are counted, not compared by value, so a span of 1e-7 at 1
+        // keeps only the line 1.0 as RRDtool does.
+        assert_eq!(y_grid(&axis(1.0, 1.0000001, 60.0)).unwrap().lines.len(), 1);
         // The SI magnitude decides, not `--units-exponent`.
         let raw_units = YAxis {
             units_exponent: Some(0),
