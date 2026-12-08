@@ -408,3 +408,48 @@
 406-base-rra-devpredict-5-1	base	same	RRA:DEVPREDICT:5:1
 407-base-rra-failures-5-2-3-1	base	same	RRA:FAILURES:5:2:3:1
 408-base-rra-seasonal-4-0-2-1-rra-average-0-5-1-3	base	same	RRA:SEASONAL:4:0.2:1	RRA:AVERAGE:0.5:1:3
+409-curpast-rra-0-0	curpast	same	RRA#0:+0
+410-curpast-rra-0-3	curpast	same	RRA#0:+3
+411-curpast-rra-0-4	curpast	same	RRA#0:-4
+412-curpast-rra-1-5	curpast	same	RRA#1:+5
+413-curpast-rra-average-0-5-1-14	curpast	same	RRA:AVERAGE:0.5:1:14
+414-curpast-rra-max-0-5-5-4	curpast	same	RRA:MAX:0.5:5:4
+415-curpast-rra-average-0-5-5-4	curpast	same	RRA:AVERAGE:0.5:5:4
+416-curpast-rra-average-0-5-3-6	curpast	same	RRA:AVERAGE:0.5:3:6
+417-curpast-rra-min-0-5-3-6	curpast	same	RRA:MIN:0.5:3:6
+418-curpast-delrra-1	curpast	same	DELRRA:1
+419-curpast-del-h	curpast	same	DEL:h
+420-curpast-ds-x-gauge-120-u-u	curpast	same	DS:x:GAUGE:120:U:U
+421-curpast-step-30-rra-0-0	curpast	same	--step	30	RRA#0:+0
+422-curpast-step-20-rra-average-0-5-6-4	curpast	same	--step	20	RRA:AVERAGE:0.5:6:4
+423-curwrap-rra-0-0	curwrap	same	RRA#0:+0
+424-curwrap-rra-0-3	curwrap	same	RRA#0:+3
+425-curwrap-rra-2-3	curwrap	same	RRA#2:+3
+426-curwrap-rra-max-0-5-5-4	curwrap	same	RRA:MAX:0.5:5:4
+427-curwrap-rra-average-0-5-5-4	curwrap	same	RRA:AVERAGE:0.5:5:4
+428-curwrap-rra-average-0-5-3-6	curwrap	same	RRA:AVERAGE:0.5:3:6
+429-curwrap-rra-max-0-5-2-8	curwrap	same	RRA:MAX:0.5:2:8
+430-curwrap-delrra-0	curwrap	same	DELRRA:0
+431-curwrap-step-30-rra-0-0	curwrap	same	--step	30	RRA#0:+0
+432-curlong-rra-0-0	curlong	same	RRA#0:+0
+433-curlong-rra-average-0-5-3-6	curlong	clean-error	RRA:AVERAGE:0.5:3:6
+434-curlong-rra-last-0-5-3-6	curlong	clean-error	RRA:LAST:0.5:3:6
+435-curlong-rra-max-0-5-5-4	curlong	clean-error	RRA:MAX:0.5:5:4
+436-curlong-rra-average-0-5-4-5	curlong	clean-error	RRA:AVERAGE:0.5:4:5
+437-curout-rra-0-0	curout	same	RRA#0:+0
+438-curout-rra-min-0-5-1-8	curout	same	RRA:MIN:0.5:1:8
+439-curout-rra-max-0-5-5-4	curout	clean-error	RRA:MAX:0.5:5:4
+440-curout-rra-last-0-5-5-4	curout	clean-error	RRA:LAST:0.5:5:4
+441-cureof-rra-0-0	cureof	same	RRA#0:+0
+442-cureof-rra-average-0-5-2-7	cureof	clean-error	RRA:AVERAGE:0.5:2:7
+443-cureof-rra-max-0-5-4-3	cureof	clean-error	RRA:MAX:0.5:4:3
+444-foldall-rra-last-0-5-4-5	foldall	same	RRA:LAST:0.5:4:5
+445-foldall-rra-min-0-5-4-5	foldall	same	RRA:MIN:0.5:4:5
+446-curv1-s-0-5-b-a-rra-0-0	curv1	same	-s	0.5	-b	a	RRA#0:+0
+447-curv1-s-0-5-b-a-rra-0-3	curv1	same	-s	0.5	-b	a	RRA#0:+3
+448-curv1-s-0-5-b-a-rra-average-0-5-2-5	curv1	same	-s	0.5	-b	a	RRA:AVERAGE:0.5:2:5
+449-curv1-s-0-5-b-a-b-a-rra-max-0-5-1-9	curv1	same	-s	0.5	-b	a	-b	a	RRA:MAX:0.5:1:9
+450-curv1-s-0-5-b-a-del-b	curv1	same	-s	0.5	-b	a	DEL:b
+451-curv1-s-0-5-b-a-step-30-rra-0-0	curv1	same	-s	0.5	-b	a	--step	30	RRA#0:+0
+452-curv1-s-0-5-b-a-step-20-del-zz	curv1	same	-s	0.5	-b	a	--step	20	DEL:zz
+453-curv1-s-0-5-b-b-rra-last-0-5-5-4	curv1	same	-S	0.5	-b	b	RRA:LAST:0.5:5:4

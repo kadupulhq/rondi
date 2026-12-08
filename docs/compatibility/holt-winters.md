@@ -682,7 +682,10 @@ where only step 3 changes the file, and a second `-b` starts from the
 moved bytes, so each moves the CDP state again (vectors `243` to `245`,
 `247`, `249`, `258`, `259`, `262` to `264`, `266`, `268`, `277`, `278`,
 `283` to `286`). The version text does not matter: the same
-happens after `-s` raised it.
+happens after `-s` raised it. Structure words then read the moved bytes
+in archive 0's `cur_row` as [`tune-modify.md`](tune-modify.md) TM-76
+says; with a classic archive last they are a double far past the row
+count (vectors `446` to `453` there).
 
 When a row value of step 2, 8 bytes later, would end past the end of the
 file (in a file with no bytes after its rows: the DS is the last one and a
@@ -1144,8 +1147,8 @@ variant (`mhwtune`) with patched NaN counts (`hwtunen`, `mhwtunen`), and
 `hwnone` with the version fields `3`, ` 3`, `+3`, `3x`, `-3`, `0003X` and
 `3` NUL `XYZ`. Before the cases were frozen, the same
 options and words were probed on these files and on version `xy` copies:
-every result Rondi gives matches RRDtool on macOS arm64 except ID-007,
-ID-008 and TM-76, and a `DS:` word after `-s` matched apart from the
+every result Rondi gives matches RRDtool on macOS arm64 except ID-007 and
+ID-008, and a `DS:` word after `-s` matched apart from the
 bytes TM-24 masks. The Linux overrides of `299` were recorded in the
 `rondi-oracle` images for x86_64 and aarch64; on those builds no other
 case from `243` on differs from macOS arm64.
