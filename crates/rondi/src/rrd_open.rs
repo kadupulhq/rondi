@@ -328,11 +328,31 @@ pub(crate) fn read_info(file: &mut File, path: &Path) -> Result<RrdInfo, StoreEr
     read_info_and_header(file, path).map(|(info, _, _)| info)
 }
 
+/// [`read_info`] with the live head length a `tune` command pinned when it
+/// first read the file (`TuneLayout`), whatever version the file now holds.
+pub(crate) fn read_info_pinned(
+    file: &File,
+    path: &Path,
+    live_head_len: usize,
+) -> Result<RrdInfo, StoreError> {
+    read_info_with(file, path, Some(live_head_len)).map(|(info, _, _)| info)
+}
+
 /// [`read_info`], also returning the header bytes (`0..header_size`) and the
 /// file length, for callers that rewrite the header in place.
 pub(crate) fn read_info_and_header(
     file: &File,
     path: &Path,
+) -> Result<(RrdInfo, Vec<u8>, u64), StoreError> {
+    read_info_with(file, path, None)
+}
+
+/// The reader behind [`read_info_and_header`]; `pinned` replaces the live
+/// head length the stored version selects.
+fn read_info_with(
+    file: &File,
+    path: &Path,
+    pinned: Option<usize>,
 ) -> Result<(RrdInfo, Vec<u8>, u64), StoreError> {
     if !cfg!(all(target_pointer_width = "64", target_endian = "little")) {
         return Err(StoreError::RrdUnsupported(
@@ -390,11 +410,11 @@ pub(crate) fn read_info_and_header(
             lossy(&version_text)
         )));
     }
-    let live_head_len = if version < FIRST_USEC_VERSION {
+    let live_head_len = pinned.unwrap_or(if version < FIRST_USEC_VERSION {
         OLD_LIVE_HEAD_LEN
     } else {
         LIVE_HEAD_LEN
-    };
+    });
 
     let ds_count = head.u64(DS_COUNT_AT)?;
     let rra_count = head.u64(RRA_COUNT_AT)?;

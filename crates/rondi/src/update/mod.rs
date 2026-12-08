@@ -2052,7 +2052,8 @@ mod tests {
             false,
         )
         .unwrap();
-        crate::modify_rrd_file(path, words, -1).unwrap();
+        let layout = crate::TuneLayout::of(&crate::inspect_rrd_file(path).unwrap());
+        crate::modify_rrd_file(path, words, -1, layout).unwrap();
     }
 
     /// The value of source `source` in each row one update command stores.

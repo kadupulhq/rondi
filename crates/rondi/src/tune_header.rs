@@ -11,8 +11,8 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 
 use crate::rrd_binary::{
-    DS_DEF_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RrdFileLock, RrdInfo, STAT_HEAD_LEN, open_rrd_write,
-    read_info, rrd_nan,
+    DS_DEF_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RrdFileLock, RrdInfo, STAT_HEAD_LEN, TuneLayout,
+    open_rrd_write, read_info_pinned, rrd_nan,
 };
 use crate::storage::StoreError;
 
@@ -279,9 +279,14 @@ impl Tuned<'_> {
     }
 }
 
-/// Applies `options` to the RRD at `path`, in order.
-pub fn tune_header(path: &Path, options: &[HeaderOption]) -> Result<(), StoreError> {
-    tune_header_file(open_rrd_write(path)?, path, options)
+/// Applies `options` to the RRD at `path`, in order, reading the file in
+/// the `layout` the command first read it with.
+pub fn tune_header(
+    path: &Path,
+    options: &[HeaderOption],
+    layout: TuneLayout,
+) -> Result<(), StoreError> {
+    tune_header_file(open_rrd_write(path)?, path, options, layout)
 }
 
 /// [`tune_header`] on a file the caller opened read-write. `path` names it
@@ -290,10 +295,11 @@ pub fn tune_header_file(
     file: File,
     path: &Path,
     options: &[HeaderOption],
+    layout: TuneLayout,
 ) -> Result<(), StoreError> {
     let mut file = RrdFileLock::exclusive(file)?;
     file.seek(SeekFrom::Start(0))?;
-    let info = read_info(&mut file, path)?;
+    let info = read_info_pinned(&file, path, layout.live_head_len())?;
     let mut tuned = Tuned {
         file: &mut file,
         info,

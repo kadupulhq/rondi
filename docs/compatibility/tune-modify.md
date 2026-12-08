@@ -774,10 +774,44 @@ or non-dividing step fails as TM-50 says, and `--step` without an
 operation word changes nothing, as for any file (vectors `402` and `403`,
 which Rondi already matches).
 
+## 13. File versions
+
+**TM-75** (black-box; must). Structure words need a stored version, read
+as `open.md` OP-6 reads it (the text up to the first NUL, as C `atoi`),
+of 3, 4 or 5 at the time they run; `3`, ` 3`, `+3`, `3x` and `0005`
+pass. Any other value, `0001`, `0002`, `-3` and `xy` among them, fails
+with `direct modification is only supported for version 3, 4 or 5 of RRD
+files. Consider to dump/restore before retrying a modification` and the
+file unchanged, after the options of the same command have been applied.
+The version that counts is the one the options left: `-s` and `-S` raise a
+version 0001 or 0002 file to `0004` first (`holt-winters.md` HW-34a), and
+the words then read the file in the layout it was opened with (HW-34b),
+writing a version 0003 layout file whose live head holds the stored last
+update and 0 microseconds. The written version is the stored text up to
+its first NUL, padded with NULs (TM-21): `3`, ` 3` and `3x` stay as they
+are, and `3` NUL `XYZ` is written as `3` (vectors `293` to `298`, `300`).
+
+A version field whose 5 bytes hold no NUL (`0003X`) overflows RRDtool's
+copy of it: on macOS the process is stopped, on Linux the file is
+rewritten with the text `0003X`. Rondi refuses it with `unsupported RRD
+operation: tune cannot change the structure of RRD version 0003X` and the
+file unchanged (`COMPATIBILITY_DEFECTS.md` ID-008; vector `299`,
+expectation `clean-error`).
+
+**TM-76** (black-box; open). A kept archive whose `cur_row` is not below
+its row count (a damaged file, or the first archive after HW-35a moved
+the CDP state over it) is accepted by RRDtool: its rows are read for
+TM-27 at the positions ((`cur_row` + 1 + *i*) mod 2^64) mod *n* for
+*i* = 0 to *n* − 1, so `cur_row` = 2^64 − 5 with *n* = 10 reads rows 2,
+3, 4, 5, 0, 1, 2, 3, 4, 5. How back-fill (TM-38 to TM-47) treats such an
+archive was not settled. Rondi refuses every structure change of such a
+file with `invalid RRD file: archive row pointer out of range` and the
+file unchanged.
+
 ## Summary by class
 
 Must reproduce exactly: TM-1 to TM-17, TM-20 to TM-35, TM-38 to TM-42,
-TM-45 to TM-54, TM-58, TM-59, TM-61 to TM-67 and TM-68 to TM-74. Where
+TM-45 to TM-54, TM-58, TM-59, TM-61 to TM-67, TM-68 to TM-74 and TM-75. Where
 these touch file bytes the vectors compare whole files, masking only
 TM-24's, TM-64's and TM-72's bytes and folding x86_64 NaN signs (TM-29).
 
@@ -815,6 +849,11 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
 - TM-65 item 4: as for TM-18, Rondi reports a failing `COMPUTE` expression
   without writing the file (intentional; 22 vectors, expectation
   `refuse`).
+- TM-75, a version field without a NUL: Rondi refuses where RRDtool
+  overflows a buffer (safety divergence, ID-008; `holt-winters.md`
+  vector `299`).
+- TM-76: Rondi refuses structure changes of a file with a `cur_row` at or
+  past its row count, which RRDtool rewrites (open).
 
 No other difference was found: Rondi matches the other vectors on macOS
 arm64 and, with the Linux overrides, on Linux x86_64 and aarch64, where CI

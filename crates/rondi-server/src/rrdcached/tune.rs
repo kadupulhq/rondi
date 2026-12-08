@@ -78,20 +78,23 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
         Err(error) => return got(&super::service::opening(&joined, &error)),
     };
     let path = Path::new(OsStr::from_bytes(&joined));
-    // The file must be a readable RRD before any option is read.
-    if let Err(error) = file
+    // The file must be a readable RRD before any option is read; its
+    // layout then stays the one read here (HW-34b).
+    let layout = match file
         .try_clone()
         .map_err(rondi::StoreError::from)
         .and_then(|reader| rondi::inspect_rrd_open_file(reader, path))
     {
-        return named(error.to_string());
-    }
+        Ok(info) => rondi::TuneLayout::of(&info),
+        Err(error) => return named(error.to_string()),
+    };
     // Every option writes when it is read, through its own handle on the
     // file (TH-1, TH-2, HW-30 to HW-35).
     let mut file_tune = FileTune {
         file: &file,
         path,
         new_step: -1,
+        layout,
     };
     let operands = match read_options(&words[1.min(words.len())..], &mut file_tune) {
         Ok(operands) => operands,
@@ -102,7 +105,7 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
     // The first operand is the file name of `rrdtool tune`'s argument
     // vector; the request's own file name is the one changed.
     let changes = operands.get(1..).unwrap_or_default();
-    match change_structure(&target, file, changes, new_step) {
+    match change_structure(&target, file, changes, new_step, layout) {
         Ok(()) => Answer::Done(b"0 Success\n".to_vec()),
         Err(text) => named(text),
     }
@@ -116,13 +119,14 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
 // Rondi policy (RC-92): where the reference writes a partly parsed data
 // source after a `DS:` word fails to parse (TM-18), the file is left
 // unchanged; Rondi's own refusals (a consolidation function it does not
-// know, old file versions, the size limit) are reported as errors
+// know, a version field without a NUL (ID-008), the size limit) are reported as errors
 // instead of being answered with success.
 fn change_structure(
     target: &Target,
     file: std::fs::File,
     words: &[&Vec<u8>],
     new_step: i32,
+    layout: rondi::TuneLayout,
 ) -> Result<(), String> {
     if words.is_empty() {
         return Ok(());
@@ -151,6 +155,7 @@ fn change_structure(
         rondi::DAEMON_CREATE_MAX_BYTES,
         // Under -B no link is followed (RC-31).
         matches!(target, Target::Path(_)),
+        layout,
     ) {
         Ok(()) => Ok(()),
         Err(error) if refused_by_rondi(&error) => Err(error.to_string()),
@@ -190,6 +195,8 @@ struct FileTune<'a> {
     path: &'a Path,
     /// The last `--step` value, read as C `atoi`; -1 when none was given.
     new_step: i32,
+    /// The layout the file was first read with (HW-34b).
+    layout: rondi::TuneLayout,
 }
 
 impl FileTune<'_> {
@@ -198,18 +205,20 @@ impl FileTune<'_> {
     }
 
     fn header(&self, option: HeaderOption) -> Result<(), String> {
-        rondi::tune_header_file(self.handle()?, self.path, &[option])
+        rondi::tune_header_file(self.handle()?, self.path, &[option], self.layout)
             .map_err(|error| error.to_string())
     }
 
     fn holt_winters(&self, option: HwTuneOption) -> Result<(), String> {
-        rondi::tune_holt_winters_file(self.handle()?, self.path, &[option])
+        rondi::tune_holt_winters_file(self.handle()?, self.path, &[option], self.layout)
             .map_err(|error| error.to_string())
     }
 
     /// HW-35: the name is looked up after the renames written so far.
     fn aberrant_reset(&self, name: &str) -> Result<(), String> {
-        let info = rondi::inspect_rrd_open_file(self.handle()?, self.path)
+        let info = self
+            .layout
+            .inspect(self.handle()?, self.path)
             .map_err(|error| error.to_string())?;
         let source = rondi::find_data_source(&info, name).map_err(|error| error.to_string())?;
         self.holt_winters(HwTuneOption::AberrantReset(source))

@@ -242,3 +242,61 @@
 240-hwnonev5-rrd-s-x	same	-	hwnonev5	tune	hwnonev5.rrd	-S	x
 241-hwnonexy-rrd-s-0-5	same	-	hwnonexy	tune	hwnonexy.rrd	-s	0.5
 242-hwnonexy-rrd-s-x	same	-	hwnonexy	tune	hwnonexy.rrd	-S	x
+243-hwtunev1-rrd-b-x	same	-	hwtunev1	tune	hwtunev1.rrd	-b	x
+244-hwtunev1-rrd-b-y	same	-	hwtunev1	tune	hwtunev1.rrd	-b	y
+245-hwtunev1-rrd-b-x-b-y	same	-	hwtunev1	tune	hwtunev1.rrd	-b	x	-b	y
+246-hwtunev1-rrd-s-0-5-x-0-4	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	-x	0.4
+247-hwtunev1-rrd-s-0-5-b-x	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	-b	x
+248-hwtunev1-rrd-s-0-5-s-0-3-p-3	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	-S	0.3	-p	3
+249-hwtunev1-rrd-s-0-5-r-x-z-b-z	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	-r	x:z	-b	z
+250-hwtunev1-rrd-s-0-5-d-x-counter	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	-d	x:COUNTER
+251-hwtunev1-rrd-s-0-5-h-x-5-i-x-0-a-x-9	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	-h	x:5	-i	x:0	-a	x:9
+252-hwtunev1-rrd-s-0-5-del-y	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	DEL:y
+253-hwtunev1-rrd-s-0-5-rra-0-2	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	RRA#0:+2
+254-hwtunev1-rrd-s-0-5-rra-1-3	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	RRA#1:-3
+255-hwtunev1-rrd-s-0-5-rra-average-0-5-1-5	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	RRA:AVERAGE:0.5:1:5
+256-hwtunev1-rrd-s-0-5-delrra-0	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	DELRRA:0
+257-hwtunev1-rrd-s-0-5-t-5-rra-0-0	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	-t	5	RRA#0:+0
+258-hwtunev1-rrd-s-0-5-b-x-rra-0-0	same	-	hwtunev1	tune	hwtunev1.rrd	-s	0.5	-b	x	RRA#0:+0
+259-hwtunev1-rrd-s-0-5-b-y-del-x	same	-	hwtunev1	tune	hwtunev1.rrd	-S	0.5	-b	y	DEL:x
+260-hwtunev1-rrd-rra-0-0	same	-	hwtunev1	tune	hwtunev1.rrd	RRA#0:+0
+261-hwtunev1-rrd-s-1-5-rra-0-0	same	-	hwtunev1	tune	hwtunev1.rrd	-s	1.5	RRA#0:+0
+262-hwtunev2-rrd-b-x	same	-	hwtunev2	tune	hwtunev2.rrd	-b	x
+263-hwtunev2-rrd-b-y	same	-	hwtunev2	tune	hwtunev2.rrd	-b	y
+264-hwtunev2-rrd-b-x-b-y	same	-	hwtunev2	tune	hwtunev2.rrd	-b	x	-b	y
+265-hwtunev2-rrd-s-0-5-x-0-4	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	-x	0.4
+266-hwtunev2-rrd-s-0-5-b-x	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	-b	x
+267-hwtunev2-rrd-s-0-5-s-0-3-p-3	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	-S	0.3	-p	3
+268-hwtunev2-rrd-s-0-5-r-x-z-b-z	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	-r	x:z	-b	z
+269-hwtunev2-rrd-s-0-5-d-x-counter	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	-d	x:COUNTER
+270-hwtunev2-rrd-s-0-5-h-x-5-i-x-0-a-x-9	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	-h	x:5	-i	x:0	-a	x:9
+271-hwtunev2-rrd-s-0-5-del-y	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	DEL:y
+272-hwtunev2-rrd-s-0-5-rra-0-2	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	RRA#0:+2
+273-hwtunev2-rrd-s-0-5-rra-1-3	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	RRA#1:-3
+274-hwtunev2-rrd-s-0-5-rra-average-0-5-1-5	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	RRA:AVERAGE:0.5:1:5
+275-hwtunev2-rrd-s-0-5-delrra-0	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	DELRRA:0
+276-hwtunev2-rrd-s-0-5-t-5-rra-0-0	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	-t	5	RRA#0:+0
+277-hwtunev2-rrd-s-0-5-b-x-rra-0-0	same	-	hwtunev2	tune	hwtunev2.rrd	-s	0.5	-b	x	RRA#0:+0
+278-hwtunev2-rrd-s-0-5-b-y-del-x	same	-	hwtunev2	tune	hwtunev2.rrd	-S	0.5	-b	y	DEL:x
+279-hwtunev2-rrd-rra-0-0	same	-	hwtunev2	tune	hwtunev2.rrd	RRA#0:+0
+280-hwtunev2-rrd-s-1-5-rra-0-0	same	-	hwtunev2	tune	hwtunev2.rrd	-s	1.5	RRA#0:+0
+281-hwfailv1-rrd-s-0-5-w-9	same	-	hwfailv1	tune	hwfailv1.rrd	-s	0.5	-w	9
+282-hwfailv1-rrd-s-0-5-f-2	same	-	hwfailv1	tune	hwfailv1.rrd	-s	0.5	-f	2
+283-hwfailv1-rrd-b-x-w-9	same	-	hwfailv1	tune	hwfailv1.rrd	-b	x	-w	9
+284-hwfailv1-rrd-b-x-f-2-b-x	same	-	hwfailv1	tune	hwfailv1.rrd	-b	x	-f	2	-b	x
+285-hwnonev1-rrd-b-x	same	-	hwnonev1	tune	hwnonev1.rrd	-b	x
+286-hwlastv1-rrd-b-x	same	-	hwlastv1	tune	hwlastv1.rrd	-b	x
+287-hwlast-rrd-b-y	same	-	hwlast	tune	hwlast.rrd	-b	y
+288-hwlastv1-rrd-b-y	divergent	ID-007	hwlastv1	tune	hwlastv1.rrd	-b	y
+289-hwlastv1-rrd-s-0-5-b-y	divergent	ID-007	hwlastv1	tune	hwlastv1.rrd	-s	0.5	-b	y
+290-hwtunen-rrd-b-x	same	-	hwtunen	tune	hwtunen.rrd	-b	x
+291-hwtunen-rrd-b-y	same	-	hwtunen	tune	hwtunen.rrd	-b	y
+292-mhwtunen-rrd-b-x	same	-	mhwtunen	tune	mhwtunen.rrd	-b	x
+293-hwnonever3-rrd-rra-0-1	same	-	hwnonever3	tune	hwnonever3.rrd	RRA#0:+1
+294-hwnoneversp3-rrd-rra-0-1	same	-	hwnoneversp3	tune	hwnoneversp3.rrd	RRA#0:+1
+295-hwnoneverp3-rrd-rra-0-1	same	-	hwnoneverp3	tune	hwnoneverp3.rrd	RRA#0:+1
+296-hwnonever3x-rrd-rra-0-1	same	-	hwnonever3x	tune	hwnonever3x.rrd	RRA#0:+1
+297-hwnoneverm3-rrd-rra-0-1	same	-	hwnoneverm3	tune	hwnoneverm3.rrd	RRA#0:+1
+298-hwnonexy-rrd-rra-0-1	same	-	hwnonexy	tune	hwnonexy.rrd	RRA#0:+1
+299-hwnonever0003x-rrd-rra-0-1	clean-error	ID-008	hwnonever0003x	tune	hwnonever0003x.rrd	RRA#0:+1
+300-hwnoneverpad-rrd-rra-0-1	same	-	hwnoneverpad	tune	hwnoneverpad.rrd	RRA#0:+1

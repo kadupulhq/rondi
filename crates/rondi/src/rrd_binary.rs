@@ -265,6 +265,42 @@ pub fn inspect_rrd_open_file(file: File, path: &Path) -> Result<RrdInfo, StoreEr
     read_info(&mut file, path)
 }
 
+/// The layout a `tune` command reads its file with: the one the file's
+/// version selected when the command first opened it. `--smoothing-window`
+/// and `--smoothing-window-deviation` can raise a version 0001 or 0002 file
+/// to `0004`; the options and structure words after them still read it
+/// with the 8-byte live head (docs/compatibility/holt-winters.md HW-34b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TuneLayout {
+    live_head_len: usize,
+}
+
+impl TuneLayout {
+    /// The layout `info` was read with.
+    pub fn of(info: &RrdInfo) -> Self {
+        Self {
+            live_head_len: info.live_head_len,
+        }
+    }
+
+    pub(crate) fn live_head_len(self) -> usize {
+        self.live_head_len
+    }
+
+    /// Reads the header of the file at `path` in this layout.
+    pub fn inspect_path(self, path: &Path) -> Result<RrdInfo, StoreError> {
+        self.inspect(open_rrd_read(path)?, path)
+    }
+
+    /// Reads the header of `file`, which the caller opened, in this layout.
+    /// `path` names it in errors.
+    pub fn inspect(self, file: File, path: &Path) -> Result<RrdInfo, StoreError> {
+        let mut file = RrdFileLock::shared(file)?;
+        file.seek(SeekFrom::Start(0))?;
+        read_info_pinned(&file, path, self.live_head_len)
+    }
+}
+
 /// Refuses an archive whose rows, sized without wrapping, do not fit in the
 /// file. RRDtool accepts such a file because it checks only the wrapped
 /// total; the readers that walk every row then hang or read outside the
@@ -316,7 +352,7 @@ pub use crate::rrd_fetch::{
 
 // The reader that opens and checks a file lives in `rrd_open`.
 pub(crate) use crate::rrd_open::{
-    open_rrd_read, read_info, read_info_and_header, rrd_strerror, version_number,
+    open_rrd_read, read_info, read_info_and_header, read_info_pinned, rrd_strerror, version_number,
 };
 
 /// A descriptor holding RRDtool's whole-file `fcntl` lock.

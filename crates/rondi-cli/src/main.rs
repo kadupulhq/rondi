@@ -4563,9 +4563,16 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         return tune_through_daemon(&address, &filename, &tune_daemon_words(&first_pass));
     }
     ensure_rrd_file_exists(std::path::Path::new(&filename))?;
-    rondi::inspect_rrd_file(&filename)?;
+    // Compatibility: every option and structure word reads the file in the
+    // layout it had when the command opened it, even after `-s` or `-S`
+    // raised a version 0001 or 0002 file to 0004.
+    // Provenance: black-box; docs/compatibility/holt-winters.md HW-34b.
+    let layout = rondi::TuneLayout::of(&rondi::inspect_rrd_file(&filename)?);
     // --step feeds handle_modify's stretch.
-    let mut state = TuneState { newstep: -1 };
+    let mut state = TuneState {
+        newstep: -1,
+        layout,
+    };
     // The second pass sees the options before the operands, so a trailing
     // short option without a value takes the file name as its value there.
     let second_words = first_pass.rearranged();
@@ -4577,7 +4584,7 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
     // Only reached when an option consumed the file name.
     if options.operands().is_empty() {
-        print_tune_data_sources(&filename)?;
+        print_tune_data_sources(&filename, layout)?;
     }
 
     // The words after the file name are all classified and parsed before
@@ -4587,7 +4594,7 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         structure_ops.push(rondi::RrdStructureOp::parse(argument)?);
     }
     if !structure_ops.is_empty() {
-        rondi::modify_rrd_file(&filename, &structure_ops, state.newstep)?;
+        rondi::modify_rrd_file(&filename, &structure_ops, state.newstep, layout)?;
     }
     Ok(())
 }
@@ -4595,6 +4602,8 @@ fn rrdtool_tune(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 /// What `tune` collects while it reads its options.
 struct TuneState {
     newstep: libc::c_int,
+    /// The layout the file was first read with (HW-34b).
+    layout: rondi::TuneLayout,
 }
 
 /// Reads `--daemon`; the second pass reports option errors.
@@ -4672,28 +4681,31 @@ fn apply_tune_options(
     state: &mut TuneState,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let path = std::path::Path::new(filename);
+    let layout = state.layout;
+    let header = |option| rondi::tune_header(path, &[option], layout);
     for found in options.by_ref() {
         let found = found?;
-        let value = found.text();
+        let value = found.text().to_owned();
         match found.key {
-            'h' => rondi::tune_header(path, &[rondi::HeaderOption::Heartbeat(value.to_owned())])?,
-            'i' => rondi::tune_header(path, &[rondi::HeaderOption::Minimum(value.to_owned())])?,
-            'a' => rondi::tune_header(path, &[rondi::HeaderOption::Maximum(value.to_owned())])?,
-            'd' => rondi::tune_header(
-                path,
-                &[rondi::HeaderOption::DataSourceType(value.to_owned())],
-            )?,
-            'r' => rondi::tune_header(path, &[rondi::HeaderOption::Rename(value.to_owned())])?,
+            'h' => header(rondi::HeaderOption::Heartbeat(value))?,
+            'i' => header(rondi::HeaderOption::Minimum(value))?,
+            'a' => header(rondi::HeaderOption::Maximum(value))?,
+            'd' => header(rondi::HeaderOption::DataSourceType(value))?,
+            'r' => header(rondi::HeaderOption::Rename(value))?,
             kind @ ('x' | 'y' | 'z' | 'v' | 's' | 'S' | 'p' | 'n' | 'w' | 'f') => {
-                rondi::tune_holt_winters(path, &[tune_holt_winters_option(kind, value)])?;
+                rondi::tune_holt_winters(path, &[tune_holt_winters_option(kind, &value)], layout)?;
             }
             'b' => {
                 // The name is looked up after the earlier renames (HW-35).
-                let info = rondi::inspect_rrd_file(filename)?;
-                let source = rondi::find_data_source(&info, value)?;
-                rondi::tune_holt_winters(path, &[rondi::HwTuneOption::AberrantReset(source)])?;
+                let info = layout.inspect_path(path)?;
+                let source = rondi::find_data_source(&info, &value)?;
+                rondi::tune_holt_winters(
+                    path,
+                    &[rondi::HwTuneOption::AberrantReset(source)],
+                    layout,
+                )?;
             }
-            't' => state.newstep = cparse::atoi(value),
+            't' => state.newstep = cparse::atoi(&value),
             _ => {}
         }
     }
@@ -4717,8 +4729,14 @@ fn tune_holt_winters_option(kind: char, value: &str) -> rondi::HwTuneOption {
     }
 }
 
-fn print_tune_data_sources(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
-    for source in rondi::inspect_rrd_file(filename)?.data_sources {
+fn print_tune_data_sources(
+    filename: &str,
+    layout: rondi::TuneLayout,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for source in layout
+        .inspect_path(std::path::Path::new(filename))?
+        .data_sources
+    {
         if source.kind == "COMPUTE" {
             return Err("rrdtool tune output for COMPUTE data sources is not implemented".into());
         }
