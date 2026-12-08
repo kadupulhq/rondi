@@ -150,13 +150,21 @@ fn name_and_definition(fields: &mut Fields<'_>, key: &str) -> (Option<String>, O
     }
 }
 
-/// The consolidation function code a DEF's debug block shows.
+/// The consolidation function code a DEF's debug block shows (GR-118).
+// Compatibility: the codes are RRDtool's debug output, so they are fixed.
+// Provenance: black-box; docs/compatibility/graph.md GR-118.
 fn cf_code(cf: Cf) -> u8 {
     match cf {
         Cf::Average => 0,
         Cf::Minimum => 1,
         Cf::Maximum => 2,
         Cf::Last => 3,
+        Cf::HwPredict => 4,
+        Cf::Seasonal => 5,
+        Cf::DevPredict => 6,
+        Cf::DevSeasonal => 7,
+        Cf::Failures => 8,
+        Cf::MhwPredict => 9,
     }
 }
 
@@ -565,11 +573,7 @@ fn xport(graph: &Graph, fields: &mut Fields<'_>, text: &str) -> Parsed {
 // Provenance: black-box compatibility test (graph_data_differential print
 // formatters, probes of each name).
 fn print_cf(text: &str) -> Option<Cf> {
-    Cf::parse(text).or(match text {
-        "HWPREDICT" | "MHWPREDICT" | "SEASONAL" | "DEVPREDICT" | "DEVSEASONAL" => Some(Cf::Average),
-        "FAILURES" => Some(Cf::Maximum),
-        _ => None,
-    })
+    Cf::parse(text).map(Cf::combining)
 }
 
 /// `PRINT` and `GPRINT`, with a VDEF or with a DEF or CDEF and a CF
@@ -955,6 +959,30 @@ mod tests {
             "rpn expressions without DEF or CDEF variables are not supported"
         );
         assert!(parse_all(&[DEF, "CDEF:c=c,2,*"]).is_ok());
+    }
+
+    #[test]
+    fn holt_winters_defs_keep_their_reduce_name_and_debug_codes() {
+        let graph = parse_all(&[
+            "DEF:a=f:x:FAILURES",
+            "DEF:b=f:x:SEASONAL:reduce=FAILURES:debug=1",
+        ])
+        .unwrap();
+        let first = graph.elements[0].def.as_ref().unwrap();
+        assert_eq!(
+            (first.cf, first.reduce, first.reduce_given),
+            (Cf::Failures, Cf::Failures, None)
+        );
+        let second = graph.elements[1].def.as_ref().unwrap();
+        assert_eq!(second.reduce_given, Some(Cf::Failures));
+        assert!(graph.debug.contains("CF    : 5\n"), "{}", graph.debug);
+        assert!(graph.debug.contains("REDUCE: (8)\n"), "{}", graph.debug);
+        assert_eq!(error(&["DEF:x=f:x:seasonal"]), "bad CF: seasonal");
+        assert_eq!(error(&["DEF:x=f:x:SEASONAL "]), "bad CF: SEASONAL ");
+        assert_eq!(
+            error(&["DEF:x=f:x:SEASONAL:reduce=Failures"]),
+            "bad reduce CF: Failures"
+        );
     }
 
     #[test]

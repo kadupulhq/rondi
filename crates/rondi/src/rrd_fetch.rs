@@ -357,6 +357,20 @@ impl Located {
         })
     }
 
+    /// The error for the last archive whose function name RRDtool does
+    /// not know, reported once the rows are out.
+    // Compatibility: every archive's function name is checked and the last
+    // unknown one is reported after the rows (cli.md, fetch; graph.md
+    // GR-123 for DEFs).
+    // Provenance: black-box compatibility test.
+    fn consolidation_name_error(&self) -> Option<Vec<u8>> {
+        self.info
+            .archives
+            .iter()
+            .rev()
+            .find_map(|archive| cf_conv_error(&archive.raw_consolidation))
+    }
+
     /// The names of the data sources as a fetch reports them.
     fn data_sources(&self) -> Vec<String> {
         // Compatibility: a fetch names each source by the first 19 bytes of
@@ -432,25 +446,14 @@ fn fetch(
     let mut values = Vec::with_capacity(located.held.len() * located.info.data_sources.len());
     located.read_held(None, &mut values)?;
     let Located {
-        info,
-        span,
-        stamps,
-        held,
-        ..
+        span, stamps, held, ..
     } = &located;
     Ok(RrdFetchRows {
         start: stamps.first - stamps.step,
         end: stamps.last(),
         step: span.step.unsigned_abs(),
         data_sources: located.data_sources(),
-        // Compatibility: every archive's function name is checked and the
-        // last unknown one is reported after the rows (cli.md, fetch).
-        // Provenance: black-box compatibility test.
-        consolidation_name_error: info
-            .archives
-            .iter()
-            .rev()
-            .find_map(|archive| cf_conv_error(&archive.raw_consolidation)),
+        consolidation_name_error: located.consolidation_name_error(),
         stamps: *stamps,
         held: held.clone(),
         values,
@@ -468,6 +471,8 @@ pub(crate) struct RrdFetchColumn {
     /// The values, unknown ones as NaN; `None` when the file has no data
     /// source of that name.
     pub(crate) values: Option<Vec<f64>>,
+    /// The unknown archive function name error the fetch leaves set.
+    pub(crate) consolidation_name_error: Option<Vec<u8>>,
 }
 
 /// Fetches the rows of data source `data_source` from the `.rrd` file at
@@ -492,10 +497,12 @@ pub(crate) fn fetch_rrd_column(
     )?;
     let stamps = located.stamps;
     let step = located.span.step.unsigned_abs();
+    let consolidation_name_error = located.consolidation_name_error();
     let result = |values| RrdFetchColumn {
         start: stamps.first - stamps.step,
         step,
         values,
+        consolidation_name_error,
     };
     let Some(column) = located
         .data_sources()

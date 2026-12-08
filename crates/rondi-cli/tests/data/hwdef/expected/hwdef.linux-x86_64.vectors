@@ -1,0 +1,170 @@
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def status 1
+0
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def stdout 18
+print[0] = "-nan"
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def stderr 0
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def same:bad.rrd 0
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def same:bad2.rrd 0
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def same:bad3.rrd 0
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def same:early.rrd 0
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def same:ho.rrd 0
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def same:hw.rrd 0
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def same:hw2.rrd 0
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def same:l9.rrd 0
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def same:mh.rrd 0
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def same:pB.rrd 0
+
+@@ 019-dev-null-z-s-1000004700-e-1000004800-def same:z0.rrd 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def status 1
+0
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def stdout 18
+print[0] = "-nan"
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def stderr 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def same:bad.rrd 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def same:bad2.rrd 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def same:bad3.rrd 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def same:early.rrd 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def same:ho.rrd 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def same:hw.rrd 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def same:hw2.rrd 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def same:l9.rrd 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def same:mh.rrd 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def same:pB.rrd 0
+
+@@ 098-dev-null-z-s-1000004700-e-1000004800-def same:z0.rrd 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- status 6
+signal
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- stdout 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- stderr 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad.rrd 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad2.rrd 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad3.rrd 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:early.rrd 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:ho.rrd 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw.rrd 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw2.rrd 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:l9.rrd 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:mh.rrd 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:pB.rrd 0
+
+@@ 107-s-999999000-e-1000000300-def-a-z0-rrd-x- same:z0.rrd 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- status 6
+signal
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- stdout 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- stderr 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad.rrd 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad2.rrd 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad3.rrd 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:early.rrd 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:ho.rrd 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw.rrd 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw2.rrd 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:l9.rrd 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:mh.rrd 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:pB.rrd 0
+
+@@ 110-s-999999000-e-1000000300-def-a-z0-rrd-x- same:z0.rrd 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- status 6
+signal
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- stdout 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- stderr 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad.rrd 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad2.rrd 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:bad3.rrd 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:early.rrd 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:ho.rrd 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw.rrd 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:hw2.rrd 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:l9.rrd 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:mh.rrd 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:pB.rrd 0
+
+@@ 113-s-999999000-e-1000000300-def-a-z0-rrd-x- same:z0.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- status 6
+signal
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- stdout 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- stderr 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:bad.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:bad2.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:bad3.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:early.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:ho.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:hw.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:hw2.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:l9.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:mh.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:pB.rrd 0
+
+@@ 114-dev-null-z-s-999999000-e-1000000300-def- same:z0.rrd 0
+

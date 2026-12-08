@@ -93,7 +93,7 @@ pub mod cli {
         let mut output = Vec::new();
         match write_xport(&argv, &mut output) {
             Ok(None) => Ok(String::from_utf8_lossy(&output).into_owned()),
-            Ok(Some(error)) => Err(error),
+            Ok(Some(error)) => Err(String::from_utf8_lossy(&error).into_owned()),
             Err(error) => Err(error.to_string()),
         }
     }

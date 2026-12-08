@@ -10,7 +10,9 @@ cover files with links outside the archive list or archives of 0 rows,
 where Rondi refuses what RRDtool cannot do safely; structure changes by `tune` are in
 [`tune-modify.md`](tune-modify.md) TM-68 to TM-74, which Rondi implements.
 `fetch` and `restore` of these archives are covered by the vectors and by
-the specifications of those commands, not restated here.
+the specifications of those commands, not restated here. `graph`, `graphv`
+and `xport` DEFs on these archives: [`graph.md`](graph.md) GR-116 to
+GR-123, which Rondi implements.
 
 This specification describes what RRDtool 1.11.0 does with the Holt-Winters
 archives `HWPREDICT`, `MHWPREDICT`, `SEASONAL`, `DEVSEASONAL`, `DEVPREDICT`
@@ -851,15 +853,15 @@ so a link of 0 (stored 2^64 − 1), a negative one or one past the last
 archive is in the file from the start, not only after `tune DELRRA`.
 Every command that does not run the Holt-Winters update treats such a
 file as any other and Rondi matches RRDtool: `fetch`, `dump`, `info`,
-`first`, `last`, `lastupdate`, `xport` and `graph` with `DEF`s of the
-classic CFs, the `tune` options of
+`first`, `last`, `lastupdate`, `xport` and `graph` with `DEF`s of any
+CF (`graph.md` GR-119), the `tune` options of
 section 4 and structure changes (`tune-modify.md` TM-24 and TM-27 bytes
 aside), `resize`, `restore` of the dump (its random current rows aside,
 `restore.md` RS-61), `create --template` and `--source`, and the
-daemon's `INFO`, `FETCH`, `TUNE` and `CREATE`. A `DEF` with a
-Holt-Winters CF (`DEF:a=f.rrd:x:SEASONAL`) succeeds in RRDtool and fails
-in Rondi with `bad CF: SEASONAL`, on these files as on any Holt-Winters
-file; that is a gap of `xport` and `graph`, not of this rule.
+daemon's `INFO`, `FETCH`, `TUNE` and `CREATE`. An explicit prediction
+archive whose links are out of range creates no other Holt-Winters
+archives, so a `DEF` on `SEASONAL` of such a file fails with the
+"does not contain an RRA" error of GR-119, as in RRDtool.
 
 `update` is handled as for any file up to the first argument that
 completes a PDP: an argument that stays inside the current step (on a
@@ -888,7 +890,10 @@ given and exit with status 1; except for `update`, which keeps earlier
 arguments, they leave the file unchanged):
 
 - `info`, `first`, `last`, `lastupdate`, and `xport` and `graph` with
-  `DEF`s of the classic CFs (Holt-Winters CFs are the gap HW-27 notes), the `tune` options of section 4, `resize` of another archive
+  `DEF`s that select no empty archive over a window holding the last
+  update (such a `DEF`, like such a `fetch`, is refused, `graph.md`
+  GR-123), the `tune`
+  options of section 4, `resize` of another archive
   and `SHRINK` of the empty one (`This RRA is not that big`) match
   RRDtool. `dump` prints each empty archive with an empty `<database>`
   element, as RRDtool does on every build.

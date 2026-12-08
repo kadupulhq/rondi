@@ -1625,7 +1625,7 @@ fn column_times(start: i64, end: i64, columns: usize) -> impl Iterator<Item = i6
 /// succeeded, such as a daemon the DEFs could not reach.
 fn pending_error(im: &rondi::graph::Graph) -> Result<(), Box<dyn std::error::Error>> {
     match &im.pending_error {
-        Some(message) => Err(message.clone().into()),
+        Some(message) => Err(RawMessage(message.clone()).into()),
         None => Ok(()),
     }
 }
@@ -1855,18 +1855,18 @@ fn rrdtool_xport(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     let error = write_xport(args, &mut std::io::stdout().lock())?;
     match error {
-        Some(error) => Err(error.into()),
+        Some(error) => Err(RawMessage(error).into()),
         None => Ok(()),
     }
 }
 
 /// Writes the xport document to `sink` as it is formatted. Returns the
 /// error RRDtool reports after writing the head of the document when
-/// formatting a PRINT failed part way.
+/// formatting a PRINT failed part way, or the error the DEFs left set.
 fn write_xport(
     args: &[String],
     sink: &mut dyn Write,
-) -> Result<Option<String>, Box<dyn std::error::Error>> {
+) -> Result<Option<Vec<u8>>, Box<dyn std::error::Error>> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs() as i64;
@@ -1896,7 +1896,10 @@ fn write_xport(
     let style = ExportStyle::xport(json, show_time, enum_ds);
     let prepared = prepare_export(&mut im, &data, &style, 1000);
     prepared.write(&im, &style, sink)?;
-    Ok(prepared.error.or_else(|| im.pending_error.clone()))
+    Ok(prepared
+        .error
+        .map(String::into_bytes)
+        .or_else(|| im.pending_error.clone()))
 }
 
 /// Turns graph elements into the native renderer's series, with one column

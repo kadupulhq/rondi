@@ -215,7 +215,7 @@ pub(super) fn fetch(graph: &mut Graph, daemon: DaemonHook<'_>) -> Result<(), Sto
             });
         let (spec, outcome, source) = match reused {
             Some((spec, Origin::File)) => {
-                let outcome = read(&spec);
+                let outcome = read(&spec, &mut graph.pending_error);
                 (spec, outcome, None)
             }
             Some((spec, Origin::Daemon(rows))) => {
@@ -270,8 +270,9 @@ pub(super) fn fetch(graph: &mut Graph, daemon: DaemonHook<'_>) -> Result<(), Sto
                             (def.clone(), outcome, Some(Origin::Daemon(Ok(rows))))
                         }
                         Ok(DaemonRead::Unreachable(message)) => {
-                            graph.pending_error = Some(message);
-                            (def.clone(), read(&def), Some(Origin::File))
+                            graph.pending_error = Some(message.into_bytes());
+                            let outcome = read(&def, &mut graph.pending_error);
+                            (def.clone(), outcome, Some(Origin::File))
                         }
                         Err(error) => {
                             let source = Origin::Daemon(Err(error.to_string()));
@@ -279,7 +280,10 @@ pub(super) fn fetch(graph: &mut Graph, daemon: DaemonHook<'_>) -> Result<(), Sto
                         }
                     }
                 }
-                _ => (def.clone(), read(&def), Some(Origin::File)),
+                _ => {
+                    let outcome = read(&def, &mut graph.pending_error);
+                    (def.clone(), outcome, Some(Origin::File))
+                }
             },
         };
         let series = match outcome {
@@ -316,8 +320,14 @@ fn missing_allowed(graph: &Graph, error: &StoreError) -> bool {
     graph.allow_missing_ds && !matches!(error, StoreError::RrdUnsupported(_))
 }
 
-/// The DEF's data source as fetched, at the archive step.
-fn read(def: &DefSpec) -> Result<Series, ReadError> {
+/// The DEF's data source as fetched, at the archive step. A file read
+/// leaves an unknown archive function name of the file in `pending`.
+// Compatibility: a file with an archive function name RRDtool does not
+// know is still read; the error for the last such name stays set and is
+// reported once the output is written. A DEF that reuses the fetch sets
+// it again; a later DEF whose file cannot be read under -Z clears it.
+// Provenance: black-box; docs/compatibility/graph.md GR-123.
+fn read(def: &DefSpec, pending: &mut Option<Vec<u8>>) -> Result<Series, ReadError> {
     if def.file.starts_with(CALLBACK_PREFIX) {
         // Compatibility: such names are never opened or sent to a daemon.
         // Provenance: black-box compatibility test (graph_data_differential
@@ -338,6 +348,9 @@ fn read(def: &DefSpec) -> Result<Series, ReadError> {
         &def.ds,
     )
     .map_err(ReadError::File)?;
+    if let Some(message) = fetched.consolidation_name_error {
+        *pending = Some(message);
+    }
     let values = fetched.values.ok_or_else(|| {
         ReadError::DataSource(StoreError::Rrd(format!(
             "No DS called '{}' in '{}'",
@@ -992,7 +1005,10 @@ mod tests {
             |_: &DaemonRequest<'_>| Ok(DaemonRead::Unreachable("Unable to connect".into()));
         graph.fetch(&mut hook).unwrap();
         assert!(!graph.elements[0].series.values.is_empty());
-        assert_eq!(graph.pending_error.as_deref(), Some("Unable to connect"));
+        assert_eq!(
+            graph.pending_error.as_deref(),
+            Some(&b"Unable to connect"[..])
+        );
     }
 
     #[test]

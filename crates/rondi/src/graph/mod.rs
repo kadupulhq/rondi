@@ -70,32 +70,72 @@ pub enum TextAlign {
     Justified,
 }
 
-/// A consolidation function of a DEF, of its reduction or of a PRINT.
+/// A consolidation function of a DEF, of its reduction or of a PRINT: the
+/// four classic functions and the six Holt-Winters archive functions
+/// (GR-116).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Cf {
     Average,
     Minimum,
     Maximum,
     Last,
+    HwPredict,
+    MhwPredict,
+    Seasonal,
+    DevSeasonal,
+    DevPredict,
+    Failures,
 }
 
 impl Cf {
+    /// The function of an exact, upper-case name (GR-116, GR-117).
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "AVERAGE" => Self::Average,
             "MIN" => Self::Minimum,
             "MAX" => Self::Maximum,
             "LAST" => Self::Last,
+            "HWPREDICT" => Self::HwPredict,
+            "MHWPREDICT" => Self::MhwPredict,
+            "SEASONAL" => Self::Seasonal,
+            "DEVSEASONAL" => Self::DevSeasonal,
+            "DEVPREDICT" => Self::DevPredict,
+            "FAILURES" => Self::Failures,
             _ => return None,
         })
     }
 
+    /// The archive function name a fetch asks for.
     fn name(self) -> &'static str {
         match self {
             Self::Average => "AVERAGE",
             Self::Minimum => "MIN",
             Self::Maximum => "MAX",
             Self::Last => "LAST",
+            Self::HwPredict => "HWPREDICT",
+            Self::MhwPredict => "MHWPREDICT",
+            Self::Seasonal => "SEASONAL",
+            Self::DevSeasonal => "DEVSEASONAL",
+            Self::DevPredict => "DEVPREDICT",
+            Self::Failures => "FAILURES",
+        }
+    }
+
+    /// The classic function that combines values for this one: a
+    /// Holt-Winters function combines as AVERAGE, except FAILURES, which
+    /// combines as MAX.
+    // Compatibility: the mapping of the deprecated PRINT CF form also
+    // reduces Holt-Winters DEFs and their `reduce=` names.
+    // Provenance: black-box; docs/compatibility/graph.md GR-97, GR-117, GR-120.
+    fn combining(self) -> Self {
+        match self {
+            Self::HwPredict
+            | Self::MhwPredict
+            | Self::Seasonal
+            | Self::DevSeasonal
+            | Self::DevPredict => Self::Average,
+            Self::Failures => Self::Maximum,
+            classic => classic,
         }
     }
 
@@ -109,7 +149,7 @@ impl Cf {
         let Some(first) = known.next() else {
             return rrd_nan();
         };
-        match self {
+        match self.combining() {
             Self::Average => {
                 let (sum, count) = known.fold((first, 1_u64), |(sum, count), value| {
                     (sum + value, count + 1)
@@ -120,7 +160,7 @@ impl Cf {
             Self::Maximum => {
                 known.fold(first, |high, value| if value > high { value } else { high })
             }
-            Self::Last => known.last().unwrap_or(first),
+            _ => known.last().unwrap_or(first),
         }
     }
 }
@@ -341,7 +381,9 @@ pub struct Graph {
     pub allow_missing_ds: bool,
     /// An error RRDtool leaves set without failing, reported once the
     /// command finished.
-    pub pending_error: Option<String>,
+    /// Bytes, because a crafted file's archive function name need not be
+    /// UTF-8 (GR-123).
+    pub pending_error: Option<Vec<u8>>,
     /// What `debug=` asked to write to standard error, in element order
     /// (GR-96).
     pub debug: String,
@@ -479,5 +521,19 @@ mod tests {
         assert_eq!(none.to_bits(), rrd_nan().to_bits());
         assert_eq!(Cf::parse("MIN").map(Cf::name), Some("MIN"));
         assert_eq!(Cf::parse("min"), None);
+        assert_eq!(apply(Cf::Seasonal), 3.0);
+        assert_eq!(apply(Cf::Failures), 4.0);
+        for name in [
+            "HWPREDICT",
+            "MHWPREDICT",
+            "SEASONAL",
+            "DEVSEASONAL",
+            "DEVPREDICT",
+            "FAILURES",
+        ] {
+            assert_eq!(Cf::parse(name).map(Cf::name), Some(name));
+        }
+        assert_eq!(Cf::parse("Seasonal"), None);
+        assert_eq!(Cf::parse("SEASONAL "), None);
     }
 }

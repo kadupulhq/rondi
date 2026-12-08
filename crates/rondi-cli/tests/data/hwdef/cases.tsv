@@ -1,0 +1,117 @@
+# id	expect	note	inputs	args... (tab separated)
+000-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:HWPREDICT	XPORT:a:HWPREDICT
+001-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:MHWPREDICT	XPORT:a:MHWPREDICT
+002-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL	XPORT:a:SEASONAL
+003-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:DEVSEASONAL	XPORT:a:DEVSEASONAL
+004-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:DEVPREDICT	XPORT:a:DEVPREDICT
+005-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:FAILURES	XPORT:a:FAILURES
+006-s-1000004640-e-1000004700-def-a-mh-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004640	-e	1000004700	DEF:a=mh.rrd:x:MHWPREDICT	XPORT:a
+007-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:seasonal	XPORT:a
+008-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:Seasonal	XPORT:a
+009-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL 	XPORT:a
+010-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x: SEASONAL	XPORT:a
+011-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:FOO	XPORT:a
+012-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:HWPREDICT2	XPORT:a
+013-s-1000004700-e-1000004800-def-vname-a-rr	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:vname=a:rrd=hw.rrd:ds=x:cf=DEVPREDICT	XPORT:a
+014-s-1000004700-e-1000004800-def-vname-a-rr	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:vname=a:rrd=hw.rrd:ds=x:cf=DEVPREDICT	XPORT:vname
+015-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:cf=failures	XPORT:a
+016-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:MHWPREDICT	XPORT:a
+017-dev-null-s-1000004700-e-1000004800-def-a	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:MHWPREDICT	LINE1:a#ff0000
+018-dev-null-s-1000004700-e-1000004800-def-a	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graph	/dev/null	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:MHWPREDICT	LINE1:a#ff0000
+019-dev-null-z-s-1000004700-e-1000004800-def	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-Z	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:MHWPREDICT	VDEF:m=a,AVERAGE	PRINT:m:%lf
+020-s-1000004700-e-1000004800-def-a-mh-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=mh.rrd:x:MAX	XPORT:a
+021-s-1000004700-e-1000004800-def-a-ho-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=ho.rrd:x:AVERAGE	XPORT:a
+022-s-1000004700-e-1000004800-def-a-ho-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=ho.rrd:x:HWPREDICT	XPORT:a
+023-s-1000004700-e-1000004800-def-a-l9-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=l9.rrd:x:SEASONAL	XPORT:a
+024-s-1000004700-e-1000004800-def-a-l9-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=l9.rrd:x:DEVPREDICT	XPORT:a
+025-s-1000004700-e-1000004800-def-a-l9-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=l9.rrd:x:HWPREDICT	XPORT:a
+026-s-1000004700-e-1000004800-def-a-l9-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=l9.rrd:x:AVERAGE	XPORT:a
+027-hw2-rrd-hwpredict-s-1000014000-e-1000014	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	fetch	hw2.rrd	HWPREDICT	-s	1000014000	-e	1000014900	-r	300
+028-s-1000014000-e-1000014900-def-a-hw2-rrd-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000014000	-e	1000014900	DEF:a=hw2.rrd:x:HWPREDICT:step=300	XPORT:a
+029-s-1000014000-e-1000014900-step-300-def-a	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000014000	-e	1000014900	--step	300	DEF:a=hw2.rrd:x:HWPREDICT	XPORT:a
+030-s-1000014000-e-1000014900-def-a-hw2-rrd-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000014000	-e	1000014900	DEF:a=hw2.rrd:x:HWPREDICT:step=60	XPORT:a
+031-s-1000014000-e-1000014900-def-a-hw2-rrd-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000014000	-e	1000014900	DEF:a=hw2.rrd:x:FAILURES:step=300	XPORT:a
+032-s-1000014000-e-1000014900-def-a-hw2-rrd-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000014000	-e	1000014900	DEF:a=hw2.rrd:x:SEASONAL:step=600	XPORT:a
+033-s-1000006000-e-1000007200-def-a-hw2-rrd-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000006000	-e	1000007200	DEF:a=hw2.rrd:x:HWPREDICT	XPORT:a
+034-s-1000006000-e-1000007200-def-a-hw2-rrd-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000006000	-e	1000007200	DEF:a=hw2.rrd:x:DEVPREDICT	XPORT:a
+035-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:reduce=HWPREDICT:debug=1	XPORT:a
+036-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:HWPREDICT:debug=1	XPORT:a
+037-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:reduce=MHWPREDICT:debug=1	XPORT:a
+038-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:MHWPREDICT:debug=1	XPORT:a
+039-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:reduce=SEASONAL:debug=1	XPORT:a
+040-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:debug=1	XPORT:a
+041-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:reduce=DEVSEASONAL:debug=1	XPORT:a
+042-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:DEVSEASONAL:debug=1	XPORT:a
+043-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:reduce=DEVPREDICT:debug=1	XPORT:a
+044-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:DEVPREDICT:debug=1	XPORT:a
+045-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:reduce=FAILURES:debug=1	XPORT:a
+046-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:debug=1	XPORT:a
+047-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420	XPORT:a
+048-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420:reduce=AVERAGE	XPORT:a
+049-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420:reduce=MIN	XPORT:a
+050-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420:reduce=MAX	XPORT:a
+051-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420:reduce=LAST	XPORT:a
+052-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420:reduce=SEASONAL	XPORT:a
+053-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420:reduce=FAILURES	XPORT:a
+054-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420:reduce=MHWPREDICT	XPORT:a
+055-s-1000004000-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004000	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:step=300	XPORT:a
+056-s-1000004000-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004000	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:step=300:reduce=MAX	XPORT:a
+057-s-1000004000-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004000	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:step=300:reduce=FAILURES	XPORT:a
+058-s-1000004000-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004000	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:step=300:reduce=HWPREDICT	XPORT:a
+059-s-1000004000-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004000	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:step=300:reduce=LAST	XPORT:a
+060-s-1000004700-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL:reduce=seasonal	XPORT:a
+061-s-1000004000-e-1000004100-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004000	-e	1000004100	DEF:a=hw.rrd:x:FAILURES:step=3600	XPORT:a
+062-dev-null-w-40-s-1000000000-e-1000004800-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-w	40	-s	1000000000	-e	1000004800	DEF:a=hw.rrd:x:FAILURES	VDEF:m=a,MAXIMUM	VDEF:n=a,AVERAGE	PRINT:m:%lf	PRINT:n:%lf	LINE1:a#ff0000
+063-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420	DEF:b=hw.rrd:x:FAILURES:step=420:reduce=AVERAGE	XPORT:b
+064-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420:reduce=AVERAGE	DEF:b=hw.rrd:x:FAILURES:step=420	XPORT:b
+065-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420:reduce=MAX	DEF:b=hw.rrd:x:FAILURES:step=420:reduce=AVERAGE	XPORT:b
+066-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420:reduce=MAX	DEF:b=hw.rrd:x:FAILURES:step=420	XPORT:b
+067-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420:reduce=FAILURES	DEF:b=hw.rrd:x:FAILURES:step=420	XPORT:b
+068-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420	DEF:b=hw.rrd:x:FAILURES:step=420:reduce=FAILURES	XPORT:b
+069-s-1000003900-e-1000004800-def-a-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000003900	-e	1000004800	DEF:a=hw.rrd:x:FAILURES:step=420:reduce=FAILURES	DEF:b=hw.rrd:x:FAILURES:step=420:reduce=MAX	XPORT:b
+070-s-999999960-e-1000001260-def-p-early-rrd	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	999999960	-e	1000001260	DEF:p=early.rrd:x:HWPREDICT	DEF:s=early.rrd:x:SEASONAL	DEF:dv=early.rrd:x:DEVSEASONAL	DEF:dp=early.rrd:x:DEVPREDICT	DEF:f=early.rrd:x:FAILURES	XPORT:p:pred	XPORT:s:seas	XPORT:dv:devseas	XPORT:dp:devpred	XPORT:f:fail
+071-json-s-999999960-e-1000001260-def-s-earl	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	--json	-s	999999960	-e	1000001260	DEF:s=early.rrd:x:SEASONAL	XPORT:s:seas
+072-early-rrd-seasonal-s-1000001000-e-100000	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	fetch	early.rrd	SEASONAL	-s	1000001000	-e	1000001100
+073-dev-null-step-420-s-1000003000-e-1000004	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	--step	420	-s	1000003000	-e	1000004800	DEF:d=hw.rrd:x:FAILURES	VDEF:m=d,AVERAGE	VDEF:t=d,TOTAL	VDEF:x=d,MAXIMUM	VDEF:s=d,STDEV	VDEF:p=d,95,PERCENT	VDEF:f=d,FIRST	PRINT:m:%.6lf	PRINT:t:%.6lf	PRINT:x:%Y%m%d%H%M%S:strftime	PRINT:s:%.6lf	PRINT:p:%.6lf	PRINT:f:%.6lf	PRINT:d:FAILURES:%.6lf	GPRINT:m:avg %.3lf	LINE1:d#ff0000:fail	TICK:d#0000ff:0.5	AREA:d#00ff0040
+074-dev-null-step-420-s-1000003000-e-1000004	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	--step	420	-s	1000003000	-e	1000004800	DEF:d=pB.rrd:x:MAX	VDEF:m=d,AVERAGE	VDEF:t=d,TOTAL	VDEF:x=d,MAXIMUM	VDEF:s=d,STDEV	VDEF:p=d,95,PERCENT	VDEF:f=d,FIRST	PRINT:m:%.6lf	PRINT:t:%.6lf	PRINT:x:%Y%m%d%H%M%S:strftime	PRINT:s:%.6lf	PRINT:p:%.6lf	PRINT:f:%.6lf	PRINT:d:FAILURES:%.6lf	GPRINT:m:avg %.3lf	LINE1:d#ff0000:fail	TICK:d#0000ff:0.5	AREA:d#00ff0040
+075-dev-null-step-420-s-1000003000-e-1000004	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	--step	420	-s	1000003000	-e	1000004800	DEF:d=hw.rrd:x:FAILURES:reduce=AVERAGE	VDEF:m=d,AVERAGE	VDEF:t=d,TOTAL	VDEF:x=d,MAXIMUM	VDEF:s=d,STDEV	VDEF:p=d,95,PERCENT	VDEF:f=d,FIRST	PRINT:m:%.6lf	PRINT:t:%.6lf	PRINT:x:%Y%m%d%H%M%S:strftime	PRINT:s:%.6lf	PRINT:p:%.6lf	PRINT:f:%.6lf	PRINT:d:FAILURES:%.6lf	GPRINT:m:avg %.3lf	LINE1:d#ff0000:fail	TICK:d#0000ff:0.5	AREA:d#00ff0040
+076-dev-null-step-420-s-1000003000-e-1000004	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	--step	420	-s	1000003000	-e	1000004800	DEF:d=hw.rrd:x:DEVPREDICT	VDEF:m=d,AVERAGE	VDEF:t=d,TOTAL	VDEF:x=d,MAXIMUM	VDEF:s=d,STDEV	VDEF:p=d,95,PERCENT	VDEF:f=d,FIRST	PRINT:m:%.6lf	PRINT:t:%.6lf	PRINT:x:%Y%m%d%H%M%S:strftime	PRINT:s:%.6lf	PRINT:p:%.6lf	PRINT:f:%.6lf	PRINT:d:FAILURES:%.6lf	GPRINT:m:avg %.3lf	LINE1:d#ff0000:fail	TICK:d#0000ff:0.5	AREA:d#00ff0040
+077-s-1000004640-e-1000004800-def-p-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004640	-e	1000004800	DEF:p=hw.rrd:x:HWPREDICT	DEF:d=hw.rrd:x:DEVPREDICT	CDEF:u=p,d,2,*,+	CDEF:l=p,d,2,*,-	XPORT:p:pred	XPORT:u:upper	XPORT:l:lower
+078-imgformat-csv-s-1000004700-e-1000004800-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graph	-	--imgformat	CSV	-s	1000004700	-e	1000004800	DEF:a=hw.rrd:x:SEASONAL	LINE1:a#ff0000:s
+079-s-1000004700-e-1000004800-def-a-bad-rrd-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	XPORT:a:lab
+080-s-1000004700-e-1000004800-def-a-bad-rrd-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:AVERAGE	XPORT:a
+081-s-1000004700-e-1000004800-def-a-bad-rrd-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:FAILURES	XPORT:a
+082-s-1000004700-e-1000004800-def-a-bad2-rrd	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=bad2.rrd:x:SEASONAL	XPORT:a
+083-s-1000004700-e-1000004800-def-a-bad3-rrd	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=bad3.rrd:x:SEASONAL	XPORT:a
+084-dev-null-s-1000004700-e-1000004800-def-a	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graph	/dev/null	-s	1000004700	-e	1000004800	DEF:a=bad3.rrd:x:SEASONAL	PRINT:a:AVERAGE:%lf
+085-json-s-1000004700-e-1000004800-def-a-bad	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	--json	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	XPORT:a
+086-dev-null-s-1000004400-e-1000004800-def-a	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-s	1000004400	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	VDEF:m=a,MAXIMUM	PRINT:m:%lf	LINE1:a#ff0000
+087-dev-null-s-1000004700-e-1000004800-def-a	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graph	/dev/null	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	LINE1:a#ff0000
+088-dev-null-s-1000004700-e-1000004800-def-a	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graph	/dev/null	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	PRINT:a:AVERAGE:%lf
+089-imgformat-csv-s-1000004700-e-1000004800-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graph	-	--imgformat	CSV	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	LINE1:a#ff0000
+090-s-1000004700-e-1000004800-def-a-bad-rrd-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	DEF:b=hw.rrd:x:SEASONAL	XPORT:a
+091-s-1000004700-e-1000004800-def-b-hw-rrd-x	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:b=hw.rrd:x:SEASONAL	DEF:a=bad.rrd:x:SEASONAL	XPORT:a
+092-s-1000004700-e-1000004800-def-a-bad-rrd-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	DEF:b=bad.rrd:x:SEASONAL:step=120	XPORT:a
+093-s-1000004700-e-1000004800-def-a-bad-rrd-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	DEF:b=bad.rrd:x:FAILURES	XPORT:a
+094-dev-null-z-s-1000004700-e-1000004800-def	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-Z	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	DEF:b=nofile.rrd:x:SEASONAL	PRINT:a:AVERAGE:%lf
+095-dev-null-z-s-1000004700-e-1000004800-def	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-Z	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	DEF:b=hw.rrd:y:SEASONAL	PRINT:a:AVERAGE:%lf
+096-dev-null-z-s-1000004700-e-1000004800-def	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-Z	-s	1000004700	-e	1000004800	DEF:b=nofile.rrd:x:SEASONAL	DEF:a=bad.rrd:x:SEASONAL	PRINT:a:AVERAGE:%lf
+097-dev-null-z-s-1000004700-e-1000004800-def	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-Z	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	DEF:b=hw.rrd:x:MHWPREDICT	PRINT:a:AVERAGE:%lf
+098-dev-null-z-s-1000004700-e-1000004800-def	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-Z	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:FAILURES	PRINT:a:AVERAGE:%lf
+099-dev-null-z-s-1000004700-e-1000004800-def	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-Z	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	DEF:b=bad.rrd:x:FAILURES	PRINT:a:AVERAGE:%lf
+100-dev-null-z-s-1000004700-e-1000004800-def	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-Z	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	DEF:c=nofile.rrd:x:SEASONAL	DEF:b=bad.rrd:x:SEASONAL	PRINT:a:AVERAGE:%lf
+101-dev-null-s-1000004700-e-1000004800-def-a	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:y:SEASONAL	PRINT:a:AVERAGE:%lf
+102-dev-null-daemon-unix-nonexistent-rondi-s	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	--daemon	unix:/nonexistent/rondi.sock	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	PRINT:a:AVERAGE:%lf
+103-dev-null-s-1000004700-e-1000004800-def-a	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-s	1000004700	-e	1000004800	DEF:a=bad.rrd:x:SEASONAL	DEF:b=hw.rrd:x:SEASONAL:daemon=/nonexistent/rondi.sock	PRINT:a:AVERAGE:%lf
+104-dev-null-s-1000004700-e-1000004800-def-b	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-s	1000004700	-e	1000004800	DEF:b=hw.rrd:x:SEASONAL:daemon=/nonexistent/rondi.sock	DEF:a=bad.rrd:x:SEASONAL	PRINT:a:AVERAGE:%lf
+105-s-999990000-e-999999900-def-a-z0-rrd-x-s	undefined	OP-9	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	999990000	-e	999999900	DEF:a=z0.rrd:x:SEASONAL	XPORT:a
+106-s-1000000100-e-1000000300-def-a-z0-rrd-x	undefined	OP-9	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000000100	-e	1000000300	DEF:a=z0.rrd:x:SEASONAL	XPORT:a
+107-s-999999000-e-1000000300-def-a-z0-rrd-x-	clean-error	ID-006	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	999999000	-e	1000000300	DEF:a=z0.rrd:x:SEASONAL	XPORT:a
+108-s-999990000-e-999999900-def-a-z0-rrd-x-d	undefined	OP-9	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	999990000	-e	999999900	DEF:a=z0.rrd:x:DEVSEASONAL	XPORT:a
+109-s-1000000100-e-1000000300-def-a-z0-rrd-x	undefined	OP-9	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000000100	-e	1000000300	DEF:a=z0.rrd:x:DEVSEASONAL	XPORT:a
+110-s-999999000-e-1000000300-def-a-z0-rrd-x-	clean-error	ID-006	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	999999000	-e	1000000300	DEF:a=z0.rrd:x:DEVSEASONAL	XPORT:a
+111-s-999990000-e-999999900-def-a-z0-rrd-x-f	undefined	OP-9	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	999990000	-e	999999900	DEF:a=z0.rrd:x:FAILURES	XPORT:a
+112-s-1000000100-e-1000000300-def-a-z0-rrd-x	undefined	OP-9	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	1000000100	-e	1000000300	DEF:a=z0.rrd:x:FAILURES	XPORT:a
+113-s-999999000-e-1000000300-def-a-z0-rrd-x-	clean-error	ID-006	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	999999000	-e	1000000300	DEF:a=z0.rrd:x:FAILURES	XPORT:a
+114-dev-null-z-s-999999000-e-1000000300-def-	clean-error	ID-006	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	graphv	/dev/null	-Z	-s	999999000	-e	1000000300	DEF:a=z0.rrd:x:FAILURES	VDEF:m=a,AVERAGE	PRINT:m:%lf
+115-s-999999000-e-1000000300-def-a-z0-rrd-x-	same	-	hw,hw2,mh,ho,early,l9,z0,pB,bad,bad2,bad3	xport	-s	999999000	-e	1000000300	DEF:a=z0.rrd:x:HWPREDICT	XPORT:a
