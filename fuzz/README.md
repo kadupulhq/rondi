@@ -15,6 +15,7 @@ does not build it.
 | `time_spec` | AT-style time specifications, range pairs, update timestamps and scaled durations. |
 | `update_args` | `update`, `updatev` and `create` argument vectors, one argument per line. |
 | `http_api` | Raw HTTP/1 request bytes through the JSON API service. |
+| `font_face` | Font file bytes after one byte that picks the collection face and text size: the font search reads their faces' names and styles, then `rondi::font` loads the face behind its checks and shapes, measures and draws Latin, combining, Arabic, Devanagari and CJK text. Panics inside the font crates abort under libFuzzer even though Rondi catches them in use. |
 
 `src/lib.rs` compiles the CLI and rrdcached sources a second time so the
 targets can reach their private functions. Time zone is fixed to UTC.
@@ -37,8 +38,8 @@ cargo +nightly fuzz run -O -a rrdcached_protocol corpus/rrdcached_protocol \
 ```
 
 Suggested `-max_len`: 8192 for `rrd_file`, 16384 for `restore_xml`, 4096 for
-the rrdcached and HTTP targets, 1024 for `rpn_xport`, 512 for `update_args`
-and 128 for `time_spec`.
+the rrdcached and HTTP targets, 1024 for `rpn_xport`, 512 for `update_args`,
+128 for `time_spec` and 65536 for `font_face`.
 
 The stateful targets sync files on every update. On macOS `sync_all` is
 `F_FULLFSYNC`, which drops throughput to a few executions per second. A RAM
