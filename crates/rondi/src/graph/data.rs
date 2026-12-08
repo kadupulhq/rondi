@@ -298,6 +298,10 @@ pub(super) fn fetch(graph: &mut Graph, daemon: DaemonHook<'_>) -> Result<(), Sto
                 graph.pending_error = None;
                 unknown_series(&spec)?
             }
+            // Compatibility: under -Z a data source the fetch does not hold
+            // reads outside the data in RRDtool, whose values are undefined;
+            // Rondi reads unknown values, as for a missing file.
+            // Provenance: black-box; docs/compatibility/graph.md GR-124.
             Err(ReadError::DataSource(error)) if missing_allowed(graph, &error) => {
                 unknown_series(&spec)?
             }
@@ -1053,12 +1057,26 @@ mod tests {
             strict.fetch(&mut no_daemon).unwrap_err().to_string(),
             format!("No DS called 'nope' in '{file}'")
         );
-        // def-073: with -Z the data source reads as unknown values.
-        let mut lenient = graph(&[&missing]);
-        lenient.allow_missing_ds = true;
-        lenient.fetch(&mut no_daemon).unwrap();
-        let values = &lenient.elements[0].series.values;
-        assert!(!values.is_empty() && values.iter().all(|value| value.is_nan()));
+        // GR-124: with -Z a data source the fetch does not hold reads as
+        // unknown values (def-073, -087, -088).
+        for elements in [
+            vec![missing.clone()],
+            vec![
+                "DEF:a=missing.rrd:x:AVERAGE".to_owned(),
+                "DEF:b=missing.rrd:y:AVERAGE".to_owned(),
+            ],
+            vec![
+                format!("DEF:a={file}:x:AVERAGE"),
+                format!("DEF:b={file}:nope:AVERAGE"),
+            ],
+        ] {
+            let elements: Vec<&str> = elements.iter().map(String::as_str).collect();
+            let mut lenient = graph(&elements);
+            lenient.allow_missing_ds = true;
+            lenient.fetch(&mut no_daemon).unwrap();
+            let values = &lenient.elements.last().unwrap().series.values;
+            assert!(!values.is_empty() && values.iter().all(|value| value.is_nan()));
+        }
         // A window of more than 10 million rows is read in full.
         let wide = format!("DEF:a={file}:x:AVERAGE:step=1:end={}", T + 10_000_001);
         let mut wide = graph(&[&wide]);

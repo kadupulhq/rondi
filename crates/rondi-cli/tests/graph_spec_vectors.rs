@@ -82,7 +82,6 @@ const KNOWN_DIVERGENCES: &[Divergence] = &[
     div("graph-imgformat-006", ALL, RD006, "PDF is refused"),
     div("graph-out-017", ALL, RD006, "PDF is refused"),
     div("graph-out-018", ALL, RD006, "EPS is refused"),
-    div("graph-def-073", ALL, DEFECT, "GR-43: -Z with a missing DS"),
     div(
         "graph-grid-dash-011",
         ALL,

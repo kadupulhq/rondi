@@ -503,8 +503,11 @@ def def_cases() -> None:
         run('def', 'graph', '/dev/null', *RANGE, *elements)
     run('def', 'graph', '/dev/null', *RANGE, '-Z',
         'DEF:x=missing.rrd:x:AVERAGE', 'PRINT:x:AVERAGE:%lf', LINE)
+    # A data source the fetch does not hold reads memory outside the data
+    # under -Z; its values change between runs and platforms (GR-124).
     run('def', 'graph', '/dev/null', *RANGE, '-Z',
-        'DEF:x=f.rrd:nope:AVERAGE', 'PRINT:x:AVERAGE:%lf', LINE)
+        'DEF:x=f.rrd:nope:AVERAGE', 'PRINT:x:AVERAGE:%lf', LINE,
+        tags=['undefined'])
     run('def', 'graph', '/dev/null', *RANGE, '-Z',
         'DEF:x=f.rrd:x:BOGUS', 'PRINT:x:AVERAGE:%lf', LINE)
     run('def', 'graph', '/dev/null', *RANGE,
@@ -526,6 +529,22 @@ def def_cases() -> None:
             [DEFX, 'DEF:x=f.rrd:nope:AVERAGE', 'PRINT:x:MAX:%lf'],
             [*defs, 'CDEF:c=x,3,*', 'PRINT:c:MAX:%lf']]:
         run('def', 'graph', '/dev/null', *RANGE, *elements)
+    # -Z and fetch reuse (GR-98, GR-124): a DEF that reuses the unknown
+    # fetch of a missing file with its data source reads unknown values,
+    # and one that names a present data source of a fetch an earlier DEF
+    # with a missing data source made reads it. The other two cases read
+    # a data source the fetch does not hold.
+    for elements, tags in [
+            (['DEF:a=missing.rrd:x:AVERAGE', 'DEF:b=missing.rrd:x:AVERAGE',
+              'PRINT:a:AVERAGE:%lf', 'PRINT:b:AVERAGE:%lf'], None),
+            (['DEF:a=f.rrd:nope:AVERAGE', 'DEF:b=f.rrd:x:AVERAGE',
+              'PRINT:b:AVERAGE:%lf', 'PRINT:b:MAX:%lf'], None),
+            (['DEF:a=missing.rrd:x:AVERAGE', 'DEF:b=missing.rrd:y:AVERAGE',
+              'PRINT:a:AVERAGE:%lf', 'PRINT:b:AVERAGE:%lf'], ['undefined']),
+            ([DEFX, 'DEF:b=f.rrd:nope:AVERAGE', 'PRINT:x:AVERAGE:%lf',
+              'PRINT:b:AVERAGE:%lf'], ['undefined'])]:
+        run('def', 'graph', '/dev/null', *RANGE, '-Z', *elements,
+            'LINE1:b#ff0000', tags=tags)
 
 
 def cdef_cases() -> None:
