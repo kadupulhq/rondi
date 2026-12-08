@@ -1580,21 +1580,31 @@ only widen the range). Then:
 
 1. If no value is known, the range is 0..1.
 2. If min > max (inverted limits), min becomes max·0.99 when min is
-   positive and max·1.01 otherwise. Otherwise, if min and max are equal
-   as single-precision numbers within four representable steps (each
-   rounded to the nearest single, beyond its range to the infinity of
-   its sign; −0 and 0 are the same step), max is increased by 1 % of its
-   magnitude, or becomes 1 when it is itself within four steps of zero;
-   min is kept. So 1..1+4·2^−23 becomes 1..1.01 and 1..1+5·2^−23 is
-   kept, 1e100..1e106 (both single infinity) becomes 1e100..1.01e106,
-   −1e300..−3.5e38 becomes −1e300..−3.465e38, 1e-60..1e-50 (both single
-   0) and 0..5.6e-45 (four steps) become ..1 while 0..7.1e-45 (five
-   steps) is kept, and 1.0000001..1 is inverted, not equal: 0.99..1
-   (black-box `graphv -r` probes on macOS). 0..0 (also of negative
-   zeros) becomes 0..1 (`range-021`). A data extreme of −0 counts as 0,
-   while a limit of −0 keeps its sign, also without `--rigid`, and wins
-   over an equal data extreme: `-l -0.0` gives a minimum of −0, data of
-   −0 alone a minimum of 0.
+   positive and max·1.01 otherwise. Then, also after that fix, if min
+   and max are equal as single-precision numbers within four
+   representable steps (each rounded to the nearest single, beyond its
+   range to the infinity of its sign; −0 and 0 are the same step), max
+   is increased by 1 % of its magnitude, or becomes 1 when it is itself
+   within four steps of zero; min is kept. So 1..1+4·2^−23 becomes
+   1..1.01 and 1..1+5·2^−23 is kept, 1e100..1e106 (both single
+   infinity) becomes 1e100..1.01e106, −1e300..−3.5e38 becomes
+   −1e300..−3.465e38, 1e-60..1e-50 (both single 0) and 0..5.6e-45 (four
+   steps) become ..1 while 0..7.1e-45 (five steps) is kept, and
+   1.0000001..1 is inverted, then not equal: 0.99..1. An inverted range
+   whose fixed lower end is equal to its upper one is widened too:
+   `-l 1 -u 0` gives 0..1, `-l 1 -u -0.0` −0..1, `-l 2 -u 1e-50`
+   9.9e-51..1 and `-l 1e106 -u 1e100` 9.9e99..1.01e100, also under
+   `--logarithmic` (black-box `graphv -r` probes on macOS). When the
+   widening makes an end infinite (`-l 1e300 -u 1.79e308 -r`,
+   `-l 1.7e308 -u 1.79e308 -r`), the graph is abandoned as for an
+   infinite limit: nothing is written and the exit status is 0, while
+   `-u 1.7e308`, which only step 3 makes infinite, is drawn. Under
+   `--logarithmic` RRDtool does not finish such a range
+   (`-l 1e300 -u 1.79e308 -r -o` runs until killed); Rondi abandons it.
+   0..0 (also of negative zeros) becomes 0..1 (`range-021`). A data
+   extreme of −0 counts as 0, while a limit of −0 keeps its sign, also
+   without `--rigid`, and wins over an equal data extreme: `-l -0.0`
+   gives a minimum of −0, data of −0 alone a minimum of 0.
 3. Each bound is rounded to a "sensible" value. Let *s* be the larger of
    |min| and |max|, and *k* the largest integer power of the base (1000,
    or 1024 with `--base 1024`) not above *s*. With *v* = bound / *k*, the

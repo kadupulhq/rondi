@@ -169,9 +169,10 @@ fn round_bound(value: f64, power: f64, up: bool) -> f64 {
 /// Chooses the value range (GR-70 to GR-73).
 pub fn value_range(scale: &Scale, options: &RangeOptions) -> ValueRange {
     if options.logarithmic {
-        return logarithmic_range(scale, options);
+        let (min, max) = settled(scale, options);
+        return ValueRange { min, max };
     }
-    let (min, max) = settle(limited(scale, options));
+    let (min, max) = settled(scale, options);
     if options.rigid && !options.allow_shrink {
         return ValueRange { min, max };
     }
@@ -228,8 +229,34 @@ fn alt_spread(min: f64, max: f64, base: f64) -> f64 {
     }
 }
 
-/// The range of a logarithmic axis (GR-72).
-fn logarithmic_range(scale: &Scale, options: &RangeOptions) -> ValueRange {
+/// The range after step 2 of GR-70, before any rounding: the limited data
+/// range, or the logarithmic one of GR-72, settled.
+fn settled(scale: &Scale, options: &RangeOptions) -> (f64, f64) {
+    if options.logarithmic {
+        // Compatibility: step 2 of GR-70 applies to the logarithmic range
+        // too, so 1e100..1e106 ends at 1.01e106 and 1e-60..1e-50 at 1.
+        // Provenance: black-box; docs/compatibility/graph.md GR-72.
+        settle(logarithmic_limits(scale, options))
+    } else {
+        settle(limited(scale, options))
+    }
+}
+
+/// Whether the graph is abandoned for its range: an infinite limit
+/// ([`RangeOptions::abandons`]), or a range that step 2 of GR-70 leaves
+/// infinite. RRDtool then writes nothing and succeeds.
+//
+// Compatibility: `-l 1e300 -u 1.79e308 -r`, whose upper end grows by 1 %
+// past the largest double, gives no output and exit status 0, while
+// `-u 1.7e308`, which only the later rounding makes infinite, is drawn.
+// Provenance: black-box; docs/compatibility/graph.md GR-70.
+pub fn range_abandons(scale: &Scale, options: &RangeOptions) -> bool {
+    let (min, max) = settled(scale, options);
+    options.abandons() || min.is_infinite() || max.is_infinite()
+}
+
+/// The limits of a logarithmic axis before step 2 of GR-70 (GR-72).
+fn logarithmic_limits(scale: &Scale, options: &RangeOptions) -> (f64, f64) {
     let (low, high) = if scale.min_positive.is_finite() {
         (scale.min_positive, scale.max)
     } else {
@@ -251,11 +278,7 @@ fn logarithmic_range(scale: &Scale, options: &RangeOptions) -> ValueRange {
         Some(upper) if options.rigid || upper >= high => upper,
         _ => high * 2.0,
     };
-    // Compatibility: step 2 of GR-70 applies to the logarithmic range too,
-    // so 1e100..1e106 ends at 1.01e106 and 1e-60..1e-50 at 1.
-    // Provenance: black-box; docs/compatibility/graph.md GR-72.
-    let (min, max) = settle((min, max));
-    ValueRange { min, max }
+    (min, max)
 }
 
 /// The data extremes with the limits applied (GR-70).
@@ -317,14 +340,21 @@ pub fn nearly_equal(a: f64, b: f64) -> bool {
 
 /// Step 2 of GR-70: an empty or inverted range.
 fn settle((min, max): (f64, f64)) -> (f64, f64) {
-    if min > max {
+    let min = if min > max {
         // Compatibility: inverted limits keep the upper one and put the
         // lower one just beside it, below for a positive lower limit and
         // otherwise past it, so the range can stay inverted.
         // Provenance: black-box compatibility test (graph_data_differential
         // and the inverted-limit probes recorded under GR-70).
-        (max * if min > 0.0 { 0.99 } else { 1.01 }, max)
-    } else if nearly_equal(min, max) {
+        max * if min > 0.0 { 0.99 } else { 1.01 }
+    } else {
+        min
+    };
+    // Compatibility: the equal-ends test applies to the result of the
+    // inverted-limit fix, so -l 1 -u 0 -r gives 0..1 and -l 1e106 -u 1e100
+    // -r gives 9.9e99..1.01e100.
+    // Provenance: black-box; docs/compatibility/graph.md GR-70.
+    if nearly_equal(min, max) {
         if nearly_equal(max, 0.0) {
             // Compatibility: a range of zeros, or of values within four
             // single steps of zero, ends at 1 and keeps its lower end.
@@ -404,8 +434,20 @@ mod tests {
         let limit = range(&[1.0, 19.0], |o| o.lower = Some(-0.0));
         assert!(limit.0 == 0.0 && limit.0.is_sign_negative());
         assert!(range(&[-0.0, 5.0], |_| {}).0.is_sign_positive());
-        // Inverted limits are settled first.
+        // Inverted limits are settled first, and the equal-ends test then
+        // applies to the result.
         assert_eq!(rigid(1.0 + step, 1.0), (0.99, 1.0));
+        assert_eq!(rigid(1.0, 0.0), (0.0, 1.0));
+        let negative_zero = rigid(1.0, -0.0);
+        assert!(negative_zero.0.is_sign_negative() && negative_zero.1 == 1.0);
+        assert_eq!(rigid(2.0, 1e-50), (1e-50 * 0.99, 1.0));
+        assert_eq!(rigid(1e106, 1e100), (1e100 * 0.99, 1e100 * 1.01));
+        // Both ends are the single -infinity: -1.7721e308 twice, as in
+        // RRDtool.
+        assert_eq!(
+            rigid(1.0, -1.79e308),
+            (-1.79e308 * 0.99, -1.79e308 + 1.79e306)
+        );
         // The logarithmic range is settled the same way.
         let log = range(&[], |o| {
             o.lower = Some(1e100);
@@ -414,6 +456,36 @@ mod tests {
             o.logarithmic = true;
         });
         assert_eq!(log, (1e100, 1e106 * 1.01));
+        let inverted_log = range(&[], |o| {
+            o.lower = Some(1e106);
+            o.upper = Some(1e100);
+            o.rigid = true;
+            o.logarithmic = true;
+        });
+        assert_eq!(inverted_log, (1e100 * 0.99, 1e100 * 1.01));
+    }
+
+    #[test]
+    fn ranges_widened_past_the_largest_double_abandon_the_graph() {
+        let abandons = |lower: f64, upper: f64, rigid: bool| {
+            let mut scale = Scale::new();
+            scale.add(5.0);
+            let options = RangeOptions {
+                lower: Some(lower),
+                upper: Some(upper),
+                rigid,
+                ..RangeOptions::default()
+            };
+            range_abandons(&scale, &options)
+        };
+        // GR-70 step 2 makes the upper end infinite.
+        assert!(abandons(1e300, 1.79e308, true));
+        assert!(abandons(1.7e308, 1.79e308, true));
+        // Only the sensible rounding of step 3 overflows: drawn.
+        assert!(!abandons(1.0, 1.7e308, false));
+        assert!(!abandons(-1e308, 1e308, true));
+        assert!(!abandons(1.79e308, 1.7e308, true));
+        assert!(abandons(1.0, f64::INFINITY, false));
     }
 
     #[test]

@@ -1057,15 +1057,14 @@ fn graph_image_output(
     if kept {
         return Ok(ControlFlow::Continue(()));
     }
-    let range = rondi::layout::value_range(
-        &scale_values(im, frame.graph_width),
-        &range_options(options),
-    );
+    let scale = scale_values(im, frame.graph_width);
+    let range = rondi::layout::value_range(&scale, &range_options(options));
     output.report.number("value_min", range.min);
     output.report.number("value_max", range.max);
-    // An infinite limit leaves no scale to draw: RRDtool returns
-    // nothing, with no file, no output and a zero exit status.
-    if range_options(options).abandons() {
+    // An infinite limit, or a range that settling leaves infinite, leaves
+    // no scale to draw: RRDtool returns nothing, with no file, no output
+    // and a zero exit status.
+    if rondi::layout::range_abandons(&scale, &range_options(options)) {
         return Ok(ControlFlow::Break(()));
     }
     output.duration_error = options.unusable_duration_format();
