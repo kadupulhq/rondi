@@ -745,6 +745,7 @@ impl Model {
             // range can hold close to 2^31 rows (TM-76), so they are not
             // collected.
             let mut folded: Option<(f64, i128)> = None;
+            let range = range.bounded(read_budget(archive, image))?;
             for row in range.rows(archive.rows()) {
                 let value = archive.read(row, source, sources, image)?;
                 if value.is_nan() {
@@ -1004,7 +1005,8 @@ impl Model {
             .iter()
             .fold(0_u64, |total, (_, rows)| total.wrapping_add(*rows));
         for archive in archives.iter_mut().skip(kept.len()) {
-            archive.cdp = self.added_cdp(archive, &columns, &sources, rows_before, &new_stream)?;
+            archive.cdp =
+                self.added_cdp(archive, &columns, &sources, rows_before, &new_stream, image)?;
             rows_before = rows_before.wrapping_add(archive.rows());
         }
 
@@ -1051,6 +1053,7 @@ impl Model {
         sources: &[Source],
         rows_before: u64,
         new_stream: &[u64],
+        image: &[u8],
     ) -> Result<Vec<[u8; CDP_PREP_LEN]>, StoreError> {
         let chosen = self
             .candidates(target.cf)
@@ -1130,6 +1133,7 @@ impl Model {
                         }
                         let fold =
                             RowRange::with_span(i64::try_from(first).unwrap_or(0), span, rows);
+                        let fold = fold.bounded(read_budget(candidate, image))?;
                         for row in fold.rows(rows) {
                             // Every row of the fold is inside the archive.
                             let row = u64::try_from(row).unwrap_or(0);
@@ -1203,6 +1207,25 @@ impl RowRange {
         }
     }
 
+    /// The range itself, if it reads at most `limit` rows.
+    fn bounded(self, limit: u64) -> Result<Self, StoreError> {
+        // Compatibility: a pointer past the row count can make RRDtool read
+        // up to 2^31 rows for one value, passing over the archive again and
+        // again (about 7 seconds for one source). Rondi policy: a range
+        // longer than `read_budget` allows is refused and the file left
+        // unchanged (COMPATIBILITY_DEFECTS.md ID-009), so a hostile file
+        // costs no more than its size allows.
+        // Provenance: black-box; docs/compatibility/tune-modify.md TM-77.
+        if self.length > limit {
+            return Err(StoreError::RrdUnsupported(
+                "tune cannot change the structure of a file whose archive row pointer \
+                 would read more rows than the archive holds"
+                    .into(),
+            ));
+        }
+        Ok(self)
+    }
+
     fn rows(self, rows: u64) -> impl Iterator<Item = i64> {
         // Compatibility: the row after `first` is (first + 1) mod rows with
         // `first` taken as an unsigned 64-bit number, so after a negative
@@ -1216,6 +1239,15 @@ impl RowRange {
             _ => ((second + u128::from(step - 1)) % rows) as i64,
         })
     }
+}
+
+/// The most rows one back-fill range or fold may read (TM-77): the
+/// archive's row count, or the number of 8-byte values the file holds if
+/// that is more.
+fn read_budget(archive: &Archive, image: &[u8]) -> u64 {
+    archive
+        .rows()
+        .max(u64::try_from(image.len() / VALUE_LEN).unwrap_or(u64::MAX))
 }
 
 /// `stored`, the rows of `archive` in storage order, `sources` values per
@@ -2062,6 +2094,32 @@ mod tests {
         let rrd = model(vec![archive("AVERAGE", 4, 1, 1)]);
         let out = run(&rrd, &[add_archive("AVERAGE:0.5:4:2")], -1).unwrap();
         assert_eq!(get_f64(&out.archives[1].cdp[1], CDP_VALUE_OFFSET), 406.0);
+    }
+
+    #[test]
+    fn reads_longer_than_the_file_are_refused_at_once() {
+        // Pointer 2^31 - 1: the fold would read about 2^31 rows, and the
+        // range of an added row that starts before the oldest row would
+        // too. Both are refused without reading them.
+        let started = std::time::Instant::now();
+        for (cur_row, word) in [
+            (i32::MAX as u64, "AVERAGE:0.5:2:3"),
+            ((1 << 40) + i32::MAX as u64, "MAX:0.5:1:9"),
+            (1 << 31, "AVERAGE:0.5:4:2"),
+        ] {
+            let rrd = model(vec![archive("AVERAGE", 4, 1, cur_row)]);
+            if let Err(refused) = run(&rrd, &[add_archive(word)], -1) {
+                let text = refused.to_string();
+                assert!(text.contains("more rows than"), "{cur_row}: {text}");
+            }
+        }
+        let rrd = model(vec![archive("AVERAGE", 4, 1, i32::MAX as u64)]);
+        let refused = error(run(&rrd, &[add_archive("AVERAGE:0.5:2:3")], -1));
+        assert!(
+            refused.contains("more rows than the archive holds"),
+            "{refused}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

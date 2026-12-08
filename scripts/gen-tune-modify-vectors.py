@@ -756,9 +756,12 @@ def cases():
                  ["RRA:AVERAGE:0.5:5:4"], ["RRA:AVERAGE:0.5:3:6"], ["RRA:MAX:0.5:2:8"],
                  ["DELRRA:0"], ["--step", "30", "RRA#0:+0"]]:
         add("curwrap", *args)
-    for args in [["RRA#0:+0"], ["RRA:AVERAGE:0.5:3:6"], ["RRA:LAST:0.5:3:6"],
+    add("curlong", "RRA#0:+0")
+    # TM-77: these fold about a hundred passes over the 10 rows, more rows
+    # than the file holds values; Rondi refuses.
+    for args in [["RRA:AVERAGE:0.5:3:6"], ["RRA:LAST:0.5:3:6"],
                  ["RRA:MAX:0.5:5:4"], ["RRA:AVERAGE:0.5:4:5"]]:
-        add("curlong", *args)
+        add("curlong", *args, expect="clean-error")
     # TM-77: reads outside the file. RRDtool dies from a signal (`curout`)
     # or reads past the end of the file (`cureof`); Rondi refuses.
     add("curout", "RRA#0:+0")

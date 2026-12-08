@@ -854,10 +854,11 @@ rules name the candidate's row pointer:
 For a `cur_row` below both *n* and 2^31 these are the rules of TM-27,
 TM-41 and TM-47. Every other rule applies unchanged, and the result holds
 `cur_row` = *n'* − 1 (TM-27). A range of item 2 or a fold of item 4 can
-hold close to 2^31 rows; RRDtool reads them all, which takes seconds, and
-so does Rondi. Vectors `409` to `438`, `441` and `446` to `453` pin these
-rules, `curpast`, `curwrap` and `curlong` with *c* = 13, 2^64 − 5 (and
-2^32 + 1 in archive 2) and 2^40 + 997, and `curv1` through HW-35a.
+hold close to 2^31 rows, which RRDtool reads one by one; Rondi refuses
+such long reads (TM-77). Vectors `409` to `432`, `437`, `438`, `441` and
+`446` to `453` pin these rules, `curpast`, `curwrap` and `curlong` with
+*c* = 13, 2^64 − 5 (and 2^32 + 1 in archive 2) and 2^40 + 997, and
+`curv1` through HW-35a.
 
 **TM-77** (black-box; must, with a Rondi refusal). A row of item 2 outside
 the archive is read from the file: from the 8 bytes stored at value
@@ -881,6 +882,18 @@ then fails with
 `unsupported RRD operation: tune cannot change the structure of a file
 whose archive row pointer leads outside it` and leaves the file unchanged
 (`COMPATIBILITY_DEFECTS.md` ID-009; vectors `439`, `440`, `442` and `443`,
+expectation `clean-error`).
+
+A range or fold that would read more rows than the archive holds and more
+than the file holds 8-byte values is refused the same way, with `tune
+cannot change the structure of a file whose archive row pointer would read
+more rows than the archive holds`, before any row is read. RRDtool reads
+them all: a fold of 2^31 − 7 rows took 14 seconds for one added archive
+on a 1.7 KB two-source file on macOS arm64, and every further source and
+added archive adds as much, so a small file can hold the command for
+minutes. Ranges of a valid file never exceed the row count, and the
+refusal is part of ID-009 (vectors `433` to `436`, whose folds run about a
+hundred passes over a 10-row archive in a file of about 200 values,
 expectation `clean-error`).
 
 ## Summary by class
@@ -928,9 +941,11 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
 - TM-75, a version field without a NUL: Rondi refuses where RRDtool
   overflows a buffer (safety divergence, ID-008; `holt-winters.md`
   vector `299`).
-- TM-77, a row outside the file: Rondi refuses where RRDtool reads memory
-  outside the file or dies from a signal (safety divergence, ID-009;
-  vectors `439`, `440`, `442`, `443`).
+- TM-77, a row outside the file, or a range or fold longer than the
+  archive and the file: Rondi refuses where RRDtool reads memory outside
+  the file, dies from a signal or loops up to 2^31 times (safety
+  divergence, ID-009; vectors `433` to `436`, `439`, `440`, `442`,
+  `443`).
 - TM-40, a grown archive after a deletion, found by the random tests of
   TM-76 and not pinned (open): when the pointer *c* of the output archive
   at position *j* is smaller than a new row's index *r*, Rondi takes
@@ -984,7 +999,8 @@ also runs every case live against the pinned RRDtool build.
   compared with RRDtool on macOS arm64 on random files (one to three
   sources, one to four archives, pointers patched in each of the forms
   above, random structure words and `--step`, leaving out the TM-40 cases
-  above): 2,000 files, no difference; Rondi refused 26 of them by TM-77,
+  above, and before the read budget of TM-77 was added): 2,000 files,
+  no difference; Rondi refused 26 of them by TM-77,
   where RRDtool read past the end of the file (seven, which Rondi matches
   when the file is padded with zeros) or before its start (on Linux
   aarch64 the four of those tried die from SIGSEGV). On

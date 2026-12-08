@@ -432,10 +432,10 @@
 430-curwrap-delrra-0	curwrap	same	DELRRA:0
 431-curwrap-step-30-rra-0-0	curwrap	same	--step	30	RRA#0:+0
 432-curlong-rra-0-0	curlong	same	RRA#0:+0
-433-curlong-rra-average-0-5-3-6	curlong	same	RRA:AVERAGE:0.5:3:6
-434-curlong-rra-last-0-5-3-6	curlong	same	RRA:LAST:0.5:3:6
-435-curlong-rra-max-0-5-5-4	curlong	same	RRA:MAX:0.5:5:4
-436-curlong-rra-average-0-5-4-5	curlong	same	RRA:AVERAGE:0.5:4:5
+433-curlong-rra-average-0-5-3-6	curlong	clean-error	RRA:AVERAGE:0.5:3:6
+434-curlong-rra-last-0-5-3-6	curlong	clean-error	RRA:LAST:0.5:3:6
+435-curlong-rra-max-0-5-5-4	curlong	clean-error	RRA:MAX:0.5:5:4
+436-curlong-rra-average-0-5-4-5	curlong	clean-error	RRA:AVERAGE:0.5:4:5
 437-curout-rra-0-0	curout	same	RRA#0:+0
 438-curout-rra-min-0-5-1-8	curout	same	RRA:MIN:0.5:1:8
 439-curout-rra-max-0-5-5-4	curout	clean-error	RRA:MAX:0.5:5:4
