@@ -1,11 +1,12 @@
 # Third-party notices
 
 Rondi is licensed under MIT OR Apache-2.0 (see `LICENSE-MIT` and
-`LICENSE-APACHE`). Two parts of Rondi derive from files of RRDtool 1.11.0 that
-carry their own permissive licenses. Those parts are kept with attribution
-(maintainer decision D3, recorded in `docs/provenance-audit.md`). The notices
-below reproduce the upstream copyright lines and license text as required by
-those licenses.
+`LICENSE-APACHE`). It contains material under other permissive licenses,
+listed below: two parts derived from files of RRDtool 1.11.0, kept with
+attribution (maintainer decision D3, recorded in `docs/provenance-audit.md`),
+LC_TIME data from Unicode CLDR, and the Unicode Character Database tables
+embedded by the `harfrust` dependency. The notices below reproduce the
+upstream copyright lines and license text as required by those licenses.
 
 ## 1. rrdcached client: RRDtool client library (MIT)
 
