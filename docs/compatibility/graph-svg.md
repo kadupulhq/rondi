@@ -690,8 +690,17 @@ alone (`--units-exponent` does not change it):
   are drawn, labelled or not; the others are left out. 1.00..1.05 and
   1000..1050 at 60 px draw the single line 1.0 (or 1.0 k), also with
   `--units-exponent 0`; 2.43..2.56 draws only 2.5; 100..105 keeps all
-  eleven lines 0.5 apart. Over a range much shorter than its magnitude
-  this can leave one line or none.
+  eleven lines 0.5 apart; 1..1.0000001 and 1e300..1.0000001e300 draw
+  one line. Over a range much shorter than its magnitude this can leave
+  one line or none, but not always: 500..500.0001, 0.5..0.5000001 and
+  50..50.00001 draw every minor line, while 500..500.001,
+  0.5..0.500001 and 5..5.0000001 follow the rule. Where it stops
+  applying is not known (unsettled question 3).
+- When the rule leaves every second minor line of a 5·10^n step, the
+  label factor follows a lower spacing than twice the font size: from
+  about 13.0 px instead of 14 at the default size, so 0.683071..0.683439
+  and 0.1..0.10037 at 50 px label every remaining line where this rule
+  gives every second one. Not modelled.
 - When exactly one labelled line lies inside the graph, the highest
   drawn line inside it is labelled too (and so major). Inside means not
   above the top edge, decided from the line's pixel row as SV-81
@@ -706,8 +715,11 @@ alone (`--units-exponent` does not change it):
 
 Differential runs of these rules against RRDtool 1.11.0 on macOS over
 777 random and probed ranges of 50 px and more (magnitudes 10^−16
-to 10^17, with and without a title) found no difference in the lines
-drawn or labelled. Graphs lower than 50 px also follow them in 79 of 80
+to 10^17, spans of at least about 1/1000 of the larger end, with and
+without a title) found no difference in the lines drawn or labelled;
+an independent rerun added 150 random `--alt-y-grid` ranges and 150
+spans of 1e-4 to 2e-3 of their value without a difference, and found
+the two exceptions above. Graphs lower than 50 px also follow them in 79 of 80
 random ranges (`svg-doc-021`, 10 px, labels 0 and 20); in the other,
 −89..−75.1 at 30 px, RRDtool labels the line −75 that lies 0.2 px above
 the top as well, which is not specified.
@@ -896,15 +908,19 @@ is just below 0.1 in floating point, lines every 0.01 and labels every
 the minor step and labelled (major) lines at the multiples of the major
 step, drawn from the bottom up as SV-24 says, each label just before its
 line; a line is drawn when it lies in the range or within half a pixel of
-it (SV-116). When only one major line lies within *lo*..*hi*, the highest
-line within the range is drawn and labelled as a major line too: −5..5
+it (SV-116). When only one major line lies inside the graph, the highest
+line inside it is drawn and labelled as a major line too. Inside means
+not above the top edge *T* by the pixel row of SV-81, so a line up to
+half a pixel below the bottom edge counts: under `-Y` 0.01..1.61 at
+60 px, 0 lies 0.375 px below the bottom and the labels are 0 and 1, not
+also 1.6. −5..5
 labels 0 and 4, 3..13 labels 10 and 12 (`svg-alty-130`, `-131`). Whether
 a line counts as within the range differs by host, as if decided by
 floating-point rounding: on `linux-aarch64` and `macos` the top line of
 0..0.001 counts as outside, so 0.0008 becomes a labelled line (` 1 m`)
 besides 0 and 0.001, while `linux-x86_64` labels only 0 and 0.001
-(`svg-alty-144`). The test is the pixel row of SV-81, as for the
-automatic grid (SV-102).
+(`svg-alty-144`), as the pixel row of SV-81 gives, the same test as the
+automatic grid's (SV-102).
 
 **SV-114** (bb; compat). Labels. *m* is the SI magnitude of SV-103,
 ⌊log(max(|*lo*|, |*hi*|))/log(*base*)⌋, or `--units-exponent`/3 when
@@ -1290,8 +1306,11 @@ by `--vertical-label-angle` with the rotation of SV-111 about its SV-25
 anchor (`svg-raxis-107`). The single-label rule of SV-102 and SV-113 and
 its per-host top edge (SV-81) follow the host Rondi is built for:
 aarch64 builds round as `linux-aarch64` and `macos` do, other targets
-as `linux-x86_64`. Of these rules Rondi does not reproduce the offset of
-about 0.002 px of
+as `linux-x86_64`. The tenths rule of SV-102 divides by 1000^*s* also
+under `--base 1024`, inside that divergence below; Rondi applies it to
+spans of any length and keeps the label spacing of twice the font size,
+so the very short spans and the 13 px spacing of SV-102 differ. Of
+these rules Rondi does not reproduce the offset of about 0.002 px of
 glyph origins at angles other than multiples of 90° (SV-111,
 `svg-raxis-109`), or the logarithmic grids of ranges beyond about
 10^±40, where it draws the lines SV-119 and SV-120 give
@@ -1328,9 +1347,12 @@ In some `TICK` graphs (zoom 1.5, or `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x
    no formula from the font metrics was found.
 3. **Grid placement** (SV-24, SV-101 to SV-103): the rules found
    cover the automatic linear y grid and the x grid up to 12000 seconds
-   per pixel; the label of a line just above the top of some graphs
-   lower than 50 px (SV-102), the month and year rows and the y
-   threshold at larger axis fonts are open.
+   per pixel; for the automatic y grid the spans below about 1e-6 of
+   their value where RRDtool draws every minor line despite the tenths
+   rule, the label spacing of 13 px when that rule halves the lines, and
+   the label of a line just above the top of some graphs lower than
+   50 px (all SV-102) are open, as are the month and year rows and the y
+   threshold at larger axis fonts.
 4. **Native x86_64** (SV-81): recorded under emulation only, and the
    fused rounding of SV-81 was fitted on macOS and checked on Linux only
    against the recorded vectors.
@@ -1344,9 +1366,8 @@ In some `TICK` graphs (zoom 1.5, or `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x
    thresholds, not a documented formula. A shift that cancels the scaled
    middle (`0.001:-0.0125` over 0..25) leaves a tiny floating-point *X*
    and huge labels with `?`; such ranges were not pinned.
-8. **Alternative grid** (SV-112, SV-113): where between 80 and 100 the
-   column of SV-112 switches, and which ranges near a power of ten get
-   the extra labelled line of SV-113 on each host.
+8. **Alternative grid** (SV-112): where between 80 and 100 the column
+   of SV-112 switches.
 9. **Vertical labels under a north legend** (SV-111): the 17 px offset
    is observed, not explained, and was not probed with a title.
 10. **Logarithmic grids of extreme ranges** (SV-120): ranges reaching
