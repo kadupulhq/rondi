@@ -194,7 +194,7 @@ impl Parts {
             },
             left: MARGIN + either(options.vertical_label, floor(2.0 * sizes.unit), 0) + units,
             x_labels: either(options.x_labels, floor(2.5 * sizes.axis), 0),
-            right_axis: either(options.right_axis, MARGIN + units, 0),
+            right_axis: right_axis_width(options),
             right_edge: either(options.right_axis_label, floor(2.0 * sizes.unit), MARGIN),
             tag: either(options.rrdtool_tag, TAG, 0),
             watermark: either(options.watermark, floor(2.0 * sizes.watermark), 0),
@@ -204,6 +204,17 @@ impl Parts {
     /// Bottom of the first legend line when the lines start below `y`.
     fn first_line(&self, y: i64) -> i64 {
         floor(y as f64 + 2.0 * self.metrics.size)
+    }
+}
+
+/// The room the right axis and its labels take right of the graph
+/// (GR-61): the margin and the units length in axis characters, or 0
+/// without `--right-axis`.
+pub fn right_axis_width(options: &Options) -> i64 {
+    if options.right_axis {
+        MARGIN + options.units_length * text::advance(options.sizes.axis) as i64
+    } else {
+        0
     }
 }
 

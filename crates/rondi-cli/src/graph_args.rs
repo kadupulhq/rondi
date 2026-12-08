@@ -325,6 +325,9 @@ pub(crate) struct GraphArgs {
     pub(crate) vertical_label: Option<String>,
     pub(crate) vertical_label_angle: f64,
     pub(crate) right_axis_label: Option<String>,
+    /// `--right-axis-label-angle`; it does not follow
+    /// `--vertical-label-angle` (graph-svg.md SV-111).
+    pub(crate) right_axis_label_angle: f64,
     pub(crate) watermark: Option<String>,
     pub(crate) text_sizes: TextSizes,
     pub(crate) colors: Vec<(ColorTag, [u8; 4])>,
@@ -350,6 +353,8 @@ pub(crate) struct GraphArgs {
     pub(crate) x_label_format: Option<String>,
     pub(crate) y_grid: Option<YGrid>,
     pub(crate) right_axis: Option<(f64, f64)>,
+    /// `--right-axis-range min:max`; an empty or NaN side is unbounded.
+    pub(crate) right_axis_range: (Option<f64>, Option<f64>),
     pub(crate) left_labels: AxisLabels,
     pub(crate) right_labels: AxisLabels,
     pub(crate) no_legend: bool,
@@ -397,6 +402,7 @@ impl Default for GraphArgs {
             vertical_label: None,
             vertical_label_angle: 90.0,
             right_axis_label: None,
+            right_axis_label_angle: 90.0,
             watermark: None,
             text_sizes: TextSizes::default(),
             colors: Vec::new(),
@@ -419,6 +425,7 @@ impl Default for GraphArgs {
             x_label_format: None,
             y_grid: None,
             right_axis: None,
+            right_axis_range: (None, None),
             left_labels: AxisLabels::default(),
             right_labels: AxisLabels::default(),
             no_legend: false,
@@ -596,7 +603,7 @@ fn apply_graph_option(
             parsed.vertical_label_angle = float_option("--vertical-label-angle", text)?;
         }
         Opt::RightAxisLabelAngle => {
-            float_option("--right-axis-label-angle", text)?;
+            parsed.right_axis_label_angle = float_option("--right-axis-label-angle", text)?;
         }
         Opt::Width => {
             parsed.width = atol(text);
@@ -649,7 +656,7 @@ fn apply_graph_option(
         }
         Opt::RightAxis => parsed.right_axis = Some(parse_right_axis(text)?),
         Opt::RightAxisLabel => parsed.right_axis_label = Some(text.to_owned()),
-        Opt::RightAxisRange => check_right_axis_range(text)?,
+        Opt::RightAxisRange => parsed.right_axis_range = parse_right_axis_range(text)?,
         Opt::NoLegend => parsed.no_legend = true,
         Opt::ForceRulesLegend => parsed.force_rules_legend = true,
         Opt::LegendPosition => {
@@ -969,8 +976,8 @@ fn parse_grid_dash(text: &str) -> Result<(f64, f64), Failure> {
     Ok((convert(on)?, convert(off)?))
 }
 
-/// `--right-axis-range min:max` (GR-24); only pixels depend on the value.
-fn check_right_axis_range(text: &str) -> Result<(), Failure> {
+/// `--right-axis-range min:max` (GR-24), each side `None` when empty.
+fn parse_right_axis_range(text: &str) -> Result<(Option<f64>, Option<f64>), Failure> {
     let (low, high) = text
         .split_once(':')
         .ok_or("invalid right-axis-range format expected min:max")?;
@@ -981,12 +988,13 @@ fn check_right_axis_range(text: &str) -> Result<(), Failure> {
             float_option("--right-axis-range", part).map(Some)
         }
     };
-    if let (Some(low), Some(high)) = (side(low)?, side(high)?)
+    let (low, high) = (side(low)?, side(high)?);
+    if let (Some(low), Some(high)) = (low, high)
         && low > high
     {
         return Err("right-axis-range min must not be larger than max".into());
     }
-    Ok(())
+    Ok((low, high))
 }
 
 /// The `--font` tags (GR-23).
@@ -1574,13 +1582,16 @@ mod tests {
             parse_grid_dash("1").unwrap_err().to_string(),
             "invalid grid-dash format"
         );
-        assert!(check_right_axis_range(":").is_ok());
+        assert_eq!(parse_right_axis_range(":").unwrap(), (None, None));
+        let (low, high) = parse_right_axis_range("nan:15").unwrap();
+        assert!(low.is_some_and(f64::is_nan));
+        assert_eq!(high, Some(15.0));
         assert_eq!(
-            check_right_axis_range("2:1").unwrap_err().to_string(),
+            parse_right_axis_range("2:1").unwrap_err().to_string(),
             "right-axis-range min must not be larger than max"
         );
         assert_eq!(
-            check_right_axis_range("1").unwrap_err().to_string(),
+            parse_right_axis_range("1").unwrap_err().to_string(),
             "invalid right-axis-range format expected min:max"
         );
     }

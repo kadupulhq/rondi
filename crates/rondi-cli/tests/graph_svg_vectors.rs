@@ -62,7 +62,6 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         ALL,
         "SV-81: an extra labelled y line in an autoscaled range",
     ),
-    ("svg-doc-012", ALL, "--alt-y-grid is not implemented"),
     (
         "svg-doc-013",
         ALL,
@@ -71,12 +70,7 @@ const PENDING: &[(&str, &[&str], &str)] = &[
     (
         "svg-doc-014",
         ALL,
-        "the right axis grid and labels are not implemented",
-    ),
-    (
-        "svg-text-062",
-        ALL,
-        "the right axis grid and labels are not implemented",
+        "SV-81: an extra labelled y line at the top of an autoscaled range",
     ),
     (
         "svg-doc-021",
@@ -120,339 +114,29 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         "graph.md GR-81: zoomed legend coords differ by host; Rondi follows macOS",
     ),
     (
-        "svg-raxis-079",
-        ALL,
-        "SV-27, SV-105 to SV-110: right-axis labels and third axis are not drawn",
-    ),
-    (
-        "svg-raxis-080",
-        ALL,
-        "SV-111: right-axis labels and vertical label are not drawn",
-    ),
-    (
-        "svg-raxis-081",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-082",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-083",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-084",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-085",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-086",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-087",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-088",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-089",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-090",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-091",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-092",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-093",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-094",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-095",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-096",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-097",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-098",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-099",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-100",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-101",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-102",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-103",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
-    ),
-    (
-        "svg-raxis-104",
-        ALL,
-        "SV-111: the right vertical label is not drawn",
-    ),
-    (
-        "svg-raxis-105",
-        ALL,
-        "SV-27, SV-105: the third axis line and arrow are not drawn",
-    ),
-    (
-        "svg-raxis-106",
-        ALL,
-        "SV-111: right-axis labels and vertical label are not drawn",
-    ),
-    (
-        "svg-raxis-107",
-        ALL,
-        "SV-111: right-axis labels and vertical label are not drawn",
-    ),
-    (
-        "svg-raxis-108",
-        ALL,
-        "SV-111: right-axis labels and vertical label are not drawn",
-    ),
-    (
         "svg-raxis-109",
         ALL,
-        "SV-111: right-axis labels and vertical label are not drawn",
-    ),
-    (
-        "svg-raxis-110",
-        ALL,
-        "SV-111: right-axis labels and vertical label are not drawn",
-    ),
-    (
-        "svg-raxis-111",
-        ALL,
-        "SV-111: right-axis labels and vertical label are not drawn",
-    ),
-    (
-        "svg-raxis-112",
-        ALL,
-        "SV-111: right-axis labels and vertical label are not drawn",
-    ),
-    (
-        "svg-raxis-113",
-        ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
+        "SV-111: glyph origins at 45 degrees are about 0.002 px off the rule; the cause is not specified",
     ),
     (
         "svg-raxis-114",
-        ALL,
-        "SV-111: right-axis labels and vertical label are not drawn",
-    ),
-    (
-        "svg-raxis-115",
-        ALL,
-        "SV-108, SV-112: right-axis labels and --alt-y-grid are not drawn",
+        LINUX,
+        "SV-80: host font metrics of zoomed text; Rondi follows the macOS ones",
     ),
     (
         "svg-raxis-116",
         ALL,
-        "SV-110: right-axis labels and the logarithmic grid are not drawn",
-    ),
-    (
-        "svg-alty-117",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-118",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-119",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-120",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-121",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-122",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-123",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-124",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-125",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-126",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-127",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-128",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-129",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-130",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-131",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-132",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-134",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-135",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-136",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
+        "SV-110: the logarithmic grid, and the right labels on it, are not drawn",
     ),
     (
         "svg-alty-137",
         ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-138",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-139",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-140",
-        ALL,
-        "SV-115: --alt-y-grid with --y-grid is not implemented",
-    ),
-    (
-        "svg-alty-141",
-        ALL,
-        "SV-112 to SV-115: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-142",
-        ALL,
-        "SV-112, SV-116: --alt-y-grid is not implemented",
-    ),
-    (
-        "svg-alty-143",
-        ALL,
-        "SV-112, SV-116: --alt-y-grid is not implemented",
+        "SV-30: steps of the line closer than 1/256 px are joined by RRDtool; the rule is not specified",
     ),
     (
         "svg-alty-144",
-        ALL,
-        "SV-113: --alt-y-grid is not implemented (and unsettled here)",
-    ),
-    (
-        "svg-alty-145",
-        ALL,
-        "SV-109, SV-112: right axis and --alt-y-grid are not drawn",
-    ),
-    (
-        "svg-grid-146",
-        ALL,
-        "SV-116: lines within half a pixel outside the graph are not drawn",
+        &["linux-aarch64", "macos"],
+        "SV-113: the extra labelled line of these hosts is not modelled; Rondi gives the linux-x86_64 result",
     ),
 ];
 

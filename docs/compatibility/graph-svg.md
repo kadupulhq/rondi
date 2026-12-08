@@ -943,19 +943,27 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 62 of the 144 SVG vectors on macOS and on
-Linux x86_64 and 60 on Linux aarch64. Glyph outlines come from the
-built-in 8×8 bitmap face. Not
+the shared layout and matches 127 of the 144 SVG vectors on macOS and on
+Linux x86_64 and 124 on Linux aarch64. Glyph outlines come from the
+built-in 8×8 bitmap face. The right axis (SV-27, SV-105 to SV-111),
+`--alt-y-grid` (SV-112 to SV-115) and the lines within half a pixel
+outside the graph (SV-116) are drawn; the left vertical label is turned
+by `--vertical-label-angle` with the rotation of SV-111 about its SV-25
+anchor (`svg-raxis-107`). Of these rules Rondi does not reproduce the
+extra labelled line of SV-113 on Linux aarch64 and macOS (it draws the
+Linux x86_64 result, `svg-alty-144`), the offset of about 0.002 px of
+glyph origins at angles other than multiples of 90° (SV-111,
+`svg-raxis-109`), or the right labels of the logarithmic grid (SV-110).
+`--left-axis-format` is applied only under `--alt-y-grid`, and the
+`timestamp` and `duration` left formatters are not. Not
 implemented yet (those the vectors exercise are pending in the replay test
 with their reason): the
-right axis (labels, vertical label, third axis line and arrow; SV-27,
-SV-105 to SV-111), `--alt-y-grid` (SV-112 to SV-115), the lines within
-half a pixel outside the graph (SV-116), the
 logarithmic grid, explicit `--x-grid` specs and the month and year rows of
 the automatic x grid, gradient areas under `--slope-mode`, Pango markup
 weights, fonts named by `--font` or `RRD_DEFAULT_FONT` (SV-83), the
 per-host metrics of zoomed text (SV-80) and the extra y labels of SV-81
-and SV-102. Data under `--logarithmic` are placed on the logarithmic
+and SV-102, and the joining of line steps closer than 1/256 px that
+RRDtool shows over large ranges (`svg-alty-137`, not specified). Data under `--logarithmic` are placed on the logarithmic
 scale but the grid stays linear; values of 0 or below leave a gap and an
 AREA stands on the graph bottom (neither probed against RRDtool). The grid follows the local time offset
 at the start of the graph through the whole range, so lines after a

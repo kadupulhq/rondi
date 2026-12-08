@@ -112,6 +112,8 @@ struct Builder<'a> {
     palette: Palette,
     plot: Plot,
     zoom: f64,
+    /// The room of the right axis (graph.md GR-61), 0 without one.
+    right_axis_width: f64,
     items: Vec<Item>,
 }
 
@@ -149,6 +151,7 @@ pub(crate) fn build(
         palette: Palette::new(&options.colors),
         plot,
         zoom: options.zoom,
+        right_axis_width: rondi::layout::right_axis_width(layout) as f64,
         items: Vec::new(),
     };
     let (width, height) = (frame.image_width as f64, frame.image_height as f64);
@@ -163,7 +166,7 @@ pub(crate) fn build(
         builder.shading(width, height);
         builder.x_grid();
         builder.y_grid();
-        builder.vertical_label();
+        builder.vertical_labels();
         builder.title(width);
         builder.tag_and_watermark(width, height);
         builder.legend(&frame.legend);
@@ -258,16 +261,13 @@ impl Builder<'_> {
     ) {
         let advance = rondi::layout::advance(size);
         let zoom = self.zoom;
+        let (cos, sin) = orientation.turn();
         let glyphs = text
             .chars()
             .enumerate()
             .map(|(index, ch)| {
                 let step = index as f64 * advance;
-                let (gx, gy) = match orientation {
-                    Orientation::Upright => (x + step, y),
-                    Orientation::Down => (x, y + step),
-                    Orientation::Up => (x, y - step),
-                };
+                let (gx, gy) = (x + step * cos, y - step * sin);
                 Glyph {
                     ch,
                     x: gx * zoom,
@@ -675,36 +675,70 @@ impl Builder<'_> {
         }
     }
 
-    /// SV-24, SV-102, SV-103.
+    /// SV-24, SV-102, SV-103, SV-105 to SV-110, SV-112 to SV-116.
     fn y_grid(&mut self) {
         if self.options.y_grid == Some(YGrid::Hidden) {
             return;
         }
+        let options = self.options;
         let plot = self.plot;
         let size = self.axis_size();
-        let explicit = match self.options.y_grid {
+        let explicit = match options.y_grid {
             Some(YGrid::Step { step, factor }) => Some((step, factor)),
             _ => None,
         };
-        let height = plot.bottom - plot.top;
-        let Some(lines) = graph_grid::y_grid(plot.min, plot.max, height, size, explicit) else {
+        let base = f64::from(options.base);
+        let axis = graph_grid::YAxis {
+            min: plot.min,
+            max: plot.max,
+            height: plot.bottom - plot.top,
+            axis_size: size,
+            explicit,
+            // Compatibility: a logarithmic graph ignores `--alt-y-grid`.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-115.
+            alternative: options.alt_y_grid && !options.logarithmic,
+            base,
+            units_exponent: options.units_exponent,
+            left_format: options.left_labels.format.as_deref(),
+        };
+        let Some(grid) = graph_grid::y_grid(&axis) else {
             return;
+        };
+        let right_labels = match options.right_axis {
+            Some((scale, shift)) => graph_grid::RightAxis {
+                scale,
+                shift,
+                base,
+                range: options.right_axis_range,
+                formatter: options.right_labels.formatter,
+                format: options.right_labels.format.as_deref(),
+            }
+            .labels(&grid, plot.min, plot.max),
+            None => vec![None; grid.lines.len()],
         };
         let (left, right) = (plot.left, plot.right);
         let ascent = rondi::layout::ascent(size);
         let half_line = (rondi::layout::line_height(size) / 2.0).floor();
-        for line in lines {
+        let font = self.palette.font;
+        for (line, right_label) in grid.lines.iter().zip(right_labels) {
             let y = plot.y(line.at);
+            let baseline = y - half_line + ascent;
+            // Compatibility: right labels start 7 pixels right of the
+            // graph, whatever their width, and come before the left label.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-20, SV-105.
+            if let Some(label) = right_label {
+                self.text(
+                    &label,
+                    size,
+                    (right + 7.0, baseline),
+                    Orientation::Upright,
+                    font,
+                );
+            }
             if let Some(label) = &line.label {
                 let width = label.chars().count() as f64 * rondi::layout::advance(size);
                 let x = left - size - width;
-                self.text(
-                    label,
-                    size,
-                    (x, y - half_line + ascent),
-                    Orientation::Upright,
-                    self.palette.font,
-                );
+                self.text(label, size, (x, baseline), Orientation::Upright, font);
             }
             let ticks = [
                 segment((left - 2.0, y), (left, y)),
@@ -712,29 +746,56 @@ impl Builder<'_> {
             ];
             if line.major {
                 self.grid_line(ticks, segment((left - 2.0, y), (right + 2.0, y)), true);
-            } else if !self.options.no_minor {
+            } else if !options.no_minor {
                 self.grid_line(ticks, segment((left - 1.0, y), (right + 1.0, y)), false);
             }
         }
     }
 
-    /// SV-25: the left vertical label reads upwards, centred on the plot.
-    fn vertical_label(&mut self) {
-        let Some(text) = self
-            .options
-            .vertical_label
-            .clone()
-            .filter(|text| !text.is_empty())
-        else {
-            return;
+    /// The left vertical label, then the right one (SV-20, SV-25, SV-111).
+    fn vertical_labels(&mut self) {
+        let options = self.options;
+        // Compatibility: a north legend moves both vertical labels 17
+        // pixels down from the middle of the graph.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-111.
+        let shift = if options.legend_placement == LegendPlacement::North {
+            17.0
+        } else {
+            0.0
         };
+        let middle = ((self.plot.top + self.plot.bottom) / 2.0).floor() + shift;
+        if let Some(text) = options.vertical_label.as_deref() {
+            self.turned_label(text, (10.0, middle), options.vertical_label_angle);
+        }
+        if let Some(text) = options.right_axis_label.as_deref() {
+            // Compatibility: the right label is centred 10 pixels right of
+            // the right axis room, and turned by its own angle.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-111.
+            let x = self.plot.right + self.right_axis_width + 10.0;
+            self.turned_label(text, (x, middle), options.right_axis_label_angle);
+        }
+    }
+
+    /// A vertical label in the UNIT font, turned `degrees` about `(x, y)`.
+    fn turned_label(&mut self, text: &str, (x, y): (f64, f64), degrees: f64) {
+        if text.is_empty() {
+            return;
+        }
         let size = self.sizes.unit;
-        let advance = rondi::layout::advance(size);
-        let width = text.chars().count() as f64 * advance;
-        let x =
-            10.0 - (rondi::layout::line_height(size) / 2.0).floor() + rondi::layout::ascent(size);
-        let y = ((self.plot.top + self.plot.bottom) / 2.0).floor() + (width / 2.0).floor();
-        self.text(&text, size, (x, y), Orientation::Up, self.palette.font);
+        let width = text.chars().count() as f64 * rondi::layout::advance(size);
+        let height = rondi::layout::ascent(size) + rondi::layout::descent(size);
+        // Compatibility: the run starts half its width before the centre
+        // and half its height above it, along and across the turned text.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-25, SV-111.
+        let along = -(width / 2.0).floor();
+        let across = -(height / 2.0).floor() + rondi::layout::ascent(size);
+        let orientation = Orientation::from_degrees(degrees);
+        let (cos, sin) = orientation.turn();
+        let start = (
+            x + along * cos + across * sin,
+            y - along * sin + across * cos,
+        );
+        self.text(text, size, start, orientation, self.palette.font);
     }
 
     /// SV-25.
@@ -901,6 +962,24 @@ impl Builder<'_> {
             ]),
             arrow,
         );
+        if self.options.right_axis.is_some() {
+            // Compatibility: the right axis line follows the others, and
+            // its arrow is one pixel narrower on the left.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-27.
+            self.stroke(
+                segment((right, bottom + 4.0), (right, top - 4.0)),
+                0.6,
+                self.palette.axis,
+            );
+            self.fill(
+                polygon(&[
+                    (right - 2.0, top - 2.0),
+                    (right + 3.0, top - 2.0),
+                    (right, top - 7.0),
+                ]),
+                arrow,
+            );
+        }
     }
 
     /// SV-36.
