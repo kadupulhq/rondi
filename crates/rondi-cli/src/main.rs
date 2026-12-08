@@ -1072,6 +1072,11 @@ fn graph_image_output(
     let legends = graph_legends(&frame, &mut output.report);
     if svg {
         let scene = graph_scene::build(im, options, &layout_options(options), &frame, &range);
+        if scene.invalid_matrix {
+            // Compatibility: reported once, and the command still succeeds.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-118.
+            eprintln!("OOPS: Cairo has issues it can't even die: invalid matrix (not invertible)");
+        }
         save_graph_svg(graph_svg::write_document(&scene), output);
     } else {
         paint_graph_png(im, options, &frame, &range, &legends, output)?;

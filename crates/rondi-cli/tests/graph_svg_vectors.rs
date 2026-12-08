@@ -62,7 +62,6 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         ALL,
         "SV-81: an extra labelled y line in an autoscaled range",
     ),
-    ("svg-doc-012", ALL, "--alt-y-grid is not implemented"),
     (
         "svg-doc-013",
         ALL,
@@ -71,12 +70,7 @@ const PENDING: &[(&str, &[&str], &str)] = &[
     (
         "svg-doc-014",
         ALL,
-        "the right axis grid and labels are not implemented",
-    ),
-    (
-        "svg-text-062",
-        ALL,
-        "the right axis grid and labels are not implemented",
+        "SV-81: an extra labelled y line at the top of an autoscaled range",
     ),
     (
         "svg-doc-021",
@@ -118,6 +112,31 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         "svg-out-065",
         LINUX,
         "graph.md GR-81: zoomed legend coords differ by host; Rondi follows macOS",
+    ),
+    (
+        "svg-raxis-109",
+        ALL,
+        "SV-111: glyph origins at 45 degrees are about 0.002 px off the rule; the cause is not specified",
+    ),
+    (
+        "svg-raxis-114",
+        LINUX,
+        "SV-80: host font metrics of zoomed text; Rondi follows the macOS ones",
+    ),
+    (
+        "svg-raxis-116",
+        ALL,
+        "SV-110: the logarithmic grid, and the right labels on it, are not drawn",
+    ),
+    (
+        "svg-alty-137",
+        ALL,
+        "SV-30: steps of the line closer than 1/256 px are joined by RRDtool; the rule is not specified",
+    ),
+    (
+        "svg-alty-144",
+        &["linux-aarch64", "macos"],
+        "SV-113: the extra labelled line of these hosts is not modelled; Rondi gives the linux-x86_64 result",
     ),
 ];
 
@@ -623,7 +642,7 @@ fn svg_blob_size_is_checked() {
 #[test]
 fn svg_vectors_cover_the_specification() {
     let (table, vectors) = load();
-    assert!(vectors.len() >= 70, "only {} vectors", vectors.len());
+    assert!(vectors.len() >= 140, "only {} vectors", vectors.len());
     assert!(
         table["oracle"]
             .as_str()
@@ -645,7 +664,8 @@ fn svg_vectors_cover_the_specification() {
         "SV-1", "SV-2", "SV-3", "SV-11", "SV-13", "SV-14", "SV-15", "SV-20", "SV-21", "SV-22",
         "SV-23", "SV-24", "SV-25", "SV-26", "SV-30", "SV-31", "SV-32", "SV-33", "SV-34", "SV-35",
         "SV-36", "SV-40", "SV-41", "SV-42", "SV-70", "SV-71", "SV-72", "SV-73", "SV-74", "SV-90",
-        "SV-92",
+        "SV-92", "SV-27", "SV-103", "SV-105", "SV-106", "SV-107", "SV-108", "SV-109", "SV-110",
+        "SV-111", "SV-112", "SV-113", "SV-114", "SV-115", "SV-116",
     ] {
         assert!(rules.contains(rule), "no vector pins {rule}");
     }
@@ -717,6 +737,110 @@ fn rondi_matches_svg_vectors() {
             .count(),
         failures.join("\n")
     );
+}
+
+/// SV-118: a label turned by a non-finite angle stops the drawing; the
+/// document is still closed, no coordinate is `nan`, and the command
+/// reports the invalid matrix and succeeds.
+#[test]
+fn non_finite_label_angles_stop_the_drawing() {
+    let (table, _) = load();
+    let temp = tempfile::tempdir().unwrap();
+    let rondi = link_rondi(temp.path());
+    let fixture = temp.path().join("fixture");
+    setup(&rondi, &fixture, &table);
+    let base = [
+        "graph",
+        "-",
+        "--imgformat",
+        "SVG",
+        "-w",
+        "120",
+        "-h",
+        "60",
+        "-l",
+        "0",
+        "-u",
+        "25",
+        "-r",
+        "--start",
+        "1000000000",
+        "--end",
+        "1000001200",
+        "DEF:x=f.rrd:x:AVERAGE",
+        "LINE1:x#ff0000:legend",
+        "--title",
+        "T",
+    ];
+    let cases: [&[&str]; 3] = [
+        &["--vertical-label", "V", "--vertical-label-angle", "nan"],
+        &["--vertical-label", "V", "--vertical-label-angle", "-inf"],
+        &[
+            "--right-axis",
+            "1:0",
+            "--right-axis-label",
+            "R",
+            "--right-axis-label-angle",
+            "inf",
+        ],
+    ];
+    let arrow = "fill=\"rgb(50%, 12%, 12%)\"";
+    for extra in cases {
+        let output = Command::new(&rondi)
+            .args(base)
+            .args(extra)
+            .current_dir(&fixture)
+            .env("TZ", "UTC")
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        let document = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{extra:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "OOPS: Cairo has issues it can't even die: invalid matrix (not invertible)\n",
+            "{extra:?}"
+        );
+        assert!(document.ends_with("</svg>\n"), "{extra:?}");
+        assert!(!document.contains("nan"), "{extra:?}");
+        // The title, legend and axis come later and are not drawn.
+        assert!(!document.contains(arrow), "{extra:?}");
+    }
+    // A left label drawn before a bad right angle is kept.
+    let output = Command::new(&rondi)
+        .args(base)
+        .args([
+            "--vertical-label",
+            "V",
+            "--right-axis",
+            "1:0",
+            "--right-axis-label",
+            "R",
+            "--right-axis-label-angle",
+            "nan",
+        ])
+        .current_dir(&fixture)
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    let document = String::from_utf8(output.stdout).unwrap();
+    assert!(!output.stderr.is_empty());
+    // The left label is the last run: one glyph, `V`, in the UNIT font.
+    let last_run = document.rsplit("<g fill=").next().unwrap();
+    assert_eq!(last_run.matches("<use ").count(), 1);
+    assert!(!document.contains(arrow) && !document.contains("nan"));
+    // A finite angle draws the whole graph.
+    let output = Command::new(&rondi)
+        .args(base)
+        .args(["--vertical-label", "V", "--vertical-label-angle", "45"])
+        .current_dir(&fixture)
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    assert!(String::from_utf8(output.stdout).unwrap().contains(arrow));
 }
 
 /// Every pending vector exists, once, for known hosts, and says why.

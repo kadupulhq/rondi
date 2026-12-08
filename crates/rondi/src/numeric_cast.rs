@@ -30,7 +30,7 @@ pub(crate) fn c_long(value: f64) -> i64 {
 }
 
 /// Converts like a C `(int)` cast where `int` is 32 bits.
-pub(crate) fn c_int(value: f64) -> i32 {
+pub fn c_int(value: f64) -> i32 {
     // Values in (-2^31 - 1, 2^31) truncate into range.
     let in_range = value > -2_147_483_649.0 && value < 2_147_483_648.0;
     if MINIMUM_ON_OVERFLOW && !in_range {

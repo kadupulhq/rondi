@@ -7,7 +7,7 @@
 //! advance and line height, each run of set pixels a rectangle. A blank
 //! glyph has an empty outline.
 
-use super::graph_svg::{Font, Orientation, number};
+use super::graph_svg::{Font, number};
 use std::fmt::Write as _;
 
 /// The bitmap of `ch`, or of `?` when the face lacks it.
@@ -31,13 +31,10 @@ pub(crate) fn outline(ch: char, font: Font) -> String {
     let ascent = rondi::layout::ascent(font.size);
     let height = rondi::layout::line_height(font.size);
     let (cell_width, cell_height) = (advance / 8.0, height / 8.0);
-    let place = |x: f64, y: f64| -> (f64, f64) {
-        match font.orientation {
-            Orientation::Upright => (x, y),
-            Orientation::Down => (-y, x),
-            Orientation::Up => (y, -x),
-        }
-    };
+    let (cos, sin) = font.orientation.turn();
+    // A point of the upright glyph, turned counter-clockwise about the
+    // origin (y grows downwards).
+    let place = |x: f64, y: f64| -> (f64, f64) { (x * cos + y * sin, y * cos - x * sin) };
     let mut out = String::new();
     for (row, bits) in rows.iter().enumerate() {
         let mut column = 0;
@@ -68,6 +65,7 @@ pub(crate) fn outline(ch: char, font: Font) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::graph_svg::Orientation;
     use super::*;
 
     #[test]

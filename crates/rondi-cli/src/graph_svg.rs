@@ -117,6 +117,52 @@ pub(crate) enum Orientation {
     Down,
     /// Rotated a quarter turn counter-clockwise: reads from bottom to top.
     Up,
+    /// Rotated counter-clockwise by any other angle, in degrees from 0
+    /// to 360 (the bits of the `f64`, so that fonts can be told apart).
+    Turned(u64),
+}
+
+impl Orientation {
+    /// The orientation of text rotated `degrees` counter-clockwise.
+    pub(crate) fn from_degrees(degrees: f64) -> Self {
+        let degrees = degrees.rem_euclid(360.0);
+        if degrees == 0.0 {
+            Self::Upright
+        } else if degrees == 90.0 {
+            Self::Up
+        } else if degrees == 270.0 {
+            Self::Down
+        } else {
+            Self::Turned(degrees.to_bits())
+        }
+    }
+
+    /// The cosine and sine of the rotation, exact for quarter turns.
+    pub(crate) fn turn(self) -> (f64, f64) {
+        match self {
+            Self::Upright => (1.0, 0.0),
+            Self::Up => (0.0, 1.0),
+            Self::Down => (0.0, -1.0),
+            Self::Turned(bits) => {
+                let degrees = f64::from_bits(bits);
+                if degrees == 180.0 {
+                    (-1.0, 0.0)
+                } else {
+                    let radians = degrees.to_radians();
+                    (radians.cos(), radians.sin())
+                }
+            }
+        }
+    }
+
+    /// Whether glyph positions go to 1/256 of a pixel: text turned by
+    /// other than a multiple of a quarter turn is placed as computed.
+    fn snaps(self) -> bool {
+        match self {
+            Self::Turned(bits) => f64::from_bits(bits) == 180.0,
+            _ => true,
+        }
+    }
 }
 
 /// A face at a size and orientation (SV-41).
@@ -182,6 +228,8 @@ pub(crate) struct Scene {
     /// The rectangle data elements are clipped to, unzoomed (SV-13).
     pub(crate) clip: (f64, f64, f64, f64),
     pub(crate) items: Vec<Item>,
+    /// Drawing stopped at a text turned by a non-finite angle (SV-118).
+    pub(crate) invalid_matrix: bool,
 }
 
 /// SV-10: `%f` from 0.1 up, six significant digits below, then trailing
@@ -497,16 +545,24 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                     self::color(*color),
                     number(color.alpha)
                 );
+                // Compatibility: glyph origins are rounded like path
+                // points, except in text turned by an angle that is not a
+                // multiple of 90 degrees.
+                // Provenance: black-box; docs/compatibility/graph-svg.md SV-12, SV-111.
+                let place = |value: f64| {
+                    if font.orientation.snaps() {
+                        snap(value, 1.0)
+                    } else {
+                        value
+                    }
+                };
                 for glyph in glyphs {
                     let (font_number, glyph_number) = defs.glyph(*font, glyph.ch);
                     let _ = writeln!(
                         body,
                         "<use xlink:href=\"#glyph-{font_number}-{glyph_number}\" x=\"{}\" y=\"{}\"/>",
-                        // Compatibility: glyph origins are rounded like
-                        // path points.
-                        // Provenance: black-box; docs/compatibility/graph-svg.md SV-12.
-                        number(snap(glyph.x, 1.0)),
-                        number(snap(glyph.y, 1.0))
+                        number(place(glyph.x)),
+                        number(place(glyph.y))
                     );
                 }
                 body.push_str("</g>\n");
@@ -730,6 +786,20 @@ mod tests {
         assert_eq!(number(snap(94.43359375, 1.0)), "94.433594");
         assert_eq!(number(snap(114.439453125, 1.0)), "114.441406");
         assert_eq!(number(snap(90.1777, 2.0)), "90.177734");
+    }
+
+    #[test]
+    fn orientations_follow_the_angle() {
+        assert_eq!(Orientation::from_degrees(90.0), Orientation::Up);
+        assert_eq!(Orientation::from_degrees(-90.0), Orientation::Down);
+        assert_eq!(Orientation::from_degrees(360.0), Orientation::Upright);
+        let half = Orientation::from_degrees(180.0);
+        assert_eq!(half.turn(), (-1.0, 0.0));
+        assert!(half.snaps());
+        let eighth = Orientation::from_degrees(45.0);
+        assert!(!eighth.snaps());
+        let (cos, sin) = eighth.turn();
+        assert!((cos - sin).abs() < 1e-15 && (cos - 0.5_f64.sqrt()).abs() < 1e-15);
     }
 
     #[test]
