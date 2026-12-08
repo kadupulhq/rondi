@@ -192,18 +192,24 @@ const RIGHT_PREFIXES: [char; 13] = [
     'a', 'f', 'p', 'n', 'u', 'm', ' ', 'k', 'M', 'G', 'T', 'P', 'E',
 ];
 
-/// The most bytes of an axis label that are drawn.
-// Compatibility: axis labels are cut to their first 29 bytes, whatever
-// the format asks for; this also bounds what a huge width or precision
-// in `--left-axis-format` or `--right-axis-format` produces.
+/// The most characters of an axis label that are drawn.
+// Compatibility: axis labels are cut to their first 29 characters,
+// whatever the format asks for; this also bounds what a huge width or
+// precision in `--left-axis-format` or `--right-axis-format` produces.
 // Provenance: black-box; docs/compatibility/graph-svg.md SV-117.
-const MOST_LABEL_BYTES: u64 = 29;
+const MOST_LABEL_CHARS: usize = 29;
 
-/// The first [`MOST_LABEL_BYTES`] of `field`.
+/// The first [`MOST_LABEL_CHARS`] characters of `field`.
 fn label(field: &Field) -> String {
+    // No character takes more than 4 bytes in UTF-8, so these bytes hold
+    // every character the label keeps; only a character past the cut can
+    // be split.
     let mut bytes = Vec::new();
-    field.write_prefix(&mut bytes, MOST_LABEL_BYTES);
-    String::from_utf8_lossy(&bytes).into_owned()
+    field.write_prefix(&mut bytes, 4 * MOST_LABEL_CHARS as u64);
+    String::from_utf8_lossy(&bytes)
+        .chars()
+        .take(MOST_LABEL_CHARS)
+        .collect()
 }
 
 /// `text` cut as a label is.
@@ -511,7 +517,7 @@ impl RightAxis<'_> {
     /// is outside `--right-axis-range`.
     pub(crate) fn labels(&self, grid: &YLines, min: f64, max: f64) -> Vec<Option<String>> {
         let magnitude = self.magnitude(grid.step, min, max);
-        let unit = self.base.powi(magnitude);
+        let unit = right_unit(self.base, magnitude);
         // Compatibility: one decimal when the left labels of the range
         // would have one, or when a label step is below 1 on the right.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-109.
@@ -578,7 +584,7 @@ impl RightAxis<'_> {
             (AxisFormatter::Numeric, Some(format)) => Some(label_printf(format, value)),
             (AxisFormatter::Numeric, None) => {
                 let format = if decimal { "%5.1f" } else { "%5.0f" };
-                let number = label_printf(format, value / self.base.powi(magnitude));
+                let number = label_printf(format, value / right_unit(self.base, magnitude));
                 Some(label_text(&format!(
                     "{number} {}",
                     prefix(&RIGHT_PREFIXES, magnitude)
@@ -594,6 +600,14 @@ impl RightAxis<'_> {
             }
         }
     }
+}
+
+/// The unit of the right labels at `magnitude`.
+fn right_unit(base: f64, magnitude: i32) -> f64 {
+    // Compatibility: the unit is the power of the base computed directly,
+    // so 1000^-103 stays above 0 where its reciprocal would overflow.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-107.
+    base.powf(f64::from(magnitude))
 }
 
 /// A right value as seconds since the epoch in local time, truncated
@@ -815,7 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn labels_are_cut_to_29_bytes() {
+    fn labels_are_cut_to_29_characters() {
         let axis = axis(0.0, 25.0, 60.0);
         for format in ["%999999999.1lf", "%-2147483648.1lf", "%.999999999lf"] {
             let huge = RightAxis {
@@ -826,6 +840,30 @@ mod tests {
             assert_eq!(shown.len(), 3, "{format}");
             assert!(shown.iter().all(|text| text.len() == 29), "{format}");
         }
+        // SV-117: characters, not bytes, whole multibyte characters kept.
+        let accented = |format| RightAxis {
+            format: Some(format),
+            ..right(1.0, 0.0)
+        };
+        let short = right_labels(&accented("ééééééééééééé%.1lf"), &axis);
+        assert_eq!(short[1], "ééééééééééééé10.0");
+        let long = right_labels(
+            &accented("€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€%.1lf"),
+            &axis,
+        );
+        assert_eq!(long[0], "€".repeat(29));
+        let timestamp = RightAxis {
+            formatter: AxisFormatter::Timestamp,
+            format: Some("aééééééééééééééé%Y"),
+            ..right(1e8, 0.0)
+        };
+        assert_eq!(right_labels(&timestamp, &axis)[1], "aééééééééééééééé2001");
+        let duration = RightAxis {
+            formatter: AxisFormatter::Duration,
+            format: Some("ééééééééééééééééééééééééééééé%H"),
+            ..right(1000.0, 0.0)
+        };
+        assert_eq!(right_labels(&duration, &axis)[1], "é".repeat(29));
         let formatted = YAxis {
             left_format: Some("%.40lf"),
             ..alternative(0.0, 1.0)
@@ -890,6 +928,18 @@ mod tests {
         assert_eq!(
             right_labels(&right(2.0, 0.0), &explicit),
             ["    0  ", "   20  ", "   40  "]
+        );
+    }
+
+    #[test]
+    fn tiny_right_units_do_not_underflow() {
+        // 1000^-103 is above the smallest double; its reciprocal of
+        // 1000^103 is not.
+        let tiny = right(1e-308, 0.0);
+        assert_eq!(tiny.magnitude(5.0, 0.0, 25.0), -103);
+        assert_eq!(
+            right_labels(&tiny, &axis(0.0, 25.0, 60.0)),
+            ["    0 ?", "  100 ?", "  200 ?"]
         );
     }
 

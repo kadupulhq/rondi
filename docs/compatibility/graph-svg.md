@@ -700,7 +700,9 @@ the left labels (SV-103), a value of 0 keeps the prefix (`    0 k`), and
 *m* = 0 ends the text with two spaces (`   10  `, seven glyphs). Longer
 numbers are not cut (`1000.0  `, `-20000  `). Examples: scale 2 over
 0..25 gives `    0  `, `   20  `, `   40  ` (`svg-raxis-080`); `1e-21:0`
-gives `   10 ?` (`svg-raxis-088`); `1e18:0` gives `   10 E`
+gives `   10 ?` (`svg-raxis-088`); `1e-308:0` gives `  100 ?`, the
+division by *base*^*m* not underflowing although 1/1000^103 does (probe,
+no vector); `1e18:0` gives `   10 E`
 (`svg-raxis-089`).
 
 **SV-108** (bb; compat). Right magnitude. *m* is not taken from the
@@ -891,17 +893,35 @@ pixel is a likely cause of the host-dependent extra labels of SV-81 and
 SV-102, but this was not checked.
 
 **SV-117** (bb; compat). Label length. Every y label, left or right, with
-any formatter, is cut to its first 29 bytes, whatever width or precision
-`--left-axis-format` or `--right-axis-format` asks for: `%28.1lf` draws
-28 glyphs, `%30.1lf`, `%-999999999.1lf` and `ab%.40lf` draw 29, and a
-two-copy `%Y-%m-%d %H:%M:%S` timestamp is cut after 29 glyphs (probes on
-linux-aarch64, linux-x86_64 and macOS, no vector). The run is then placed
-as SV-25 and SV-105 say. A label that the cut leaves blank, such as the
-first 29 bytes of `%999999999.1lf`, draws no glyph in RRDtool, and left
+any formatter, is cut to its first 29 characters, whatever width or
+precision `--left-axis-format` or `--right-axis-format` asks for; a
+multibyte UTF-8 character counts once and is kept whole. `%28.1lf` draws
+28 glyphs; `%30.1lf`, `%-999999999.1lf` and `ab%.40lf` draw 29. Thirteen
+`é` before `%.1lf` (16 or 17 characters, 29 or 30 bytes) are drawn in
+full, while 27 `é` or 40 `€` before it draw 29 glyphs; the same holds for
+`-Y --left-axis-format`, for the `timestamp` formatter
+(`aééééééééééééééé%Y` draws its 20 characters, a two-copy
+`%Y-%m-%d %H:%M:%S` 29) and for `duration` (27 `é` before `%H` draw 28).
+These were probed on linux-aarch64, linux-x86_64 and macOS, in `LC_ALL=C`
+and a UTF-8 locale alike; no vector. The run is then placed as SV-25 and
+SV-105 say. A label that the cut leaves blank, such as the first 29
+characters of `%999999999.1lf`, draws no glyph in RRDtool, and left
 glyphs that start left of the image are not drawn either; Rondi still
-writes those glyphs (not specified further). A cut inside a multibyte
-UTF-8 character was not probed; Rondi draws U+FFFD for the cut
-character.
+writes those glyphs (not specified further).
+
+**SV-118** (bb; compat). A vertical label turned by an angle that is NaN
+or infinite (`--vertical-label-angle nan`, `--right-axis-label-angle
+inf`) stops the drawing at that label: the document holds what was drawn
+before it (the y grid, and the left vertical label when only the right
+angle is bad) and ends with `</svg>` as usual, and nothing after it is
+drawn (the right vertical label, title, tag, watermark, legend, axis and
+rules). Standard error has
+`OOPS: Cairo has issues it can't even die: invalid matrix (not invertible)`,
+standard output and `graphv` keys are as usual, a named file holds the
+cut document, and the exit status is 0. A non-finite angle with no label
+or an empty one changes nothing. The cut documents are the same on
+linux-aarch64, linux-x86_64 and macOS apart from glyph outlines (probes,
+no vector).
 
 ## 9. Platform variation
 
@@ -980,10 +1000,9 @@ Rondi writes the blank and off-image label glyphs that RRDtool leaves out
 (SV-117), and draws no y grid where an extreme `--units-exponent` or a
 range near the smallest double makes the steps of SV-112 not finite.
 A timestamp right label of a time the C library cannot convert (1e18 s)
-has another date than RRDtool's; the automatic grid steps in powers of 10
-also with `--base 1024`, where RRDtool steps by 512 over 0..3000; and a
-NaN or infinite label angle writes `nan` positions, where RRDtool fails
-with a Cairo error. `--left-axis-format` is applied only under `--alt-y-grid`, and the
+has another date than RRDtool's, and the automatic grid steps in powers
+of 10 also with `--base 1024`, where RRDtool steps by 512 over 0..3000.
+`--left-axis-format` is applied only under `--alt-y-grid`, and the
 `timestamp` and `duration` left formatters are not. Not
 implemented yet (those the vectors exercise are pending in the replay test
 with their reason): the

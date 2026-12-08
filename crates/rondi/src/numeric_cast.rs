@@ -18,7 +18,7 @@
 const MINIMUM_ON_OVERFLOW: bool = cfg!(any(target_arch = "x86_64", target_arch = "x86"));
 
 /// Converts like a C `(long)` cast on a 64-bit target.
-pub fn c_long(value: f64) -> i64 {
+pub(crate) fn c_long(value: f64) -> i64 {
     // Both bounds are powers of two, so they are exact as f64. Anything
     // strictly between them truncates to a representable i64.
     let in_range = (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&value);

@@ -115,6 +115,8 @@ struct Builder<'a> {
     /// The room of the right axis (graph.md GR-61), 0 without one.
     right_axis_width: f64,
     items: Vec<Item>,
+    /// How many items were drawn when drawing stopped (SV-118).
+    halted_at: Option<usize>,
 }
 
 /// Builds the scene of a laid-out graph.
@@ -153,6 +155,7 @@ pub(crate) fn build(
         zoom: options.zoom,
         right_axis_width: rondi::layout::right_axis_width(layout) as f64,
         items: Vec::new(),
+        halted_at: None,
     };
     let (width, height) = (frame.image_width as f64, frame.image_height as f64);
     builder.items.push(Item::Paint(builder.palette.back));
@@ -173,12 +176,17 @@ pub(crate) fn build(
         builder.axis();
     }
     builder.rules();
+    let mut items = builder.items;
+    if let Some(drawn) = builder.halted_at {
+        items.truncate(drawn);
+    }
     Scene {
         width,
         height,
         zoom: options.zoom,
         clip: (plot.left, plot.top - 1.0, plot.right, plot.bottom + 1.0),
-        items: builder.items,
+        items,
+        invalid_matrix: builder.halted_at.is_some(),
     }
 }
 
@@ -780,6 +788,14 @@ impl Builder<'_> {
     /// A vertical label in the UNIT font, turned `degrees` about `(x, y)`.
     fn turned_label(&mut self, text: &str, (x, y): (f64, f64), degrees: f64) {
         if text.is_empty() {
+            return;
+        }
+        // Compatibility: a label turned by a NaN or infinite angle stops
+        // the drawing there; what was drawn before is written and the
+        // command reports an invalid matrix and succeeds.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-118.
+        if !degrees.is_finite() {
+            self.halted_at.get_or_insert(self.items.len());
             return;
         }
         let size = self.sizes.unit;

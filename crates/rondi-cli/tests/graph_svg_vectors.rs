@@ -739,6 +739,86 @@ fn rondi_matches_svg_vectors() {
     );
 }
 
+/// SV-118: a label turned by a non-finite angle stops the drawing; the
+/// document is still closed, no coordinate is `nan`, and the command
+/// reports the invalid matrix and succeeds.
+#[test]
+fn non_finite_label_angles_stop_the_drawing() {
+    let (table, _) = load();
+    let temp = tempfile::tempdir().unwrap();
+    let rondi = link_rondi(temp.path());
+    let fixture = temp.path().join("fixture");
+    setup(&rondi, &fixture, &table);
+    let base = [
+        "graph",
+        "-",
+        "--imgformat",
+        "SVG",
+        "-w",
+        "120",
+        "-h",
+        "60",
+        "-l",
+        "0",
+        "-u",
+        "25",
+        "-r",
+        "--start",
+        "1000000000",
+        "--end",
+        "1000001200",
+        "DEF:x=f.rrd:x:AVERAGE",
+        "LINE1:x#ff0000:legend",
+        "--title",
+        "T",
+    ];
+    let cases: [&[&str]; 3] = [
+        &["--vertical-label", "V", "--vertical-label-angle", "nan"],
+        &["--vertical-label", "V", "--vertical-label-angle", "-inf"],
+        &[
+            "--right-axis",
+            "1:0",
+            "--right-axis-label",
+            "R",
+            "--right-axis-label-angle",
+            "inf",
+        ],
+    ];
+    let arrow = "fill=\"rgb(50%, 12%, 12%)\"";
+    for extra in cases {
+        let output = Command::new(&rondi)
+            .args(base)
+            .args(extra)
+            .current_dir(&fixture)
+            .env("TZ", "UTC")
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        let document = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{extra:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "OOPS: Cairo has issues it can't even die: invalid matrix (not invertible)\n",
+            "{extra:?}"
+        );
+        assert!(document.ends_with("</svg>\n"), "{extra:?}");
+        assert!(!document.contains("nan"), "{extra:?}");
+        // The title, legend and axis come later and are not drawn.
+        assert!(!document.contains(arrow), "{extra:?}");
+    }
+    // A finite angle draws the whole graph.
+    let output = Command::new(&rondi)
+        .args(base)
+        .args(["--vertical-label", "V", "--vertical-label-angle", "45"])
+        .current_dir(&fixture)
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    assert!(String::from_utf8(output.stdout).unwrap().contains(arrow));
+}
+
 /// Every pending vector exists, once, for known hosts, and says why.
 #[test]
 fn pending_svg_vectors_are_listed_with_reasons() {

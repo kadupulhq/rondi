@@ -228,6 +228,8 @@ pub(crate) struct Scene {
     /// The rectangle data elements are clipped to, unzoomed (SV-13).
     pub(crate) clip: (f64, f64, f64, f64),
     pub(crate) items: Vec<Item>,
+    /// Drawing stopped at a text turned by a non-finite angle (SV-118).
+    pub(crate) invalid_matrix: bool,
 }
 
 /// SV-10: `%f` from 0.1 up, six significant digits below, then trailing
