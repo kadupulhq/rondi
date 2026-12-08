@@ -46,7 +46,7 @@ document, ending in a line feed.
 
 ## Compatibility tests
 
-- `crates/rondi-cli/tests/data/graph_svg_vectors.json` holds 211 frozen
+- `crates/rondi-cli/tests/data/graph_svg_vectors.json` holds 214 frozen
   cases. The fixture is `f.rrd` (step 60, sources `x` = 1..20 and
   `y` = (-1)^i·10·i, row 8 unknown, as in graph.md) and an empty `e.rrd`,
   restored from XML dumps by the program under test. Most cases render
@@ -182,6 +182,15 @@ For a clipped element:
   intersection of the ink box and the clip rectangle, and the element is
   written between `<g clip-path="url(#clip-N)">` and `</g>`.
 
+Consecutive clipped elements that need the same rectangle share one
+definition and one group: the group holds them all, in drawing order,
+and a new definition and group start only when the rectangle changes or
+an element drawn without a clip comes between. Two `LINE1:y` over
+`-l 0 -u 40 -r` are both in `clip-0`, and in `-l 0 -u 40 -r AREA:y#00ff00
+AREA:x#0000ff#ff0000::STACK` two consecutive gradient quads over columns
+88 to 94 share `clip-4`, while a later quad over 76 to 82 gets a new
+`clip-5` with the rectangle of `clip-3` (probes on linux-aarch64, no
+vector).
 `N` counts from 0 in drawing order. A `LINE2.5` whose path runs from x 54
 to 244 and from y 17.05 to 95 on an 80 px graph at *T* = 15 gets
 `M 52 15 L 246 15 L 246 96 L 52 96 Z M 52 15`. A `TICK` line from (55, 96)
@@ -1054,10 +1063,16 @@ magnitude (SV-108 does not apply):
 - otherwise without `--units=si`: *r* written `%.0e` (`2e+00` and
   `2e+03` for scale 2, `4e+00` and `-1e+03` for `-1:5`; `-181`, `-182`);
 - otherwise: *r* divided by 1000^*n*, *n* = ⌊log10 |*r*| / 3⌋ (0 when
-  *r* is 0), written `%4.0f`, then a space and the prefix of *n* as in
-  SV-121 (`   1 k` and `   1 M` for scale 1000, `   0  ` and ` 999  ` for
+  *r* is 0), written `%4.0f`, then a space and the prefix of *n* from the
+  table of SV-107 (`a` to `E` for −6 to 6, a space for 0, `?` for any
+  other power), not the longer table of the left labels (`   1 k` and
+  `   1 M` for scale 1000, `   0  ` and ` 999  ` for
   `1:-1`, `1000 m` and `1000  ` for scale 0.9999, `  -2  ` and `  -2 k`
-  for scale −2.5, `   1 ?` for scale 10^30; `-183` to `-187`).
+  for scale −2.5, `   1 ?` for scale 10^30; `-183` to `-187`). Over
+  1e-24..1e-15 the right labels of 1e-22 and 1e-21 are ` 100 ?` and
+  `   1 ?` beside the left `100 y` and `  1 z`, over 1e18..1e26 that of
+  1e21 is `   1 ?` beside `  1 Z`, and with scale −1 over 1e-20..1e-3
+  that of 1e-19 is `-100 ?` (`svg-log-212` to `-214`).
 
 `--right-axis-formatter timestamp` and `duration` and
 `--right-axis-range` are ignored: the labels are written as above
@@ -1103,8 +1118,10 @@ with its own gradient (SV-34) from x1 = *xa* to x2 = *xb*. With *c* =
 (*ya* + *yb*)/2 computed from the value positions before the rounding of
 SV-12, the gradient's y1 and y2 are *c* + *g* and *c* for *g* > 0, *ref*
 and *c* for *g* = 0, and *ref* and *ref* + *g* for *g* < 0. Each quad is
-clipped on its own as SV-13 says, so a quad wholly outside the clip
-rectangle is not written (`svg-grad-207`, `-208`).
+an element of its own for the clip rule of SV-13: its own ink box decides
+whether it is written as is, not written (a quad wholly outside the clip
+rectangle, `svg-grad-207`, `-208`) or clipped, and consecutive quads that
+need the same clip rectangle share one clip group as SV-13 says.
 
 Consequences:
 
@@ -1202,8 +1219,8 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 189 of the 207 SVG vectors on macOS and on
-Linux x86_64 and 186 on Linux aarch64. Glyph outlines come from the
+the shared layout and matches 192 of the 210 SVG vectors on macOS and on
+Linux x86_64 and 189 on Linux aarch64. Glyph outlines come from the
 built-in 8×8 bitmap face. The right axis (SV-27, SV-105 to SV-111),
 `--alt-y-grid` (SV-112 to SV-115), the lines within half a pixel
 outside the graph (SV-116), the logarithmic grid and its right labels
@@ -1221,6 +1238,10 @@ than a decade are placed as SV-124 says, while RRDtool draws them at one
 limiting height that is not specified (`svg-log-157`, `-160`). A
 `gradheight` of NaN is taken as 0 and an infinite one as the largest
 double, so that no gradient end is infinite; RRDtool was not probed there.
+Rondi writes each clipped element in a clip group of its own, with its own
+definition, where RRDtool shares one between consecutive elements with
+the same rectangle (SV-13); the shapes, their order and their gradients
+are the same.
 Rondi writes the blank and off-image label glyphs that RRDtool leaves out
 (SV-117), and draws no y grid where an extreme `--units-exponent` or a
 range near the smallest double makes the steps of SV-112 not finite.
