@@ -1113,9 +1113,12 @@ mod tests {
             assert_eq!(grid.lines.len(), 1, "{min}..{max}");
         }
         assert_eq!(y_grid(&axis(100.0, 105.0, 60.0)).unwrap().lines.len(), 11);
-        // Lines are counted, not compared by value, so a span of 1e-7 at 1
-        // keeps only the line 1.0 as RRDtool does.
-        assert_eq!(y_grid(&axis(1.0, 1.0000001, 60.0)).unwrap().lines.len(), 1);
+        // Lines are counted, not compared by value: over 0.9999993..1.0000013
+        // the line values miss whole tenths by about 1e-6 tenths, and only
+        // the line 1.0 is kept, as RRDtool keeps it.
+        let lines = y_grid(&axis(0.9999993, 1.0000013, 60.0)).unwrap().lines;
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].at, 1.0);
         // The SI magnitude decides, not `--units-exponent`.
         let raw_units = YAxis {
             units_exponent: Some(0),

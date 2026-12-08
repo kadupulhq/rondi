@@ -690,17 +690,22 @@ alone (`--units-exponent` does not change it):
   are drawn, labelled or not; the others are left out. 1.00..1.05 and
   1000..1050 at 60 px draw the single line 1.0 (or 1.0 k), also with
   `--units-exponent 0`; 2.43..2.56 draws only 2.5; 100..105 keeps all
-  eleven lines 0.5 apart; 1..1.0000001 and 1e300..1.0000001e300 draw
-  one line. Over a range much shorter than its magnitude this can leave
-  one line or none, but not always: 500..500.0001, 0.5..0.5000001 and
-  50..50.00001 draw every minor line, while 500..500.001,
-  0.5..0.500001 and 5..5.0000001 follow the rule. Where it stops
-  applying is not known (unsettled question 3).
+  eleven lines 0.5 apart; 0.9999993..1.0000013 draws the single line
+  1.0. Over a range much shorter than its magnitude this can leave one
+  line or none. Below a span of about 1e-6 of the value the rule stops
+  holding: RRDtool draws either every minor line (500..500.0001,
+  0.5..0.5000001, 50..50.00001, 499.99999..500.00001) or a single line
+  at the bottom edge whatever its value (1.00000003..1.00000013,
+  0.99999995..1.00000005, −1.0000001..−1, 4.9999999..5.0000001), while
+  500..500.001, 0.5..0.500001 and −1.000001..−1 still follow the rule.
+  Which of the two happens is not known (unsettled question 3).
 - When the rule leaves every second minor line of a 5·10^n step, the
   label factor follows a lower spacing than twice the font size: from
   about 13.0 px instead of 14 at the default size, so 0.683071..0.683439
   and 0.1..0.10037 at 50 px label every remaining line where this rule
-  gives every second one. Not modelled.
+  gives every second one. This happens at any span where the rule
+  halves such a step (0.000684854..0.0012673 at 80 px spans 46 % of its
+  larger end). Not modelled.
 - When exactly one labelled line lies inside the graph, the highest
   drawn line inside it is labelled too (and so major). Inside means not
   above the top edge, decided from the line's pixel row as SV-81
@@ -719,7 +724,7 @@ to 10^17, spans of at least about 1/1000 of the larger end, with and
 without a title) found no difference in the lines drawn or labelled;
 an independent rerun added 150 random `--alt-y-grid` ranges and 150
 spans of 1e-4 to 2e-3 of their value without a difference, and found
-the two exceptions above. Graphs lower than 50 px also follow them in 79 of 80
+the two exceptions above (the 13 px one also at wide spans). Graphs lower than 50 px also follow them in 79 of 80
 random ranges (`svg-doc-021`, 10 px, labels 0 and 20); in the other,
 −89..−75.1 at 30 px, RRDtool labels the line −75 that lies 0.2 px above
 the top as well, which is not specified.
@@ -1348,8 +1353,8 @@ In some `TICK` graphs (zoom 1.5, or `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x
 3. **Grid placement** (SV-24, SV-101 to SV-103): the rules found
    cover the automatic linear y grid and the x grid up to 12000 seconds
    per pixel; for the automatic y grid the spans below about 1e-6 of
-   their value where RRDtool draws every minor line despite the tenths
-   rule, the label spacing of 13 px when that rule halves the lines, and
+   their value where RRDtool draws every minor line or a single line at
+   the bottom edge instead of following the tenths rule, the label spacing of 13 px when that rule halves the lines, and
    the label of a line just above the top of some graphs lower than
    50 px (all SV-102) are open, as are the month and year rows and the y
    threshold at larger axis fonts.
