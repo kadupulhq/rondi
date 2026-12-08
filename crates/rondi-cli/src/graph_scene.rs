@@ -1,7 +1,7 @@
 //! Builds the drawing of a graph for the SVG writer from the layout the
 //! PNG renderer also uses: the frame, the value range and the placed
-//! legend. Written from docs/compatibility/graph-svg.md (SV-13 to SV-36)
-//! and black-box runs of RRDtool 1.11.0.
+//! legend. Written from docs/compatibility/graph-svg.md (SV-13 to SV-36,
+//! SV-119 to SV-125) and black-box runs of RRDtool 1.11.0.
 
 use super::graph_args::{ColorTag, GraphArgs, LegendPlacement, YGrid};
 use super::graph_grid;
@@ -76,23 +76,34 @@ struct Plot {
     max: f64,
     /// `--logarithmic`: values are placed by their logarithm.
     logarithmic: bool,
+    /// The logarithmic scale, when the range has one.
+    log_scale: Option<graph_grid::LogScale>,
 }
 
 impl Plot {
     /// The pixel row of a value; NaN for a value a logarithmic scale cannot
     /// place.
     fn y(&self, value: f64) -> f64 {
-        let scale = |v: f64| {
-            if !self.logarithmic {
-                v
-            } else if v > 0.0 {
-                v.log10()
-            } else {
-                f64::NAN
-            }
-        };
-        let (low, high) = (scale(self.min), scale(self.max));
-        self.bottom - (scale(value) - low) * (self.bottom - self.top) / (high - low)
+        if !self.logarithmic {
+            return self.bottom
+                - (value - self.min) * (self.bottom - self.top) / (self.max - self.min);
+        }
+        self.log_scale
+            .map_or(f64::NAN, |scale| self.bottom - scale.offset(value))
+    }
+
+    /// The pixel row of a data value (LINE, AREA): as [`Self::y`], except
+    /// that a logarithmic graph puts every value below its range, 0 and
+    /// negative values included, on the bottom edge.
+    fn data_y(&self, value: f64) -> f64 {
+        // Compatibility: under `--logarithmic` values below the range lie
+        // on the bottom edge, not below it.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-124.
+        if self.logarithmic && value < self.min {
+            self.bottom
+        } else {
+            self.y(value)
+        }
     }
 
     /// The pixel column of a time (SV-100).
@@ -140,6 +151,10 @@ pub(crate) fn build(
         min: range.min,
         max: range.max,
         logarithmic: options.logarithmic,
+        log_scale: options
+            .logarithmic
+            .then(|| graph_grid::LogScale::new(range.min, range.max, frame.graph_height as f64))
+            .flatten(),
     };
     let mut builder = Builder {
         im,
@@ -248,6 +263,77 @@ fn steps(left: f64, first: usize, heights: &[f64], slope: bool) -> Vec<(f64, f64
     }
     points.push((x(first + heights.len()), heights[heights.len() - 1]));
     points
+}
+
+/// The closed outline of a run of an `AREA` from column `first` (SV-33):
+/// down the first column, along the lower edge, then back along the upper
+/// edge.
+fn area_outline(
+    left: f64,
+    first: usize,
+    upper: &[f64],
+    lower: &[f64],
+    slope: bool,
+) -> Vec<(f64, f64)> {
+    let forward = steps(left, first, lower, slope);
+    let backward = steps(left, first, upper, slope);
+    let mut points = vec![backward[0]];
+    points.extend(forward);
+    points.extend(backward.iter().skip(1).rev());
+    points
+}
+
+/// One gradient fill of an `AREA`: its path and the ends of its gradient.
+#[derive(Clone, Debug, PartialEq)]
+struct Quad {
+    path: Path,
+    from: (f64, f64),
+    to: (f64, f64),
+}
+
+/// The gradient fills cut from one closed outline of an `AREA`, its points
+/// as written (SV-34, SV-125).
+fn gradient_quads(outline: &[(f64, f64)], gradient: f64) -> Vec<Quad> {
+    let (Some(&start), Some(&(_, reference))) = (outline.first(), outline.get(1)) else {
+        return Vec::new();
+    };
+    // Divergence: a gradient height that is not finite (`gradheight=inf`
+    // or `nan`) is taken as the largest double or 0, and gradient ends are
+    // kept finite, so that no end point is infinite or NaN; RRDtool's
+    // output there was not probed.
+    let gradient = if gradient.is_nan() {
+        0.0
+    } else {
+        gradient.clamp(-f64::MAX, f64::MAX)
+    };
+    let finite = |y: f64| y.clamp(-f64::MAX, f64::MAX);
+    // Compatibility: each segment of the outline after its first point,
+    // closed back to one pixel right of that point, that is not upright
+    // and does not end on the height of the outline's second point is a
+    // quad hanging from that height, with its own gradient anchored at the
+    // segment's middle height.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-125.
+    let closing = (start.0 + 1.0, start.1);
+    let ends = outline[1..].iter().copied().chain(std::iter::once(closing));
+    ends.clone()
+        .zip(ends.skip(1))
+        .filter(|&((xa, _), (xb, yb))| xa != xb && yb != reference)
+        .map(|((xa, ya), (xb, yb))| {
+            let centre = (ya + yb) / 2.0;
+            let (y1, y2) = if gradient > 0.0 {
+                (centre + gradient, centre)
+            } else if gradient == 0.0 {
+                (reference, centre)
+            } else {
+                (reference, reference + gradient)
+            };
+            Quad {
+                path: polygon(&[(xa, reference), (xa, yb), (xb, yb), (xb, reference)]),
+                from: (xa, finite(y1)),
+                to: (xb, finite(y2)),
+            }
+        })
+        .collect()
 }
 
 impl Builder<'_> {
@@ -420,7 +506,7 @@ impl Builder<'_> {
     fn heights(&self, values: &[Option<f64>]) -> Vec<Option<f64>> {
         values
             .iter()
-            .map(|value| value.map(|v| self.plot.y(v)).filter(|y| y.is_finite()))
+            .map(|value| value.map(|v| self.plot.data_y(v)).filter(|y| y.is_finite()))
             .collect()
     }
 
@@ -459,11 +545,12 @@ impl Builder<'_> {
     fn area(&mut self, index: usize, values: &[Option<f64>], bases: &[Option<f64>]) {
         let element = &self.im.elements[index];
         let Some(color) = element.color else { return };
+        let (color2, gradient_height) = (element.color2, element.gradient_height);
         let plot = self.plot;
         // The base is 0 kept within the graph; a scale that cannot place a
         // value (0 on a logarithmic one) puts it at the bottom.
         let at = |value: f64| {
-            let y = plot.y(value);
+            let y = plot.data_y(value);
             if y.is_nan() {
                 plot.bottom
             } else {
@@ -471,102 +558,54 @@ impl Builder<'_> {
             }
         };
         let zero = at(0.0);
-        let heights = self.heights(values);
+        let mut heights = self.heights(values);
         let base_heights: Vec<f64> = bases
             .iter()
             .map(|base| {
                 base.map_or(zero, |value| {
-                    if plot.y(value).is_nan() {
-                        plot.bottom
-                    } else {
-                        plot.y(value)
-                    }
+                    let y = plot.data_y(value);
+                    if y.is_finite() { y } else { plot.bottom }
                 })
             })
             .collect();
-        if let Some(second) = element.color2 {
-            // SV-34: the quadrilaterals stand on the graph bottom.
-            self.gradient_area(
-                &heights,
-                plot.bottom,
-                Rgba::from_bytes(color),
-                Rgba::from_bytes(second),
-                element.gradient_height,
-            );
-            return;
+        // Compatibility: a column whose value lies on its base is left out
+        // wherever it is in the run, which splits the area there; under
+        // `--logarithmic` that includes columns whose value and base both
+        // lie below the range.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-33,
+        // SV-124 (`svg-grad-207`: RRDtool splits a plain AREA at such a
+        // column mid-run).
+        for (height, base) in heights.iter_mut().zip(&base_heights) {
+            if *height == Some(*base) {
+                *height = None;
+            }
         }
         let slope = self.options.slope_mode;
+        let color = Rgba::from_bytes(color);
         for (first, run) in runs(&heights) {
             let base = &base_heights[first..first + run.len()];
             let upper: Vec<f64> = run.iter().zip(base).map(|(v, b)| v.min(*b)).collect();
             let lower: Vec<f64> = run.iter().zip(base).map(|(v, b)| v.max(*b)).collect();
-            // Compatibility: columns of no height at either end of a run
-            // are left out.
-            // Provenance: black-box; docs/compatibility/graph-svg.md SV-33.
-            let flat = |column: &usize| upper[*column] == lower[*column];
-            let Some(from) = (0..run.len()).find(|column| !flat(column)) else {
-                continue;
-            };
-            let to = (0..run.len())
-                .rfind(|column| !flat(column))
-                .map_or(from, |last| last + 1);
-            let (upper, lower) = (&upper[from..to], &lower[from..to]);
-            // SV-33: down the first column, along the lower edge, then back
-            // along the upper edge.
-            let forward = steps(plot.left, first + from, lower, slope);
-            let backward = steps(plot.left, first + from, upper, slope);
-            let mut points = vec![backward[0]];
-            points.extend(forward);
-            points.extend(backward.iter().skip(1).rev());
-            self.items.push(Item::Fill {
-                path: polygon(&points),
-                color: Rgba::from_bytes(color),
-                clip: true,
-            });
-        }
-    }
-
-    /// SV-34: one quadrilateral per step, right to left within each run.
-    fn gradient_area(
-        &mut self,
-        heights: &[Option<f64>],
-        base: f64,
-        first_color: Rgba,
-        second: Rgba,
-        gradient: f64,
-    ) {
-        let plot = self.plot;
-        for (first, run) in runs(heights) {
-            let mut steps_of_run = Vec::new();
-            let mut start = 0;
-            for column in 1..=run.len() {
-                if column == run.len() || run[column] != run[start] {
-                    steps_of_run.push((start, column, run[start]));
-                    start = column;
+            let points = area_outline(plot.left, first, &upper, &lower, slope);
+            match color2 {
+                Some(second) => {
+                    let second = Rgba::from_bytes(second);
+                    for quad in gradient_quads(&points, gradient_height) {
+                        self.items.push(Item::Gradient {
+                            path: quad.path,
+                            from: quad.from,
+                            to: quad.to,
+                            start: second,
+                            end: color,
+                            clip: true,
+                        });
+                    }
                 }
-            }
-            for &(from, to, height) in steps_of_run.iter().rev() {
-                // Compatibility: a run's first step starts one pixel right
-                // of its first column.
-                // Provenance: black-box; docs/compatibility/graph-svg.md SV-34.
-                let shift = if from == 0 { 1.0 } else { 0.0 };
-                let left = plot.left + (first + from) as f64 + shift;
-                let right = plot.left + (first + to) as f64;
-                let (y1, y2) = if gradient > 0.0 {
-                    (height + gradient, height)
-                } else if gradient == 0.0 {
-                    (plot.bottom, height)
-                } else {
-                    (plot.bottom, plot.bottom + gradient)
-                };
-                self.items.push(Item::Gradient {
-                    path: polygon(&[(right, base), (right, height), (left, height), (left, base)]),
-                    from: (right, y1),
-                    to: (left, y2),
-                    start: second,
-                    end: first_color,
+                None => self.items.push(Item::Fill {
+                    path: polygon(&points),
+                    color,
                     clip: true,
-                });
+                }),
             }
         }
     }
@@ -688,6 +727,10 @@ impl Builder<'_> {
         if self.options.y_grid == Some(YGrid::Hidden) {
             return;
         }
+        if self.options.logarithmic {
+            self.logarithmic_y_grid();
+            return;
+        }
         let options = self.options;
         let plot = self.plot;
         let size = self.axis_size();
@@ -702,13 +745,10 @@ impl Builder<'_> {
             height: plot.bottom - plot.top,
             axis_size: size,
             explicit,
-            // Compatibility: a logarithmic graph ignores `--alt-y-grid`.
-            // Provenance: black-box; docs/compatibility/graph-svg.md SV-115.
-            alternative: options.alt_y_grid && !options.logarithmic,
+            alternative: options.alt_y_grid,
             base,
             units_exponent: options.units_exponent,
             left_format: options.left_labels.format.as_deref(),
-            logarithmic: options.logarithmic,
         };
         let Some(grid) = graph_grid::y_grid(&axis) else {
             return;
@@ -725,39 +765,88 @@ impl Builder<'_> {
             .labels(&grid, plot.min, plot.max),
             None => vec![None; grid.lines.len()],
         };
-        let (left, right) = (plot.left, plot.right);
-        let ascent = rondi::layout::ascent(size);
-        let half_line = (rondi::layout::line_height(size) / 2.0).floor();
-        let font = self.palette.font;
         for (line, right_label) in grid.lines.iter().zip(right_labels) {
             let y = plot.y(line.at);
-            let baseline = y - half_line + ascent;
-            // Compatibility: right labels start 7 pixels right of the
-            // graph, whatever their width, and come before the left label.
+            // Compatibility: right labels come before the left label, both
+            // before their line.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-20, SV-105.
-            if let Some(label) = right_label {
-                self.text(
-                    &label,
-                    size,
-                    (right + 7.0, baseline),
-                    Orientation::Upright,
-                    font,
-                );
+            self.y_labels(y, right_label.as_deref(), line.label.as_deref());
+            if line.major || !options.no_minor {
+                self.y_line(y, line.major);
             }
-            if let Some(label) = &line.label {
-                let width = label.chars().count() as f64 * rondi::layout::advance(size);
-                let x = left - size - width;
-                self.text(label, size, (x, baseline), Orientation::Upright, font);
-            }
-            let ticks = [
-                segment((left - 2.0, y), (left, y)),
-                segment((right, y), (right + 2.0, y)),
-            ];
-            if line.major {
-                self.grid_line(ticks, segment((left - 2.0, y), (right + 2.0, y)), true);
-            } else if !options.no_minor {
-                self.grid_line(ticks, segment((left - 1.0, y), (right + 1.0, y)), false);
-            }
+        }
+    }
+
+    /// SV-119 to SV-123: the logarithmic y grid.
+    fn logarithmic_y_grid(&mut self) {
+        let options = self.options;
+        let plot = self.plot;
+        // Compatibility: `--alt-y-grid`, `--units-exponent`, `--no-minor`,
+        // `--y-grid step:factor`, `--base` and `--left-axis-format` change
+        // nothing on a logarithmic grid.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-122.
+        let axis = graph_grid::LogAxis {
+            min: plot.min,
+            max: plot.max,
+            height: plot.bottom - plot.top,
+            si: options.si_units,
+        };
+        let Some(lines) = graph_grid::log_grid(&axis) else {
+            return;
+        };
+        let right_axis = options
+            .right_axis
+            .map(|(scale, shift)| graph_grid::RightAxis {
+                scale,
+                shift,
+                base: f64::from(options.base),
+                range: options.right_axis_range,
+                formatter: options.right_labels.formatter,
+                format: options.right_labels.format.as_deref(),
+            });
+        for line in &lines {
+            let y = plot.y(line.at);
+            // Compatibility: each label follows its line, the right label
+            // first.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-20, SV-121, SV-123.
+            self.y_line(y, line.major);
+            let right_label = right_axis
+                .as_ref()
+                .filter(|_| line.major)
+                .map(|right| right.logarithmic_label(line.at, options.si_units));
+            self.y_labels(y, right_label.as_deref(), line.label.as_deref());
+        }
+    }
+
+    /// The three strokes of a y grid line at `y` (SV-24).
+    fn y_line(&mut self, y: f64, major: bool) {
+        let (left, right) = (self.plot.left, self.plot.right);
+        let ticks = [
+            segment((left - 2.0, y), (left, y)),
+            segment((right, y), (right + 2.0, y)),
+        ];
+        let reach = if major { 2.0 } else { 1.0 };
+        self.grid_line(ticks, segment((left - reach, y), (right + reach, y)), major);
+    }
+
+    /// The right and then the left label of a y grid line at `y` (SV-25,
+    /// SV-105).
+    fn y_labels(&mut self, y: f64, right_label: Option<&str>, left_label: Option<&str>) {
+        let size = self.axis_size();
+        let baseline =
+            y - (rondi::layout::line_height(size) / 2.0).floor() + rondi::layout::ascent(size);
+        let font = self.palette.font;
+        // Compatibility: right labels start 7 pixels right of the graph,
+        // whatever their width.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-105.
+        if let Some(label) = right_label {
+            let x = self.plot.right + 7.0;
+            self.text(label, size, (x, baseline), Orientation::Upright, font);
+        }
+        if let Some(label) = left_label {
+            let width = label.chars().count() as f64 * rondi::layout::advance(size);
+            let x = self.plot.left - size - width;
+            self.text(label, size, (x, baseline), Orientation::Upright, font);
         }
     }
 
@@ -1030,5 +1119,105 @@ impl Builder<'_> {
                 clip: false,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The closed outline of an AREA over a base at 75 (SV-33).
+    fn outline(left: f64, first: usize, heights: &[f64], slope: bool) -> Vec<(f64, f64)> {
+        area_outline(left, first, heights, &vec![75.0; heights.len()], slope)
+    }
+
+    fn corners(quad: &Quad) -> Vec<(f64, f64)> {
+        quad.path
+            .iter()
+            .filter_map(|segment| match *segment {
+                Segment::Move(x, y) | Segment::Line(x, y) => Some((x, y)),
+                Segment::Close => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn gradient_quads_of_positive_steps_follow_sv_34() {
+        // Two steps from column 52: right to left, the first one pixel
+        // right of the run's start.
+        let quads = gradient_quads(&outline(52.0, 0, &[71.8, 71.8, 60.0], false), 50.0);
+        assert_eq!(quads.len(), 2);
+        assert_eq!(
+            corners(&quads[0]),
+            [(55.0, 75.0), (55.0, 60.0), (54.0, 60.0), (54.0, 75.0)]
+        );
+        assert_eq!(quads[0].from, (55.0, 110.0));
+        assert_eq!(quads[0].to, (54.0, 60.0));
+        assert_eq!(
+            corners(&quads[1]),
+            [(54.0, 75.0), (54.0, 71.8), (53.0, 71.8), (53.0, 75.0)]
+        );
+        // gradheight 0 and below anchor at the base.
+        let flat = gradient_quads(&outline(52.0, 0, &[71.8, 71.8], false), 0.0);
+        assert_eq!((flat[0].from, flat[0].to), ((54.0, 75.0), (53.0, 71.8)));
+        let below = gradient_quads(&outline(52.0, 0, &[71.8, 71.8], false), -20.0);
+        assert_eq!((below[0].from, below[0].to), ((54.0, 75.0), (53.0, 55.0)));
+        // A run of one column has a step of no width, and no quad.
+        assert!(gradient_quads(&outline(52.0, 0, &[71.8], false), 50.0).is_empty());
+    }
+
+    #[test]
+    fn slopes_are_quads_anchored_at_their_middle() {
+        // SV-125: the slope from (89, 58.199219) down to (88, 59.800781).
+        let quads = gradient_quads(
+            &[
+                (80.0, 59.800781),
+                (80.0, 75.0),
+                (100.0, 75.0),
+                (100.0, 58.199219),
+                (89.0, 58.199219),
+                (88.0, 59.800781),
+            ],
+            30.0,
+        );
+        let slope = &quads[1];
+        assert_eq!(
+            corners(slope),
+            [
+                (89.0, 75.0),
+                (89.0, 59.800781),
+                (88.0, 59.800781),
+                (88.0, 75.0)
+            ]
+        );
+        assert_eq!(slope.to, (88.0, 59.0));
+        assert_eq!(slope.from, (89.0, 89.0));
+        // The closing segment runs to one pixel right of the start.
+        assert_eq!(corners(&quads[2])[2], (81.0, 59.800781));
+    }
+
+    #[test]
+    fn gradient_ends_stay_finite() {
+        let shape = outline(52.0, 0, &[-1e308, 1.0, -f64::MAX], true);
+        for gradient in [
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            f64::MAX,
+            -f64::MAX,
+        ] {
+            let quads = gradient_quads(&shape, gradient);
+            assert!(!quads.is_empty());
+            for quad in quads {
+                let ends = [quad.from.0, quad.from.1, quad.to.0, quad.to.1];
+                assert!(
+                    ends.iter().all(|end| end.is_finite()),
+                    "{gradient}: {quad:?}"
+                );
+            }
+        }
+        // Outlines too short to cut give nothing.
+        assert!(gradient_quads(&[], 50.0).is_empty());
+        assert!(gradient_quads(&[(1.0, 2.0)], 50.0).is_empty());
     }
 }

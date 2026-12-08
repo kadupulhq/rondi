@@ -33,15 +33,10 @@ const FILE_TIME_SECS: u64 = 1_000_000_000;
 const ALL: &[&str] = &["linux-aarch64", "linux-x86_64", "macos"];
 const LINUX: &[&str] = &["linux-aarch64", "linux-x86_64"];
 
-/// Pending reasons shared by the logarithmic and gradient vectors.
-const LOG_GRID: &str = "SV-119 to SV-122: the logarithmic y grid is not drawn";
-const LOG_RIGHT: &str = "SV-123: the logarithmic y grid and its right labels are not drawn";
-const LOG_EXTREME: &str = "SV-120: grids of ranges beyond about 1e40 follow no settled rule; the logarithmic grid is not drawn";
-const LOG_DATA: &str = "SV-124: values below the range are not drawn on the bottom edge; the logarithmic grid is not drawn";
-const LOG_GRADIENT: &str =
-    "SV-124 and SV-125: the logarithmic grid and the gradient quads are not drawn";
-const GRADIENT: &str =
-    "SV-125: gradient quads do not follow the AREA outline (negative values, STACK, --slope-mode)";
+/// Pending reasons shared by the logarithmic vectors.
+const LOG_EXTREME: &str =
+    "SV-120: grids of ranges beyond about 1e40 follow no settled rule; Rondi draws the SV-119 rows";
+const LOG_HIGH_DATA: &str = "not specified: RRDtool draws values far above a sub-decade logarithmic range at one limiting height; Rondi places each at its SV-124 position";
 
 /// Vectors Rondi's SVG renderer does not match yet, the hosts whose
 /// expectation it misses, and why. Each is still run: a pending vector
@@ -72,7 +67,6 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         ALL,
         "SV-81: an extra labelled y line in an autoscaled range",
     ),
-    ("svg-doc-013", ALL, LOG_GRID),
     (
         "svg-doc-014",
         ALL,
@@ -83,7 +77,6 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         ALL,
         "graphs too low for labels: RRDtool labels every line and writes empty runs",
     ),
-    ("svg-area-046", ALL, GRADIENT),
     (
         "svg-text-058",
         ALL,
@@ -125,7 +118,6 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         LINUX,
         "SV-80: host font metrics of zoomed text; Rondi follows the macOS ones",
     ),
-    ("svg-raxis-116", ALL, LOG_RIGHT),
     (
         "svg-alty-137",
         ALL,
@@ -136,68 +128,10 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         &["linux-aarch64", "macos"],
         "SV-113: the extra labelled line of these hosts is not modelled; Rondi gives the linux-x86_64 result",
     ),
-    ("svg-log-149", ALL, LOG_GRID),
-    ("svg-log-150", ALL, LOG_GRID),
-    ("svg-log-151", ALL, LOG_GRID),
-    ("svg-log-152", ALL, LOG_GRID),
-    ("svg-log-153", ALL, LOG_GRID),
-    ("svg-log-154", ALL, LOG_GRID),
-    ("svg-log-155", ALL, LOG_GRID),
-    ("svg-log-156", ALL, LOG_GRID),
-    ("svg-log-157", ALL, LOG_GRID),
-    ("svg-log-158", ALL, LOG_GRID),
-    ("svg-log-159", ALL, LOG_GRID),
-    ("svg-log-160", ALL, LOG_GRID),
-    ("svg-log-161", ALL, LOG_GRID),
-    ("svg-log-162", ALL, LOG_GRID),
-    ("svg-log-163", ALL, LOG_GRID),
-    ("svg-log-164", ALL, LOG_GRID),
-    ("svg-log-165", ALL, LOG_GRID),
-    ("svg-log-166", ALL, LOG_GRID),
-    ("svg-log-167", ALL, LOG_GRID),
-    ("svg-log-168", ALL, LOG_GRID),
-    ("svg-log-169", ALL, LOG_GRID),
-    ("svg-log-170", ALL, LOG_GRID),
-    ("svg-log-171", ALL, LOG_GRID),
-    ("svg-log-172", ALL, LOG_GRID),
-    ("svg-log-173", ALL, LOG_GRID),
-    ("svg-log-174", ALL, LOG_GRID),
+    ("svg-log-157", ALL, LOG_HIGH_DATA),
+    ("svg-log-160", ALL, LOG_HIGH_DATA),
     ("svg-log-175", ALL, LOG_EXTREME),
-    ("svg-log-176", ALL, LOG_GRID),
-    ("svg-log-177", ALL, LOG_GRID),
-    ("svg-log-178", ALL, LOG_GRID),
-    ("svg-log-179", ALL, LOG_GRID),
-    ("svg-log-181", ALL, LOG_RIGHT),
-    ("svg-log-182", ALL, LOG_RIGHT),
-    ("svg-log-183", ALL, LOG_RIGHT),
-    ("svg-log-184", ALL, LOG_RIGHT),
-    ("svg-log-185", ALL, LOG_RIGHT),
-    ("svg-log-186", ALL, LOG_RIGHT),
-    ("svg-log-187", ALL, LOG_RIGHT),
-    ("svg-log-188", ALL, LOG_RIGHT),
-    ("svg-log-189", ALL, LOG_RIGHT),
-    ("svg-log-190", ALL, LOG_GRID),
     ("svg-log-191", ALL, LOG_EXTREME),
-    ("svg-logd-192", ALL, LOG_DATA),
-    ("svg-logd-193", ALL, LOG_DATA),
-    ("svg-logd-194", ALL, LOG_DATA),
-    ("svg-logd-195", ALL, LOG_DATA),
-    ("svg-logd-196", ALL, LOG_DATA),
-    ("svg-logd-197", ALL, LOG_GRADIENT),
-    ("svg-grad-198", ALL, GRADIENT),
-    ("svg-grad-199", ALL, GRADIENT),
-    ("svg-grad-200", ALL, GRADIENT),
-    ("svg-grad-201", ALL, GRADIENT),
-    ("svg-grad-202", ALL, GRADIENT),
-    ("svg-grad-203", ALL, GRADIENT),
-    ("svg-grad-204", ALL, GRADIENT),
-    ("svg-grad-205", ALL, GRADIENT),
-    ("svg-grad-206", ALL, GRADIENT),
-    ("svg-grad-207", ALL, GRADIENT),
-    ("svg-grad-208", ALL, GRADIENT),
-    ("svg-grad-209", ALL, GRADIENT),
-    ("svg-grad-210", ALL, GRADIENT),
-    ("svg-grad-211", ALL, GRADIENT),
 ];
 
 /// The pending reason of a vector on this host.
@@ -949,5 +883,93 @@ fn rrdtool_reproduces_svg_vectors() {
         failures.len(),
         vectors.len(),
         failures.join("\n")
+    );
+}
+
+/// Hostile ranges, heights and gradient heights under `--logarithmic` and
+/// with gradient areas: no panic (overflow checks are on in test builds),
+/// and no coordinate in the document is infinite or NaN.
+#[test]
+fn extreme_logarithmic_and_gradient_graphs_stay_finite() {
+    let (table, _) = load();
+    let temp = tempfile::tempdir().unwrap();
+    let rondi = link_rondi(temp.path());
+    let fixture = temp.path().join("fixture");
+    setup(&rondi, &fixture, &table);
+    let base = [
+        "graph",
+        "-",
+        "--imgformat",
+        "SVG",
+        "-w",
+        "120",
+        "--start",
+        "1000000000",
+        "--end",
+        "1000001200",
+        "DEF:x=f.rrd:x:AVERAGE",
+        "DEF:y=f.rrd:y:AVERAGE",
+        "CDEF:huge=x,1e306,*",
+        "LINE1:x#ff0000",
+        "AREA:y#00ff00#0000ff:g",
+        "AREA:x#ff00ff#00ffff::STACK",
+        "LINE1:huge#000000",
+    ];
+    let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    let mut cases: Vec<Vec<String>> = Vec::new();
+    for range in [
+        "-l 1e-300 -u 1e300",
+        "-l 5e-324 -u 1e308",
+        "-l 1 -u inf",
+        "-l 1 -u nan",
+        "-l 1 -u 1",
+        "-l 10 -u 1",
+        "-l 1 -u 1.0000000000000002",
+        "-l 1e300 -u 1e301",
+        "-l 1e-320 -u 1e-310",
+    ] {
+        for height in ["10", "60", "3000"] {
+            for extra in ["", " --units=si --slope-mode"] {
+                cases.push(words(&format!(
+                    "--logarithmic -r --right-axis 1e308:1e308 {range} -h {height}{extra}"
+                )));
+            }
+        }
+    }
+    for gradient in ["inf", "-inf", "nan", "1e308", "-1e308"] {
+        for scale in ["-l 0 -u 25 -r", "--logarithmic -l 1 -u 25 -r"] {
+            let mut case = words(&format!("{scale} -h 60 --slope-mode"));
+            case.push(format!("AREA:x#ff0000#0000ff:grad:gradheight={gradient}"));
+            cases.push(case);
+        }
+    }
+    let mut documents = 0;
+    for case in &cases {
+        let output = Command::new(&rondi)
+            .args(base)
+            .args(case)
+            .current_dir(&fixture)
+            .env("TZ", "UTC")
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            matches!(output.status.code(), Some(0 | 1)) && !stderr.contains("panicked"),
+            "{case:?}: {:?} {stderr}",
+            output.status
+        );
+        let document = String::from_utf8_lossy(&output.stdout);
+        documents += usize::from(document.contains("</svg>"));
+        assert!(
+            !document.contains("nan") && !document.contains("inf"),
+            "{case:?} writes a non-finite number"
+        );
+    }
+    // Only the infinite upper limits draw nothing (graph.md GR-70).
+    assert!(
+        documents >= cases.len() - 6,
+        "{documents} of {}",
+        cases.len()
     );
 }

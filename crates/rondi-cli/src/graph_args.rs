@@ -342,6 +342,8 @@ pub(crate) struct GraphArgs {
     pub(crate) logarithmic: bool,
     pub(crate) units_exponent: Option<i32>,
     pub(crate) units_length: Option<i32>,
+    /// `--units=si`: logarithmic labels in powers of 1000 (SV-121).
+    pub(crate) si_units: bool,
     pub(crate) only_graph: bool,
     pub(crate) full_size_mode: bool,
     pub(crate) no_rrdtool_tag: bool,
@@ -416,6 +418,7 @@ impl Default for GraphArgs {
             logarithmic: false,
             units_exponent: None,
             units_length: None,
+            si_units: false,
             only_graph: false,
             full_size_mode: false,
             no_rrdtool_tag: false,
@@ -653,6 +656,7 @@ fn apply_graph_option(
             if text != "si" {
                 return Err(format!("invalid argument for --units: {text}").into());
             }
+            parsed.si_units = true;
         }
         Opt::RightAxis => parsed.right_axis = Some(parse_right_axis(text)?),
         Opt::RightAxisLabel => parsed.right_axis_label = Some(text.to_owned()),
