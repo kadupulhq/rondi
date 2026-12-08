@@ -217,7 +217,7 @@ rectangle.
 to 244 and from y 17.05 to 95 on an 80 px graph at *T* = 15 gets
 `M 52 15 L 246 15 L 246 96 L 52 96 Z M 52 15`. A `TICK` line from (55, 96)
 to (55, 71) gets `M 54 70 L 56 70 L 56 96 L 54 96 Z M 54 70`, one clip per
-tick, since ticks in different columns never share a rectangle. Whether the ink box of a stroke with miter joins is widened further
+tick, since ticks in different columns did not share a rectangle in any probe. Whether the ink box of a stroke with miter joins is widened further
 was not tested (every clipped stroke RRDtool draws uses round joins or a
 single straight segment). With `--only-graph` the clip rectangle encloses
 the image, so no clip is written. Under zoom see SV-14.
@@ -454,7 +454,7 @@ is at offset 1, the second at offset 0, each with its own alpha.
 
 **SV-35** (bb; compat). `TICK:v#color:f`. One 1-wide vertical stroke with
 `butt` caps per pixel column with a known non-zero value (a column whose
-value is unknown or 0 has none, and *f* = 0 draws no tick at all), each clipped by SV-13 (ticks in different columns have different clip rectangles, so each gets its own group): for *f* > 0 from (x, *B*+1) up to (x, *B* − *f*·*h*),
+value is unknown or 0 has none, and *f* = 0 draws no tick at all), each clipped by SV-13 (in every probe ticks in different columns had different clip rectangles, so each got its own group; at zoom 1.5, and with `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x#00f` at zoom 1, RRDtool also draws a tick in the first graph column that Rondi leaves out, see Known divergences): for *f* > 0 from (x, *B*+1) up to (x, *B* − *f*·*h*),
 for *f* < 0 from (x, *T*−1) down to (x, *T* + |*f*|·*h*), *h* being the
 graph height (`TICK:x#0000ff80:0.3` on an 80 px graph: `M 55 96 L 55 71`).
 
@@ -1278,6 +1278,8 @@ and SV-102, and the joining of line steps closer than 1/256 px that
 RRDtool shows over large ranges (`svg-alty-137`, not specified). The grid follows the local time offset
 at the start of the graph through the whole range, so lines after a
 daylight saving change move by the change. A `--y-grid` of more than 65535 lines is not drawn.
+
+In some `TICK` graphs (zoom 1.5, or `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x#00f` on the SV-1 file at zoom 1) RRDtool draws a tick in the first graph column that Rondi leaves out; no vector pins it yet.
 
 ## Unsettled questions
 
