@@ -1199,17 +1199,25 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 128 of the 207 SVG vectors on macOS and on
-Linux x86_64 and 125 on Linux aarch64. Glyph outlines come from the
+the shared layout and matches 189 of the 207 SVG vectors on macOS and on
+Linux x86_64 and 186 on Linux aarch64. Glyph outlines come from the
 built-in 8×8 bitmap face. The right axis (SV-27, SV-105 to SV-111),
-`--alt-y-grid` (SV-112 to SV-115) and the lines within half a pixel
-outside the graph (SV-116) are drawn; the left vertical label is turned
+`--alt-y-grid` (SV-112 to SV-115), the lines within half a pixel
+outside the graph (SV-116), the logarithmic grid and its right labels
+(SV-119 to SV-123), data under `--logarithmic` (SV-124) and gradient
+areas (SV-125) are drawn; the left vertical label is turned
 by `--vertical-label-angle` with the rotation of SV-111 about its SV-25
 anchor (`svg-raxis-107`). Of these rules Rondi does not reproduce the
 extra labelled line of SV-113 on Linux aarch64 and macOS (it draws the
 Linux x86_64 result, `svg-alty-144`), the offset of about 0.002 px of
 glyph origins at angles other than multiples of 90° (SV-111,
-`svg-raxis-109`).
+`svg-raxis-109`), or the logarithmic grids of ranges beyond about
+10^±40, where it draws the lines SV-119 and SV-120 give
+(`svg-log-175`, `-191`). Values far above a logarithmic range shorter
+than a decade are placed as SV-124 says, while RRDtool draws them at one
+limiting height that is not specified (`svg-log-157`, `-160`). A
+`gradheight` of NaN is taken as 0 and an infinite one as the largest
+double, so that no gradient end is infinite; RRDtool was not probed there.
 Rondi writes the blank and off-image label glyphs that RRDtool leaves out
 (SV-117), and draws no y grid where an extreme `--units-exponent` or a
 range near the smallest double makes the steps of SV-112 not finite.
@@ -1219,21 +1227,13 @@ of 10 also with `--base 1024`, where RRDtool steps by 512 over 0..3000.
 `--left-axis-format` is applied only under `--alt-y-grid`, and the
 `timestamp` and `duration` left formatters are not. Not
 implemented yet (those the vectors exercise are pending in the replay test
-with their reason): the
-logarithmic grid and its right labels (SV-119 to SV-123), explicit
+with their reason): explicit
 `--x-grid` specs and the month and year rows of
-the automatic x grid, gradient areas other than positive values over the
-graph bottom without `--slope-mode` (SV-125), Pango markup
+the automatic x grid, Pango markup
 weights, fonts named by `--font` or `RRD_DEFAULT_FONT` (SV-83), the
 per-host metrics of zoomed text (SV-80) and the extra y labels of SV-81
 and SV-102, and the joining of line steps closer than 1/256 px that
-RRDtool shows over large ranges (`svg-alty-137`, not specified). Data under `--logarithmic` are placed on the logarithmic
-scale but the grid stays linear, and values below the range are not
-drawn on the bottom edge as SV-124 says: values of 0 or below leave a gap
-in a `LINE`, and positive values below the range lie below the graph.
-Rondi's gradient quads all stand on the graph bottom and follow the steps
-without the slopes of `--slope-mode`, also for negative values and
-`STACK`, where SV-125 hangs them from the run's first lower point. The grid follows the local time offset
+RRDtool shows over large ranges (`svg-alty-137`, not specified). The grid follows the local time offset
 at the start of the graph through the whole range, so lines after a
 daylight saving change move by the change. A `--y-grid` of more than 65535 lines is not drawn.
 
