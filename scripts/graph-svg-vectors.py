@@ -302,6 +302,7 @@ def cases() -> list[dict]:
     log_data_cases()
     gradient_cases()
     log_right_prefix_cases()
+    clip_group_cases()
     for number, entry in enumerate(CASES, 1):
         entry['id'] = f'svg-{entry["group"]}-{number:03d}'
     return CASES
@@ -544,6 +545,35 @@ def log_right_prefix_cases() -> None:
     log('1e-24', '1e-15', '250', '1:0')
     log('1e18', '1e26', '250', '1:0')
     log('1e-20', '1e-3', '500', '-1:0')
+
+
+def clip_group_cases() -> None:
+    """Consecutive clipped elements with the same clip rectangle share one
+    clip group (SV-13), gradient quads included (SV-125)."""
+    def clip(rules: str, *args: str) -> None:
+        svg('clip', rules, '-l', '0', '-u', '40', '-r', *args, lim=False)
+
+    clip('SV-13', 'LINE1:y#ff0000', 'LINE1:y#0000ff')
+    # A line wholly inside the clip rectangle ends the group.
+    clip('SV-13', 'LINE1:y#ff0000', 'LINE1:x#00ff00', 'LINE1:y#0000ff')
+    # Elements left out (wholly outside, alpha 0, no color, no data) and
+    # rules, drawn later, do not.
+    clip('SV-13', 'LINE1:y#ff0000', 'CDEF:h=x,100,+', 'LINE3:h#00ff00',
+         'LINE1:y#ff000000', 'LINE1:x', 'CDEF:u=x,UNKN,+', 'LINE1:u#00ff00',
+         'HRULE:30#0000ff', 'LINE1:y#0000ff', 'LINE1:x#00ff00',
+         'LINE1:y#000000')
+    clip('SV-13 SV-125', 'AREA:y#00ff00', 'AREA:x#0000ff#ff0000::STACK')
+    clip('SV-13 SV-125', 'LINE2:y#ff0000', 'AREA:x#00ff00#0000ff',
+         'AREA:x#0000ff#ff0000::STACK', 'LINE1:y#000000')
+    clip('SV-13 SV-118', '-v', 'abc', '--vertical-label-angle', 'nan',
+         'LINE1:y#ff0000', 'LINE1:y#0000ff')
+    # The same rectangle after another one gets a new group.
+    svg('clip', 'SV-13', '-l', '0', '-u', '15', '-r', 'LINE1:x#0000ff',
+        'AREA:x#00ff00', 'LINE1:x#ff0000', lim=False)
+    # The ink box comes from the points rounded to 1/256 px (SV-12): the
+    # line at y 50.4999 is written at 50.5, and its box starts at 50.
+    svg('clip', 'SV-12 SV-13', '-l', '0', '-u', '60', '-r',
+        'CDEF:c=x,UN,24.5001,24.5001,IF', 'LINE1:c#ff0000', lim=False)
 
 
 # ------------------------------------------------------- normalization
