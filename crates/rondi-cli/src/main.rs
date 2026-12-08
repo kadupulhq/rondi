@@ -888,6 +888,7 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
         to_memory: filename == "-",
         report: GraphReport::default(),
         image: None,
+        draws: false,
         save_error: None,
         duration_error: false,
         // Zero until a graph is laid out; image_info reports it as 0x0.
@@ -906,6 +907,7 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
         to_memory,
         mut report,
         image,
+        draws,
         save_error,
         duration_error,
         ..
@@ -914,7 +916,14 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
         report.blob("image", image);
     }
     let export_error = if options.add_jsontime {
-        export_jsontime(&mut im, &mut report, filename, options.base, time_format)?
+        export_jsontime(
+            &mut im,
+            &mut report,
+            filename,
+            options.base,
+            time_format,
+            draws,
+        )?
     } else {
         None
     };
@@ -947,6 +956,8 @@ struct GraphOutput<'a> {
     to_memory: bool,
     report: GraphReport,
     image: Option<Vec<u8>>,
+    /// Whether an element draws, which GR-87 needs for `datapoints`.
+    draws: bool,
     save_error: Option<String>,
     duration_error: bool,
     image_size: (i64, i64),
@@ -985,11 +996,12 @@ fn graph_data_output(
     if buffered {
         output.image = Some(text);
     }
-    if let PrintOutcome::Abandoned =
-        print_format::format_print_items(im, options.base, options.utc, &mut output.report)?
-    {
-        pending_error(im)?;
-        return Ok(std::ops::ControlFlow::Break(()));
+    match print_format::format_print_items(im, options.base, options.utc, &mut output.report)? {
+        PrintOutcome::Abandoned => {
+            pending_error(im)?;
+            return Ok(std::ops::ControlFlow::Break(()));
+        }
+        PrintOutcome::Finished { draws } => output.draws = draws,
     }
     Ok(std::ops::ControlFlow::Continue(()))
 }
@@ -1016,6 +1028,7 @@ fn graph_image_output(
             return Ok(ControlFlow::Break(()));
         }
     };
+    output.draws = graph_elements;
     // Nothing more is done when no element draws.
     if !graph_elements {
         return Ok(ControlFlow::Continue(()));
@@ -1232,6 +1245,7 @@ fn export_jsontime(
     filename: &str,
     si_base: u32,
     time_format: Option<&str>,
+    draws: bool,
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
     let to_memory = filename == "-";
     let data = match im.export(true) {
@@ -1257,7 +1271,12 @@ fn export_jsontime(
     report.repeat_prints(std::mem::take(&mut prepared.prints));
     let (blob, _) =
         write_export_output(filename, to_memory, |sink| prepared.write(im, &style, sink));
-    report.blob("datapoints", blob);
+    // Compatibility: a graph with no drawing element prints no `datapoints`
+    // key, whatever the output.
+    // Provenance: black-box; docs/compatibility/graph.md GR-87.
+    if draws {
+        report.blob("datapoints", blob);
+    }
     Ok(prepared.error)
 }
 

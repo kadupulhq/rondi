@@ -32,6 +32,7 @@ follows [Semantic Versioning](VERSIONING.md).
 
 ### Fixed
 
+- `graphv --add-jsontime` prints no `datapoints` key when no element draws a graph (for example only `XPORT`, `PRINT` or `COMMENT`), as RRDtool 1.11.0 does, with a file name or with `-` (`docs/compatibility/graph.md` GR-87).
 - `info` prints its floating point values with the numeric locale's decimal separator (`LC_ALL`, `LC_NUMERIC`, `LANG`), as RRDtool 1.11.0 does, so `de_DE.UTF-8` gives `1,1000000000e+03` (`docs/compatibility/cli.md` CLI-49).
 - `graph` and `graphv` with nothing to draw or print (no elements, or only `DEF`, `CDEF`, `VDEF`, `COMMENT`, `SHIFT` or `TEXTALIGN`) print nothing, as RRDtool 1.11.0 does, instead of a `0x0` size line (`docs/compatibility/graph.md` GR-3).
 - `dump` of a file whose current-row word lies far past the archive starts at the row RRDtool 1.11.0 starts at: the row after the word counted in 32 bits, when the wrapped byte offset lands on it (`docs/compatibility/open.md` OP-10, RD-023). Before, it started at row 0.

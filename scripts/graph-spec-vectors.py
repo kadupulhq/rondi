@@ -1595,6 +1595,25 @@ def jsontime_cases() -> None:
     case('jsontime', {'args': ['graph', 'out.png', *DRANGE, *dline]},
          {'args': ['graphv', 'out.png', '-z', '--add-jsontime', '-w', '10',
                    *DRANGE, *dline], 'inspect': ['out.png']})
+    # Without a drawing element there is no `datapoints` key (GR-87).
+    for command, name, elements in [
+            ('graphv', 'out.png', ['XPORT:x:xx']),
+            ('graphv', '-', ['XPORT:x:xx']),
+            ('graph', 'out.png', ['XPORT:x:xx']),
+            ('graphv', 'out.png', ['VDEF:v=x,MAXIMUM', 'PRINT:v:%lf',
+                                   'XPORT:x:xx']),
+            ('graphv', '-', ['COMMENT:hi', 'XPORT:x:xx']),
+            ('graphv', 'out.png', ['SHIFT:x:60', 'XPORT:x:xx']),
+            ('graphv', 'out.png', [line, 'XPORT:x:xx']),
+            ('graphv', '-', ['VDEF:v=x,MAXIMUM', 'GPRINT:v:%lf',
+                             'XPORT:x:xx'])]:
+        written('jsontime', [command, name, '--add-jsontime', *RANGE, DEFX,
+                             *elements], 'out.png')
+    for name, elements in [('out.png', ['XPORT:x:xx']),
+                           ('-', ['XPORT:x:xx']),
+                           ('out.png', [line, 'XPORT:x:xx'])]:
+        written('jsontime', ['graphv', name, '--add-jsontime', '-a', 'XML',
+                             *RANGE, DEFX, *elements], 'out.png')
 
 
 def xgridtime_cases() -> None:
