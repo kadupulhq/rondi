@@ -388,8 +388,9 @@ along the lower edge to the end of the run, up to the upper edge and back
 along it, then `Z` (`svg-area-040`). Columns where value and base
 coincide are left out, so a run that starts with zeros starts at its
 first non-zero column, and such a column inside a run splits it into two
-paths (the value 50 over `-l 50 -u 300 -r` in `svg-grad-207`, whose plain
-`AREA` RRDtool splits there; `svg-logd-192`). A `STACK` column is unknown
+paths (`svg-logd-192`; the gradient outline of `svg-grad-207` splits at
+the value 50 over `-l 50 -u 300 -r`, and so does the same graph's plain
+`AREA`, probe without a vector). A `STACK` column is unknown
 when its own value is unknown; an unknown value below it counts as 0
 (the same holds for stacked lines, `svg-line-034`). Values above the
 graph make the path extend past the top; the clip of SV-13 applies.
@@ -1271,6 +1272,12 @@ daylight saving change move by the change. A `--y-grid` of more than 65535 lines
     lines; no rule was found, and two vectors pin examples. Which side of
     the row boundaries of SV-119 an exact value falls on is not known.
 11. **Exactly half a pixel** (SV-116): which side the limit falls on.
+12. **A logarithmic line at the lower limit** (SV-120): with an inexact
+    limit the line *m*·10^*e* = *lo* follows no rule found. At 400 px over
+    *lo*..100·*lo* RRDtool draws no bottom line for `-l 5e-6` and
+    `-l 7e-6` and draws it for `-l 3e23` (probes on linux-aarch64, no
+    vector); Rondi compares *m*·10^*e*, computed with `pow`, with *lo*,
+    which agrees for the first two and not for `3e23`.
 
 ## Feasibility of a pure Rust implementation
 
