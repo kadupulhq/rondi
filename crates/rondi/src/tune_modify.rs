@@ -867,7 +867,7 @@ impl Model {
     }
 
     /// Applies a validated plan, producing the rewritten file (TM-20 to
-    /// TM-48). `image` is the file the model was read from (TM-76).
+    /// TM-48). `input` holds the file the model was read from (TM-76).
     fn apply(&self, plan: &Plan, max_bytes: usize, input: &Input) -> Result<Self, StoreError> {
         let input_sources = self.sources.len();
         let (columns, sources) = self.output_sources(plan);
