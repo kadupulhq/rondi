@@ -51,7 +51,7 @@ The verdict is **adopt**, **adopt with conditions** (the conditions become rules
   - Never enable `use-libc-auxv`, `runtime` or `param`.
   - Build an `Errno` only from a system call's result or with `Errno::from_io_error`. On Linux `Errno::from_raw_os_error` panics, in release builds too, for anything outside 1 to 4095, including 0; text for errno 0 comes from `std::io::Error::from_raw_os_error(0)`.
 
-These are approved for the graph renderer's text path ([plans/graph-rendering.md](plans/graph-rendering.md)). Neither is a dependency yet. Reviewed 2026-11-13.
+These are approved for the graph renderer's text path ([plans/graph-rendering.md](plans/graph-rendering.md)). Reviewed 2026-11-13. Both are dependencies of the `rondi` crate since phase 4a, used only by its font module (`crates/rondi/src/font/`), which applies the conditions below and is fuzzed by `fuzz/fuzz_targets/font_face.rs`. They add 13 crates to the lock file, each published at least 14 days before it was added (checked 2026-12-08): `skrifa`, `harfrust`, `read-fonts`, `font-types`, `bytemuck` and its derive macro, `yoke` and its derive macro, `zerofrom` and its derive macro, `synstructure`, `stable_deref_trait` and `foldhash`; `bitflags`, `smallvec` and the `syn` and `quote` macro crates were already in the tree. Outlines are drawn with `ScalerFont::force_unhinted` in font units, so neither the automatic hinter nor the TrueType interpreter runs; the memory check is `ScalerOutline::required_memory_size`.
 
 **`skrifa` 0.49.0** (with `read-fonts` 0.46.0 and `font-types` 0.12.7; MIT OR Apache-2.0; Google Fonts). Font loading, character maps, metrics, glyph outlines and hinting.
 
