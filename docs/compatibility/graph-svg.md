@@ -46,7 +46,7 @@ document, ending in a line feed.
 
 ## Compatibility tests
 
-- `crates/rondi-cli/tests/data/graph_svg_vectors.json` holds 214 frozen
+- `crates/rondi-cli/tests/data/graph_svg_vectors.json` holds 222 frozen
   cases. The fixture is `f.rrd` (step 60, sources `x` = 1..20 and
   `y` = (-1)^i·10·i, row 8 unknown, as in graph.md) and an empty `e.rrd`,
   restored from XML dumps by the program under test. Most cases render
@@ -54,9 +54,10 @@ document, ending in a line feed.
   `-l 0 -u 25 -r` so that the grid does not depend on the host (SV-81).
   The right-axis cases (`svg-raxis-*`) keep those limits unless they set
   others; the `--alt-y-grid` cases (`svg-alty-*`), the grid cases
-  (`svg-grid-*`), the logarithmic cases (`svg-log-*`, `svg-logd-*`) and
-  the gradient cases (`svg-grad-*`) set their own range with `-l`, `-u`
-  and `-r`, and the logarithmic grid cases their own height.
+  (`svg-grid-*`), the logarithmic cases (`svg-log-*`, `svg-logd-*`),
+  the gradient cases (`svg-grad-*`) and the clip group cases
+  (`svg-clip-*`) set their own range with `-l`, `-u` and `-r`, and the
+  logarithmic grid cases their own height.
 - `scripts/graph-svg-vectors.py` captures the table (`write KEY`, run in
   the pinned container), records other hosts (`record-platform KEY OUT`,
   `merge-platform KEY FILE`) and writes raw outputs for analysis (`raw
@@ -169,9 +170,11 @@ points (SV-34) are not rounded beyond SV-10.
 nothing else is clipped (grid, labels, legend, axis, `HRULE`, `VRULE`).
 For a clipped element:
 
-- its *ink box* is the bounding box of its path points, widened by half
-  the stroke width on every side for a stroke, then rounded outward to
-  whole pixels;
+- its *ink box* is the bounding box of its path points as written, that
+  is after the rounding of SV-12, widened by half the stroke width on
+  every side for a stroke, then rounded outward to whole pixels (a
+  `LINE1` at y 50.4999 is written at 50.5 and its box starts at 50, not
+  49; `svg-clip-222`);
 - when the ink box, limited to the image, lies inside the clip rectangle,
   the element is written as is;
 - when the ink box and the clip rectangle do not overlap, nothing is
@@ -184,18 +187,37 @@ For a clipped element:
 
 Consecutive clipped elements that need the same rectangle share one
 definition and one group: the group holds them all, in drawing order,
-and a new definition and group start only when the rectangle changes or
-an element drawn without a clip comes between. Two `LINE1:y` over
-`-l 0 -u 40 -r` are both in `clip-0`, and in `-l 0 -u 40 -r AREA:y#00ff00
-AREA:x#0000ff#ff0000::STACK` two consecutive gradient quads over columns
-88 to 94 share `clip-4`, while a later quad over 76 to 82 gets a new
-`clip-5` with the rectangle of `clip-3` (probes on linux-aarch64, no
-vector).
+and a new definition and group start only when the rectangle differs
+from that of the group just written or an element written as is comes
+between. Only what is written counts: an element left out because it
+lies wholly outside the clip rectangle, has a color of alpha 0 (SV-15),
+has no color or has no data in the graph does not end the group, and
+neither do `HRULE`, `VRULE`, `COMMENT` or `GPRINT` between the data
+elements, which draw later or not at all (SV-20; `svg-clip-217` pins
+the `HRULE`, the others were probed on macOS). A
+rectangle equal to an earlier group's but not to the last one's gets a
+new definition (`-221`). The group is closed with `</g>` before the next
+element written as is, which after the data elements is whatever the
+document draws next (SV-20); when SV-118 stops the drawing at a vertical
+label, the group is already closed (`-220`). A new definition is added
+to `<defs>` where the group starts, so it comes before the gradient of
+the element that opens it and the gradients of the later elements in
+the group follow it with no clip between (SV-2). Two `LINE1:y` over `-l 0 -u 40 -r` are both in
+`clip-0` (`svg-clip-215`), a `LINE1:x` wholly inside between them gives
+them `clip-0` and `clip-1` with the same rectangle (`-216`), and in
+`-l 0 -u 40 -r AREA:y#00ff00 AREA:x#0000ff#ff0000::STACK` two
+consecutive gradient quads over columns 88 to 94 share `clip-4`, while a
+later quad over 76 to 82 gets a new `clip-5` with the rectangle of
+`clip-3` (`-218`, and `-219` with lines and a `STACK` around gradient
+areas). The eight vectors are the same on all three hosts. Strokes and
+fills were seen in separate groups only because their rectangles
+differed; no case was found where a stroke and a fill need the same
+rectangle.
 `N` counts from 0 in drawing order. A `LINE2.5` whose path runs from x 54
 to 244 and from y 17.05 to 95 on an 80 px graph at *T* = 15 gets
 `M 52 15 L 246 15 L 246 96 L 52 96 Z M 52 15`. A `TICK` line from (55, 96)
 to (55, 71) gets `M 54 70 L 56 70 L 56 96 L 54 96 Z M 54 70`, one clip per
-tick. Whether the ink box of a stroke with miter joins is widened further
+tick, since ticks in different columns did not share a rectangle in any probe. Whether the ink box of a stroke with miter joins is widened further
 was not tested (every clipped stroke RRDtool draws uses round joins or a
 single straight segment). With `--only-graph` the clip rectangle encloses
 the image, so no clip is written. Under zoom see SV-14.
@@ -432,7 +454,7 @@ is at offset 1, the second at offset 0, each with its own alpha.
 
 **SV-35** (bb; compat). `TICK:v#color:f`. One 1-wide vertical stroke with
 `butt` caps per pixel column with a known non-zero value (a column whose
-value is unknown or 0 has none, and *f* = 0 draws no tick at all), each with its own clip (SV-13): for *f* > 0 from (x, *B*+1) up to (x, *B* − *f*·*h*),
+value is unknown or 0 has none, and *f* = 0 draws no tick at all), each clipped by SV-13 (in every probe ticks in different columns had different clip rectangles, so each got its own group; at zoom 1.5, and with `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x#00f` at zoom 1, RRDtool also draws a tick in the first graph column that Rondi leaves out, see Known divergences): for *f* > 0 from (x, *B*+1) up to (x, *B* − *f*·*h*),
 for *f* < 0 from (x, *T*−1) down to (x, *T* + |*f*|·*h*), *h* being the
 graph height (`TICK:x#0000ff80:0.3` on an 80 px graph: `M 55 96 L 55 71`).
 
@@ -1219,8 +1241,8 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 192 of the 210 SVG vectors on macOS and on
-Linux x86_64 and 189 on Linux aarch64. Glyph outlines come from the
+the shared layout and matches 200 of the 218 SVG vectors on macOS and on
+Linux x86_64 and 197 on Linux aarch64. Glyph outlines come from the
 built-in 8×8 bitmap face. The right axis (SV-27, SV-105 to SV-111),
 `--alt-y-grid` (SV-112 to SV-115), the lines within half a pixel
 outside the graph (SV-116), the logarithmic grid and its right labels
@@ -1238,10 +1260,6 @@ than a decade are placed as SV-124 says, while RRDtool draws them at one
 limiting height that is not specified (`svg-log-157`, `-160`). A
 `gradheight` of NaN is taken as 0 and an infinite one as the largest
 double, so that no gradient end is infinite; RRDtool was not probed there.
-Rondi writes each clipped element in a clip group of its own, with its own
-definition, where RRDtool shares one between consecutive elements with
-the same rectangle (SV-13); the shapes, their order and their gradients
-are the same.
 Rondi writes the blank and off-image label glyphs that RRDtool leaves out
 (SV-117), and draws no y grid where an extreme `--units-exponent` or a
 range near the smallest double makes the steps of SV-112 not finite.
@@ -1260,6 +1278,8 @@ and SV-102, and the joining of line steps closer than 1/256 px that
 RRDtool shows over large ranges (`svg-alty-137`, not specified). The grid follows the local time offset
 at the start of the graph through the whole range, so lines after a
 daylight saving change move by the change. A `--y-grid` of more than 65535 lines is not drawn.
+
+In some `TICK` graphs (zoom 1.5, or `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x#00f` on the SV-1 file at zoom 1) RRDtool draws a tick in the first graph column that Rondi leaves out; no vector pins it yet.
 
 ## Unsettled questions
 

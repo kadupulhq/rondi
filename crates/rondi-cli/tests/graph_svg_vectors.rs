@@ -659,8 +659,8 @@ fn svg_vectors_cover_the_specification() {
         "SV-23", "SV-24", "SV-25", "SV-26", "SV-30", "SV-31", "SV-32", "SV-33", "SV-34", "SV-35",
         "SV-36", "SV-40", "SV-41", "SV-42", "SV-70", "SV-71", "SV-72", "SV-73", "SV-74", "SV-90",
         "SV-92", "SV-27", "SV-103", "SV-105", "SV-106", "SV-107", "SV-108", "SV-109", "SV-110",
-        "SV-111", "SV-112", "SV-113", "SV-114", "SV-115", "SV-116", "SV-119", "SV-120", "SV-121",
-        "SV-122", "SV-123", "SV-124", "SV-125",
+        "SV-111", "SV-112", "SV-113", "SV-114", "SV-115", "SV-116", "SV-118", "SV-119", "SV-120",
+        "SV-121", "SV-122", "SV-123", "SV-124", "SV-125",
     ] {
         assert!(rules.contains(rule), "no vector pins {rule}");
     }

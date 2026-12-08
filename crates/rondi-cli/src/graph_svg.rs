@@ -347,11 +347,25 @@ impl Rect {
     }
 }
 
-/// SV-13: the bounding box of a path's points, widened by `spread` on
-/// every side and rounded outward to whole output pixels.
+/// SV-13: the bounding box of a path's points as written, widened by
+/// `spread` on every side and rounded outward to whole output pixels.
 fn ink_box(path: &[Segment], spread: f64, zoom: f64) -> Option<Rect> {
+    // Compatibility: the box is taken from the points after the 1/256 px
+    // rounding of SV-12, so a point 0.0001 px above a whole pixel does not
+    // widen it by a pixel.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-13.
+    // The rounding of `snap`, kept in output pixels so that a point on a
+    // whole pixel stays exactly on it.
+    let output = |value: f64| {
+        let scaled = value * zoom * 256.0;
+        if scaled.is_finite() {
+            scaled.round() / 256.0
+        } else {
+            value * zoom
+        }
+    };
     let mut points = path.iter().filter_map(|segment| match *segment {
-        Segment::Move(x, y) | Segment::Line(x, y) => Some((x, y)),
+        Segment::Move(x, y) | Segment::Line(x, y) => Some((output(x), output(y))),
         Segment::Close => None,
     });
     let (x, y) = points.next()?;
@@ -367,11 +381,12 @@ fn ink_box(path: &[Segment], spread: f64, zoom: f64) -> Option<Rect> {
         bounds.x1 = bounds.x1.max(x);
         bounds.y1 = bounds.y1.max(y);
     }
+    let spread = spread * zoom;
     Some(Rect {
-        x0: ((bounds.x0 - spread) * zoom).floor(),
-        y0: ((bounds.y0 - spread) * zoom).floor(),
-        x1: ((bounds.x1 + spread) * zoom).ceil(),
-        y1: ((bounds.y1 + spread) * zoom).ceil(),
+        x0: (bounds.x0 - spread).floor(),
+        y0: (bounds.y0 - spread).floor(),
+        x1: (bounds.x1 + spread).ceil(),
+        y1: (bounds.y1 + spread).ceil(),
     })
 }
 
@@ -450,6 +465,49 @@ impl Definitions {
     }
 }
 
+/// The drawing part of the document, with the clip group it has open.
+#[derive(Default)]
+struct Body {
+    text: String,
+    /// The rectangle of the open `<g clip-path>` group.
+    group: Option<Rect>,
+}
+
+impl Body {
+    /// Writes `line` for an element the clip rule of SV-13 decided on: in
+    /// the clip group of its rectangle, as is, or not at all.
+    fn element(&mut self, defs: &mut Definitions, clipping: &Clipping, line: &str) {
+        match clipping {
+            Clipping::Hidden => return,
+            Clipping::Whole => self.unclip(),
+            Clipping::Within(rect) => self.clip_to(defs, *rect),
+        }
+        self.text.push_str(line);
+    }
+
+    /// Puts what is written next in the clip group of `rect`.
+    fn clip_to(&mut self, defs: &mut Definitions, rect: Rect) {
+        // Compatibility: consecutive clipped elements with the same
+        // rectangle share one definition and one group; only an element
+        // written unclipped ends the group, not one left out.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-13.
+        if self.group == Some(rect) {
+            return;
+        }
+        self.unclip();
+        let number = defs.clip(rect);
+        let _ = writeln!(self.text, "<g clip-path=\"url(#clip-{number})\">");
+        self.group = Some(rect);
+    }
+
+    /// Closes the open clip group, if any, before unclipped output.
+    fn unclip(&mut self) {
+        if self.group.take().is_some() {
+            self.text.push_str("</g>\n");
+        }
+    }
+}
+
 /// Writes the document for `scene` (SV-1 to SV-50).
 pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
     let zoom = scene.zoom;
@@ -468,7 +526,7 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
         y1: height.ceil(),
     };
     let mut defs = Definitions::default();
-    let mut body = String::new();
+    let mut body = Body::default();
     let whole = width.fract() == 0.0 && height.fract() == 0.0;
     let mut paints = 0;
     let items = drop_hidden_paints(&scene.items, whole);
@@ -478,7 +536,8 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                 if paint.invisible() {
                     continue;
                 }
-                write_paint(&mut body, *paint, (width, height), whole, paints);
+                body.unclip();
+                write_paint(&mut body.text, *paint, (width, height), whole, paints);
                 paints += 1;
             }
             Item::Fill { path, color, clip } => {
@@ -494,9 +553,8 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                     "<path {attributes} d=\"{}\"/>\n",
                     path_data(path, zoom, zoom)
                 );
-                clipped(
-                    &mut body, &mut defs, *clip, path, 0.0, zoom, clip_rect, image, &line,
-                );
+                let clipping = decide(*clip, path, 0.0, zoom, clip_rect, image);
+                body.element(&mut defs, &clipping, &line);
             }
             Item::Gradient {
                 path,
@@ -506,38 +564,29 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                 end,
                 clip,
             } => {
-                let decision = decide(*clip, path, 0.0, zoom, clip_rect, image);
-                if matches!(decision, Clipping::Hidden) {
-                    continue;
+                let clipping = decide(*clip, path, 0.0, zoom, clip_rect, image);
+                // The clip definition, when a group starts here, comes
+                // before the gradient's (SV-2).
+                match clipping {
+                    Clipping::Hidden => continue,
+                    Clipping::Whole => body.unclip(),
+                    Clipping::Within(rect) => body.clip_to(&mut defs, rect),
                 }
-                let clip_number = match decision {
-                    Clipping::Within(rect) => Some(defs.clip(rect)),
-                    _ => None,
-                };
                 let scaled = |(x, y): (f64, f64)| (x * zoom, y * zoom);
                 let number = defs.gradient(scaled(*from), scaled(*to), *start, *end);
                 let line = format!(
                     "<path fill-rule=\"nonzero\" fill=\"url(#linear-pattern-{number})\" d=\"{}\"/>\n",
                     path_data(path, zoom, zoom)
                 );
-                wrap(&mut body, clip_number, &line);
+                body.text.push_str(&line);
             }
             Item::Stroke { path, pen, clip } => {
                 if pen.color.invisible() {
                     continue;
                 }
                 let line = stroke_line(path, pen, zoom);
-                clipped(
-                    &mut body,
-                    &mut defs,
-                    *clip,
-                    path,
-                    pen.width / 2.0,
-                    zoom,
-                    clip_rect,
-                    image,
-                    &line,
-                );
+                let clipping = decide(*clip, path, pen.width / 2.0, zoom, clip_rect, image);
+                body.element(&mut defs, &clipping, &line);
             }
             Item::Text {
                 font,
@@ -547,8 +596,9 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                 if color.invisible() || glyphs.is_empty() {
                     continue;
                 }
+                body.unclip();
                 let _ = writeln!(
-                    body,
+                    body.text,
                     "<g fill=\"{}\" fill-opacity=\"{}\">",
                     self::color(*color),
                     number(color.alpha)
@@ -567,16 +617,18 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                 for glyph in glyphs {
                     let (font_number, glyph_number) = defs.glyph(*font, glyph.ch);
                     let _ = writeln!(
-                        body,
+                        body.text,
                         "<use xlink:href=\"#glyph-{font_number}-{glyph_number}\" x=\"{}\" y=\"{}\"/>",
                         number(place(glyph.x)),
                         number(place(glyph.y))
                     );
                 }
-                body.push_str("</g>\n");
+                body.text.push_str("</g>\n");
             }
         }
     }
+    body.unclip();
+    let body = body.text;
     let mut out = String::with_capacity(body.len() + 4096);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     let _ = writeln!(
@@ -720,39 +772,6 @@ fn decide(
     }
 }
 
-#[allow(clippy::too_many_arguments)] // The clip rule needs the element, its spread and both rectangles.
-fn clipped(
-    body: &mut String,
-    defs: &mut Definitions,
-    clip: bool,
-    path: &[Segment],
-    spread: f64,
-    zoom: f64,
-    clip_rect: Rect,
-    image: Rect,
-    line: &str,
-) {
-    match decide(clip, path, spread, zoom, clip_rect, image) {
-        Clipping::Hidden => {}
-        Clipping::Whole => body.push_str(line),
-        Clipping::Within(rect) => {
-            let number = defs.clip(rect);
-            wrap(body, Some(number), line);
-        }
-    }
-}
-
-fn wrap(body: &mut String, clip: Option<usize>, line: &str) {
-    match clip {
-        Some(number) => {
-            let _ = writeln!(body, "<g clip-path=\"url(#clip-{number})\">");
-            body.push_str(line);
-            body.push_str("</g>\n");
-        }
-        None => body.push_str(line),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -841,5 +860,43 @@ mod tests {
             ),
             _ => panic!("expected a clip"),
         }
+    }
+
+    #[test]
+    fn consecutive_clips_share_a_group() {
+        let rect = |x0| Rect {
+            x0,
+            y0: 14.0,
+            x1: 167.0,
+            y1: 76.0,
+        };
+        let mut defs = Definitions::default();
+        let mut body = Body::default();
+        for clipping in [
+            Clipping::Within(rect(51.0)),
+            Clipping::Hidden,
+            Clipping::Within(rect(51.0)),
+            Clipping::Within(rect(58.0)),
+            Clipping::Whole,
+            Clipping::Within(rect(58.0)),
+        ] {
+            body.element(&mut defs, &clipping, "e\n");
+        }
+        body.unclip();
+        assert_eq!(
+            body.text,
+            "<g clip-path=\"url(#clip-0)\">\ne\ne\n</g>\n<g clip-path=\"url(#clip-1)\">\ne\n</g>\ne\n<g clip-path=\"url(#clip-2)\">\ne\n</g>\n"
+        );
+        assert_eq!(defs.clips, 3);
+    }
+
+    #[test]
+    fn ink_box_uses_rounded_points() {
+        // 50.4999 is written as 50.5 (SV-12), so the box starts at 50.
+        let path = vec![Segment::Move(51.0, 50.4999), Segment::Line(170.0, 50.4999)];
+        let ink = ink_box(&path, 0.5, 1.0).unwrap();
+        assert_eq!((ink.y0, ink.y1), (50.0, 51.0));
+        let ink = ink_box(&path, 0.5, 1.5).unwrap();
+        assert_eq!((ink.y0, ink.y1), (75.0, 77.0));
     }
 }
