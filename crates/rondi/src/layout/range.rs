@@ -175,6 +175,10 @@ pub fn value_range(scale: &Scale, options: &RangeOptions) -> ValueRange {
     if options.rigid && !options.allow_shrink {
         return ValueRange { min, max };
     }
+    // Compatibility: a lower end of -0 is kept with --rigid (-l -0.0 -u
+    // -0.0 gives -0..1) and is 0 otherwise (range-021).
+    // Provenance: black-box; docs/compatibility/graph.md GR-70.
+    let min = if min == 0.0 { 0.0 } else { min };
     let alt_min = options.alt_autoscale || options.alt_autoscale_min;
     let alt_max = options.alt_autoscale || options.alt_autoscale_max;
     if alt_min || alt_max {
@@ -251,6 +255,10 @@ fn logarithmic_range(scale: &Scale, options: &RangeOptions) -> ValueRange {
         Some(upper) if options.rigid || upper >= high => upper,
         _ => high * 2.0,
     };
+    // Compatibility: step 2 of GR-70 applies to the logarithmic range too,
+    // so 1e100..1e106 ends at 1.01e106 and 1e-60..1e-50 at 1.
+    // Provenance: black-box; docs/compatibility/graph.md GR-72.
+    let (min, max) = settle((min, max));
     ValueRange { min, max }
 }
 
@@ -280,24 +288,52 @@ fn limited(scale: &Scale, options: &RangeOptions) -> (f64, f64) {
     (lower.unwrap_or(min), upper.unwrap_or(max))
 }
 
+/// Where `value` lies among the single-precision numbers, as a count of
+/// representable steps from zero (negative below it). Values beyond the
+/// single range count as the infinity of their sign, and both zeros as 0.
+fn single_steps(value: f64) -> i64 {
+    // The conversion rounds to nearest and saturates to ±infinity.
+    let bits = (value as f32).to_bits();
+    let magnitude = i64::from(bits & 0x7fff_ffff);
+    if bits >> 31 == 1 {
+        -magnitude
+    } else {
+        magnitude
+    }
+}
+
+/// Whether two values count as the same where RRDtool compares them
+/// loosely (step 2 of GR-70, the logarithmic grid walk of graph-svg.md
+/// SV-120): at most four single-precision steps apart.
+//
+// Compatibility: the bounds count as equal when, rounded to single
+// precision, at most four representable numbers separate them, so that
+// 1..1+4·2^-23, two bounds beyond the single range (1e100..1e106) and two
+// below its smallest step (1e-60..1e-46) are equal, and 1..1+5·2^-23 is not.
+// Provenance: black-box; docs/compatibility/graph.md GR-70.
+pub fn nearly_equal(a: f64, b: f64) -> bool {
+    (single_steps(a) - single_steps(b)).abs() <= 4
+}
+
 /// Step 2 of GR-70: an empty or inverted range.
 fn settle((min, max): (f64, f64)) -> (f64, f64) {
-    if min == max {
-        if max == 0.0 {
-            // Compatibility: a range of zeros is 0..1 even when the zeros
-            // are negative.
-            // Provenance: black-box compatibility test (range-021).
-            (0.0, 1.0)
-        } else {
-            (min, max + max.abs() * 0.01)
-        }
-    } else if min > max {
+    if min > max {
         // Compatibility: inverted limits keep the upper one and put the
         // lower one just beside it, below for a positive lower limit and
         // otherwise past it, so the range can stay inverted.
         // Provenance: black-box compatibility test (graph_data_differential
         // and the inverted-limit probes recorded under GR-70).
         (max * if min > 0.0 { 0.99 } else { 1.01 }, max)
+    } else if nearly_equal(min, max) {
+        if nearly_equal(max, 0.0) {
+            // Compatibility: a range of zeros, or of values within four
+            // single steps of zero, ends at 1 and keeps its lower end.
+            // Provenance: black-box; docs/compatibility/graph.md GR-70
+            // (range-021).
+            (min, 1.0)
+        } else {
+            (min, max + max.abs() * 0.01)
+        }
     } else {
         (min, max)
     }
@@ -331,6 +367,49 @@ mod tests {
         let negative_zeros = range(&[-0.0, -0.0], |_| {});
         assert!(negative_zeros.0.is_sign_positive() && negative_zeros.1 == 1.0);
         assert_eq!(range(&[f64::NAN, 5.0], |_| {}), (4.0, 6.0));
+    }
+
+    #[test]
+    fn limits_equal_within_four_single_steps() {
+        let rigid = |lower: f64, upper: f64| {
+            range(&[], |o| {
+                o.lower = Some(lower);
+                o.upper = Some(upper);
+                o.rigid = true;
+            })
+        };
+        let step = f64::from(f32::EPSILON);
+        // GR-70 step 2: four single steps apart are equal, five are not.
+        assert_eq!(rigid(1.0, 1.0 + 4.0 * step).1, (1.0 + 4.0 * step) * 1.01);
+        assert_eq!(rigid(1.0, 1.0 + 5.0 * step), (1.0, 1.0 + 5.0 * step));
+        assert_eq!(
+            rigid(1.0 - step, 1.0 + 2.0 * step).1,
+            (1.0 + 2.0 * step) * 1.01
+        );
+        assert_eq!(
+            rigid(1.0 - 1.5 * step, 1.0 + 2.0 * step).0,
+            1.0 - 1.5 * step
+        );
+        // Beyond the single range both ends are the same infinity.
+        assert_eq!(rigid(1e100, 1e106), (1e100, 1e106 * 1.01));
+        assert_eq!(rigid(-1e300, -3.5e38), (-1e300, -3.5e38 + 3.5e36));
+        assert_eq!(rigid(3e38, 1e45), (3e38, 1e45));
+        // Within four steps of zero the range ends at 1; -0 is kept.
+        assert_eq!(rigid(1e-60, 1e-50), (1e-60, 1.0));
+        assert_eq!(rigid(0.0, 5.6e-45), (0.0, 1.0));
+        assert_eq!(rigid(0.0, 7.1e-45), (0.0, 7.1e-45));
+        assert_eq!(rigid(5.6e-45, 7e-45).1, 7e-45 * 1.01);
+        assert!(rigid(-0.0, -0.0).0.is_sign_negative());
+        // Inverted limits are settled first.
+        assert_eq!(rigid(1.0 + step, 1.0), (0.99, 1.0));
+        // The logarithmic range is settled the same way.
+        let log = range(&[], |o| {
+            o.lower = Some(1e100);
+            o.upper = Some(1e106);
+            o.rigid = true;
+            o.logarithmic = true;
+        });
+        assert_eq!(log, (1e100, 1e106 * 1.01));
     }
 
     #[test]

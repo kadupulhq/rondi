@@ -13,5 +13,5 @@ mod text;
 
 pub use frame::{Frame, Options, Placement, Sizes, frame, right_axis_width};
 pub use legend::{Align, Entry, Order, Placed};
-pub use range::{RangeOptions, Scale, ValueRange, value_range};
+pub use range::{RangeOptions, Scale, ValueRange, nearly_equal, value_range};
 pub use text::{advance, ascent, descent, line_height, markup_text, width as text_width};

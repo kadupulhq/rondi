@@ -1579,10 +1579,20 @@ and let `-u`/`-l` extend them when given (without `--rigid` the limits
 only widen the range). Then:
 
 1. If no value is known, the range is 0..1.
-2. If min = max, max is increased by 1 % of its magnitude; 0..0 (also of
-   negative zeros) becomes 0..1 (`range-021`). If min > max (inverted
-   limits), min becomes max·0.99 when min is positive and max·1.01
-   otherwise.
+2. If min > max (inverted limits), min becomes max·0.99 when min is
+   positive and max·1.01 otherwise. Otherwise, if min and max are equal
+   as single-precision numbers within four representable steps (each
+   rounded to the nearest single, beyond its range to the infinity of
+   its sign; −0 and 0 are the same step), max is increased by 1 % of its
+   magnitude, or becomes 1 when it is itself within four steps of zero;
+   min is kept. So 1..1+4·2^−23 becomes 1..1.01 and 1..1+5·2^−23 is
+   kept, 1e100..1e106 (both single infinity) becomes 1e100..1.01e106,
+   −1e300..−3.5e38 becomes −1e300..−3.465e38, 1e-60..1e-50 (both single
+   0) and 0..5.6e-45 (four steps) become ..1 while 0..7.1e-45 (five
+   steps) is kept, and 1.0000001..1 is inverted, not equal: 0.99..1
+   (black-box `graphv -r` probes on macOS). 0..0 (also of negative
+   zeros) becomes 0..1 (`range-021`); a lower end of −0 stays −0 with
+   `--rigid` and is 0 otherwise.
 3. Each bound is rounded to a "sensible" value. Let *s* be the larger of
    |min| and |max|, and *k* the largest integer power of the base (1000,
    or 1024 with `--base 1024`) not above *s*. With *v* = bound / *k*, the
@@ -1634,7 +1644,9 @@ Data 0.1..0.2 gives -0.945..1.245, data 1e-9·(1.33..19.33) gives
 *lo* and *hi* be the smallest positive and the largest data value, or
 5.1e-9 and 5.1 when no value is positive. The minimum is `-l` when it is
 below *lo* and *lo*/2 otherwise; the maximum is `-u` when it is at least
-*hi* and *hi*·2 otherwise. With `--rigid` the limits are used as given.
+*hi* and *hi*·2 otherwise. With `--rigid` the limits are used as given. Step 2
+of GR-70 then applies (`-l 1e100 -u 1e106 -r` gives a maximum of
+1.01e106, `-l 2 -u 1 -r` 0.99..1).
 Data -70..60 whose smallest positive value is 3.33 gives 1.67..113.3; with
 no positive value the range is `2.5500000000e-09`..`1.0200000000e+01`;
 `-u 100` over the same data gives a maximum of 100 (`scale-006`, `-050`,
