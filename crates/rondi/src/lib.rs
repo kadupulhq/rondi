@@ -16,7 +16,7 @@ mod native_dump;
 mod native_info;
 mod native_log;
 mod native_restore;
-mod numeric_cast;
+pub mod numeric_cast;
 mod queries;
 mod rpn;
 mod rrd_binary;

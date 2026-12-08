@@ -11,6 +11,7 @@ use super::print_format::{local_tm, locale_decimal_point, strftime_text};
 use rondi::format_value::{
     Field, Notation, NumberSpec, format_duration, host_number, printf_field,
 };
+use rondi::numeric_cast::c_int;
 
 /// A grid line or label position: its value or time and pixel.
 #[derive(Clone, Debug, PartialEq)]
@@ -556,13 +557,15 @@ impl RightAxis<'_> {
             (max / step).trunc() * step
         };
         let middle = self.scale * (low + high) / 2.0 + self.shift;
-        // An infinite middle saturates to the largest power, whose prefix
-        // is `?` and whose unit divides every finite value to 0; NaN
-        // gives power 0.
+        // Compatibility: an infinite middle gives a power beyond any
+        // `int`, converted as the host's C cast does: the largest power on
+        // aarch64 (labels `    0 ?`), the smallest on x86_64 (`  inf ?`).
+        // Provenance: black-box compatibility test (`--right-axis
+        // 1e308:1e308` on macOS, linux-aarch64 and linux-x86_64).
         if middle == 0.0 {
             0
         } else {
-            (middle.abs().ln() / self.base.ln()).floor() as i32
+            c_int((middle.abs().ln() / self.base.ln()).floor())
         }
     }
 
@@ -893,10 +896,18 @@ mod tests {
     #[test]
     fn an_infinite_right_middle_takes_the_largest_power() {
         let huge = right(1e308, 1e308);
-        assert_eq!(huge.magnitude(5.0, 0.0, 25.0), i32::MAX);
         let shown = right_labels(&huge, &axis(0.0, 25.0, 60.0));
+        if cfg!(any(target_arch = "x86_64", target_arch = "x86")) {
+            assert_eq!(huge.magnitude(5.0, 0.0, 25.0), i32::MIN);
+            assert_eq!(shown[0], "  inf ?");
+            return;
+        }
+        assert_eq!(huge.magnitude(5.0, 0.0, 25.0), i32::MAX);
         assert_eq!(shown[0], "    0 ?");
-        assert_eq!(shown[2], "  nan ?");
+        // inf / inf is a NaN whose sign depends on the processor, and
+        // printf shows it (format-strings.md FS-20): `  nan ?` on aarch64,
+        // ` -nan ?` on x86_64.
+        assert_eq!(shown[2].trim_start().trim_start_matches('-'), "nan ?");
     }
 
     #[test]

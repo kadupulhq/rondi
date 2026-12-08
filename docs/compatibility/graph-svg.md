@@ -722,9 +722,12 @@ scale 580 gives `  0.6 k` (`svg-raxis-095`); over 0.6..3 (*g* = 0.2)
 *X* is 0 and scale 1000 gives `-20000  ` (`svg-raxis-096`); a shift
 counts (`1:1000` writes `  1.0 k` on every line, `svg-raxis-085`); with
 `--base 1024` scale 100 writes `  1.0 k` for 1000 (`svg-raxis-097`).
-When *X* overflows to infinity (`1e308:1e308`) the power is beyond the
-table: finite values divide to `    0 ?` and an infinite one gives
-`  nan ?` (probe, no vector). This rule was fitted to bisected thresholds over about forty ranges; see
+When *X* overflows to infinity (`1e308:1e308`) the power is converted to
+an `int` as the host's C cast does (compatibility.md, double-to-integer
+casts): on aarch64 and macOS it is the largest `int`, finite values
+divide to `    0 ?` and an infinite one gives `  nan ?`; on x86_64 it is
+the smallest, and the labels read `  inf ?` (probes on all three hosts,
+no vector). This rule was fitted to bisected thresholds over about forty ranges; see
 Unsettled questions.
 
 **SV-109** (bb; compat). Right decimals. *D* is 1 when either
