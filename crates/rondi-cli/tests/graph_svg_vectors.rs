@@ -33,11 +33,6 @@ const FILE_TIME_SECS: u64 = 1_000_000_000;
 const ALL: &[&str] = &["linux-aarch64", "linux-x86_64", "macos"];
 const LINUX: &[&str] = &["linux-aarch64", "linux-x86_64"];
 
-/// Pending reasons shared by the logarithmic vectors.
-const LOG_EXTREME: &str =
-    "SV-120: grids of ranges beyond about 1e40 follow no settled rule; Rondi draws the SV-119 rows";
-const LOG_HIGH_DATA: &str = "not specified: RRDtool draws values far above a sub-decade logarithmic range at one limiting height; Rondi places each at its SV-124 position";
-
 /// Vectors Rondi's SVG renderer does not match yet, the hosts whose
 /// expectation it misses, and why. Each is still run: a pending vector
 /// that starts to match fails the test so that it is removed from here.
@@ -88,10 +83,11 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         ALL,
         "SV-30: steps of the line closer than 1/256 px are joined by RRDtool; the rule is not specified",
     ),
-    ("svg-log-157", ALL, LOG_HIGH_DATA),
-    ("svg-log-160", ALL, LOG_HIGH_DATA),
-    ("svg-log-175", ALL, LOG_EXTREME),
-    ("svg-log-191", ALL, LOG_EXTREME),
+    (
+        "svg-log-175",
+        ALL,
+        "SV-120: which decades carry the major lines of row F for lower ends from about 1e33 is not specified",
+    ),
 ];
 
 /// The pending reason of a vector on this host.

@@ -93,9 +93,26 @@ impl Plot {
     }
 
     /// The pixel row of a data value (LINE, AREA): as [`Self::y`], except
-    /// that a logarithmic graph puts every value below its range, 0 and
-    /// negative values included, on the bottom edge.
+    /// that the value is first limited to nine range spans beyond either
+    /// end, and that a logarithmic graph puts every value below its range,
+    /// 0 and negative values included, on the bottom edge.
     fn data_y(&self, value: f64) -> f64 {
+        // Compatibility: a data value is limited to min − 9·span ..
+        // max + 9·span (span = max − min) before it is placed, on either
+        // scale, so that far values lie nine graph heights outside it on a
+        // linear scale and at the position of that limit on a logarithmic
+        // one.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-126.
+        let span = self.max - self.min;
+        let (low, high) = (self.min - 9.0 * span, self.max + 9.0 * span);
+        // Comparisons keep NaN (an unknown value) and a NaN limit as they are.
+        let value = if value > high {
+            high
+        } else if value < low {
+            low
+        } else {
+            value
+        };
         // Compatibility: under `--logarithmic` values below the range lie
         // on the bottom edge, not below it.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-124.
@@ -1184,6 +1201,36 @@ mod tests {
         };
         assert!(flat.data_y(5.0).is_nan());
         assert_eq!(flat.data_y(0.5), 75.0);
+    }
+
+    #[test]
+    fn far_data_values_are_limited_to_nine_spans() {
+        // SV-126: 0..1 over 100 px puts every value above 10 at T - 9h
+        // and every value below -9 at B + 9h.
+        let linear = Plot {
+            top: 15.0,
+            bottom: 115.0,
+            min: 0.0,
+            max: 1.0,
+            ..plot(false)
+        };
+        assert_eq!(linear.data_y(1e300), -885.0);
+        assert_eq!(linear.data_y(11.0), -885.0);
+        assert_eq!(linear.data_y(-1e300), 1015.0);
+        assert!(linear.data_y(f64::NAN).is_nan());
+        // Logarithmic 0.8..1.6 over 200 px: the limit 8.8 = 0.8 + 10·0.8.
+        let log = Plot {
+            top: 15.0,
+            bottom: 215.0,
+            min: 0.8,
+            max: 1.6,
+            logarithmic: true,
+            log_scale: graph_grid::LogScale::new(0.8, 1.6, 200.0),
+            ..plot(true)
+        };
+        assert_eq!(log.data_y(1e300), log.data_y(8.8));
+        assert!(log.data_y(7.0) > log.data_y(8.8));
+        assert_eq!(log.data_y(0.5), 215.0);
     }
 
     #[test]
