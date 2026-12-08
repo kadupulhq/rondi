@@ -12,6 +12,7 @@ use super::print_format::{local_tm, locale_decimal_point, strftime_text};
 use rondi::format_value::{
     Field, Notation, NumberSpec, format_duration, host_number, printf_field,
 };
+use rondi::layout::nearly_equal;
 use rondi::numeric_cast::c_int;
 
 /// A grid line or label position: its value or time and pixel.
@@ -310,8 +311,15 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
         let offset = (value - min) * height / range;
         (min..=max).contains(&value) || (slack > 0.0 && (-slack..=height + slack).contains(&offset))
     };
-    let first = ((min - slack / per_unit) / step).floor() as i64;
-    let last = ((max + slack / per_unit) / step).ceil() as i64;
+    // Half a pixel beyond a range near the largest double overflows; the
+    // range end itself bounds the walk then.
+    let bound = |widened: f64, end: f64| if widened.is_finite() { widened } else { end };
+    let first = (bound(min - slack / per_unit, min) / step).floor() as i64;
+    let last = (bound(max + slack / per_unit, max) / step).ceil() as i64;
+    // The check above keeps the walk to about 65535 lines; never walk more.
+    if last.saturating_sub(first) > 2 * i64::from(u16::MAX) {
+        return None;
+    }
     let automatic = !axis.alternative && axis.explicit.is_none();
     // Compatibility: the automatic grid draws only the lines whose value,
     // in units of the SI magnitude of the range, is a whole number of
@@ -768,6 +776,7 @@ pub(crate) fn log_grid(axis: &LogAxis) -> Option<Vec<Line>> {
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-121.
     let mut lines = Vec::new();
     let mut minors: Vec<f64> = Vec::new();
+    let mut last_major: Option<f64> = None;
     for (value, major) in walk {
         // A power of ten beyond the double range is 0 or infinite: no line,
         // but a major one still ends the minor lines below it.
@@ -778,7 +787,16 @@ pub(crate) fn log_grid(axis: &LogAxis) -> Option<Vec<Line>> {
             }
             continue;
         }
-        if placeable && drawn(value) {
+        // Compatibility: the walk ends at a major line that is the same as
+        // the last drawn major line within four single-precision steps, as
+        // at the first major line above the range: the minor lines below
+        // it are still drawn. Beyond about 3.4e38 or below about 1e-45
+        // every line is the same, so one major line at most follows the
+        // first one drawn there.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-120.
+        let repeated = last_major.is_some_and(|last| nearly_equal(last, value));
+        if placeable && !repeated && drawn(value) {
+            last_major = Some(value);
             lines.push(Line {
                 at: value,
                 major: true,
@@ -790,6 +808,9 @@ pub(crate) fn log_grid(axis: &LogAxis) -> Option<Vec<Line>> {
             major: false,
             label: None,
         }));
+        if repeated {
+            break;
+        }
     }
     Some(lines)
 }
@@ -1067,6 +1088,20 @@ mod tests {
     fn extreme_ranges_have_no_automatic_grid() {
         assert!(y_grid(&axis(0.0, 1e-320, 60.0)).is_none());
         assert!(y_grid(&axis(-1e308, 1e308, 60.0)).is_none());
+    }
+
+    #[test]
+    fn grids_near_the_largest_double_end() {
+        // Half a pixel beyond these ranges overflows; the walk must still
+        // be short (it once ran over every i64).
+        for (min, max) in [(0.0, 1.79e308), (1.0, 1.79e308), (-1.79e308, 20.0)] {
+            if let Some(grid) = y_grid(&axis(min, max, 100.0)) {
+                assert!(
+                    grid.lines.len() <= 2 * usize::from(u16::MAX),
+                    "{min}..{max}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1466,6 +1501,23 @@ mod tests {
         assert_eq!(log_majors(1e-8, 1e-2, 60.0), [1e-6, 1e-3]);
         assert_eq!(log_majors(10.0, 1e13, 60.0), [1e2, 1e8]);
         assert_eq!(log_majors(1.0, 1e30, 60.0), [1.0, 1e12, 1e24]);
+    }
+
+    #[test]
+    fn log_walks_end_at_a_repeated_single_precision_major() {
+        // SV-120: past the single range every power of ten is the same
+        // single, so the walk ends at the second major line it reaches,
+        // keeping the minor lines below it.
+        assert_eq!(log_values(1e40, 1e46, 600.0), [1e40, 2e40, 3e40, 4e40]);
+        let tens = log_values(1.0, 1e60, 600.0);
+        assert_eq!(tens.iter().copied().fold(0.0, f64::max), 1e41);
+        assert_eq!(log_majors(1.0, 1e60, 600.0).last(), Some(&1e39));
+        // Below the smallest single step: 1e-50 and 5e-50 are both 0.
+        assert_eq!(log_majors(1e-50, 1e-44, 600.0), [1e-50]);
+        // Four single steps apart (1e-45 and 5e-45) still count as equal.
+        assert_eq!(log_majors(1e-45, 1e-39, 600.0), [1e-45]);
+        // Ordinary ranges are not cut.
+        assert_eq!(log_majors(1e-44, 1e-38, 600.0).len(), 12);
     }
 
     #[test]

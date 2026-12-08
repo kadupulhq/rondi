@@ -1082,13 +1082,42 @@ and the minors 7 and 9, 0.03..0.07 the major 0.05 and the minors 0.03, 0.04 and 
 (`svg-log-158` to `-162`). An autoscaled range (graph.md GR-72) follows the same rules
 (`-190`).
 
-For ranges reaching beyond about 10^40 or below about 10^−40 the grid
-follows no rule found: 1..10^60 at 600 px (*S* = 3) draws the majors only
-up to 10^39 and the minors up to 10^41 (`svg-log-191`), 1e100..1e106 a
-single major labelled `1e+103` slightly off its position (`-175`), and
-ranges near 10^±300 draw lines and labels at unrelated positions
-(probes). The two vectors pin the first two cases; see Unsettled
-questions.
+Extreme ranges follow from two comparisons made in single precision.
+First, the range itself: a lower and upper end that lie within four
+single-precision steps of each other count as equal (graph.md GR-70
+step 2, also under `--logarithmic`, GR-72), so the upper end grows by
+1 %, or becomes 1 when it lies within four steps of zero. Two ends
+beyond about 3.4·10^38 are the same single infinity: 1e100..1e106 is
+drawn as 1e100..1.01e106, so every line and data value lies a little
+lower than the requested range puts it: at 600 px the value 1e103 is at
+y 315.214844, not 315, and the lines of `svg-log-175` are 2/256 to
+9/256 px lower (probes). Two ends below about 7·10^−46
+are both 0: 1e-60..1e-50 becomes 1e-60..1, which explains the
+"unrelated positions" of ranges near 10^−300 (probes). Second, the
+walk: it ends at a major line that lies within four single-precision
+steps of the last major line drawn, as at the first major line above
+the range, so the minor lines below that major line are drawn and
+nothing after it. Every power of ten from about 3.4·10^38 is the same
+single, so at most one major line follows the first one drawn there:
+1..10^60 at 600 px (*S* = 3) draws the majors up to 10^39 and the
+minors 10^40 and 10^41 (`svg-log-191`); 10^40..10^46 at 600 px (row D)
+draws 10^40 and the minors 2, 3 and 4·10^40; 2e-45..2e-39 at 600 px
+draws the major 5e-45 (four steps) and every minor up to 9e-45, because
+1e-44 (seven steps) repeats it; 1e-45..1e-39 stops at 5e-45, three
+steps from 1e-45 (probes). A major line below *lo*, which is not drawn,
+does not count as drawn. The data placement of SV-124 uses the same
+range, and the far-value limit of SV-126 applies.
+
+One part stays open: for lower ends from about 10^33 the decades that
+carry the major lines of row F do not follow *M* above. Over
+10^*k*..10^(*k*+6) at 60 px, *M* is what the rule gives for *c* = *k* + 1
+instead of *k* for *k* = 33, 34, 37, 39, 45, 49, 57, 58, 59, 64 to 68, 70
+to 92 and 94 to 129 (probes up to 129), and for *c* = *k* otherwise,
+including *k* = 69 and 93; the line 10^*k* itself is not drawn in the
+first group. No expression of 10^*k* (pow, repeated products, exp,
+single rounding) or of log10 *lo* separates the two groups, and the upper
+end does not change them (10^20..10^44 keeps *M* = 22). `svg-log-175`
+(*k* = 100, major 10^103) pins one case and stays pending.
 
 **SV-121** (bb; compat). Order and labels. The lines are written in
 increasing value, major by major: for each major line in turn, the
@@ -1162,7 +1191,8 @@ an `AREA`, the value 0, is *B*; columns whose value and base both lie on
 *B* are left out as SV-33 says (`svg-logd-192` to `-194`: `y` over
 1..250, `x` over 3..25, and a `CDEF` of zeros). Stacked elements add the
 values first and place the sum the same way (`-195`). Values above *hi*
-lie above *T* and are clipped (SV-13, `-196`). An `HRULE` at 0 or below
+lie above *T* and are clipped (SV-13, `-196`), and values beyond
+*lo* + 10·(*hi* − *lo*) lie at the position of that value (SV-126). An `HRULE` at 0 or below
 *lo* draws no stroke, one inside the range is at its logarithmic
 position (`-195`). Gradient areas are cut from the resulting outline
 (SV-125, `-197`).
@@ -1224,6 +1254,30 @@ probe graphs (all values, negative values, `STACK` of areas and lines,
 `--logarithmic`, ranges above and below the base, *g* of 50, 30, 0, −10
 and −20, with and without `--slope-mode`), compared against the plain
 `AREA` of the same graph.
+
+**SV-126** (bb; compat). Far data values. Before a `LINE` or `AREA`
+value (a `STACK` sum, and the base an `AREA` stands on) is placed, it is
+limited to *lo* − 9·(*hi* − *lo*) .. *hi* + 9·(*hi* − *lo*), with *lo*
+and *hi* the ends of the drawn range. On a linear scale a far value
+therefore lies nine graph heights above *T* or below *B*: over 0..1 at
+100 px, 11 and 1e300 are at y −885 and −1e300 at 1015. Under
+`--logarithmic` the upper limit *lo* + 10·(*hi* − *lo*) is placed by
+SV-124, so every larger value shares one height: over 0.8..1.6 at 200 px
+the values 9.33 to 19.33 lie at −476.886719, the position of 8.8
+(`svg-log-157`), and over 1.1..1.9 at 60 px at −156.960938, that of 9.1
+(`-160`); the height scales with the graph height and depends only on
+*hi*/*lo*, and the lower limit is hidden by the bottom edge of SV-124.
+The gradient ends of SV-125 use the limited positions before rounding
+(y1 −180.943162 over 0.5..1 at 100 px under `--logarithmic`, y1 −835 and
+y2 −885 over 0..1). The upper limit is applied first and the lower one
+after it, so on a range that stays inverted (GR-70 step 2: `-l 1 -u -5
+-r` gives −4.95..−5, whose lower limit lies above its upper one) every
+value, −5.2, −4.97, −4.9 or 10, is at y 1015 at 100 px (probes). Unknown
+values are not limited; `HRULE` and `TICK` are not data values here.
+Probes: `LINE`, `AREA`, `STACK`, gradients, `--slope-mode` and
+`--logarithmic` with values of ±1e300 over 0..1, −1..1, −3..2 (also
+autoscaled), 1..3, 0.001..0.002 and 1e-10..1e-9. Infinite values are a
+separate case, not yet followed by Rondi (Known divergences).
 
 ## 9. Platform variation
 
@@ -1300,13 +1354,13 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 208 of the 218 SVG vectors on macOS and
-205 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
+the shared layout and matches 211 of the 218 SVG vectors on macOS and
+208 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
 built-in 8×8 bitmap face. The right axis (SV-27, SV-105 to SV-111),
 `--alt-y-grid` (SV-112 to SV-115), the lines within half a pixel
 outside the graph (SV-116), the logarithmic grid and its right labels
-(SV-119 to SV-123), data under `--logarithmic` (SV-124) and gradient
-areas (SV-125) are drawn; the left vertical label is turned
+(SV-119 to SV-123), data under `--logarithmic` (SV-124), gradient
+areas (SV-125) and the limit of far data values (SV-126) are drawn; the left vertical label is turned
 by `--vertical-label-angle` with the rotation of SV-111 about its SV-25
 anchor (`svg-raxis-107`). The single-label rule of SV-102 and SV-113 and
 its per-host top edge (SV-81) follow the host Rondi is built for:
@@ -1317,11 +1371,18 @@ spans of any length and keeps the label spacing of twice the font size,
 so the very short spans and the 13 px spacing of SV-102 differ. Of
 these rules Rondi does not reproduce the offset of about 0.002 px of
 glyph origins at angles other than multiples of 90° (SV-111,
-`svg-raxis-109`), or the logarithmic grids of ranges beyond about
-10^±40, where it draws the lines SV-119 and SV-120 give
-(`svg-log-175`, `-191`). Values far above a logarithmic range shorter
-than a decade are placed as SV-124 says, while RRDtool draws them at one
-limiting height that is not specified (`svg-log-157`, `-160`). A
+`svg-raxis-109`), or the decades that carry the major lines of row F
+for lower ends from about 10^33, where it applies the rule of SV-120
+(`svg-log-175`). Infinite data values (`INF`, `NEGINF`) are treated as
+unknown, while RRDtool draws them on the top or bottom edge, as the RPN
+manual says (probes, no vector). On a range that stays inverted (`-l 1 -u -5 -r`)
+RRDtool stands an `AREA` on the top edge and Rondi on the bottom edge
+(probes, no vector). A
+linear range of very different magnitudes such as `-l 1e-310 -u 1e308`,
+or one reaching near the largest double (`-l 0 -u 1.79e308 -r`,
+`-l -1.79e308 -r`), makes Rondi write infinite coordinates (`y="-inf"`)
+and miss grid lines, where RRDtool writes finite ones (probes, no
+vector). A
 `gradheight` of NaN is taken as 0 and an infinite one as the largest
 double, so that no gradient end is infinite; RRDtool was not probed there.
 Rondi writes the blank and off-image label glyphs that RRDtool leaves out
@@ -1375,10 +1436,11 @@ In some `TICK` graphs (zoom 1.5, or `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x
    of SV-112 switches.
 9. **Vertical labels under a north legend** (SV-111): the 17 px offset
    is observed, not explained, and was not probed with a title.
-10. **Logarithmic grids of extreme ranges** (SV-120): ranges reaching
-    beyond about 10^40 or below about 10^−40 draw truncated or misplaced
-    lines; no rule was found, and two vectors pin examples. Which side of
-    the row boundaries of SV-119 an exact value falls on is not known.
+10. **Logarithmic grids of extreme ranges** (SV-120): the range and
+    walk effects are specified; which decades carry the major lines of
+    row F for lower ends from about 10^33 is not (`svg-log-175`). Which
+    side of the row boundaries of SV-119 an exact value falls on is not
+    known.
 11. **Exactly half a pixel** (SV-116): which side the limit falls on.
 12. **A logarithmic line at the lower limit** (SV-120): with an inexact
     limit the line *m*·10^*e* = *lo* follows no rule found. At 400 px over
