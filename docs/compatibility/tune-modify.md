@@ -357,7 +357,11 @@ CF:
 - AVERAGE: an accumulator starts at the first known value times *Tc*; each
   later known value adds *value·Tc*; the result is the accumulator divided
   by *Tc* times the number of known values. Rows are weighted by the whole
-  candidate slot even when only part of it overlaps the target row.
+  candidate slot even when only part of it overlaps the target row. The
+  divisor is that product as an integer kept to its low 32 bits, read as a
+  signed number: 1073741833 known values in 60-second slots divide by
+  540, not 64424509980. Only the long ranges of TM-76 and slots of 2^31
+  seconds or more reach this.
 - MIN and MAX: the smallest or largest known value.
 - LAST: the last known value in the range's reading order, which with the
   wrap of TM-41 is not always the newest.
@@ -413,7 +417,9 @@ by the rule of TM-41; the end row is always the candidate's newest row.
   stay 0.
 - Otherwise `secondary_value` is the candidate's value in the row before the
   start row (wrapping to the last row). Then each candidate row from the
-  start row to the newest row, in order, is folded in as one PDP: an unknown
+  start row to the newest row, in order, is folded in as one PDP (when the
+  start row is the oldest row, the one after the newest, that is every row,
+  where the ranges of TM-41 read none; vectors `444` and `445`): an unknown
   value adds 1 to `unknown_datapoints`; a known value updates `value`, which
   starts at 0.0 rather than unknown: AVERAGE adds it, MIN and MAX keep the
   smaller or larger of `value` and it, LAST replaces `value`. Starting from
@@ -440,7 +446,11 @@ in two passes. First the whole file is rewritten with no operations (rows in
 rotated order, `cur_row` = *n − 1*) and then stretched with *k = S / S'*:
 the step becomes *S'*, every archive's PDPs per row is multiplied by *k*,
 and for AVERAGE, MIN, MAX and LAST archives every `unknown_datapoints` is
-multiplied by *k*. PDP state, including `unknown_sec` and `value`, is not
+multiplied by *k* as the double its 8 bytes spell: for counts below
+2^52 / *k*, which is every count `update` writes, that is the integer
+product, while a NaN, such as one `--aberrant-reset` moved there
+([`holt-winters.md`](holt-winters.md) HW-35a), stays the same NaN
+(vector `452`). PDP state, including `unknown_sec` and `value`, is not
 changed. Slot lengths, and so row times, stay the same. The second pass
 applies the operation words to that stretched file using the rules above,
 with archive indices still meaning the original positions. Back-fill and CDP
@@ -798,20 +808,86 @@ operation: tune cannot change the structure of RRD version 0003X` and the
 file unchanged (`COMPATIBILITY_DEFECTS.md` ID-008; vector `299`,
 expectation `clean-error`).
 
-**TM-76** (black-box; open). A kept archive whose `cur_row` is not below
-its row count (a damaged file, or the first archive after HW-35a moved
-the CDP state over it) is accepted by RRDtool: its rows are read for
-TM-27 at the positions ((`cur_row` + 1 + *i*) mod 2^64) mod *n* for
-*i* = 0 to *n* − 1, so `cur_row` = 2^64 − 5 with *n* = 10 reads rows 2,
-3, 4, 5, 0, 1, 2, 3, 4, 5. How back-fill (TM-38 to TM-47) treats such an
-archive was not settled. Rondi refuses every structure change of such a
-file with `invalid RRD file: archive row pointer out of range` and the
-file unchanged.
+## 14. Row pointers at or past the row count
+
+**TM-76** (black-box; must). A kept archive whose `cur_row` *c* is at or
+past its row count *n* is accepted, not reported as an error. Such a value
+comes from a damaged file, or from `--aberrant-reset` on a version 0001 or
+0002 file, which moves the CDP state over archive 0's `cur_row`
+([`holt-winters.md`](holt-winters.md) HW-35a; with a classic archive last
+it receives a double, such as `0x4042000000000000`). The steps that read
+`cur_row` use it in two forms.
+
+The rewrite of TM-27, and the first pass of `--step` (TM-51), use *c*
+modulo 2^64: row *i* of the result, oldest first, is stored row
+((*c* + 1 + *i*) mod 2^64) mod *n*. So *c* = 13 with *n* = 10 starts at row
+4, and *c* = 2^64 − 5 reads rows 2, 3, 4, 5, 0, 1, 2, 3, 4, 5: rows 2 to 5
+twice and rows 6 to 9 not at all. Shrinking and growing (TM-33, TM-34)
+keep the newest rows of that sequence.
+
+Back-fill (TM-41) and the consolidation state of added archives (TM-47)
+use the *pointer* *p*: the low 32 bits of *c* read as a signed number, so
+2^32 + 3 reads as 3, 2^64 − 5 as −5 and 2^40 + 997 as 997. Where those
+rules name the candidate's row pointer:
+
+1. The row that covers a time *a* slots before the newest is
+   (*p* − *a*) mod *n*, with *p* − *a* computed in 32-bit signed
+   arithmetic, wrapping, and the remainder taken in 0 to *n* − 1.
+2. With only the end covered, the range starts at row *p* itself, not
+   reduced modulo *n*, and holds *last* − *p* + 1 rows, computed in 32-bit
+   signed arithmetic, wrapping, plus *n* if that is negative, and no row if
+   it is still not positive. Row *p* is read first; it lies outside the
+   archive when *p* < 0 or *p* ≥ *n* (TM-77). Reading goes on at
+   (*p* + 1) mod *n*, with *p* + 1 taken as an unsigned 64-bit number (so
+   2^64 + *p* + 1 when *p* is negative), and forward from there, wrapping
+   at *n*.
+3. With only the start covered, the range ends at row *p* − 1, computed in
+   32 bits, wrapping, widened with its sign to 64 bits and taken modulo *n*
+   as an unsigned number; for *p* = 0 that is TM-41's (2^64 − 1) mod *n*.
+4. The fold of TM-47 runs from the start row to row *p*:
+   *p* − *start* + 1 rows in 64-bit arithmetic, plus *n* if that is zero or
+   negative, and no row if it is still not positive. A *p* past the row
+   count therefore folds more than one pass over the rows (997 with
+   *n* = 10 folds about a hundred passes), and a negative *p* below the
+   start row usually folds none.
+
+For a `cur_row` below both *n* and 2^31 these are the rules of TM-27,
+TM-41 and TM-47. Every other rule applies unchanged, and the result holds
+`cur_row` = *n'* − 1 (TM-27). A range of item 2 or a fold of item 4 can
+hold close to 2^31 rows; RRDtool reads them all, which takes seconds, and
+so does Rondi. Vectors `409` to `438`, `441` and `446` to `453` pin these
+rules, `curpast`, `curwrap` and `curlong` with *c* = 13, 2^64 − 5 (and
+2^32 + 1 in archive 2) and 2^40 + 997, and `curv1` through HW-35a.
+
+**TM-77** (black-box; must, with a Rondi refusal). A row of item 2 outside
+the archive is read from the file: from the 8 bytes stored at value
+position *p*·*D* + *i* counted from the archive's first row, where *D* is
+the input data source count and *i* the source, the position computed in
+32-bit signed arithmetic, wrapping. A position before the archive lands on
+an earlier archive's rows, the row pointers, the CDP or PDP state, the
+definitions or the header (for the first archive of a one-source file
+*p* = −1 reads the last archive's `cur_row` as a double, and a position
+at offset 16 reads the float cookie); one after it lands on a later
+archive's rows or on bytes after the last row. Those bytes are taken as a row value, known
+or unknown, by the rules of TM-42. The 32-bit wrap can bring a far
+position back: with 4 sources, *p* = −2^30 + 2 reads position 8.
+
+Only a candidate that back-fill consults (TM-42) is read. When the bytes
+lie before the start of the file or reach past its end, RRDtool reads
+memory outside the file (zeros past the end in its last page, unrelated
+memory before the start) or dies from a signal; a file whose read lands
+before its start can give a result on macOS and SIGSEGV on Linux. Rondi
+then fails with
+`unsupported RRD operation: tune cannot change the structure of a file
+whose archive row pointer leads outside it` and leaves the file unchanged
+(`COMPATIBILITY_DEFECTS.md` ID-009; vectors `439`, `440`, `442` and `443`,
+expectation `clean-error`).
 
 ## Summary by class
 
 Must reproduce exactly: TM-1 to TM-17, TM-20 to TM-35, TM-38 to TM-42,
-TM-45 to TM-54, TM-58, TM-59, TM-61 to TM-67, TM-68 to TM-74 and TM-75. Where
+TM-45 to TM-54, TM-58, TM-59, TM-61 to TM-67, TM-68 to TM-74, TM-75, TM-76
+and TM-77 inside the file. Where
 these touch file bytes the vectors compare whole files, masking only
 TM-24's, TM-64's and TM-72's bytes and folding x86_64 NaN signs (TM-29).
 
@@ -852,8 +928,17 @@ Current Rondi against RRDtool 1.11.0, as of this specification:
 - TM-75, a version field without a NUL: Rondi refuses where RRDtool
   overflows a buffer (safety divergence, ID-008; `holt-winters.md`
   vector `299`).
-- TM-76: Rondi refuses structure changes of a file with a `cur_row` at or
-  past its row count, which RRDtool rewrites (open).
+- TM-77, a row outside the file: Rondi refuses where RRDtool reads memory
+  outside the file or dies from a signal (safety divergence, ID-009;
+  vectors `439`, `440`, `442`, `443`).
+- TM-40, a grown archive after a deletion, found by the random tests of
+  TM-76 and not pinned (open): when the pointer *c* of the output archive
+  at position *j* is smaller than a new row's index *r*, Rondi takes
+  (*c* − *r*) mod 2^64 mod *n'* and fills a row RRDtool leaves unknown
+  (`DELRRA:0 RRA#1:+7` with a 2-row archive at position 1); and when the
+  output archive at position *j* is an added one, RRDtool's row times
+  match a pointer of 0, not *n'* − 1 (`RRA:LAST:0.5:5:4 RRA#1:+1
+  DELRRA:0`).
 
 No other difference was found: Rondi matches the other vectors on macOS
 arm64 and, with the Linux overrides, on Linux x86_64 and aarch64, where CI
@@ -893,5 +978,18 @@ also runs every case live against the pinned RRDtool build.
   themselves, to later sources and past the end, against RRDtool, and
   compares the files, `fetch` and `info` (TM-67, which the vectors do not
   pin).
+- The inputs of section 14 are made by RRDtool and then changed by the
+  generator: `patch-cur` stores a `cur_row`, and `v1` rewrites the file in
+  the version 0001 layout (`curv1`). Before they were frozen, Rondi was
+  compared with RRDtool on macOS arm64 on random files (one to three
+  sources, one to four archives, pointers patched in each of the forms
+  above, random structure words and `--step`, leaving out the TM-40 cases
+  above): 2,000 files, no difference; Rondi refused 26 of them by TM-77,
+  where RRDtool read past the end of the file (seven, which Rondi matches
+  when the file is padded with zeros) or before its start (on Linux
+  aarch64 the four of those tried die from SIGSEGV). On
+  the vectors the Linux aarch64 image differs from macOS only in the
+  AVERAGE rounding of TM-43 (overrides for `415`, `427` and `436`) and the
+  x86_64 image also in its NaN sign (TM-29) and TM-24's masked bytes.
   `scripts/gen-tune-modify-vectors.py overrides --platform linux`, run in a
   Linux container with the pinned build, records the Linux overrides.

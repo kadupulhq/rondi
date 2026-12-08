@@ -77,8 +77,7 @@ Each behavior change below merged to `main` with differential tests against RRDt
 2. COMPUTE data sources. The RPN engine in `crates/rondi/src/rpn/` can be reused.
 3. Non-64-bit and big-endian layouts (i386, armhf, ppc64el, s390x). This needs a layout descriptor computed for the build target, not fixed offsets.
 4. `resize` for v5. (`create --source` prefill is implemented from create.md section 12, RD-004.)
-5. `tune` structure words on a file whose `cur_row` is at or past its row count (tune-modify.md TM-76, RD-005).
-6. `update` of a Holt-Winters file with an unknown CF name: the CDP state of the archives before it (RD-021).
+5. `update` of a Holt-Winters file with an unknown CF name: the CDP state of the archives before it (RD-021).
 
 ### Effort
 
