@@ -89,7 +89,7 @@ impl Work {
 
     /// Upstream (`rondi == false`) or Rondi rrdcached on `-b b`. Under root
     /// both run as nobody, as the daemon-spawning tests in CI must.
-    fn start(&self, rondi: bool, options: &[&str]) -> Child {
+    fn start(&self, rondi: bool, options: &[&str]) -> Daemon {
         let program: PathBuf = if rondi {
             self.root.join("rrdcached")
         } else {
@@ -125,10 +125,11 @@ impl Work {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
+            .map(Daemon)
             .unwrap();
         let deadline = Instant::now() + common::io_timeout();
         while UnixStream::connect(&socket).is_err() {
-            if let Some(status) = child.try_wait().unwrap() {
+            if let Some(status) = child.0.try_wait().unwrap() {
                 panic!("rrdcached exited during startup: {status}");
             }
             assert!(Instant::now() < deadline, "rrdcached did not listen");
@@ -176,14 +177,44 @@ impl Work {
                     )
                 })
                 .collect();
-            // SAFETY: the child is still running and owned by this test.
-            assert_eq!(
-                unsafe { libc::kill(daemon.id() as libc::pid_t, libc::SIGTERM) },
-                0
-            );
-            daemon.wait().unwrap();
+            daemon.stop();
             replies
         })
+    }
+}
+
+/// A running daemon. [`Daemon::stop`] ends it with SIGTERM; one that is
+/// still running when dropped, after a failed assertion or a daemon that
+/// ignored SIGTERM, is killed so no test leaves a daemon behind.
+struct Daemon(Child);
+
+impl Daemon {
+    /// SIGTERM, then a bounded wait. Upstream rrdcached has been seen to spin
+    /// and ignore SIGTERM after a TUNE on a version 0001 file, which would
+    /// otherwise hang the test.
+    fn stop(&mut self) {
+        // SAFETY: the child is owned by this guard and not yet reaped.
+        assert_eq!(
+            unsafe { libc::kill(self.0.id() as libc::pid_t, libc::SIGTERM) },
+            0
+        );
+        let deadline = Instant::now() + common::io_timeout();
+        while self.0.try_wait().unwrap().is_none() {
+            assert!(
+                Instant::now() < deadline,
+                "rrdcached did not exit after SIGTERM"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
     }
 }
 
@@ -468,8 +499,7 @@ fn empty_file_name_names_the_base_directory() {
     work.reset();
     let mut daemon = work.start(true, &["-B"]);
     let reply = work.talk(b"CREATE  -b 1000000000 DS:a:GAUGE:120:U:U RRA:AVERAGE:0.5:1:5\n");
-    unsafe { libc::kill(daemon.id() as libc::pid_t, libc::SIGTERM) };
-    daemon.wait().unwrap();
+    daemon.stop();
     assert_eq!(
         String::from_utf8_lossy(&reply),
         format!("-1 {}/: Permission denied\n", work.base().display())
@@ -642,12 +672,7 @@ fn tune_safety_refusals_through_rrdcached() {
         let after = std::fs::read(work.base().join(name)).unwrap();
         (reply, expected, before == after)
     });
-    // SAFETY: the child is still running and owned by this test.
-    assert_eq!(
-        unsafe { libc::kill(daemon.id() as libc::pid_t, libc::SIGTERM) },
-        0
-    );
-    daemon.wait().unwrap();
+    daemon.stop();
     for (reply, expected, unchanged) in replies {
         assert!(
             reply.starts_with("-1 ") && reply.contains(expected),
@@ -816,12 +841,7 @@ fn unchecked_holt_winters_words_like_rrdcached() {
     );
     assert!(reply.ends_with("0 PONG\n"), "{reply}");
     assert_eq!(std::fs::read(work.base().join("t/c.rrd")).unwrap(), before);
-    // SAFETY: the child is still running and owned by this test.
-    assert_eq!(
-        unsafe { libc::kill(daemon.id() as libc::pid_t, libc::SIGTERM) },
-        0
-    );
-    daemon.wait().unwrap();
+    daemon.stop();
 }
 
 /// RD-015: upstream may drop requests sent just before a half-close,
@@ -840,12 +860,7 @@ fn requests_before_a_half_close_are_answered() {
         stream.read_to_string(&mut reply).unwrap();
         assert_eq!(reply, "0 PONG\n0 updates pending\n");
     }
-    // SAFETY: the child is still running and owned by this test.
-    assert_eq!(
-        unsafe { libc::kill(daemon.id() as libc::pid_t, libc::SIGTERM) },
-        0
-    );
-    daemon.wait().unwrap();
+    daemon.stop();
 }
 
 /// Rules the protocol rewrite settled by black-box runs
