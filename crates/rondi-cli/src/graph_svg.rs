@@ -183,6 +183,10 @@ impl Font {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Glyph {
     pub(crate) ch: char,
+    /// The face's glyph for the character, when shaping gave one
+    /// ([`rondi::font::Shaped::glyph`]); otherwise the glyph is the
+    /// character's own.
+    pub(crate) id: Option<u32>,
     pub(crate) x: f64,
     pub(crate) y: f64,
 }
@@ -266,7 +270,7 @@ pub(crate) fn number(value: f64) -> String {
 }
 
 /// SV-12: path coordinates go to the nearest 1/256 of an output pixel.
-fn snap(value: f64, zoom: f64) -> f64 {
+pub(crate) fn snap(value: f64, zoom: f64) -> f64 {
     // Divergence: a coordinate too large to scale is far from any pixel
     // and kept as is, so that a finite coordinate never becomes infinite
     // or NaN; RRDtool's output there was not probed.
@@ -397,14 +401,20 @@ enum Clipping {
     Within(Rect),
 }
 
+/// A glyph definition's character and, when shaping gave one, the face's
+/// glyph for it.
+type GlyphSource = (char, Option<u32>);
+
 /// The glyphs and definitions a document needs, numbered as first used.
 #[derive(Default)]
 struct Definitions {
     /// Fonts in order of first use, each with its glyphs in order of first
     /// use.
-    fonts: Vec<(Font, Vec<char>)>,
+    fonts: Vec<(Font, Vec<GlyphSource>)>,
     font_numbers: HashMap<(u64, Orientation), usize>,
-    glyph_numbers: HashMap<(usize, char), usize>,
+    /// Glyphs are told apart by the face's glyph where there is one, so
+    /// that `e` and a composed `é` differ, and by character otherwise.
+    glyph_numbers: HashMap<(usize, Result<u32, char>), usize>,
     /// Clip paths and gradients, in order of first use.
     shapes: String,
     clips: usize,
@@ -412,7 +422,7 @@ struct Definitions {
 }
 
 impl Definitions {
-    fn glyph(&mut self, font: Font, ch: char) -> (usize, usize) {
+    fn glyph(&mut self, font: Font, ch: char, id: Option<u32>) -> (usize, usize) {
         let next_font = self.fonts.len();
         let font_number = *self.font_numbers.entry(font.key()).or_insert(next_font);
         if font_number == next_font {
@@ -422,10 +432,10 @@ impl Definitions {
         let next_glyph = glyphs.len();
         let glyph_number = *self
             .glyph_numbers
-            .entry((font_number, ch))
+            .entry((font_number, id.ok_or(ch)))
             .or_insert(next_glyph);
         if glyph_number == next_glyph {
-            glyphs.push(ch);
+            glyphs.push((ch, id));
         }
         (font_number, glyph_number)
     }
@@ -615,7 +625,7 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                     }
                 };
                 for glyph in glyphs {
-                    let (font_number, glyph_number) = defs.glyph(*font, glyph.ch);
+                    let (font_number, glyph_number) = defs.glyph(*font, glyph.ch, glyph.id);
                     let _ = writeln!(
                         body.text,
                         "<use xlink:href=\"#glyph-{font_number}-{glyph_number}\" x=\"{}\" y=\"{}\"/>",
@@ -640,9 +650,9 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
         if !defs.fonts.is_empty() {
             out.push_str("<g>\n");
             for (font_number, (font, glyphs)) in defs.fonts.iter().enumerate() {
-                for (glyph_number, &ch) in glyphs.iter().enumerate() {
+                for (glyph_number, &(ch, id)) in glyphs.iter().enumerate() {
                     let _ = writeln!(out, "<g id=\"glyph-{font_number}-{glyph_number}\">");
-                    let outline = super::graph_glyphs::outline(ch, *font);
+                    let outline = super::graph_glyphs::outline(ch, id, *font);
                     if !outline.is_empty() {
                         let _ = writeln!(out, "<path d=\"{outline}\"/>");
                     }

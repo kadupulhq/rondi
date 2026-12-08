@@ -16,7 +16,8 @@ mod graph_args;
 /// The rrdcached reads of `graph`, `graphv` and `xport`, written from
 /// docs/compatibility/graph.md.
 mod graph_daemon;
-/// Glyph outlines of SVG text, from the built-in bitmap face.
+/// Glyph outlines of SVG text, from the host's default face or the
+/// built-in bitmap face.
 mod graph_glyphs;
 /// The automatic grid of time graphs, from docs/compatibility/graph-svg.md.
 mod graph_grid;

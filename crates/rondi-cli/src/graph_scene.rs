@@ -374,22 +374,39 @@ impl Builder<'_> {
         orientation: Orientation,
         color: Rgba,
     ) {
-        let advance = rondi::layout::advance(size);
         let zoom = self.zoom;
         let (cos, sin) = orientation.turn();
-        let glyphs = text
-            .chars()
-            .enumerate()
-            .map(|(index, ch)| {
-                let step = index as f64 * advance;
-                let (gx, gy) = (x + step * cos, y - step * sin);
-                Glyph {
+        // Each glyph starts where the advances of the ones before it end
+        // (SV-40, SV-134), measured as the layout measures them. A
+        // character the shaper merged into the glyph before it, or made
+        // invisible, gets no glyph of its own.
+        let shaped = rondi::font::default_face().shape(text, size);
+        let mut step = 0.0;
+        let mut glyphs = Vec::new();
+        for (ch, shaped) in text.chars().zip(shaped) {
+            // A glyph `dx` along and `dy` below the pen, turned with the
+            // text.
+            let mut place = |id: Option<u32>, dx: f64, dy: f64| {
+                let along = step + dx;
+                glyphs.push(Glyph {
                     ch,
-                    x: gx * zoom,
-                    y: gy * zoom,
+                    id,
+                    x: (x + along * cos + dy * sin) * zoom,
+                    y: (y + dy * cos - along * sin) * zoom,
+                });
+            };
+            if shaped.drawn {
+                if shaped.glyphs.is_empty() {
+                    place(None, 0.0, 0.0);
                 }
-            })
-            .collect();
+                for glyph in &shaped.glyphs {
+                    // Glyph 0 is the face's glyph for a missing character,
+                    // which is drawn from the character instead.
+                    place((glyph.id != 0).then_some(glyph.id), glyph.x, glyph.y);
+                }
+            }
+            step += shaped.advance;
+        }
         let font = self.text_font(size, orientation);
         self.items.push(Item::Text {
             font,
@@ -726,7 +743,7 @@ impl Builder<'_> {
         let size = self.axis_size();
         let baseline = bottom + 3.0 + rondi::layout::ascent(size);
         for (time, text) in grid.labels {
-            let width = text.chars().count() as f64 * rondi::layout::advance(size);
+            let width = rondi::layout::text_width(&text, size, 0.0, 0.0);
             // Compatibility: labels are centred on their time, starting at
             // a whole pixel.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-104.
@@ -867,7 +884,7 @@ impl Builder<'_> {
             self.text(label, size, (x, baseline), Orientation::Upright, font);
         }
         if let Some(label) = left_label {
-            let width = label.chars().count() as f64 * rondi::layout::advance(size);
+            let width = rondi::layout::text_width(label, size, 0.0, 0.0);
             let x = self.plot.left - size - width;
             self.text(label, size, (x, baseline), Orientation::Upright, font);
         }
@@ -911,7 +928,7 @@ impl Builder<'_> {
             return;
         }
         let size = self.sizes.unit;
-        let width = text.chars().count() as f64 * rondi::layout::advance(size);
+        let width = rondi::layout::text_width(text, size, 0.0, 0.0);
         let height = rondi::layout::ascent(size) + rondi::layout::descent(size);
         // Compatibility: the run starts half its width before the centre
         // and half its height above it, along and across the turned text.
@@ -933,7 +950,7 @@ impl Builder<'_> {
             return;
         };
         let size = self.sizes.title;
-        let text_width = text.chars().count() as f64 * rondi::layout::advance(size);
+        let text_width = rondi::layout::text_width(&text, size, 0.0, 0.0);
         let x = (width / 2.0).floor() - (text_width / 2.0).floor();
         let y = 1.3 * size + rondi::layout::ascent(size);
         self.text(&text, size, (x, y), Orientation::Upright, self.palette.font);
@@ -966,7 +983,7 @@ impl Builder<'_> {
             .clone()
             .filter(|text| !text.is_empty())
         {
-            let text_width = text.chars().count() as f64 * rondi::layout::advance(size);
+            let text_width = rondi::layout::text_width(&text, size, 0.0, 0.0);
             let x = (width / 2.0).floor() - (text_width / 2.0).floor();
             let y = height - 6.0 - rondi::layout::descent(size);
             self.text(&text, size, (x, y), Orientation::Upright, color);
