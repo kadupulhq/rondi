@@ -722,7 +722,9 @@ scale 580 gives `  0.6 k` (`svg-raxis-095`); over 0.6..3 (*g* = 0.2)
 *X* is 0 and scale 1000 gives `-20000  ` (`svg-raxis-096`); a shift
 counts (`1:1000` writes `  1.0 k` on every line, `svg-raxis-085`); with
 `--base 1024` scale 100 writes `  1.0 k` for 1000 (`svg-raxis-097`).
-This rule was fitted to bisected thresholds over about forty ranges; see
+When *X* overflows to infinity (`1e308:1e308`) the power is beyond the
+table: finite values divide to `    0 ?` and an infinite one gives
+`  nan ?` (probe, no vector). This rule was fitted to bisected thresholds over about forty ranges; see
 Unsettled questions.
 
 **SV-109** (bb; compat). Right decimals. *D* is 1 when either
@@ -863,8 +865,10 @@ y labels of SV-25. Examples: 0..1 gives ` 0`, ` 1`; 0..13 gives `  0`,
 - `--left-axis-format` writes the unscaled value with the given format on
   the same lines (`10.00`, `svg-alty-141`).
 - With `--y-grid step:factor` the lines follow `--y-grid` (every *step*,
-  major every *step*·*factor*) and no y label is drawn at all; the label
-  room stays (`svg-alty-140`).
+  major every *step*·*factor*) and no left y label is drawn at all; the
+  label room stays (`svg-alty-140`). `--right-axis` still labels the major
+  lines (`-l 0 -u 25 -r -Y --y-grid 5:2 --right-axis 2:0` writes
+  `    0  `, `   20  `, `   40  `; probe, no vector).
 - `--logarithmic` ignores `--alt-y-grid`.
 - `--right-axis` labels the same major lines (SV-105), with the minor step
   of SV-112 in SV-108 (`svg-raxis-115`).
@@ -892,7 +896,9 @@ linux-aarch64, linux-x86_64 and macOS, no vector). The run is then placed
 as SV-25 and SV-105 say. A label that the cut leaves blank, such as the
 first 29 bytes of `%999999999.1lf`, draws no glyph in RRDtool, and left
 glyphs that start left of the image are not drawn either; Rondi still
-writes those glyphs (not specified further).
+writes those glyphs (not specified further). A cut inside a multibyte
+UTF-8 character was not probed; Rondi draws U+FFFD for the cut
+character.
 
 ## 9. Platform variation
 
@@ -909,7 +915,9 @@ third has no vector.
 differ between `linux-aarch64` and `linux-x86_64`: for `x` = 1..20 on a
 60 px or 80 px graph, a y grid line near the top is major and labelled on
 arm64 and minor and unlabelled on x86_64 (vectors `svg-doc-001`,
-`svg-doc-003`, `svg-doc-014`, `svg-line-027`). The same holds for PNG,
+`svg-doc-003`, `svg-line-027`). For `y` with `--right-axis`
+(`svg-doc-014`) every host labels a line near the top that Rondi leaves
+minor: y 24.23 on arm64 and macOS, the top line at y 15 on x86_64. The same holds for PNG,
 where it is invisible to the existing vectors. The x86_64 results come
 from the amd64 image under emulation; whether native x86_64 agrees, and
 whether the cause is multiply-add contraction as in graph.md GR-100, was
@@ -968,7 +976,11 @@ glyph origins at angles other than multiples of 90° (SV-111,
 Rondi writes the blank and off-image label glyphs that RRDtool leaves out
 (SV-117), and draws no y grid where an extreme `--units-exponent` or a
 range near the smallest double makes the steps of SV-112 not finite.
-`--left-axis-format` is applied only under `--alt-y-grid`, and the
+A timestamp right label of a time the C library cannot convert (1e18 s)
+has another date than RRDtool's; the automatic grid steps in powers of 10
+also with `--base 1024`, where RRDtool steps by 512 over 0..3000; and a
+NaN or infinite label angle writes `nan` positions, where RRDtool fails
+with a Cairo error. `--left-axis-format` is applied only under `--alt-y-grid`, and the
 `timestamp` and `duration` left formatters are not. Not
 implemented yet (those the vectors exercise are pending in the replay test
 with their reason): the

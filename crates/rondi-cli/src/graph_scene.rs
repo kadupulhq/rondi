@@ -700,6 +700,7 @@ impl Builder<'_> {
             base,
             units_exponent: options.units_exponent,
             left_format: options.left_labels.format.as_deref(),
+            logarithmic: options.logarithmic,
         };
         let Some(grid) = graph_grid::y_grid(&axis) else {
             return;

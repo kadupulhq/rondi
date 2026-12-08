@@ -65,13 +65,14 @@ pub(crate) fn outline(ch: char, font: Font) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::graph_svg::Orientation;
     use super::*;
 
     #[test]
     fn blank_glyphs_have_no_outline() {
         let font = Font {
             size: 8.0,
-            orientation: super::super::graph_svg::Orientation::Upright,
+            orientation: Orientation::Upright,
         };
         assert!(outline(' ', font).is_empty());
         assert!(outline('A', font).starts_with("M "));

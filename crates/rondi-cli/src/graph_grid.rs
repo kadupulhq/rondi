@@ -220,8 +220,9 @@ fn label_printf(format: &str, value: f64) -> String {
 /// The prefix of `power` in a table centred on power 0, `?` outside it.
 fn prefix(table: &[char], power: i32) -> char {
     let centre = (table.len() / 2) as i32;
-    usize::try_from(power + centre)
-        .ok()
+    power
+        .checked_add(centre)
+        .and_then(|index| usize::try_from(index).ok())
         .and_then(|index| table.get(index))
         .copied()
         .unwrap_or('?')
@@ -245,6 +246,9 @@ pub(crate) struct YAxis<'a> {
     pub(crate) units_exponent: Option<i32>,
     /// `--left-axis-format`, used by the alternative grid.
     pub(crate) left_format: Option<&'a str>,
+    /// The graph is logarithmic: the linear grid stands in for the
+    /// logarithmic one and keeps to the range.
+    pub(crate) logarithmic: bool,
 }
 
 /// The lines of the y grid, from the bottom up, and the steps they follow.
@@ -294,7 +298,11 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
     // Compatibility: automatic lines (either grid) are drawn up to half a
     // pixel outside the value range; `--y-grid` lines only within it.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-116.
-    let slack = if axis.explicit.is_some() { 0.0 } else { 0.5 };
+    let slack = if axis.explicit.is_some() || axis.logarithmic {
+        0.0
+    } else {
+        0.5
+    };
     let drawn = |value: f64| {
         let offset = (value - min) * height / range;
         (min..=max).contains(&value) || (slack > 0.0 && (-slack..=height + slack).contains(&offset))
@@ -510,7 +518,13 @@ impl RightAxis<'_> {
         grid.lines
             .iter()
             .map(|line| {
-                line.label.as_ref()?;
+                // Compatibility: right labels go on the major lines, also
+                // when `--alt-y-grid` with `--y-grid` leaves them without a
+                // left label.
+                // Provenance: black-box; docs/compatibility/graph-svg.md SV-115.
+                if !line.major {
+                    return None;
+                }
                 // Compatibility: the right value is the left one scaled and
                 // shifted, kept only within `--right-axis-range`.
                 // Provenance: black-box; docs/compatibility/graph-svg.md SV-106.
@@ -542,7 +556,10 @@ impl RightAxis<'_> {
             (max / step).trunc() * step
         };
         let middle = self.scale * (low + high) / 2.0 + self.shift;
-        if middle == 0.0 || !middle.is_finite() {
+        // An infinite middle saturates to the largest power, whose prefix
+        // is `?` and whose unit divides every finite value to 0; NaN
+        // gives power 0.
+        if middle == 0.0 {
             0
         } else {
             (middle.abs().ln() / self.base.ln()).floor() as i32
@@ -584,7 +601,10 @@ fn timestamp(format: &str, value: f64) -> String {
     } else {
         format
     };
-    // A value that is no time is written as a number.
+    // Compatibility: a value beyond the range of the time type is written
+    // as `%.0f`.
+    // Provenance: black-box compatibility test (`--right-axis 1e30:0
+    // --right-axis-formatter timestamp`).
     const TIME_RANGE: f64 = 9_223_372_036_854_775_808.0;
     let seconds = value.trunc();
     if !(-TIME_RANGE..TIME_RANGE).contains(&seconds) {
@@ -612,6 +632,7 @@ mod tests {
             base: 1000.0,
             units_exponent: None,
             left_format: None,
+            logarithmic: false,
         }
     }
 
@@ -841,6 +862,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn logarithmic_graphs_keep_the_linear_lines_in_the_range() {
+        // Over 2..1000 the line at 0 lies within half a pixel below the
+        // range, which a logarithmic scale cannot place.
+        let logarithmic = YAxis {
+            logarithmic: true,
+            ..axis(2.0, 1000.0, 60.0)
+        };
+        let grid = y_grid(&logarithmic).unwrap();
+        assert!(grid.lines.iter().all(|line| line.at >= 2.0));
+        assert!(y_grid(&axis(2.0, 1000.0, 60.0)).unwrap().lines[0].at < 2.0);
+    }
+
+    #[test]
+    fn right_labels_follow_major_lines_without_left_labels() {
+        // SV-115: `--alt-y-grid` with `--y-grid` has no left labels.
+        let explicit = YAxis {
+            explicit: Some((5.0, 2)),
+            ..alternative(0.0, 25.0)
+        };
+        assert_eq!(
+            right_labels(&right(2.0, 0.0), &explicit),
+            ["    0  ", "   20  ", "   40  "]
+        );
+    }
+
+    #[test]
+    fn an_infinite_right_middle_takes_the_largest_power() {
+        let huge = right(1e308, 1e308);
+        assert_eq!(huge.magnitude(5.0, 0.0, 25.0), i32::MAX);
+        let shown = right_labels(&huge, &axis(0.0, 25.0, 60.0));
+        assert_eq!(shown[0], "    0 ?");
+        assert_eq!(shown[2], "  nan ?");
     }
 
     #[test]
