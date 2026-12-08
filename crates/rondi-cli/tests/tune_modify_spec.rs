@@ -105,7 +105,9 @@ fn parse_vectors(bytes: &[u8], into: &mut BTreeMap<String, BTreeMap<String, Vec<
 /// The recorded results by case id. `expected/<input>.vectors` were recorded
 /// on macOS; on Linux, `expected/<input>.linux.vectors` replace the cases
 /// where the reference behaves differently there, for example the glibc
-/// zero-size reallocation failure or unfused AVERAGE back-fill arithmetic.
+/// zero-size reallocation failure or unfused AVERAGE back-fill arithmetic,
+/// and `expected/<input>.linux-<arch>.vectors` then replace the cases that
+/// differ on one Linux architecture only.
 fn load_vectors() -> BTreeMap<String, Vector> {
     let dir = Path::new(DATA).join("expected");
     let mut names: Vec<String> = std::fs::read_dir(&dir)
@@ -119,6 +121,16 @@ fn load_vectors() -> BTreeMap<String, Vector> {
     }
     if cfg!(target_os = "linux") {
         for name in names.iter().filter(|name| name.ends_with(".linux.vectors")) {
+            let mut overrides = BTreeMap::new();
+            parse_vectors(&std::fs::read(dir.join(name)).unwrap(), &mut overrides);
+            raw.extend(overrides);
+        }
+        // Compatibility: a NaN that RRDtool stores as an integer count takes
+        // the sign of the NaN the host's arithmetic produces, so x86_64
+        // records it negative.
+        // Provenance: black-box; recorded in the rondi-oracle-amd64 image.
+        let arch = format!(".linux-{}.vectors", std::env::consts::ARCH);
+        for name in names.iter().filter(|name| name.ends_with(&arch)) {
             let mut overrides = BTreeMap::new();
             parse_vectors(&std::fs::read(dir.join(name)).unwrap(), &mut overrides);
             raw.extend(overrides);

@@ -22,7 +22,11 @@ described in docs/compatibility/tune-modify.md.
         Replay the committed inputs with the reference rrdtool on another
         platform and write expected/<input>.<platform>.vectors holding the
         cases whose outcome differs there. Run it inside a Linux container
-        that has the pinned RRDtool 1.11.0 installed.
+        that has the pinned RRDtool 1.11.0 installed. Cases that differ on
+        one Linux architecture only (x86_64's negative default NaN in a
+        stored NaN count) go in expected/<input>.linux-<arch>.vectors, which
+        are recorded by hand in that architecture's image; this mode neither
+        writes nor removes them.
 
 Only the standard library is used. Every reference run is repeated with a
 different environment size so that bytes RRDtool leaves uninitialised show
