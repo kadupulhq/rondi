@@ -105,14 +105,18 @@ impl Plot {
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-126.
         let span = self.max - self.min;
         let (low, high) = (self.min - 9.0 * span, self.max + 9.0 * span);
+        // Compatibility: the upper limit is applied first and the lower one
+        // after it, so on a range that stays inverted (lower limit above
+        // the upper one) every value ends at the lower limit.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-126.
         // Comparisons keep NaN (an unknown value) and a NaN limit as they are.
-        let value = if value > high {
-            high
-        } else if value < low {
-            low
-        } else {
-            value
-        };
+        let mut value = value;
+        if value > high {
+            value = high;
+        }
+        if value < low {
+            value = low;
+        }
         // Compatibility: under `--logarithmic` values below the range lie
         // on the bottom edge, not below it.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-124.
@@ -1218,6 +1222,17 @@ mod tests {
         assert_eq!(linear.data_y(11.0), -885.0);
         assert_eq!(linear.data_y(-1e300), 1015.0);
         assert!(linear.data_y(f64::NAN).is_nan());
+        // An inverted range (-l 1 -u -5 -r, settled to -4.95..-5): every
+        // value ends at the lower limit, y B + 9h.
+        let inverted = Plot {
+            min: -4.95,
+            max: -5.0,
+            ..linear
+        };
+        for value in [-5.2, -4.97, -4.9, 10.0] {
+            let y = inverted.data_y(value);
+            assert!((y - 1015.0).abs() < 1e-9, "{value}: {y}");
+        }
         // Logarithmic 0.8..1.6 over 200 px: the limit 8.8 = 0.8 + 10·0.8.
         let log = Plot {
             top: 15.0,

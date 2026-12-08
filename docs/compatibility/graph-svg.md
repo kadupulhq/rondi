@@ -1268,7 +1268,11 @@ SV-124, so every larger value shares one height: over 0.8..1.6 at
 (`-160`); the height scales with the graph height and depends only on
 *hi*/*lo*, and the lower limit is hidden by the bottom edge of SV-124.
 The gradient ends of SV-125 use the limited positions before rounding
-(y1 −180.943162 over 0.5..1 at 100 px). Unknown values are not limited;
+(y1 −180.943162 over 0.5..1 at 100 px under `--logarithmic`, y1 −835
+and y2 −885 over 0..1). The upper limit is applied first and the lower one after it, so on a
+range that stays inverted (GR-70 step 2: `-l 1 -u -5 -r` gives
+−4.95..−5, whose lower limit lies above its upper one) every value,
+−5.2, −4.97, −4.9 or 10, is at y 1015 at 100 px (probes). Unknown values are not limited;
 `HRULE` and `TICK` are not data values here. Probes: `LINE`, `AREA`,
 `STACK`, gradients, `--slope-mode` and `--logarithmic` with values of
 ±1e300 over 0..1, −1..1, −3..2 (also autoscaled), 1..3, 0.001..0.002 and
@@ -1371,7 +1375,9 @@ glyph origins at angles other than multiples of 90° (SV-111,
 for lower ends from about 10^33, where it applies the rule of SV-120
 (`svg-log-175`). Infinite data values (`INF`, `NEGINF`) are treated as
 unknown, while RRDtool draws them on the top or bottom edge, as the RPN
-manual says (probes, no vector). A
+manual says (probes, no vector). On a range that stays inverted (`-l 1 -u -5 -r`)
+RRDtool stands an `AREA` on the top edge and Rondi on the bottom edge
+(probes, no vector). A
 `gradheight` of NaN is taken as 0 and an infinite one as the largest
 double, so that no gradient end is infinite; RRDtool was not probed there.
 Rondi writes the blank and off-image label glyphs that RRDtool leaves out

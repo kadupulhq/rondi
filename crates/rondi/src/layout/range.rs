@@ -175,10 +175,6 @@ pub fn value_range(scale: &Scale, options: &RangeOptions) -> ValueRange {
     if options.rigid && !options.allow_shrink {
         return ValueRange { min, max };
     }
-    // Compatibility: a lower end of -0 is kept with --rigid (-l -0.0 -u
-    // -0.0 gives -0..1) and is 0 otherwise (range-021).
-    // Provenance: black-box; docs/compatibility/graph.md GR-70.
-    let min = if min == 0.0 { 0.0 } else { min };
     let alt_min = options.alt_autoscale || options.alt_autoscale_min;
     let alt_max = options.alt_autoscale || options.alt_autoscale_max;
     if alt_min || alt_max {
@@ -264,16 +260,20 @@ fn logarithmic_range(scale: &Scale, options: &RangeOptions) -> ValueRange {
 
 /// The data extremes with the limits applied (GR-70).
 fn limited(scale: &Scale, options: &RangeOptions) -> (f64, f64) {
+    // Compatibility: a data extreme of -0 counts as 0 (range-021), while a
+    // limit of -0 keeps its sign and wins over an equal data extreme
+    // (`-l -0.0` gives a minimum of -0).
+    // Provenance: black-box; docs/compatibility/graph.md GR-70.
     let (min, max) = if scale.any {
-        (scale.min, scale.max)
+        (scale.min + 0.0, scale.max + 0.0)
     } else {
         (0.0, 1.0)
     };
     let (lower, upper) = (known(options.lower), known(options.upper));
     if !options.rigid {
         return (
-            lower.map_or(min, |lower| min.min(lower)),
-            upper.map_or(max, |upper| max.max(upper)),
+            lower.map_or(min, |lower| if lower <= min { lower } else { min }),
+            upper.map_or(max, |upper| if upper >= max { upper } else { max }),
         );
     }
     if options.allow_shrink {
@@ -400,6 +400,10 @@ mod tests {
         assert_eq!(rigid(0.0, 7.1e-45), (0.0, 7.1e-45));
         assert_eq!(rigid(5.6e-45, 7e-45).1, 7e-45 * 1.01);
         assert!(rigid(-0.0, -0.0).0.is_sign_negative());
+        // A limit of -0 keeps its sign without --rigid; data of -0 does not.
+        let limit = range(&[1.0, 19.0], |o| o.lower = Some(-0.0));
+        assert!(limit.0 == 0.0 && limit.0.is_sign_negative());
+        assert!(range(&[-0.0, 5.0], |_| {}).0.is_sign_positive());
         // Inverted limits are settled first.
         assert_eq!(rigid(1.0 + step, 1.0), (0.99, 1.0));
         // The logarithmic range is settled the same way.

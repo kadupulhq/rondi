@@ -1591,8 +1591,10 @@ only widen the range). Then:
    0) and 0..5.6e-45 (four steps) become ..1 while 0..7.1e-45 (five
    steps) is kept, and 1.0000001..1 is inverted, not equal: 0.99..1
    (black-box `graphv -r` probes on macOS). 0..0 (also of negative
-   zeros) becomes 0..1 (`range-021`); a lower end of −0 stays −0 with
-   `--rigid` and is 0 otherwise.
+   zeros) becomes 0..1 (`range-021`). A data extreme of −0 counts as 0,
+   while a limit of −0 keeps its sign, also without `--rigid`, and wins
+   over an equal data extreme: `-l -0.0` gives a minimum of −0, data of
+   −0 alone a minimum of 0.
 3. Each bound is rounded to a "sensible" value. Let *s* be the larger of
    |min| and |max|, and *k* the largest integer power of the base (1000,
    or 1024 with `--base 1024`) not above *s*. With *v* = bound / *k*, the
