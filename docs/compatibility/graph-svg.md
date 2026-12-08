@@ -1378,9 +1378,11 @@ unknown, while RRDtool draws them on the top or bottom edge, as the RPN
 manual says (probes, no vector). On a range that stays inverted (`-l 1 -u -5 -r`)
 RRDtool stands an `AREA` on the top edge and Rondi on the bottom edge
 (probes, no vector). A
-linear range of very different magnitudes such as `-l 1e-310 -u 1e308`
-makes Rondi write infinite coordinates (`y="-inf"`), where RRDtool
-writes finite ones (probe, no vector). A
+linear range of very different magnitudes such as `-l 1e-310 -u 1e308`,
+or one reaching near the largest double (`-l 0 -u 1.79e308 -r`,
+`-l -1.79e308 -r`), makes Rondi write infinite coordinates (`y="-inf"`)
+and miss grid lines, where RRDtool writes finite ones (probes, no
+vector). A
 `gradheight` of NaN is taken as 0 and an infinite one as the largest
 double, so that no gradient end is infinite; RRDtool was not probed there.
 Rondi writes the blank and off-image label glyphs that RRDtool leaves out

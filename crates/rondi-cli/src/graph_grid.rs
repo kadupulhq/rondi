@@ -311,8 +311,15 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
         let offset = (value - min) * height / range;
         (min..=max).contains(&value) || (slack > 0.0 && (-slack..=height + slack).contains(&offset))
     };
-    let first = ((min - slack / per_unit) / step).floor() as i64;
-    let last = ((max + slack / per_unit) / step).ceil() as i64;
+    // Half a pixel beyond a range near the largest double overflows; the
+    // range end itself bounds the walk then.
+    let bound = |widened: f64, end: f64| if widened.is_finite() { widened } else { end };
+    let first = (bound(min - slack / per_unit, min) / step).floor() as i64;
+    let last = (bound(max + slack / per_unit, max) / step).ceil() as i64;
+    // The check above keeps the walk to about 65535 lines; never walk more.
+    if last.saturating_sub(first) > 2 * i64::from(u16::MAX) {
+        return None;
+    }
     let automatic = !axis.alternative && axis.explicit.is_none();
     // Compatibility: the automatic grid draws only the lines whose value,
     // in units of the SI magnitude of the range, is a whole number of
@@ -1081,6 +1088,20 @@ mod tests {
     fn extreme_ranges_have_no_automatic_grid() {
         assert!(y_grid(&axis(0.0, 1e-320, 60.0)).is_none());
         assert!(y_grid(&axis(-1e308, 1e308, 60.0)).is_none());
+    }
+
+    #[test]
+    fn grids_near_the_largest_double_end() {
+        // Half a pixel beyond these ranges overflows; the walk must still
+        // be short (it once ran over every i64).
+        for (min, max) in [(0.0, 1.79e308), (1.0, 1.79e308), (-1.79e308, 20.0)] {
+            if let Some(grid) = y_grid(&axis(min, max, 100.0)) {
+                assert!(
+                    grid.lines.len() <= 2 * usize::from(u16::MAX),
+                    "{min}..{max}"
+                );
+            }
+        }
     }
 
     #[test]

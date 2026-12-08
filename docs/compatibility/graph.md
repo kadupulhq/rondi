@@ -1593,14 +1593,19 @@ only widen the range). Then:
    1.0000001..1 is inverted, then not equal: 0.99..1. An inverted range
    whose fixed lower end is equal to its upper one is widened too:
    `-l 1 -u 0` gives 0..1, `-l 1 -u -0.0` −0..1, `-l 2 -u 1e-50`
-   9.9e-51..1 and `-l 1e106 -u 1e100` 9.9e99..1.01e100, also under
-   `--logarithmic` (black-box `graphv -r` probes on macOS). When the
-   widening makes an end infinite (`-l 1e300 -u 1.79e308 -r`,
-   `-l 1.7e308 -u 1.79e308 -r`), the graph is abandoned as for an
-   infinite limit: nothing is written and the exit status is 0, while
+   9.9e-51..1 and `-l 1e106 -u 1e100` 9.9e99..1.01e100; the last two
+   also under `--logarithmic` (black-box `graphv -r` probes on macOS).
+   When step 2, the inverted-limit fix or the widening, makes an end
+   infinite (`-l 1e300 -u 1.79e308 -r`, `-l 1.7e308 -u 1.79e308 -r`,
+   `-l -1 -u -1.79e308 -r`), the graph is abandoned as for an infinite
+   limit: nothing is written and the exit status is 0, while
    `-u 1.7e308`, which only step 3 makes infinite, is drawn. Under
-   `--logarithmic` RRDtool does not finish such a range
-   (`-l 1e300 -u 1.79e308 -r -o` runs until killed); Rondi abandons it.
+   `--logarithmic` RRDtool does not finish some ranges at all (killed
+   after 20 s): a lower end that settles to 0 (`-l 1 -u 0 -r -o`, which
+   Rondi draws as 0..1), the abandoned ranges above
+   (`-l 1e300 -u 1.79e308 -r -o`, `-l 1.79e308 -u 1.79e308 -r -o`,
+   which Rondi abandons) and `-l 1e300 -u 1.79e308 -o` without
+   `--rigid` (which Rondi draws as 0.667..1.79e308).
    0..0 (also of negative zeros) becomes 0..1 (`range-021`). A data
    extreme of −0 counts as 0, while a limit of −0 keeps its sign, also
    without `--rigid`, and wins over an equal data extreme: `-l -0.0`
