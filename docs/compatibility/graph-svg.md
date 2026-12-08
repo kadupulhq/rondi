@@ -707,7 +707,8 @@ gives `   10 ?` (`svg-raxis-088`); `1e18:0` gives `   10 E`
 labels or from the ends of the range. Let *g* be the spacing of the y
 grid lines of the left axis (the minor step of SV-102, or of SV-112 under
 `--alt-y-grid`). Let *A* be *lo* and *B* be *hi*, each rounded toward
-zero to a multiple of *g*, computed in floating point, except that *A* is
+zero to a multiple of *g*, with the result of floating-point division
+(see the 0.6..3 example), except that *A* is
 *g* when 0 < *lo* < *g* and *B* is −*g* when −*g* < *hi* < 0. With
 *X* = *s*·(*A* + *B*)/2 + *k*, *m* is 0 when *X* is 0 and otherwise
 ⌊log(|*X*|)/log(*base*)⌋. `--units-exponent` does not change it.
@@ -732,7 +733,8 @@ Unsettled questions.
   gives `  1.0  ` beside `1`, `svg-alty-145`), or
 - |label step × *s*| / *base*^*m* is below 1, where the label step is the
   value distance between consecutive labelled lines (0..25 with scale
-  0.0999 gives `  1.0  `, scale 0.1 gives `    1  `; `svg-raxis-081`),
+  0.0999 gives `  1.0  `, `svg-raxis-081`; scale 0.1 gives `    1  `,
+  probe without a vector),
 
 and 0 otherwise; it is never more than 1 (`1:1000` writes `  1.0 k` for
 1000, 1010 and 1020). Over 0..1000 the left axis writes `0.5 k` and the
@@ -823,9 +825,9 @@ line; a line is drawn when it lies in the range or within half a pixel of
 it (SV-116). When only one major line lies within *lo*..*hi*, the highest
 line within the range is drawn and labelled as a major line too: −5..5
 labels 0 and 4, 3..13 labels 10 and 12 (`svg-alty-130`, `-131`). Whether
-a line lies within the range is decided in floating point and differs by
-host: on `linux-aarch64` and `macos` the top line of 0..0.001 counts as
-outside, so 0.0008 becomes a labelled line (` 1 m`) besides 0 and 0.001,
+a line counts as within the range differs by host, as if decided by
+floating-point rounding (cause not established): on `linux-aarch64`
+and `macos` the top line of 0..0.001 counts as outside, so 0.0008 becomes a labelled line (` 1 m`) besides 0 and 0.001,
 while `linux-x86_64` labels only 0 and 0.001 (`svg-alty-144`). The same
 extra line appears on macOS for 0..0.01, 0..0.1, 1e-9..2e-9 and
 −0.001..0 but not for 0..1e-6, 0..1e-4 or 5..5.001; no rule for which
@@ -872,7 +874,7 @@ automatic grid (SV-102) and that of SV-112, a y line whose unrounded
 position *B* − (*v* − *lo*)·`graph_height`/(*hi* − *lo*) lies at most half a
 pixel outside the graph area, between *T* − 0.5 and *B* + 0.5, is drawn,
 and labelled when it is major. Over 0..9.92 at 60 px the line 10 lies
-0.484 px above *T*; it is drawn at y 14.515625 and labelled ` 10`
+0.484 px above *T*; it is drawn at y 14.515625 and labelled `  10`
 (`svg-grid-146`), while over 0..9.91 (0.545 px) it is not
 (`svg-grid-147`); bisection put the limit at 0.5 px within 0.0006 px, so
 which side exactly 0.5 falls on is not known. Under `--alt-y-grid` 0..9.95

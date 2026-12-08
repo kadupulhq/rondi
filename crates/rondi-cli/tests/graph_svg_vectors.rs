@@ -122,7 +122,7 @@ const PENDING: &[(&str, &[&str], &str)] = &[
     (
         "svg-raxis-079",
         ALL,
-        "SV-105 to SV-110: right-axis labels are not drawn",
+        "SV-27, SV-105 to SV-110: right-axis labels and third axis are not drawn",
     ),
     (
         "svg-raxis-080",
@@ -252,7 +252,7 @@ const PENDING: &[(&str, &[&str], &str)] = &[
     (
         "svg-raxis-105",
         ALL,
-        "SV-105: the third axis line and arrow are not drawn",
+        "SV-27, SV-105: the third axis line and arrow are not drawn",
     ),
     (
         "svg-raxis-106",
@@ -980,8 +980,8 @@ fn svg_vectors_cover_the_specification() {
         "SV-1", "SV-2", "SV-3", "SV-11", "SV-13", "SV-14", "SV-15", "SV-20", "SV-21", "SV-22",
         "SV-23", "SV-24", "SV-25", "SV-26", "SV-30", "SV-31", "SV-32", "SV-33", "SV-34", "SV-35",
         "SV-36", "SV-40", "SV-41", "SV-42", "SV-70", "SV-71", "SV-72", "SV-73", "SV-74", "SV-90",
-        "SV-92", "SV-103", "SV-105", "SV-106", "SV-107", "SV-108", "SV-109", "SV-110", "SV-111",
-        "SV-112", "SV-113", "SV-114", "SV-115", "SV-116",
+        "SV-92", "SV-27", "SV-103", "SV-105", "SV-106", "SV-107", "SV-108", "SV-109", "SV-110",
+        "SV-111", "SV-112", "SV-113", "SV-114", "SV-115", "SV-116",
     ] {
         assert!(rules.contains(rule), "no vector pins {rule}");
     }
