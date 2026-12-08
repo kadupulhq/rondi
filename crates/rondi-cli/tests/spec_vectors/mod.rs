@@ -450,17 +450,22 @@ pub fn replay_oracle(suite: &Suite) {
         if case.expect == Expect::Undefined {
             continue;
         }
-        let reference = suite.observe(&oracle, &upstream, &case);
-        // A recorded crash of the reference (a `clean-error` case such as
-        // HW-5's window over 28) reads memory past the record it describes,
-        // so whether it crashes depends on how RRDtool was built: the
-        // coverage job's build exits 0 on case 202. Rondi's clean error is
-        // still checked by `replay_rondi`.
-        if case.expect == Expect::CleanError && section(&vectors[&case.id], "status") == b"signal" {
+        // A `clean-error` case whose recorded reference crashed or rewrote
+        // a file went outside its buffers (HW-5's window over 28 reads past
+        // the record; ID-008's unterminated version overflows one), so the
+        // result depends on how RRDtool was built: the coverage job's build
+        // exits 0 on case 202 and leaves the file of case 299 unchanged.
+        // Rondi's clean error is still checked by `replay_rondi`.
+        let recorded = &vectors[&case.id];
+        if case.expect == Expect::CleanError
+            && (section(recorded, "status") == b"signal"
+                || recorded.iter().any(|(name, _)| name.starts_with("file:")))
+        {
             continue;
         }
+        let reference = suite.observe(&oracle, &upstream, &case);
         failures.extend(
-            check(&case, Expect::Same, &reference, &vectors[&case.id])
+            check(&case, Expect::Same, &reference, recorded)
                 .map(|failure| format!("[rrdtool] {failure}")),
         );
         if case.expect == Expect::Same {
