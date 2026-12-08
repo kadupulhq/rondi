@@ -802,8 +802,9 @@ be shifted by a VDEF (`element-050`).
   it fails when the DEFs are read with
   `ERROR: use rrd_fetch_cb_register to register your callback prior to calling rrd_fetch_fn_cb`,
   and with `-Z` gives unknown values.
-- With `-Z`, a missing file or data source gives unknown values instead of
-  an error (`def-072`); a bad CF is still an error (`def-074`), and so is
+- With `-Z`, a missing file gives unknown values instead of an error
+  (`def-072`), and a missing data source is not an error either, but what
+  it reads is undefined (GR-124); a bad CF is still an error (`def-074`), and so is
   a fetch too long to allocate (GR-92). A file that cannot be read under `-Z` also
   clears an earlier unreachable-daemon error (GR-26); a missing data
   source does not.
@@ -826,6 +827,42 @@ compared: the later DEF reads its own data source from the earlier
 fetch, reduced as the earlier DEF reduced it. A reused fetch sends no
 daemon request (GR-37). Provenance: black-box compatibility test
 (`graph_engine_parity` fetch reuse) and probes changing each part.
+
+**GR-124** (bb; undefined). `-Z` and a data source the fetch does not
+hold. Under `-Z` a DEF whose data source is not in the data it reads
+succeeds, and its values are **undefined** in the reference. That
+happens in three ways: the file lacks the data source (`def-073`); the
+DEF reuses (GR-98) the fetch of an earlier DEF whose file is missing and
+names another data source than that DEF (`def-087`; with the same data
+source it reads unknown values, `def-085`); or the DEF reuses the fetch
+of an earlier DEF on a file that lacks the DEF's data source (`def-088`).
+The reference then reads memory outside the fetched data:
+
+- `def-073` prints `-5.438596` in most runs on macOS arm64 and on Linux
+  aarch64 and x86_64, occasionally a number with 64 digits on macOS (seen
+  with a drawing element), and other values for files with other data
+  sources.
+- On macOS arm64 the `-a CSV` export of the same DEF gives a first row of `0` or of a
+  denormal number that changes between runs, then unknown rows, so the
+  export and `PRINT` disagree on the same series.
+- `def-087` prints `0.000000`, locally and through rrdcached; `%le`
+  shows `0` or a denormal number that changes between runs on macOS
+  arm64, and `1.597314e-320` on Linux.
+
+Only these are stable: the exit status, the output apart from the
+values that read the DEF, and the other DEFs. A DEF that names a present
+data source of the same fetch reads its own values (`def-086`). The
+reference stamps the rows of a data source missing from a file on the
+file's archive step; Rondi does not follow it, as every value on that
+grid is undefined.
+
+Rondi: the DEF reads unknown values over its window at its wanted step,
+as for a missing file (GR-43), locally and through a daemon. The
+undefined vectors are tagged `undefined`, so the replay checks only that
+Rondi finishes. Provenance: black-box runs of RRDtool 1.11.0 on macOS
+arm64, Linux aarch64 and Linux x86_64, repeated 20 to 60 times each,
+varying the data source count, the order of the DEFs, `PRINT` and the
+data formats, and `--daemon`.
 
 **GR-37** (bb; compat). Reading through rrdcached. With `--daemon` (or
 `RRDCACHED_ADDRESS` when `--daemon` is not given; an empty `--daemon`
@@ -2144,7 +2181,7 @@ cases, all recorded from the reference:
 |---|---|
 | `daemon-003` | glibc resolver text `Name or service not known` |
 | `print-040` | `%Z` under `--utc` prints `GMT` instead of `UTC` |
-| `def-072`, `-075`, `cdef-019`, `print-032`, `-033`, `vdef-030` to `-034`, `limit-020`, `-022`, `-024` (x86_64) | unknown values print as `-nan` (format-strings.md) |
+| `def-072`, `-075`, `-085`, `cdef-019`, `print-032`, `-033`, `vdef-030` to `-034`, `limit-020`, `-022`, `-024` (x86_64) | unknown values print as `-nan` (format-strings.md) |
 | `gprint-014` (x86_64) | `-nan` in a legend |
 | `font-003`, `font-019`, `layout-049` | other font-family metrics |
 | `legend-030` | fallback-font metrics for CJK text |
@@ -2163,17 +2200,12 @@ their class; the expectation stays RRDtool's. They are summarized here.
 | Vectors | Rule | Class | Rondi today |
 |---|---|---|---|
 | `imgformat-005`, `-006`, `out-017`, `-018` | GR-93 | policy | refuses PDF, EPS |
-| `def-073` | GR-43 | defect | `-Z` with a missing DS gives `nan`; the reference prints another value (`-5.438596`) |
 | `grid-dash-011`, `line-044`, `-045`, `hrule-027`, `-028`, `vrule-027`, `-028` | GR-24, GR-50, GR-54 | defect | no Cairo warning for zero or negative dashes |
 | `font-003`, `layout-049` (macOS); `font-019` (Linux) | GR-60 | defect | one font's metrics for every family |
 | `legend-030` | GR-60 | defect | CJK fallback metrics |
 | none | GR-114 | defect | `RRD_DEFAULT_FONT` is not read; no font name changes metrics or glyphs |
 | `comment-009` | GR-66 | defect | a legend that starts with an empty `\u` line is 1 px off (RD-024) |
 | `layout-026` to `-028` (Linux) | GR-81 | defect | legend `coords` under `--zoom` |
-
-`def-073` is listed as a defect, but the reference value comes from a
-data source the DEF did not name; whether that is a reference defect to
-specify as undefined is open.
 
 ## Unsettled questions
 
@@ -2206,11 +2238,9 @@ provenance.
 8. **`--lazy` freshness** is settled by GR-84: the output file is
    compared with the current time minus one pixel's duration. Whether
    that duration is rounded was not settled.
-9. **`-Z` with a missing data source** (`def-073`) prints a value from
-   another data source of the same file; it may be a reference defect.
-   With `-Z`, a DEF that reuses (GR-98) the fetch of a missing file
-   prints `0.000000` for its average in the reference, locally and
-   through a daemon, where Rondi reads unknown values.
+9. **`-Z` with a missing data source** is settled by GR-124: the
+   reference reads memory outside the fetched data, so the values are
+   undefined, also for a DEF that reuses the fetch of a missing file.
 10. **Message length**: option errors are cut to 47 bytes after `ERROR: `
     (GR-12); whether `invalid option` messages are cut the same way was not
     tested with a long enough name.
