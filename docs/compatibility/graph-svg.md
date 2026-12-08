@@ -46,12 +46,15 @@ document, ending in a line feed.
 
 ## Compatibility tests
 
-- `crates/rondi-cli/tests/data/graph_svg_vectors.json` holds 78 frozen
+- `crates/rondi-cli/tests/data/graph_svg_vectors.json` holds 148 frozen
   cases. The fixture is `f.rrd` (step 60, sources `x` = 1..20 and
   `y` = (-1)^i·10·i, row 8 unknown, as in graph.md) and an empty `e.rrd`,
   restored from XML dumps by the program under test. Most cases render
   `graph -` at `-w 120 -h 60` over 1000000000 to 1000001200, with
   `-l 0 -u 25 -r` so that the grid does not depend on the host (SV-81).
+  The right-axis cases (`svg-raxis-*`) keep those limits unless they set
+  others; the `--alt-y-grid` cases (`svg-alty-*`) and the grid cases
+  (`svg-grid-*`) set their own range with `-l`, `-u` and `-r`.
 - `scripts/graph-svg-vectors.py` captures the table (`write KEY`, run in
   the pinned container), records other hosts (`record-platform KEY OUT`,
   `merge-platform KEY FILE`) and writes raw outputs for analysis (`raw
@@ -280,8 +283,11 @@ The dashed stroke has `stroke-dasharray="ON OFF"` from `--grid-dash`
 (default `1 1`); a pattern whose ON value is 0 (`--grid-dash 0:1`) is
 written, one whose OFF value is 0 (`1:0`, `0:0`) writes a solid line
 without `stroke-dasharray`. Which values get grid lines and labels is graph layout,
-not specified in graph.md beyond the value range; the vectors pin it, and
-it can differ between hosts (SV-81). `--x-grid none` and `--y-grid none`
+not specified in graph.md beyond the value range: SV-101 to SV-103 give the
+automatic grids, SV-112 to SV-114 the `--alt-y-grid` one and SV-116 the
+lines just outside the graph area; the vectors pin it, and it can differ
+between hosts (SV-81, SV-113). `--right-axis` adds no grid lines, only
+labels (SV-105). `--x-grid none` and `--y-grid none`
 remove the respective lines and labels, `--no-minor` the minor lines.
 
 **SV-25** (bb; compat). Labels, title, vertical labels, the tag and the
@@ -296,10 +302,12 @@ GR-60 ascent, descent and advance of the text's font, *h* = *asc* +
 |---|---|---|---|
 | x label | AXIS | grid x − ⌊*w*/2⌋ (SV-104) | *B* + 3 + *asc* |
 | y label | AXIS | *L* − axis size in points − *w* | line *y* − ⌊*h*/2⌋ + *asc* |
+| right-axis label | AXIS | *R* + 7 (SV-105) | as the y label of its line |
 | title | TITLE | ⌊*W*/2⌋ − ⌊*w*/2⌋ | 1.3 × title size + *asc* |
 | watermark | WATERMARK | ⌊*W*/2⌋ − ⌊*w*/2⌋ | *H* − 6 − *desc* |
 | tag, reading down | WATERMARK | *W* − 4 − *asc*; 15 − *asc* with `--legend-position east` | 5, then + *adv* per glyph |
 | left vertical label, reading up | UNIT | 10 − ⌊*h*/2⌋ + *asc* | ⌊(*T*+*B*)/2⌋ + ⌊*w*/2⌋, then − *adv* per glyph |
+| right vertical label | UNIT | SV-111 | SV-111 |
 | legend text | LEGEND | the entry's `coords` left | its bottom − *desc* |
 
 **SV-26** (bb; compat). Legend markers, each right after the text of its
@@ -324,7 +332,11 @@ keep the box (vector `svg-doc-017`).
 AXIS color, `M L-4 B L R+4 B` and `M L B+4 L L T-4`, then two filled
 triangles in the ARROW color, `M R+2 B-3 L R+2 B+3 L R+7 B Z M R+2 B-3`
 and `M L-3 T-2 L L+3 T-2 L L T-7 Z M L-3 T-2`. `--right-axis` adds a
-third stroke `M R B+4 L R T-4` and a third arrow after these four.
+third stroke `M R B+4 L R T-4` and then a third arrow
+`M R-2 T-2 L R+3 T-2 L R T-7 Z M R-2 T-2`, which is one pixel narrower on
+its left than the others, after these four (`svg-raxis-079`). Both stay
+with `--y-grid none` (`svg-raxis-105`); `--right-axis-label` alone adds
+neither (`svg-raxis-104`).
 
 ## 4. Data elements
 
@@ -626,8 +638,8 @@ minor step times a factor: for a step 1·10^n the first of 2 and 5, for
 2·10^n always 5, for 5·10^n the first of 2 and 4, whose spacing in pixels
 is at least twice the axis font size in points (probed for sizes 5 to 9;
 sizes 10 to 12 give a slightly lower threshold). Lines are drawn from the
-bottom up at every multiple of the minor step within the range; a
-labelled line is major. On graphs lower than about 50 px RRDtool can
+bottom up at every multiple of the minor step within the range or within
+half a pixel of it (SV-116); a labelled line is major. On graphs lower than about 50 px RRDtool can
 label every line, and on autoscaled ranges it can label one more line
 near the top on some hosts (SV-81); neither is modelled.
 
@@ -635,10 +647,239 @@ near the top on some hosts (SV-81); neither is modelled.
 (⌊log10(max(|min|, |max|)) / 3⌋, a power of 1000), labels are the value
 divided by 1000^*m*, written `%4.0f`, or `%4.1f` when (max + minor step)
 / 1000^*m* is below 10; for *m* ≠ 0 a space and the SI prefix follow
-(`' 200 m'`), a space in place of the prefix for 0 (`'   0  '`).
+(`' 200 m'`), a space in place of the prefix for 0 (`'   0  '`). The
+prefixes of the left axis, in this grid and in that of SV-114, cover the
+powers −8 to 8 of 1000: `y`, `z`, `a`, `f`, `p`, `n`, `u`, `m`, a space,
+`k`, `M`, `G`, `T`, `P`, `E`, `Z`, `Y`, and any other power writes `?`
+(`' 1.0 Z'` for 0..3e21, `svg-grid-148`; `' 1 ?'` for 0..3e-27,
+`svg-alty-135`). This is wider than the table of format-strings.md FS-18,
+which the right axis uses (SV-107).
 
 **SV-104** (bb; compat). x labels are centred on their time: they start
 ⌊*w*/2⌋ left of its pixel (*w* = characters × advance).
+
+## 8b. Right axis
+
+In this section *s* and *k* are the two numbers of `--right-axis s:k`
+(scale and shift), *lo* and *hi* the value range (`value_min`,
+`value_max`), and *base* is 1000, or 1024 with `--base 1024`. Rondi's
+layout already reserves the room of graph.md GR-61 for the right axis and
+its label; these rules say what is drawn in it.
+
+**SV-105** (bb; compat). Right-axis labels. `--right-axis` adds no grid
+lines and changes none of the strokes of SV-24. Every labelled (major) y
+line of the left axis gets a right label: a text run in the AXIS font
+whose first glyph starts at x = *R* + 7, whatever the axis font size or
+`--units-length` (*R* + 7 = 190 with `--font AXIS:10:`, `svg-raxis-113`),
+on the baseline of the left label of the same line. It is left-aligned:
+its width does not move it. It is written just before the left label of
+its line (SV-20). Under `--zoom` it is placed and sized like other text
+(SV-14, `svg-raxis-114`). `--y-grid none` removes the right labels with
+the left ones; the third axis line and its arrow (SV-27) stay
+(`svg-raxis-105`). `--right-axis-label` without `--right-axis` draws the
+right vertical label (SV-111) and nothing else of the right axis
+(`svg-raxis-104`).
+
+**SV-106** (bb; compat). Right values. The right value of a line at left
+value *v* is *v*·*s* + *k* in double precision (`1:-12.5` labels 0, 10
+and 20 as −12.5, −2.5 and 7.5; `-1:0` writes negative values;
+`svg-raxis-085` to `-087`). `--right-axis-range min:max` keeps the right
+label of a line only when its right value, before the division of
+SV-107, lies between *min* and *max* inclusive; an empty or `nan` side is
+unbounded. The line and its left label stay (`5:15` keeps only the label
+at 10, `nan:15` those at 0 and 10; `svg-raxis-102`, `-103`).
+
+**SV-107** (bb; compat). Right label text. With the default `numeric`
+formatter and no `--right-axis-format`, the text is the right value
+divided by *base*^*m* (*m* from SV-108), written with C `%5.Df` (*D* from
+SV-109, 0 or 1; rounding is that of C `printf` on the binary value, so
+−12.5 is `-12` and 7.5 is `8`), then a space, then the prefix of *m* from
+the table of format-strings.md FS-18 (`a` to `E` for the powers −6 to 6,
+a space for 0, `?` for any other power, the value still divided). Unlike
+the left labels (SV-103), a value of 0 keeps the prefix (`    0 k`), and
+*m* = 0 ends the text with two spaces (`   10  `, seven glyphs). Longer
+numbers are not cut (`1000.0  `, `-20000  `). Examples: scale 2 over
+0..25 gives `    0  `, `   20  `, `   40  ` (`svg-raxis-080`); `1e-21:0`
+gives `   10 ?` (`svg-raxis-088`); `1e18:0` gives `   10 E`
+(`svg-raxis-089`).
+
+**SV-108** (bb; compat). Right magnitude. *m* is not taken from the
+labels or from the ends of the range. Let *g* be the spacing of the y
+grid lines of the left axis (the minor step of SV-102, or of SV-112 under
+`--alt-y-grid`). Let *A* be *lo* and *B* be *hi*, each rounded toward
+zero to a multiple of *g*, computed in floating point, except that *A* is
+*g* when 0 < *lo* < *g* and *B* is −*g* when −*g* < *hi* < 0. With
+*X* = *s*·(*A* + *B*)/2 + *k*, *m* is 0 when *X* is 0 and otherwise
+⌊log(|*X*|)/log(*base*)⌋. `--units-exponent` does not change it.
+Examples: over 0..25 (*g* = 5) *X* is 12.5·*s*, so the prefix `k` starts
+at scale 80 (`  0.8 k`, `svg-raxis-083`) and scale 0.05 gives `m`
+(`  500 m`, `svg-raxis-082`); over 3..23 (*g* = 2, *A* = 2, *B* = 22)
+scale 83 gives `  830  ` and over 4..23 (*A* = 4) scale 80 gives
+`  0.8 k` (`svg-raxis-093`, `-094`); over 0.3..3 (*g* = 0.5, *A* = 0.5)
+scale 580 gives `  0.6 k` (`svg-raxis-095`); over 0.6..3 (*g* = 0.2)
+0.6/0.2 is just below 3 in floating point, so *A* is 0.4; over −25..25
+*X* is 0 and scale 1000 gives `-20000  ` (`svg-raxis-096`); a shift
+counts (`1:1000` writes `  1.0 k` on every line, `svg-raxis-085`); with
+`--base 1024` scale 100 writes `  1.0 k` for 1000 (`svg-raxis-097`).
+This rule was fitted to bisected thresholds over about forty ranges; see
+Unsettled questions.
+
+**SV-109** (bb; compat). Right decimals. *D* is 1 when either
+
+- the left axis meets the one-decimal condition of SV-103 for the same
+  range, magnitude and `--units-exponent`, even when `--alt-y-grid`
+  writes its own labels without a decimal (0..2.5 with `--alt-y-grid`
+  gives `  1.0  ` beside `1`, `svg-alty-145`), or
+- |label step × *s*| / *base*^*m* is below 1, where the label step is the
+  value distance between consecutive labelled lines (0..25 with scale
+  0.0999 gives `  1.0  `, scale 0.1 gives `    1  `; `svg-raxis-081`),
+
+and 0 otherwise; it is never more than 1 (`1:1000` writes `  1.0 k` for
+1000, 1010 and 1020). Over 0..1000 the left axis writes `0.5 k` and the
+right `500.0  ` (`svg-raxis-090`); with `-X 0` the left writes ` 500` and
+the right `  500  ` (`svg-raxis-091`); over 0..5 with scale 1000 the right
+writes `  2.0 k` (`svg-raxis-092`).
+
+**SV-110** (bb; compat). Other right formats.
+
+- `--right-axis-format f` with the `numeric` formatter writes the right
+  value with *f* as is, without division or prefix (`%.1le` gives
+  `1.0e+04`, `%5.2lf %%` gives `10.00 %`; `svg-raxis-100`, `-101`).
+- `--right-axis-formatter timestamp` writes the right value as seconds
+  since the epoch with `strftime` in the zone of `TZ`, by default with
+  `%Y-%m-%d %H:%M:%S` (scale 1e8 over 0..25 gives `2001-09-09 01:46:40`
+  for 10, `svg-raxis-098`), or with `--right-axis-format`.
+- `--right-axis-formatter duration` writes the right value as
+  milliseconds by format-strings.md FS-40 to FS-44, by default
+  `%H:%02m:%02s` (`0:00:10` for 10000, `svg-raxis-099`).
+- Under `--logarithmic` the right labels sit on the labelled lines of the
+  logarithmic grid and are the right value written `%.0e` (`2e+01` beside
+  `1e+01` for scale 2, `svg-raxis-116`). With `--units=si` they are
+  written otherwise (`   1 k` for 1000); that form was not settled.
+
+**SV-111** (bb; compat). Right vertical label. `--right-axis-label`
+writes its text as one run in the UNIT font, rotated by
+`--right-axis-label-angle`, which defaults to 90 (reading up) whatever
+`--vertical-label-angle` is: with `-v left --vertical-label-angle 270`
+the left label reads down and the right one still reads up
+(`svg-raxis-107`), although the manual says the default follows
+`--vertical-label-angle`. Its anchor is (*cx*, *cy*) with *cx* = *R* +
+*r* + 10, *r* being the right-axis room of graph.md GR-61 (15 + L·*c*
+with `--right-axis`, 0 without), and *cy* the centre the left vertical
+label uses, ⌊(*T*+*B*)/2⌋ for the south, east and west legends. With
+`--legend-position north` both vertical labels sit 17 px lower than
+that (observed at graph heights 60 and 100 with one to three legend
+lines; not explained; `svg-raxis-111`). With *w* = characters × *adv* and
+*h* = *asc* + *desc* of the UNIT font (GR-60), the first glyph's origin
+is at (−⌊*w*/2⌋, −⌊*h*/2⌋ + *asc*) in text coordinates (*u* along the
+text, *v* downward across it) relative to the anchor, each further glyph
+*adv* further along *u*, and a text point (*u*, *v*) is drawn at
+(*cx* + *u*·cos θ + *v*·sin θ, *cy* − *u*·sin θ + *v*·cos θ) for the
+angle θ. At the default sizes `right` over a 120×60 graph is drawn at
+x 236 from y 62 up to 34 (90°), at x 228 from y 28 down to 56 (270°),
+from x 215 to 243 at y 49 (0°) and from (222.809425, 59.848487) at 45°;
+positions at angles other than multiples of 90° are written with six
+decimals, not rounded to 1/256 (`svg-raxis-080`, `-106` to `-112`). The
+run uses the font number of the UNIT font at its orientation (SV-41): a
+left label at 90° and a right one at 270° use two fonts
+(`svg-raxis-106`).
+
+## 8c. Alternative y grid
+
+`--alt-y-grid` (`-Y`) replaces the automatic linear grid of SV-102 and
+the labels of SV-103; it changes neither the value range (graph.md GR-73)
+nor the layout. *lo*, *hi* and *base* are as in section 8b.
+
+**SV-112** (bb; compat). Steps. Let *m* be the label magnitude of SV-114
+and *u* = *base*^*m*. Let *Rs* = (*hi* − *lo*)/*u*, *e* = ⌊log10 *Rs*⌋,
+*d* = 10^*e* and *q* = *Rs*/*d* (1 ≤ *q* < 10). The minor step (every
+line) and the major step (every labelled line) are, in units of *d*·*u*:
+
+| *q* | range *hi* − *lo* below 100 | range 100 or more |
+|---|---|---|
+| up to 1.5 | 0.2 and 1 | 0.1 and 0.2 |
+| above 1.5, up to 5 | 0.2 and 1 | 0.2 and 1 |
+| above 5, up to 8 | 1 and 2 | 1 and 1 |
+| above 8 | 1 and 2 | 1 and 2 |
+
+The column depends on the unscaled range, not on *Rs*, so neither
+`--units-exponent` nor the SI magnitude changes it; where between 80 and
+100 it switches could not be found, since both columns agree for *q*
+above 8. The boundaries 1.5, 5 and 8 are inclusive as probed (150 and
+150.1, 5 and 5.001, 500 and 500.1, 800 and 800.1). The steps depend
+neither on the graph height nor on the fonts (`svg-alty-118` and `-119`
+draw 0..7 at 60 and 200 px alike). Examples: 0..1 has lines every 0.2 and
+labels at 0 and 1; 0..7 lines every 1 and labels every 2; 0..13 lines
+every 2 and labels every 10; 0..60 lines every 10 and labels every 20;
+0..150 lines every 10 and labels every 20; 0..600 a labelled line every
+100; 0..1000 lines every 100 and labels every 200; 0.5..0.6, whose range
+is just below 0.1 in floating point, lines every 0.01 and labels every
+0.02 (`svg-alty-117` to `-125`, `-129`).
+
+**SV-113** (bb; platform-specific). Lines. Lines are at the multiples of
+the minor step and labelled (major) lines at the multiples of the major
+step, drawn from the bottom up as SV-24 says, each label just before its
+line; a line is drawn when it lies in the range or within half a pixel of
+it (SV-116). When only one major line lies within *lo*..*hi*, the highest
+line within the range is drawn and labelled as a major line too: −5..5
+labels 0 and 4, 3..13 labels 10 and 12 (`svg-alty-130`, `-131`). Whether
+a line lies within the range is decided in floating point and differs by
+host: on `linux-aarch64` and `macos` the top line of 0..0.001 counts as
+outside, so 0.0008 becomes a labelled line (` 1 m`) besides 0 and 0.001,
+while `linux-x86_64` labels only 0 and 0.001 (`svg-alty-144`). The same
+extra line appears on macOS for 0..0.01, 0..0.1, 1e-9..2e-9 and
+−0.001..0 but not for 0..1e-6, 0..1e-4 or 5..5.001; no rule for which
+ranges are affected was found.
+
+**SV-114** (bb; compat). Labels. *m* is the SI magnitude of SV-103,
+⌊log(max(|*lo*|, |*hi*|))/log(*base*)⌋, or `--units-exponent`/3 when
+given. The text is the line's value divided by *u* = *base*^*m*, written
+`%W.Df` with
+
+- *D* = max(0, −⌊log10(major step/*u*)⌋), the decimals of the major
+  step;
+- *W* = *I* + *D* + 1, with *I* = max(1, ⌈log10(max(|*lo*|, |*hi*|)/*u*)⌉),
+
+followed, when *m* ≠ 0, by a space and the prefix of *m* (the table of
+SV-103, `y` to `Y`, `?` beyond), with a space instead of the prefix for a
+value of exactly 0; when *m* = 0 nothing follows. Labels are placed as the
+y labels of SV-25. Examples: 0..1 gives ` 0`, ` 1`; 0..13 gives `  0`,
+` 10`; 0..150 gives `   0` to ` 140`; 0..1000 gives `0.0  ` and `0.2 k`;
+0..6000 gives ` 0  ` and ` 1 k`; 69.998..70.001 gives `69.998` to
+`70.001`; 1000..1001.2 gives `1.000 k`; 1e9..1.1e9 gives `1.00 G`;
+−150..0 gives `-140` and ` -80`; −0.5..0.25 gives `-400 m`, `   0  ` and
+` 200 m`; 0..3e21 gives ` 1 Z` (`svg-alty-117` to `-128`, `-132` to
+`-135`).
+
+**SV-115** (bb; compat). Interactions.
+
+- `--units-exponent` sets *m*: 0..60 with `-X 3` gives `0.00  ` and
+  `0.02 k`, 0..6 with `-X -3` gives ` 2000 m` (`svg-alty-138`, `-139`).
+- With `--base 1024` the steps are in units of 1024^*m*: 0..1024 has lines
+  every 102.4 and labels `0.2 k` every 204.8, 0..1e6 lines every 102400
+  and labels ` 200 k` every 204800 (`svg-alty-136`, `-137`).
+- `--left-axis-format` writes the unscaled value with the given format on
+  the same lines (`10.00`, `svg-alty-141`).
+- With `--y-grid step:factor` the lines follow `--y-grid` (every *step*,
+  major every *step*·*factor*) and no y label is drawn at all; the label
+  room stays (`svg-alty-140`).
+- `--logarithmic` ignores `--alt-y-grid`.
+- `--right-axis` labels the same major lines (SV-105), with the minor step
+  of SV-112 in SV-108 (`svg-raxis-115`).
+
+**SV-116** (bb; compat). Lines just outside the graph. In both the
+automatic grid (SV-102) and that of SV-112, a y line whose unrounded
+position *B* − (*v* − *lo*)·`graph_height`/(*hi* − *lo*) lies at most half a
+pixel outside the graph area, between *T* − 0.5 and *B* + 0.5, is drawn,
+and labelled when it is major. Over 0..9.92 at 60 px the line 10 lies
+0.484 px above *T*; it is drawn at y 14.515625 and labelled ` 10`
+(`svg-grid-146`), while over 0..9.91 (0.545 px) it is not
+(`svg-grid-147`); bisection put the limit at 0.5 px within 0.0006 px, so
+which side exactly 0.5 falls on is not known. Under `--alt-y-grid` 0..9.95
+labels `10` at the top and 1.03..7 draws the line 1 just below *B*
+(`svg-alty-142`, `-143`). A line near the top at almost exactly half a
+pixel is a likely cause of the host-dependent extra labels of SV-81 and
+SV-102, but this was not checked.
 
 ## 9. Platform variation
 
@@ -700,11 +941,14 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 59 of the 74 SVG vectors on macOS and on
-Linux x86_64. Glyph outlines come from the built-in 8×8 bitmap face. Not
+the shared layout and matches 62 of the 144 SVG vectors on macOS and on
+Linux x86_64 and 60 on Linux aarch64. Glyph outlines come from the
+built-in 8×8 bitmap face. Not
 implemented yet (those the vectors exercise are pending in the replay test
 with their reason): the
-right axis (`--right-axis` grid, labels, axis line), `--alt-y-grid`, the
+right axis (labels, vertical label, third axis line and arrow; SV-27,
+SV-105 to SV-111), `--alt-y-grid` (SV-112 to SV-115), the lines within
+half a pixel outside the graph (SV-116), the
 logarithmic grid, explicit `--x-grid` specs and the month and year rows of
 the automatic x grid, gradient areas under `--slope-mode`, Pango markup
 weights, fonts named by `--font` or `RRD_DEFAULT_FONT` (SV-83), the
@@ -733,6 +977,17 @@ stand on the graph bottom also for `STACK`, which no vector covers. A `--y-grid`
 6. **Degenerate options**: `dashes=0` (SV-31) and a negative `--border`
    (SV-23) give a Cairo error or saturated coordinates; whether Rondi
    should reproduce them is not decided.
+7. **Right-axis magnitude** (SV-108): the rule is a fit to bisected
+   thresholds, not a documented formula. A shift that cancels the scaled
+   middle (`0.001:-0.0125` over 0..25) leaves a tiny floating-point *X*
+   and huge labels with `?`; such ranges were not pinned.
+8. **Alternative grid** (SV-112, SV-113): where between 80 and 100 the
+   column of SV-112 switches, and which ranges near a power of ten get
+   the extra labelled line of SV-113 on each host.
+9. **Vertical labels under a north legend** (SV-111): the 17 px offset
+   is observed, not explained, and was not probed with a title.
+10. **Right labels under `--logarithmic --units=si`** (SV-110).
+11. **Exactly half a pixel** (SV-116): which side the limit falls on.
 
 ## Feasibility of a pure Rust implementation
 

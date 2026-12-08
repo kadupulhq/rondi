@@ -119,6 +119,341 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         LINUX,
         "graph.md GR-81: zoomed legend coords differ by host; Rondi follows macOS",
     ),
+    (
+        "svg-raxis-079",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-080",
+        ALL,
+        "SV-111: right-axis labels and vertical label are not drawn",
+    ),
+    (
+        "svg-raxis-081",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-082",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-083",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-084",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-085",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-086",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-087",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-088",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-089",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-090",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-091",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-092",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-093",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-094",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-095",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-096",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-097",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-098",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-099",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-100",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-101",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-102",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-103",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-104",
+        ALL,
+        "SV-111: the right vertical label is not drawn",
+    ),
+    (
+        "svg-raxis-105",
+        ALL,
+        "SV-105: the third axis line and arrow are not drawn",
+    ),
+    (
+        "svg-raxis-106",
+        ALL,
+        "SV-111: right-axis labels and vertical label are not drawn",
+    ),
+    (
+        "svg-raxis-107",
+        ALL,
+        "SV-111: right-axis labels and vertical label are not drawn",
+    ),
+    (
+        "svg-raxis-108",
+        ALL,
+        "SV-111: right-axis labels and vertical label are not drawn",
+    ),
+    (
+        "svg-raxis-109",
+        ALL,
+        "SV-111: right-axis labels and vertical label are not drawn",
+    ),
+    (
+        "svg-raxis-110",
+        ALL,
+        "SV-111: right-axis labels and vertical label are not drawn",
+    ),
+    (
+        "svg-raxis-111",
+        ALL,
+        "SV-111: right-axis labels and vertical label are not drawn",
+    ),
+    (
+        "svg-raxis-112",
+        ALL,
+        "SV-111: right-axis labels and vertical label are not drawn",
+    ),
+    (
+        "svg-raxis-113",
+        ALL,
+        "SV-105 to SV-110: right-axis labels are not drawn",
+    ),
+    (
+        "svg-raxis-114",
+        ALL,
+        "SV-111: right-axis labels and vertical label are not drawn",
+    ),
+    (
+        "svg-raxis-115",
+        ALL,
+        "SV-108, SV-112: right-axis labels and --alt-y-grid are not drawn",
+    ),
+    (
+        "svg-raxis-116",
+        ALL,
+        "SV-110: right-axis labels and the logarithmic grid are not drawn",
+    ),
+    (
+        "svg-alty-117",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-118",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-119",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-120",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-121",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-122",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-123",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-124",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-125",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-126",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-127",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-128",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-129",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-130",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-131",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-132",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-134",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-135",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-136",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-137",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-138",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-139",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-140",
+        ALL,
+        "SV-115: --alt-y-grid with --y-grid is not implemented",
+    ),
+    (
+        "svg-alty-141",
+        ALL,
+        "SV-112 to SV-115: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-142",
+        ALL,
+        "SV-112, SV-116: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-143",
+        ALL,
+        "SV-112, SV-116: --alt-y-grid is not implemented",
+    ),
+    (
+        "svg-alty-144",
+        ALL,
+        "SV-113: --alt-y-grid is not implemented (and unsettled here)",
+    ),
+    (
+        "svg-alty-145",
+        ALL,
+        "SV-109, SV-112: right axis and --alt-y-grid are not drawn",
+    ),
+    (
+        "svg-grid-146",
+        ALL,
+        "SV-116: lines within half a pixel outside the graph are not drawn",
+    ),
 ];
 
 /// The pending reason of a vector on this host.
@@ -623,7 +958,7 @@ fn svg_blob_size_is_checked() {
 #[test]
 fn svg_vectors_cover_the_specification() {
     let (table, vectors) = load();
-    assert!(vectors.len() >= 70, "only {} vectors", vectors.len());
+    assert!(vectors.len() >= 140, "only {} vectors", vectors.len());
     assert!(
         table["oracle"]
             .as_str()
@@ -645,7 +980,8 @@ fn svg_vectors_cover_the_specification() {
         "SV-1", "SV-2", "SV-3", "SV-11", "SV-13", "SV-14", "SV-15", "SV-20", "SV-21", "SV-22",
         "SV-23", "SV-24", "SV-25", "SV-26", "SV-30", "SV-31", "SV-32", "SV-33", "SV-34", "SV-35",
         "SV-36", "SV-40", "SV-41", "SV-42", "SV-70", "SV-71", "SV-72", "SV-73", "SV-74", "SV-90",
-        "SV-92",
+        "SV-92", "SV-103", "SV-105", "SV-106", "SV-107", "SV-108", "SV-109", "SV-110", "SV-111",
+        "SV-112", "SV-113", "SV-114", "SV-115", "SV-116",
     ] {
         assert!(rules.contains(rule), "no vector pins {rule}");
     }

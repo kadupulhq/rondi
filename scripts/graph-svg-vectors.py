@@ -296,9 +296,124 @@ def cases() -> list[dict]:
                   + ['PRINT:x:AVERAGE:%.1lf'], 'inspect': ['c.svg']},
         {'args': ['graph', 'c.png'] + note + ['PRINT:x:AVERAGE:%.1lf'],
          'inspect': ['c.png']})
+    right_axis_cases()
+    alt_y_grid_cases()
     for number, entry in enumerate(CASES, 1):
         entry['id'] = f'svg-{entry["group"]}-{number:03d}'
     return CASES
+
+
+def right_axis_cases() -> None:
+    """`--right-axis` labels, vertical label and axis (SV-105 to SV-111),
+    appended so that the ids above stay stable. The default limits put
+    left labels at 0, 10 and 20."""
+    line = 'LINE1:x#ff0000'
+    svg('raxis', 'SV-27 SV-105 SV-107', line, '--right-axis', '1:0')
+    svg('raxis', 'SV-105 SV-111', line, '--right-axis', '2:0',
+        '--right-axis-label', 'right')
+    svg('raxis', 'SV-107 SV-109', line, '--right-axis', '0.0999:0')
+    svg('raxis', 'SV-107 SV-108', line, '--right-axis', '0.05:0')
+    svg('raxis', 'SV-108 SV-109', line, '--right-axis', '80:0')
+    svg('raxis', 'SV-108 SV-109', line, '--right-axis', '100:0')
+    svg('raxis', 'SV-106 SV-108', line, '--right-axis', '1:1000')
+    svg('raxis', 'SV-106 SV-107', line, '--right-axis', '1:-12.5')
+    svg('raxis', 'SV-106', line, '--right-axis', '-1:0')
+    svg('raxis', 'SV-107', line, '--right-axis', '1e-21:0')
+    svg('raxis', 'SV-107', line, '--right-axis', '1e18:0')
+    svg('raxis', 'SV-109', line, '--right-axis', '1:0', '-u', '1000')
+    svg('raxis', 'SV-109', line, '--right-axis', '1:0', '-u', '1000',
+        '-X', '0')
+    svg('raxis', 'SV-109', line, '--right-axis', '1000:0', '-u', '5')
+    svg('raxis', 'SV-108', line, '--right-axis', '83:0', '-l', '3',
+        '-u', '23')
+    svg('raxis', 'SV-108', line, '--right-axis', '80:0', '-l', '4',
+        '-u', '23')
+    svg('raxis', 'SV-108', line, '--right-axis', '580:0', '-l', '0.3',
+        '-u', '3')
+    svg('raxis', 'SV-108', line, '--right-axis', '1000:0', '-l', '-25')
+    svg('raxis', 'SV-108', line, '--right-axis', '100:0', '--base', '1024')
+    svg('raxis', 'SV-110', line, '--right-axis', '1e8:0',
+        '--right-axis-formatter', 'timestamp')
+    svg('raxis', 'SV-110', line, '--right-axis', '1000:0',
+        '--right-axis-formatter', 'duration')
+    svg('raxis', 'SV-110', line, '--right-axis', '1000:0',
+        '--right-axis-format', '%.1le')
+    svg('raxis', 'SV-110', line, '--right-axis', '1:0',
+        '--right-axis-format', '%5.2lf %%')
+    svg('raxis', 'SV-106', line, '--right-axis', '1:0',
+        '--right-axis-range', '5:15')
+    svg('raxis', 'SV-106', line, '--right-axis', '1:0',
+        '--right-axis-range', 'nan:15')
+    svg('raxis', 'SV-105 SV-111', line, '--right-axis-label', 'right')
+    svg('raxis', 'SV-105', line, '--right-axis', '1:0', '--y-grid', 'none')
+    svg('raxis', 'SV-111 SV-41', line, '-v', 'left', '--right-axis', '1:0',
+        '--right-axis-label', 'right', '--right-axis-label-angle', '270')
+    svg('raxis', 'SV-111', line, '-v', 'left', '--vertical-label-angle',
+        '270', '--right-axis', '1:0', '--right-axis-label', 'right')
+    svg('raxis', 'SV-111', line, '--right-axis', '1:0',
+        '--right-axis-label', 'right', '--right-axis-label-angle', '0')
+    svg('raxis', 'SV-111', line, '--right-axis', '1:0',
+        '--right-axis-label', 'right', '--right-axis-label-angle', '45')
+    svg('raxis', 'SV-111', 'LINE1:x#ff0000:x', '--right-axis', '1:0',
+        '--right-axis-label', 'right', '--legend-position', 'east')
+    svg('raxis', 'SV-111', 'LINE1:x#ff0000:x', '-v', 'left',
+        '--right-axis', '1:0', '--right-axis-label', 'right',
+        '--legend-position', 'north')
+    svg('raxis', 'SV-111', line, '--right-axis', '1:0',
+        '--right-axis-label', 'right', '--font', 'UNIT:12:')
+    svg('raxis', 'SV-105', line, '--right-axis', '1:0', '--font',
+        'AXIS:10:')
+    svg('raxis', 'SV-105 SV-14', line, '--right-axis', '1:0',
+        '--right-axis-label', 'right', '--zoom', '1.5')
+    svg('raxis', 'SV-108 SV-112', line, '--right-axis', '0.19:0', '-u', '11',
+        '--alt-y-grid')
+    svg('raxis', 'SV-110', line, '--right-axis', '2:0', '--logarithmic',
+        '-l', '1', '-u', '100')
+
+
+def alt_y_grid_cases() -> None:
+    """`--alt-y-grid` lines and labels (SV-112 to SV-116), appended so that
+    the ids above stay stable. Each case fixes its range with --rigid."""
+    line = 'LINE1:x#ff0000'
+
+    def alty(rules: str, low: str, high: str, *args: str,
+             size: list[str] | None = None) -> None:
+        svg('alty', rules, line, '--alt-y-grid', '-l', low, '-u', high, '-r',
+            *args, lim=False, size=size)
+
+    alty('SV-112 SV-114', '0', '1')
+    alty('SV-112 SV-114', '0', '7')
+    alty('SV-112 SV-114', '0', '7', size=['-w', '120', '-h', '200'])
+    alty('SV-112 SV-114', '0', '13')
+    alty('SV-112 SV-114', '0', '60')
+    alty('SV-112 SV-114', '0', '150')
+    alty('SV-112 SV-114', '0', '600')
+    alty('SV-112 SV-114', '0', '1000')
+    alty('SV-112 SV-114', '0', '6000')
+    alty('SV-114', '69.998', '70.001')
+    alty('SV-114', '1000', '1001.2')
+    alty('SV-114', '1e9', '1.1e9')
+    alty('SV-112', '0.5', '0.6')
+    alty('SV-113', '-5', '5')
+    alty('SV-113', '3', '13')
+    alty('SV-114', '-150', '0')
+    alty('SV-114', '-0.5', '0.25')
+    alty('SV-114', '0', '3e21')
+    alty('SV-114', '0', '3e-27')
+    alty('SV-115', '0', '1024', '--base', '1024')
+    alty('SV-115', '0', '1e6', '--base', '1024')
+    alty('SV-115', '0', '60', '-X', '3')
+    alty('SV-115', '0', '6', '-X', '-3')
+    alty('SV-115', '0', '25', '-y', '5:2')
+    alty('SV-115', '0', '25', '--left-axis-format', '%.2lf')
+    alty('SV-116', '0', '9.95')
+    alty('SV-116', '1.03', '7')
+    alty('SV-113', '0', '0.001')
+    alty('SV-109 SV-112', '0', '2.5', '--right-axis', '1:0')
+    # The tolerance of SV-116 applies to the default grid too.
+    svg('grid', 'SV-116', line, '-l', '0', '-u', '9.92', '-r', lim=False)
+    svg('grid', 'SV-116', line, '-l', '0', '-u', '9.91', '-r', lim=False)
+    svg('grid', 'SV-103', line, '-l', '0', '-u', '3e21', '-r', lim=False)
 
 
 # ------------------------------------------------------- normalization
