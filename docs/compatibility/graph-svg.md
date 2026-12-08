@@ -20,8 +20,9 @@ it does not match yet.
 
 Each rule has an identifier `SV-n` (stable; new rules get new numbers).
 Every rule here was settled by black-box runs (**bb**): no RRDtool, Cairo,
-Pango or FreeType source was read. The runs used RRDtool 1.11.0 on three
-hosts:
+Pango, fontconfig or FreeType source was read. Rules also marked **doc**
+follow what `rrdgraph(1)` and `rrdgraph_graph(1)` state, as in graph.md.
+The runs used RRDtool 1.11.0 on three hosts:
 
 | Key | Host | Libraries seen in the output |
 |---|---|---|
@@ -523,6 +524,294 @@ Menlo on macOS), and on Linux `--font-render-mode light` or `mono`
 changes it (on macOS it does not). A blank glyph has an
 empty definition (`<g id="glyph-1-5">` and `</g>` on consecutive lines)
 on Linux; macOS writes it as SV-61 describes.
+
+## 5a. Font selection
+
+This section says which face RRDtool draws a text in, given the `--font`
+options, `RRD_DEFAULT_FONT` and `--pango-markup` attributes. The face
+decides the advances, line heights and outlines that SV-40, SV-43 and
+graph.md GR-60 use. The rules come from probes on all three hosts with the
+SV vector fixture, `-w 120 -h 60`, a legend `LINE1:x#f00:Hlxgo` and
+`--font DEFAULT:0:SPEC` unless a rule says otherwise. Each probe was
+rendered twice, as SVG and as `--imgformat EPS`: the EPS names the
+embedded faces (`%%BeginResource: font Helvetica-Bold`), which identifies
+the face whose outlines the SVG draws. On macOS, where outlines are not
+hinted, the SVG bounds of `H` in Helvetica, Times and Menlo at 8 points
+agree with the font files within 0.003 px. The EPS does not name the face
+of the rotated tag and the watermark, so the `WATERMARK` results rest on
+advances alone. Some faces appear without a name, as `f-N-0` (an
+emboldened face, SV-131, and also the unmodified Hiragino Sans). The name,
+style, list and markup probes gave the same faces and advances on
+`linux-x86_64` as on `linux-aarch64`; the probes that change the font
+configuration (SV-132) ran on `linux-aarch64` only. Results are written
+`SPEC` → Linux face / macOS face.
+
+**SV-127** (doc, bb; compat). Which texts a tag sets. Every text has a
+font name and a size; SV-25 says which tag each text takes. `WATERMARK`
+sets both the rotated tag and the `--watermark` text: `--font
+WATERMARK:0:Serif` narrows the tag from 105 to 101 px on Linux (93 on
+macOS) and changes the watermark, and `--font WATERMARK:14` makes both 14
+points. `DEFAULT` sets all five names, `RRD_DEFAULT_FONT` replaces the
+default name of all five, the options apply in order, an empty name or a
+size of 0 or less keeps what the text had, and a name in `--font` wins
+over the variable, as graph.md GR-23 (order) and GR-114 (precedence) say.
+Examples: `--font LEGEND:0:Serif --font DEFAULT:0:Sans` draws everything
+in the sans face; the reverse order keeps the legend serif; `--font
+LEGEND:12:Serif --font LEGEND:0:` keeps Serif at 12 points; `--font
+TITLE:0:Serif --font DEFAULT:12:` keeps the title serif at 12 points; with
+`RRD_DEFAULT_FONT='Sans Bold'` and `--font LEGEND:0:` every text is DejaVu
+Sans Bold / Helvetica-Bold.
+
+**SV-128** (doc, bb; compat). Font specifications. The name of `--font`,
+the value of `RRD_DEFAULT_FONT` and the `font` and `font_desc` markup
+attributes (SV-133) have the form rrdgraph documents: a family list, style
+words and a size, each optional. The details below were observed, not
+documented; the ignored size differs from the documented form.
+
+- Words are separated by white space. Style words and the size are taken
+  from the end only: trailing words are removed while they are style words
+  or a size, and what remains is the family list. `Bold Sans` is one
+  family named `Bold Sans`, so it falls back (SV-130) to the regular sans
+  face, and `Sans Bold-Italic` is the family `Sans Bold-Italic`. The size
+  may stand between style words (`Sans 12px Bold` is bold).
+- Style words are matched without regard to case (`sans bold`, `Sans BOLD`
+  and `Sans semibold` work). The probed words are, for weight, `Thin`,
+  `Ultra-Light`, `Extra-Light`, `Light`, `Semi-Light`, `Book`, `Regular`,
+  `Normal`, `Medium`, `Semi-Bold`, `Demi-Bold`, `Bold`, `Ultra-Bold`,
+  `Ultrabold`, `Heavy`, `Black`, `Ultra-Black` and `Ultra-Heavy`; for
+  slant, `Italic`, `Oblique` and `Roman` (upright); for width,
+  `Condensed`, `Semi-Condensed` and `Expanded`; `Small-Caps`; and the
+  rotations `Rotated-Left` and `Upside-Down` (unsettled 13).
+- A trailing word is taken as a style word even when it belongs to an
+  installed family's name: `Arial Black` is Arial at black weight
+  (DejaVu Sans Bold / Arial-BoldMT), `Helvetica Neue Thin` is Helvetica
+  Neue at thin weight, `Menlo Regular` is Menlo, and `Times New Roman` is
+  the unknown family `Times New` in upright style (DejaVu Sans /
+  Helvetica). A family whose last word is not a style word is kept whole
+  (`Arial Narrow`, `Courier New`), as is any family before a comma
+  (SV-130).
+- Commas separate families. White space around an entry is ignored
+  (`NoSuchFont, Serif`, ` DejaVu Sans Mono`) and empty entries are skipped
+  (`,Serif`, `Sans,`). Style words come after the last family and apply to
+  the whole list: `Sans,Serif Bold` is the sans face in bold, while `Sans
+  Bold,Serif` lists the unknown family `Sans Bold` and then `Serif`, so it
+  draws the regular serif face.
+- A colon is part of the family name: `Serif:Bold` is an unknown family
+  (DejaVu Sans / Helvetica), not bold serif.
+- A size in the specification is ignored in `--font` and
+  `RRD_DEFAULT_FONT` (`Serif 30`, `Serif 30px`, `Sans 0` and `Sans -3`
+  draw at the tag's size); in markup it applies (SV-133).
+- A specification with no family, because it is white space only, only a
+  size or only style words, selects the host's serif face: `'  '`, `10`
+  and `12` in `--font DEFAULT:0:` give DejaVu Serif / Times-Roman, `Bold`
+  gives DejaVu Serif Bold / Times-Bold and `Italic` gives slanted DejaVu
+  Serif / Times-Italic. An empty `RRD_DEFAULT_FONT` does the same, while
+  an empty name in `--font TAG:size:` keeps the name (SV-127). An empty
+  markup `font` attribute was not probed.
+
+**SV-129** (bb; platform-specific). Family names. On every host a name is
+matched without regard to case and PostScript names are never matched
+(`DejaVuSansMono-Bold`, `Menlo-Regular`, `Menlo-Bold`,
+`HelveticaNeue-Bold` and `HiraginoSans-W3` are unknown). The hosts differ
+in the rest:
+
+- `linux-*`: spaces are ignored (`DejaVuSansMono`, `DejaVu  Sans  Mono`,
+  `hiraginosans`), and every family name a face carries matches, in any
+  language and in its legacy form: with Hiragino Sans W3 added through
+  `FONTCONFIG_FILE` (SV-132), `Hiragino Sans`, `ヒラギノ角ゴシック` and
+  `Hiragino Sans W3` all select it. The generic names are `monospace` and
+  `mono` (DejaVu Sans Mono), `sans` and `sans-serif` (DejaVu Sans) and
+  `serif` (DejaVu Serif). `cursive`, `fantasy` and `system-ui` are unknown
+  names.
+- `macos`: spaces count (`HelveticaNeue` is unknown, `helvetica neue` is
+  Helvetica Neue), only a face's primary English family name matches
+  (`ヒラギノ角ゴシック` and `Hiragino Sans W3` are unknown, `Hiragino
+  Sans` is found), and the hidden system families are unknown (`.SF NS`,
+  `SF Mono`, `SF Pro`). `Times` and `Courier` are unknown too, although
+  `/System/Library/Fonts/Times.ttc` and `Courier.ttc` carry those family
+  names (their name tables list `Times` and `Courier` as family); Times
+  is reached only through `serif` (unsettled 18). The generic names are
+  `monospace` (Menlo), `sans` and `sans-serif` (Helvetica), `serif`
+  (Times), `fantasy` (Papyrus) and `system-ui` (`.SFNS-Regular`); `mono`
+  and `cursive` are unknown names. Faces in `~/Library/Fonts` and in
+  `/System/Library/Fonts/Supplemental` are found (`MesloLGS Nerd Font`,
+  `Arial`, `Georgia`, `Courier New`).
+
+**SV-130** (bb; platform-specific). Family lists and fallback. The first
+entry that names an installed family or a generic name selects the face;
+later entries are not consulted. When no entry does:
+
+- `linux-*`: some names are aliases in the host's font configuration.
+  `Bitstream Vera Sans Mono` and `mono` select DejaVu Sans Mono at their
+  place in the list, as an installed family would (`Bitstream Vera Sans
+  Mono,Serif` and `Mono,Serif` are monospace, `Serif,Mono` is serif). The
+  weaker aliases are `Times` (serif), `Courier`, `Courier New` and
+  `Liberation Mono` (monospace) and `Helvetica` and `Arial` (sans); they
+  apply only when no entry is installed or generic (`Times,Monospace` and
+  `Courier,Serif` follow the second entry), and among several of them
+  serif wins over sans and sans over monospace, whatever their order
+  (`Courier,Times`, `Times,Courier`, `Arial,Times` → DejaVu Serif;
+  `Courier,Arial`, `Helvetica,Courier` → DejaVu Sans; `NoSuchFont,Courier`
+  → DejaVu Sans Mono). A list of unknown names selects DejaVu Sans.
+- `macos`: there are no aliases; a list of unknown names selects
+  Helvetica.
+
+The style words still apply to the fallback face: `DejaVu Sans Mono Bold`
+is DejaVu Sans Mono Bold / Helvetica-Bold, and `--font LEGEND:0:NoSuchFont`
+with `<b>` markup gives DejaVu Sans Bold / Helvetica-Bold. A path such as
+`/usr/share/fonts/.../DejaVuSansMono.ttf` is an unknown family (graph.md
+GR-114). More examples: `Monospace,Sans` → DejaVu Sans Mono / Menlo;
+`Arial,Serif` → DejaVu Serif / Arial; `Times,DejaVu Sans` → DejaVu Sans /
+Helvetica; `DejaVu Serif,Monospace` → DejaVu Serif / Menlo; `Times New
+Roman,Monospace` → DejaVu Sans Mono / Times New Roman (the comma keeps
+`Roman` inside the family name, SV-128).
+
+**SV-131** (bb; platform-specific). Weight, slant and synthesis. Within the
+selected family:
+
+- Italic and oblique stand in for each other: `Sans Italic` is
+  Helvetica-Oblique on macOS, `Monospace Oblique` is Menlo-Italic, and
+  `Monospace Italic` is DejaVu Sans Mono Oblique.
+- With neither, the upright face is slanted: every outline point moves
+  right by *k* times its height above the baseline, *k* = 0.2 on Linux and
+  0.25 on macOS (fitted on all points of `Hlxgo`: 0.199 to 0.200 for `H`
+  in `Sans Italic` on Linux, 0.2495 to 0.2500 in `Monaco Italic` on
+  macOS; 0.247 to 0.253 for the points of `xgo` in `Papyrus Italic` on
+  macOS, and the bounds of DejaVu Serif and Monaco on Linux agree).
+  Advances and vertical positions do not change, and the EPS names the
+  upright face.
+- The weight is the face of the family nearest the requested one. With
+  DejaVu (regular and bold only), `Medium` and lighter select the regular
+  face and `Semi-Bold` and heavier the bold one; `Light` does not thin a
+  face. With Helvetica on macOS (light, regular, bold) `Thin` to `Light`
+  select Helvetica-Light, `Semi-Light` to `Medium` Helvetica, and
+  `Semi-Bold` and heavier Helvetica-Bold. In families with many weights
+  the hosts disagree (unsettled 14):
+
+  | Request | Helvetica Neue, `linux-*` | Helvetica Neue, `macos` | Avenir Next, `linux-*` | Avenir Next, `macos` |
+  |---|---|---|---|---|
+  | `Thin` | UltraLight | UltraLight | UltraLight | UltraLight |
+  | `Ultra-Light` | Thin | Light | UltraLight | UltraLight |
+  | `Light` | Light | Light | UltraLight | Regular |
+  | `Semi-Light` | Light | Regular | UltraLight | Regular |
+  | `Book` | Regular | Regular | Regular | Regular |
+  | `Medium` | Medium | Medium | Medium | Medium |
+  | `Semi-Bold` | Bold | Medium | DemiBold | DemiBold |
+  | `Ultra-Bold` | Bold | Bold | Bold | Heavy |
+  | `Heavy` | CondensedBlack | Bold | Heavy | Heavy |
+
+  (Linux results with the macOS font files added through
+  `FONTCONFIG_FILE`, SV-132.)
+- A bold request in a family without a bold face is emboldened on Linux:
+  the outlines are thickened, advances do not change, and the EPS embeds
+  the result as an unnamed font `f-N-0`. In `Monaco Bold` the box of `H`
+  grows up and to the right by about 1/25 of the pixel size (0.44, 0.91
+  and 1.34 px at 8, 16 and 24 points); in `Chalkduster Bold` it also grows
+  to the left and down (unsettled 17). The stock font configuration
+  probably turns this on: with a `FONTCONFIG_FILE` that does not include
+  `/etc/fonts/fonts.conf`, `Sans Bold` over a directory holding only
+  `DejaVuSans.ttf` drew the regular outlines unchanged (one probe).
+  macOS never emboldens (`Monaco Bold`, `Papyrus Bold` and `Chalkduster
+  Bold` draw the regular outlines).
+- Width words select a face only when the family has one of that width:
+  `Helvetica Neue Condensed Bold` is HelveticaNeue-CondensedBold on both
+  hosts, while `Helvetica Neue Condensed` (macOS) and `Sans Condensed`
+  (both hosts) keep the normal width.
+
+**SV-132** (bb; platform-specific). Default face and font configuration.
+
+- With no name set, the default face is DejaVu Sans Mono on Linux and
+  Menlo on macOS. On Linux it is chosen by name, not through `monospace`:
+  with a `FONTCONFIG_FILE` whose `monospace` alias prefers DejaVu Sans,
+  the default stays DejaVu Sans Mono while `--font DEFAULT:0:monospace`
+  becomes DejaVu Sans. On the observed hosts the default gives the same
+  face as `DejaVu Sans Mono,monospace` would; what Linux uses when DejaVu
+  Sans Mono is missing was not probed.
+- `linux-*`: the installed families and the aliases of SV-130 come from
+  the host's font configuration, and RRDtool honours `FONTCONFIG_FILE` and
+  `FONTCONFIG_PATH`: a `<dir>` element adds faces (`Monaco`, `MesloLGS
+  Nerd Font`, collections such as `HelveticaNeue.ttc` with all their
+  faces), and an `<alias>` element adds a name (`Foo` preferring DejaVu
+  Serif makes `Foo` serif). With the stock configuration a face anywhere
+  under `/usr/share/fonts` or `/usr/local/share/fonts` is found (tested
+  one level down, `.../fonts/x/Monaco.ttf`) and one in `/opt/x` is not.
+  Faces in `~/.fonts`, `~/.local/share/fonts` and `$XDG_DATA_HOME/fonts`
+  were found in some runs and not in others (unsettled 15).
+- `macos`: RRDtool uses the system's fonts and ignores `FONTCONFIG_FILE`
+  (an empty configuration changes nothing). Setting `PANGOCAIRO_BACKEND=fc`
+  switches it to the fontconfig font set (the default becomes Courier,
+  `Sans` and unknown names Verdana, `serif` Times New Roman, and `Times`
+  and `Courier` are found); with that and an empty configuration no text
+  is drawn and the image widens from 201 to 225 px. Rondi need not model
+  this variable.
+
+**SV-133** (doc, bb; compat; faces platform-specific). Markup attributes
+under `--pango-markup` (SV-42). A span starts from the font of its text
+(SV-127) and changes only what it names; a span whose face or size
+differs gets its own font number (SV-41).
+
+| Markup | Effect |
+|---|---|
+| `<b>`, `weight` or `font_weight` = `bold`, `semibold`, `ultrabold`, `heavy`, `600`, `700`, `900` | bold face (DejaVu Sans Mono Bold / Menlo-Bold) |
+| `weight="light"`, `weight="300"` | light weight as SV-131 (DejaVu Sans Mono / Menlo; with `--font LEGEND:0:Sans`, DejaVu Sans / Helvetica-Light) |
+| `weight="normal"` | upright weight even under `--font LEGEND:0:Monospace Bold` |
+| `<i>`, `style="italic"`, `style="oblique"` | italic as SV-131 (DejaVu Sans Mono Oblique / Menlo-Italic; slanted DejaVu Serif under `--font LEGEND:0:Serif`) |
+| `style="normal"` | upright even under `Serif Italic` |
+| `<b><i>`, `weight="bold" style="italic"` | bold italic |
+| `<tt>` | the `monospace` family, also under `--font LEGEND:0:Serif` |
+| `font_family` or `face` | the family list, with fallback as SV-130 (`Serif,Sans` → serif; `NoSuchFont` → DejaVu Sans / Helvetica) |
+| `font` or `font_desc` | a whole SV-128 specification, size included: `Serif Bold 12` is serif bold at 12 points; `12` changes only the size; `Bold` only the weight (the family stays monospace, unlike `--font DEFAULT:0:Bold`) |
+| `<big>`, `<small>` | size times or divided by 1.2 (8 → 9.6 and 6.67 points: 8 and 6 px advances) |
+| `size="x-large"`, `size="small"`, `size="20000"` | 1.44 times, divided by 1.2, and 20000/1024 points (16 px advances) |
+| `<sub>`, `<sup>` | smaller (5 px advances at 8 points; `H` 0.73 of its normal height on macOS), baseline 0.55 px lower or 6 px higher |
+| `<s>`, `<u>`, `foreground`, `stretch="condensed"` | same face and size |
+| `variant="smallcaps"` | splits the run into fonts of two sizes (unsettled 13) |
+
+Markup also applies to the title: `-t '<b>TTT</b>'` draws a bold title.
+Markup that does not parse (an unclosed `<b>`, an unknown tag such as
+`<foo>`, `weight="nonsense"`) prints a warning from the markup parser on
+standard error, repeated several times (`Pango-WARNING **: ... Error on
+line 1 ...`), the command
+still exits 0, and the item draws and measures some earlier text instead of
+its own: the tag text `RRDTOOL / TOBI OETIKER` for a first legend item,
+and a single `o` for a `COMMENT` after the valid item `Abcdef` (unsettled
+16).
+
+**SV-134** (bb; platform-specific). Sizes and advances. Sizes are points at
+100 pixels per inch (*px* = *pt*·100/72) for every face, as graph.md GR-60
+finds for the default one. Each glyph advance is rounded to whole pixels
+(Helvetica `H`: 8.024 → 8; Menlo: 6.689 → 7). Pair kerning is applied: in
+`AVATo` with `--font LEGEND:0:Sans` the advances are 7, 7, 7, 5 on both
+hosts, where an unkerned DejaVu Sans `A` advances 8. One face gave
+fractional advances on Linux (Chalkduster `Hlxgo`: 7, 5, 6.964, 8.165),
+while macOS drew the same text with 7, 5, 7, 8 (unsettled 17). Slanting
+and emboldening (SV-131) do not change advances.
+
+### Proposed vectors
+
+These commands would pin these rules in
+`crates/rondi-cli/tests/data/graph_svg_vectors.json` with per-host
+expectations (SV-83); none is added yet. All use the defaults of the
+existing `svg-text-*` cases (`-w 120 -h 60 -l 0 -u 25 -r` over 1000000000
+to 1000001200) and `LINE1:x#ff0000:legend`. The outlines are masked
+(SV-60), so each vector checks the face through its advances, its font
+numbers and the layout.
+
+| Command addition | Rules | Expected face (Linux / macOS) |
+|---|---|---|
+| `--font DEFAULT:0:Serif` | SV-127, SV-129 | DejaVu Serif / Times-Roman |
+| `--font DEFAULT:0:NoSuchFont,Serif` | SV-130 | DejaVu Serif / Times-Roman |
+| `--font DEFAULT:0:Times,Monospace` | SV-130 | DejaVu Sans Mono / Menlo |
+| `--font DEFAULT:0:Courier,Times` | SV-130 | DejaVu Serif / Helvetica |
+| `--font DEFAULT:0:Bold` | SV-128 | DejaVu Serif Bold / Times-Bold |
+| `--font LEGEND:0:Sans Bold Italic` | SV-131 | DejaVu Sans Bold advances / Helvetica-BoldOblique (the slant itself is masked by SV-60) |
+| `--font LEGEND:0:Serif 30` | SV-128 | DejaVu Serif / Times-Roman at 8 points |
+| `--font WATERMARK:0:Serif --watermark wm` | SV-127 | serif tag and watermark |
+| `--font DEFAULT:0:Arial Black` | SV-128 | DejaVu Sans Bold / Arial-BoldMT |
+| `RRD_DEFAULT_FONT=` (empty) | SV-128 | DejaVu Serif / Times-Roman |
+| `--pango-markup` with `<span font="Serif Bold 12">x</span>` | SV-133 | serif bold at 12 points |
+| `--pango-markup` with `<tt>x</tt> --font LEGEND:0:Serif` | SV-133 | DejaVu Sans Mono / Menlo |
+| `--pango-markup` with `<big>x</big>` and `<sub>x</sub>` | SV-133 | default face, 8 and 5 px advances |
 
 ## 6. Generated identifiers
 
@@ -1322,7 +1611,8 @@ glyph outlines, on Linux only; on macOS the document is unchanged.
 **SV-83** (bb; platform-specific). A font name in `--font` or
 `RRD_DEFAULT_FONT` changes which face draws the text and so the advances,
 the outlines and, through the measured width, the layout (graph.md GR-60,
-GR-114). The vectors record these per host.
+GR-114). Section 5a (SV-127 to SV-134) says which face each name selects
+on each host. The vectors record these per host.
 
 ## 10. PDF and EPS samples
 
@@ -1448,6 +1738,29 @@ In some `TICK` graphs (zoom 1.5, or `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x
     `-l 7e-6` and draws it for `-l 3e23` (probes on linux-aarch64, no
     vector); Rondi compares *m*·10^*e*, computed with `pow`, with *lo*,
     which agrees for the first two and not for `3e23`.
+13. **Small capitals and rotation words** (SV-128, SV-133): `Small-Caps`
+    and `variant="smallcaps"` split a run into fonts of two sizes, and
+    `Rotated-Left` and `Upside-Down` change the advances and the image
+    width; on Linux they also turn the glyph outlines, on macOS
+    `Rotated-Left` left them upright. Neither is specified.
+14. **Weights in families with many weights** (SV-131): only the observed
+    table is known, the two hosts disagree, and no general rule was found
+    (Avenir Next `Light` selects UltraLight on Linux and Regular on
+    macOS).
+15. **Home font directories on Linux** (SV-132): a face mounted in
+    `~/.fonts`, `~/.local/share/fonts` or `$XDG_DATA_HOME/fonts` of the
+    oracle container was found in some runs and not in others, with the
+    same command; the cause was not found.
+16. **Markup that does not parse** (SV-133): RRDtool draws earlier text
+    in place of the item. Whether Rondi should reproduce that, draw the
+    text literally or draw nothing is not decided.
+17. **Kerning and emboldening details** (SV-131, SV-134): the exact
+    growth of emboldened outlines, and why Chalkduster's advances are
+    fractional on Linux and whole on macOS.
+18. **`Times` and `Courier` on macOS** (SV-129): both are unknown names on
+    the probed macOS although `Times.ttc` and `Courier.ttc` are installed
+    with those family names; the cause, and whether other macOS versions
+    agree, were not checked.
 
 ## Feasibility of a pure Rust implementation
 
@@ -1476,6 +1789,36 @@ Font discovery stays necessary for `--font` names, `RRD_DEFAULT_FONT`,
 non-Latin text and fallback (SV-83, GR-114), as it is for PNG. Matching
 RRDtool's outlines exactly would need FreeType's hinting on Linux and is
 not a goal.
+
+### Should Rondi read fonts.conf?
+
+Not in phase 4. On Linux, RRDtool's choice of face depends on the whole
+font configuration: its directories, its aliases (SV-130) and its
+synthesis settings (SV-131). Reproducing that from `fonts.conf` would mean
+implementing the configuration's rule language, and on another
+distribution the same file tree gives other answers anyway. The reference
+is the Debian oracle, so Rondi should:
+
+- walk `/usr/share/fonts` and `/usr/local/share/fonts` recursively; the
+  stock configuration names them, and the probes confirm faces one
+  directory level down. Whether to add `~/.fonts` and
+  `~/.local/share/fonts`, which the stock configuration also names, waits
+  on unsettled 15 (found in 3 of about 12 runs);
+- match family names as SV-129 says for Linux, and hard-code the generic
+  names, the aliases and their order from SV-129 and SV-130, the default
+  of SV-132 and the slant and emboldening of SV-131;
+- not read `<alias>`, `<match>` or other rules.
+
+Reading only the `<dir>` elements of the file named by `FONTCONFIG_FILE`
+is a cheap later addition (Rondi already depends on `roxmltree`) for
+deployments that add font directories that way, which RRDtool honours
+(SV-132); it should wait for a user who needs it. On macOS RRDtool ignores
+fontconfig entirely, so Rondi should walk `/System/Library/Fonts`
+recursively (Supplemental included, probed), `/Library/Fonts` (not
+probed) and `~/Library/Fonts` (probed), skip the hidden families whose
+names start with a dot, treat `Times` and `Courier` as unknown names
+although the walk finds their files (SV-129), and use the macOS rows of
+SV-129 and SV-130.
 
 ### Which comparison tier is realistic?
 
