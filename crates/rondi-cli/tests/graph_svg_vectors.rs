@@ -43,41 +43,6 @@ const LOG_HIGH_DATA: &str = "not specified: RRDtool draws values far above a sub
 /// that starts to match fails the test so that it is removed from here.
 const PENDING: &[(&str, &[&str], &str)] = &[
     (
-        "svg-doc-001",
-        &["linux-aarch64", "macos"],
-        "SV-81: these hosts label one more y line just below the top of the autoscaled range",
-    ),
-    (
-        "svg-doc-003",
-        &["linux-aarch64", "macos"],
-        "SV-81: these hosts label one more y line just below the top of the autoscaled range",
-    ),
-    (
-        "svg-line-027",
-        ALL,
-        "SV-81: an extra labelled y line in an autoscaled range",
-    ),
-    (
-        "svg-line-034",
-        ALL,
-        "SV-81: an extra labelled y line in an autoscaled range",
-    ),
-    (
-        "svg-area-040",
-        ALL,
-        "SV-81: an extra labelled y line in an autoscaled range",
-    ),
-    (
-        "svg-doc-014",
-        ALL,
-        "SV-81: an extra labelled y line at the top of an autoscaled range",
-    ),
-    (
-        "svg-doc-021",
-        ALL,
-        "graphs too low for labels: RRDtool labels every line and writes empty runs",
-    ),
-    (
         "svg-text-058",
         ALL,
         "SV-83: fonts named by --font are not read",
@@ -122,11 +87,6 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         "svg-alty-137",
         ALL,
         "SV-30: steps of the line closer than 1/256 px are joined by RRDtool; the rule is not specified",
-    ),
-    (
-        "svg-alty-144",
-        &["linux-aarch64", "macos"],
-        "SV-113: the extra labelled line of these hosts is not modelled; Rondi gives the linux-x86_64 result",
     ),
     ("svg-log-157", ALL, LOG_HIGH_DATA),
     ("svg-log-160", ALL, LOG_HIGH_DATA),

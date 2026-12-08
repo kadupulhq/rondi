@@ -241,6 +241,8 @@ fn prefix(table: &[char], power: i32) -> char {
 pub(crate) struct YAxis<'a> {
     pub(crate) min: f64,
     pub(crate) max: f64,
+    /// The pixel row of the top of the graph area.
+    pub(crate) top: f64,
     /// The graph height in pixels.
     pub(crate) height: f64,
     /// The axis font size in points.
@@ -290,7 +292,7 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
             if axis.alternative {
                 alternative_steps(min, max, axis.base, left_magnitude(axis))
             } else {
-                automatic_steps(per_unit, axis.axis_size)
+                automatic_steps(per_unit, axis.axis_size, largest(axis))
             }
         }
     };
@@ -310,9 +312,15 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
     };
     let first = ((min - slack / per_unit) / step).floor() as i64;
     let last = ((max + slack / per_unit) / step).ceil() as i64;
+    let automatic = !axis.alternative && axis.explicit.is_none();
+    // Compatibility: the automatic grid draws only the lines whose value,
+    // in units of the SI magnitude of the range, is a whole number of
+    // tenths; the others are left out, labelled or not.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-102.
+    let tenths = |value: f64| !automatic || whole_tenths(value, largest(axis));
     let mut lines: Vec<Line> = (first..=last)
         .map(|index| index as f64 * step)
-        .filter(|&value| drawn(value))
+        .filter(|&value| drawn(value) && tenths(value))
         .map(|value| {
             let ratio = value / label_step;
             Line {
@@ -322,11 +330,12 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
             }
         })
         .collect();
-    if axis.alternative && axis.explicit.is_none() {
-        // Compatibility: with a single labelled line inside the range, the
-        // highest line inside it is labelled too.
-        // Provenance: black-box; docs/compatibility/graph-svg.md SV-113.
-        let inside = |line: &Line| (min..=max).contains(&line.at);
+    if axis.explicit.is_none() {
+        // Compatibility: with a single labelled line inside the graph, the
+        // highest line inside it is labelled too. Whether a line at the top
+        // edge is inside depends on the host's rounding (SV-81).
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-81, SV-102, SV-113.
+        let inside = |line: &Line| inside_graph(axis, line.at);
         if lines
             .iter()
             .filter(|line| line.major && inside(line))
@@ -361,7 +370,7 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
 }
 
 /// The minor step and the label step of the automatic grid.
-fn automatic_steps(per_unit: f64, axis_size: f64) -> (f64, f64) {
+fn automatic_steps(per_unit: f64, axis_size: f64, largest: f64) -> (f64, f64) {
     // Compatibility: the minor step is the smallest 1, 2 or 5 times a power
     // of ten at least 5 pixels apart; labels go on the smallest multiple at
     // least twice the axis font size apart.
@@ -373,7 +382,7 @@ fn automatic_steps(per_unit: f64, axis_size: f64) -> (f64, f64) {
             .iter()
             .find(|&&mantissa| mantissa * power * per_unit >= 5.0)
         {
-            break (mantissa * power, mantissa);
+            break (si_step(mantissa, exponent, largest), mantissa);
         }
         exponent += 1;
     };
@@ -389,6 +398,62 @@ fn automatic_steps(per_unit: f64, axis_size: f64) -> (f64, f64) {
         .find(|factor| factor * step * per_unit >= spacing)
         .unwrap_or(*factors.last().unwrap_or(&1.0));
     (step, factor * step)
+}
+
+/// `mantissa` times 10^`exponent`, rounded as RRDtool's lines show.
+fn si_step(mantissa: f64, exponent: i32, largest: f64) -> f64 {
+    let plain = mantissa * 10_f64.powi(exponent);
+    // Compatibility: the step is the mantissa times a power of ten in units
+    // of the SI magnitude of the range, then times that magnitude. This can
+    // differ from a single power of ten by a rounding error, enough to move
+    // a line at the top edge across it (SV-81).
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-102.
+    let magnitude = si_magnitude(largest);
+    let scaled = mantissa
+        * 10_f64.powf(f64::from(exponent) - 3.0 * f64::from(magnitude))
+        * 1000_f64.powf(f64::from(magnitude));
+    if scaled.is_normal() { scaled } else { plain }
+}
+
+/// The power of 1000 of the automatic labels of a range whose larger end
+/// is `largest`, without `--units-exponent` (SV-103).
+fn si_magnitude(largest: f64) -> i32 {
+    if largest > 0.0 {
+        (largest.log10() / 3.0).floor() as i32
+    } else {
+        0
+    }
+}
+
+/// Whether a y line at `value` lies inside the graph area for the single
+/// label rule: not above its top edge, from its pixel row.
+fn inside_graph(axis: &YAxis<'_>, value: f64) -> bool {
+    let (top, height) = (axis.top, axis.height);
+    let bottom = top + height;
+    let offset = value - axis.min;
+    let per_unit = height / (axis.max - axis.min);
+    // Compatibility: the row is the bottom minus the offset times the
+    // pixels per unit. The aarch64 builds (macOS and Linux) round that
+    // product and the subtraction once, x86_64 rounds each, so a line
+    // at the top edge can fall a rounding error above it on one host
+    // and exactly on it on another.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-81.
+    let row = if cfg!(target_arch = "aarch64") {
+        (-offset).mul_add(per_unit, bottom)
+    } else {
+        bottom - offset * per_unit
+    };
+    // Compatibility: a major line up to half a pixel below the bottom
+    // still counts, one above the top does not.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-102.
+    row >= top
+}
+
+/// Whether `value` is a whole number of tenths in the units of the SI
+/// magnitude of `largest` (SV-102).
+fn whole_tenths(value: f64, largest: f64) -> bool {
+    let tenths = value / 1000_f64.powi(si_magnitude(largest)) * 10.0;
+    !tenths.is_finite() || (tenths - tenths.round()).abs() < 1e-6
 }
 
 /// The larger magnitude of the two ends of the range.
@@ -887,6 +952,7 @@ mod tests {
         YAxis {
             min,
             max,
+            top: 15.0,
             height,
             axis_size: 7.0,
             explicit: None,
@@ -1003,6 +1069,59 @@ mod tests {
             ..axis(0.0, 9.92, 60.0)
         };
         assert_eq!(labels_of(&explicit), ["   0"]);
+    }
+
+    #[test]
+    fn only_whole_tenths_of_the_si_unit_are_drawn() {
+        // SV-102: 1.00..1.05 and 1000..1050 draw the line 1.0 alone; 100..105
+        // keeps its half-unit lines.
+        for (min, max) in [(1.0, 1.05), (1000.0, 1050.0)] {
+            let grid = y_grid(&axis(min, max, 60.0)).unwrap();
+            assert_eq!(grid.lines.len(), 1, "{min}..{max}");
+        }
+        assert_eq!(y_grid(&axis(100.0, 105.0, 60.0)).unwrap().lines.len(), 11);
+        // The SI magnitude decides, not `--units-exponent`.
+        let raw_units = YAxis {
+            units_exponent: Some(0),
+            ..axis(1000.0, 1050.0, 60.0)
+        };
+        assert_eq!(y_grid(&raw_units).unwrap().lines.len(), 1);
+        // 2.43..2.56 labels 2.5 and draws nothing else.
+        assert_eq!(labels(2.43, 2.56, 60.0), [" 2.5"]);
+    }
+
+    #[test]
+    fn a_single_label_gets_the_highest_line_inside() {
+        // SV-102: 0 is the only multiple of 100 in -70..61; 60 lies inside.
+        assert_eq!(labels(-70.0, 61.0, 60.0), ["   0", "  60"]);
+        // A labelled line half a pixel below the bottom counts.
+        assert_eq!(labels(-999.0, -869.0, 60.0), ["-1000.0", "-900.0"]);
+        // SV-81: a line at the top edge is a rounding error above it on
+        // aarch64 and on it on x86_64.
+        let fused = cfg!(target_arch = "aarch64");
+        let top = labels(-70.0, 60.0, 60.0);
+        assert_eq!(
+            top,
+            if fused {
+                ["   0", "  40"]
+            } else {
+                ["   0", "  60"]
+            }
+        );
+        let edge = labels(1.2, 20.0, 60.0);
+        if fused {
+            assert_eq!(edge, ["  10", "  18", "  20"]);
+        } else {
+            assert_eq!(edge, ["  10", "  20"]);
+        }
+        // The row is measured from the bottom of the graph where it lies:
+        // under a title the top edge of 354e6..370e6 is inside again.
+        let titled = YAxis {
+            top: 28.0,
+            ..axis(354e6, 370e6, 60.0)
+        };
+        assert_eq!(labels_of(&titled), [" 360 M", " 370 M"]);
+        assert_eq!(labels(354e6, 370e6, 60.0).len(), if fused { 3 } else { 2 });
     }
 
     #[test]

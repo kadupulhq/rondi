@@ -740,6 +740,7 @@ impl Builder<'_> {
         let axis = graph_grid::YAxis {
             min: plot.min,
             max: plot.max,
+            top: plot.top,
             height: plot.bottom - plot.top,
             axis_size: size,
             explicit,
