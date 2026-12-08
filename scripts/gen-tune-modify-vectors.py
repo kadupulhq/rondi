@@ -787,6 +787,14 @@ def cases():
                  ["-s", "0.5", "-b", "a", "--step", "20", "DEL:zz"],
                  ["-S", "0.5", "-b", "b", "RRA:LAST:0.5:5:4"]]:
         add("curv1", *args)
+    # TM-40: a grown archive after a deletion whose new row index passes
+    # the pointer of the kept archive at its input position, so the row
+    # times wrap to the oldest slots.
+    add("base", "DELRRA:0", "RRA#1:+7")
+    add("base", "DELRRA:0", "RRA#1:+3", "RRA#2:-3")
+    add("base", "DELRRA:0", "RRA#1:+7", "RRA#2:+1")
+    add("types", "DELRRA:0", "RRA#6:+8")
+    add("types", "DELRRA:1", "DELRRA:2", "RRA#4:+10")
     return c
 
 

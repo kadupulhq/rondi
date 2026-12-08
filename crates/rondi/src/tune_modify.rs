@@ -818,9 +818,12 @@ impl Model {
         let last = i128::from(self.last_update());
         let newest_end = last - last.rem_euclid(slot);
         for new_row in 0..count {
-            // TM-40: new row r ends ((c - r) mod rows) slots before the newest.
-            let back = pointer.wrapping_sub(new_row) % rows;
-            let end = newest_end - i128::from(back) * slot;
+            // Compatibility: new row r ends (c - r) mod rows slots before
+            // the newest, with the remainder taken in 0..rows, so a pointer
+            // below r wraps to the oldest slots.
+            // Provenance: black-box; docs/compatibility/tune-modify.md TM-40.
+            let back = (i128::from(pointer) - i128::from(new_row)).rem_euclid(i128::from(rows));
+            let end = newest_end - back * slot;
             let ranges: Vec<(usize, RowRange)> = candidates
                 .iter()
                 .filter_map(|index| {
@@ -931,12 +934,14 @@ impl Model {
             let keep_rows = old_rows.min(*new_rows);
             if *new_rows > old_rows && width > 0 {
                 // Compatibility: new row times use the last row of whichever
-                // archive ends up at this archive's input position in the
-                // output, which is another archive after a deletion. With
-                // none there, this archive's own last row is used.
-                // Provenance: reference-source-inspection; see
-                // docs/compatibility/tune-modify.md (TM-40).
-                let pointer = output_rows.get(*index).copied().unwrap_or(*new_rows) - 1;
+                // kept archive ends up at this archive's input position in
+                // the output, which is another archive after a deletion.
+                // Where an added archive or none sits there, RRDtool's
+                // result varies between runs, and this archive's own last
+                // row is used.
+                // Provenance: reference-source-inspection, confirmed
+                // black-box; docs/compatibility/tune-modify.md TM-40.
+                let pointer = kept.get(*index).map_or(*new_rows, |(_, rows)| *rows) - 1;
                 self.backfill(
                     archive.cf,
                     self.slot(archive),
@@ -1981,6 +1986,40 @@ mod tests {
         assert_eq!(out.archives.len(), 1);
         // The kept archive reads the first rows of the deleted one.
         assert_eq!(column(&out.archives[0], 0, 2), [0.0, 1.0]);
+    }
+
+    #[test]
+    fn grown_rows_after_a_deletion_wrap_at_the_kept_pointer() {
+        // Archive 0's storage row r ends (9 - r) slots before 6000.
+        let rrd = model(vec![
+            archive("AVERAGE", 10, 1, 9),
+            archive("AVERAGE", 2, 1, 1),
+            archive("MAX", 2, 1, 1),
+        ]);
+        let grow = resize(1, RrdRowChange::Grow(4));
+        // Archive 2 lands at position 1 with pointer 1: new rows 0 to 3
+        // end 1, 0, 5 and 4 slots back, (1 - r) mod 6.
+        let ops = [RrdStructureOp::DeleteArchive(0), grow.clone()];
+        let out = run(&rrd, &ops, -1).unwrap();
+        assert_eq!(
+            column(&out.archives[0], 0, 2),
+            [8.0, 9.0, 4.0, 5.0, 0.0, 1.0]
+        );
+
+        // With an added archive or none at position 1 the reference varies
+        // between runs; the grown archive's own last row is used.
+        let ops = [
+            RrdStructureOp::DeleteArchive(0),
+            RrdStructureOp::DeleteArchive(2),
+            grow,
+            add_archive("MAX:0.5:1:1"),
+        ];
+        let own = [4.0, 5.0, 6.0, 7.0, 0.0, 1.0];
+        assert_eq!(column(&run(&rrd, &ops, -1).unwrap().archives[0], 0, 2), own);
+        assert_eq!(
+            column(&run(&rrd, &ops[..3], -1).unwrap().archives[0], 0, 2),
+            own
+        );
     }
 
     #[test]

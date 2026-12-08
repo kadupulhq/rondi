@@ -453,3 +453,8 @@
 451-curv1-s-0-5-b-a-step-30-rra-0-0	curv1	same	-s	0.5	-b	a	--step	30	RRA#0:+0
 452-curv1-s-0-5-b-a-step-20-del-zz	curv1	same	-s	0.5	-b	a	--step	20	DEL:zz
 453-curv1-s-0-5-b-b-rra-last-0-5-5-4	curv1	same	-S	0.5	-b	b	RRA:LAST:0.5:5:4
+454-base-delrra-0-rra-1-7	base	same	DELRRA:0	RRA#1:+7
+455-base-delrra-0-rra-1-3-rra-2-3	base	same	DELRRA:0	RRA#1:+3	RRA#2:-3
+456-base-delrra-0-rra-1-7-rra-2-1	base	same	DELRRA:0	RRA#1:+7	RRA#2:+1
+457-types-delrra-0-rra-6-8	types	same	DELRRA:0	RRA#6:+8
+458-types-delrra-1-delrra-2-rra-4-10	types	same	DELRRA:1	DELRRA:2	RRA#4:+10
