@@ -1382,7 +1382,8 @@ line prints. They hold for the default fonts of the pinned builds on both
 macOS and Linux; text widths come from the font (GR-60).
 
 **GR-60** (bb; platform-specific). Text is measured with the default font,
-which in both pinned builds is DejaVu Sans Mono at 100 dots per inch. At
+a monospace face with DejaVu Sans Mono's metrics at 100 dots per inch
+(DejaVu Sans Mono on Linux, Menlo on macOS; graph-svg.md SV-132). At
 *s* points a character advances floor(*s*·100/72·1233/2048 + 0.5) px and
 a line of text is ceil(*p*·1901/2048) + ceil(*p*·483/2048) px high, with
 *p* = *s*·100/72 (the face's advance, ascent and descent in its 2048-unit
@@ -1421,6 +1422,15 @@ px with `Times` or the empty value; on macOS without DejaVu, `Monospace`
 keeps the GR-60 metrics and the other names, `DejaVu Sans Mono` included,
 give 84 px (80 px for the empty value). No vectors: the variable is cleared
 by the harness (section "Compatibility tests").
+
+**GR-125** (bb; platform-specific). Which face a font name selects, on
+each host, is specified in graph-svg.md SV-127 to SV-134; the face's
+metrics then enter every width and line height of this section. With
+`-w 120 -h 60`, a legend `Hlxgo` and `--font DEFAULT:0:<name>`, the image
+is 201×115 on both hosts for the default name, `monospace` and `Courier
+New`; 201×115 on Linux and 195×115 on macOS for `Sans`, `Serif` and
+unknown names; 207×115 on Linux and 195×115 on macOS for `Sans Bold` and
+`Bold`; and 189×115 on macOS (201×115 on Linux) for `Arial Narrow`.
 
 **GR-61** (bb; compat). With a south legend, for a graph of width W and
 height H, and with *t*, *a*, *u*, *g* and *w* the title, axis, unit,
