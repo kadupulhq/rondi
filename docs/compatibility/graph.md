@@ -1742,14 +1742,15 @@ whatever position, VDEF or legend the rule has (`ruleexport-001` to
 export the data a second time, in the JSONTIME format of GR-86, once the
 graph or data export finished:
 
-- The export goes to the output of the image. With `-`, `graphv`
+- The export goes to the output of the image. With `-`, when an element
+  draws (see the last bullet), `graphv`
   appends, after its keys and the image bytes, the lines
   `graph_start = <n>`, `graph_end = <n>`, `graph_step = <n>` (the aligned
   data window), `datapoints = BLOB_SIZE:<n>` and the export (`data-062`,
   `jsontime-005`); `graph -` prints only the image (`data-064`).
 - With a file name the export replaces the file's content, so the image
-  (or the data of `--imgformat`) is lost, and `graphv` prints
-  `datapoints = BLOB_SIZE:0` (`data-063`, `jsontime-001` to `-004`,
+  (or the data of `--imgformat`) is lost, and `graphv`, when an element
+  draws, prints `datapoints = BLOB_SIZE:0` (`data-063`, `jsontime-001` to `-004`,
   `-006`). When the file cannot be opened the image save fails as in
   GR-80 and the export goes to standard output (`jsontime-007`).
 - The three keys follow `image_info` (`jsontime-003`) and are printed
@@ -1764,6 +1765,14 @@ graph or data export finished:
   the run fails with `ERROR: no XPORT found, nothing to do`
   (`jsontime-009`, `lazy-005`). An abandoned graph exports nothing and
   creates no file (`jsontime-008`).
+- `graphv` prints `datapoints` after a successful export only when an
+  element draws a graph (`LINE`, `AREA`, `STACK`, `TICK`, `HRULE`, `VRULE`,
+  `GPRINT`), whatever the output or `--imgformat`. When the elements are only
+  `XPORT`, `PRINT`, `COMMENT`, `SHIFT` or `TEXTALIGN`, no image is made,
+  the keys are the three of the export (and the repeated `print[n]`), and
+  there is no `datapoints` key, with a file name or with `-`
+  (`jsontime-011` to `-021`). This holds on macOS and Linux. The failed
+  export above prints the key whatever the elements.
 
 ## 12. xport
 
