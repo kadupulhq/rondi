@@ -618,28 +618,42 @@ well. It happens when `-s` or `-S` is reached, so:
 The three platforms agree. Vectors `225` to `242` (`hwnone` and its
 `hwnonev1`, `hwnonev2`, `hwnonev5` and `hwnonexy` copies).
 
-Open gap (RD-002). In a version 0001 or 0002 file the raised version no
-longer matches the layout. RRDtool still applies the later options of the
-same command to the layout it read, and lets structure words follow and
-rewrite the file in the version 0003 layout, while Rondi stops with
-`'<file>' is too small` or `archive row pointer out of range` after writing
-the version. On such a file `--aberrant-reset` also differs: RRDtool writes
-the CDP state 8 bytes past where the version 0001 layout stores it, or
-fails with `reset_aberrant_coefficients: write failed data source 0 rra
-SEASONAL`; Rondi's result differs.
+**HW-34b** (black-box; must). A command reads its file once, when it
+opens it, in the layout the stored version then selects (`open.md` OP-6),
+and keeps that layout to the end, whatever `-s` or `-S` write. In a
+version 0001 or 0002 file, or one whose version text reads below 3
+(`xy`), the live head stays 8 bytes after the version is raised to
+`0004`:
+
+- every later option of the same command writes where that layout puts
+  its field: the definitions (which no layout moves), the PDP state
+  (`--data-source-type`'s `UNKN`, `tune-header.md` TH-8) and the failure
+  history (`-w`, `-f`) 8 bytes before where the version 0003 layout would;
+- a later `--aberrant-reset` follows HW-35a;
+- structure words are accepted, because the version now reads as 4
+  (`tune-modify.md` TM-75), and read the file in that layout: the result
+  is the version 0003 layout file that the same words give for the same
+  content stored as version 0003 with 0 microseconds, with the version
+  text `0004` (vectors `243` to `284`).
+
+Without `-s` or `-S` the structure words of a version 0001 or 0002 file
+fail as TM-75 says, before or after the options.
 
 **HW-35** (black-box; must). `--aberrant-reset` (`-b`) names a DS. An
 empty name fails with `invalid argument for aberrant-reset` and an unknown
 one with `unknown data source name '<name>'`. For the named DS only it
 sets to unknown the prediction archive's intercept, last intercept, slope
-and last slope (CDP slots 2 to 5), the SEASONAL and DEVSEASONAL CDP slots
-2 and 3 and every SEASONAL and DEVSEASONAL row, and clears its failure
-history (the first *w* bytes, as for `--failure-threshold`). Unlike the
+and last slope (CDP slots 2 to 5) and sets both its NaN counts (slots 6
+and 7, as unsigned integers) to 1, for `HWPREDICT` and `MHWPREDICT` alike;
+it sets to unknown the SEASONAL and DEVSEASONAL CDP slots 2 and 3 and
+every SEASONAL and DEVSEASONAL row, and clears its failure history (the
+first *w* bytes, as for `--failure-threshold`). Unlike the
 other options it changes every Holt-Winters archive of these types, in
 every group of the file. The name is the leading run of letters, digits,
 `_` and `-` of the value, cut at 19 bytes, and is looked up after the
-renames of earlier `--data-source-rename` options. It does not change the NaN counts, the season counters, the
-prediction, DEVPREDICT or FAILURES rows, or any other DS. Unknowns are the
+renames of earlier `--data-source-rename` options. It does not change the
+season counters, the prediction, DEVPREDICT or FAILURES rows, or any
+other DS (vectors `290` to `292` start from NaN counts of 0, 2, 5 and 7). Unknowns are the
 platform's NaN (`create.md` CR-74). A file without Holt-Winters archives is
 left unchanged with exit status 0. Each `-b` resets its DS, so `-b x -b y`
 resets both. Afterwards the reset DS starts again from HW-12 case 1, and
@@ -647,6 +661,38 @@ its unknown rows hold back smoothing for every DS until they are filled
 (HW-18) (vectors `156` to `160`, `175`; `167` and `171` change nothing,
 the second because a fresh file has nothing to reset; `180` updates a file
 whose first DS was reset).
+
+**HW-35a** (black-box; must, reference defect reproduced). In a file read
+with the 8-byte live head (HW-34b) `--aberrant-reset` writes part of its
+result where the version 0003 layout would put it, 8 bytes later:
+
+1. The CDP slots of HW-35 are written where the file's own layout puts
+   them.
+2. Each SEASONAL and DEVSEASONAL row value set to unknown is written 8
+   bytes past where it is stored, so it lands on the next DS's value of
+   the same row, or, for the last DS, on the first value of the next row
+   or of the next archive.
+3. Then the whole CDP state, as the file holds it after step 1 (from its
+   own offset, the first 8 bytes included), is written again 8 bytes
+   later. Its last 8 bytes replace the first archive's `cur_row`; the
+   bytes before the new copy keep their old value.
+
+This happens on every `-b`, even in a file without Holt-Winters archives,
+where only step 3 changes the file, and a second `-b` starts from the
+moved bytes, so each moves the CDP state again (vectors `243` to `245`,
+`247`, `249`, `258`, `259`, `262` to `264`, `266`, `268`, `277`, `278`,
+`283` to `286`). The version text does not matter: the same
+happens after `-s` raised it.
+
+When a row value of step 2, 8 bytes later, would end past the end of the
+file (in a file with no bytes after its rows: the DS is the last one and a
+SEASONAL or DEVSEASONAL archive is the last archive), RRDtool fails with `reset_aberrant_coefficients:
+write failed data source <index> rra <function>`. It has then written
+steps 1 and 2 for the archives before that one and for that one up to the
+failing value, and not step 3. Rondi gives the same text but checks
+every archive first and writes nothing for that option
+(`COMPATIBILITY_DEFECTS.md` ID-007; vectors `288`, `289`, expectation
+`divergent`; `287` shows that the version 0003 file is reset).
 
 **HW-36** (historical). Rondi 0.1 refused these options on files with the
 archive they tune, with `--<long option> is not supported by Rondi`.
@@ -992,9 +1038,10 @@ RRDtool.
 
 `crates/rondi-cli/tests/hw_spec_vectors.rs` replays the `hw` suite
 (`crates/rondi-cli/tests/data/hw`), which `scripts/gen-create-resize-vectors.py`
-records; `expected/hw.linux-x86_64.vectors` holds the 47 cases whose bytes
+records; `expected/hw.linux-x86_64.vectors` holds the cases whose bytes
 differ on the unfused x86_64 build (HW-19), and the Linux aarch64 build
-matches macOS arm64 in every case. The inputs are fresh files with each
+matches macOS arm64 in every case but `299` (ID-008), which both Linux
+builds override. The inputs are fresh files with each
 Holt-Winters archive type and smoothing window, and one file that has
 already been updated. The cases read them (`info`, `dump`, `fetch` of each
 archive) and update them with seasonal, spiking, gapped, irregular,
@@ -1029,8 +1076,9 @@ correctly rounded parse in the last bit). Every `tune` case's
 status, error text and changed fields were checked against section 4,
 and the probes behind it were run on all three builds. Rondi implements `info`, `dump`, `update` and `tune` for these archives;
 `fetch` reads their stored rows as it does any classic archive's, and its
-six cases match. 219 cases are `same` and 6 are `clean-error` (`info`, `dump` and `update` on the
-crafted files with window lengths above 28, HW-5). rrdcached's `TUNE` is
+six cases match. 292 cases are `same`, 7 are `clean-error` (`info`, `dump` and `update` on the
+crafted files with window lengths above 28, HW-5, and `299`, ID-008) and
+2 are `divergent` (`288`, `289`, ID-007). rrdcached's `TUNE` is
 compared with upstream rrdcached by `tune_holt_winters_options_like_rrdcached`.
 
 Black-box evidence for the dependency links: the probes
@@ -1085,3 +1133,19 @@ recorded with RRDtool 1.11.0 built from the pinned release in a Debian
 x86_64 image; that image reproduces every
 earlier override byte for byte, and on Linux aarch64 no case of `217` to
 `224` differs from macOS arm64.
+
+Cases `243` to `300` (HW-34b, HW-35, HW-35a and `tune-modify.md` TM-75)
+tune files the generator derives from fresh `hwtune` and `hwfail`
+files (same definitions and updates as the committed ones, but their own
+random current rows) by dropping the 8 microsecond bytes of the live head
+(version 0001, and 0002), `hwnonev1`, `hwlast` (two DSs whose SEASONAL
+archive is last) and its version 0001 form, `hwtune` and an `MHWPREDICT`
+variant (`mhwtune`) with patched NaN counts (`hwtunen`, `mhwtunen`), and
+`hwnone` with the version fields `3`, ` 3`, `+3`, `3x`, `-3`, `0003X` and
+`3` NUL `XYZ`. Before the cases were frozen, the same
+options and words were probed on these files and on version `xy` copies:
+every result Rondi gives matches RRDtool on macOS arm64 except ID-007,
+ID-008 and TM-76, and a `DS:` word after `-s` matched apart from the
+bytes TM-24 masks. The Linux overrides of `299` were recorded in the
+`rondi-oracle` images for x86_64 and aarch64; on those builds no other
+case from `243` on differs from macOS arm64.

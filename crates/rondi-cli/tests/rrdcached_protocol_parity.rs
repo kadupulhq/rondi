@@ -569,6 +569,48 @@ fn tune_holt_winters_options_like_rrdcached() {
     }
 }
 
+/// HW-34b, HW-35a and TM-75 through TUNE: a version 0001 file keeps the
+/// layout it was opened with after `-s` raises its version, and
+/// `--aberrant-reset` writes 8 bytes late, as with `rrdtool tune`.
+#[test]
+fn tune_version_0001_files_like_rrdcached() {
+    let Some(work) = Work::new() else { return };
+    // hwbase in the version 0001 layout: no microseconds in the live head.
+    let current = std::fs::read(work.root.join("hwbase.rrd")).unwrap();
+    let live = 128 + 2 * 120 + 6 * 120;
+    let mut old = current[..live + 8].to_vec();
+    old.extend_from_slice(&current[live + 16..]);
+    old[4..8].copy_from_slice(b"0001");
+    let sessions = [
+        "TUNE {f} 3 tune -b x\nINFO {f}\n",
+        "TUNE {f} 5 tune -b x -b y\nINFO {f}\n",
+        "TUNE {f} 5 tune -s 0.5 -x 0.4\n",
+        "TUNE {f} 5 tune -s 0.5 {f} RRA#0:+2\nINFO {f}\n",
+        "TUNE {f} 9 tune -s 0.5 -b y -h x:9 {f} DEL:x\nINFO {f}\n",
+        "TUNE {f} 3 tune {f} RRA#0:+2\nINFO {f}\n",
+    ];
+    let sessions: Vec<Vec<u8>> = sessions
+        .iter()
+        .enumerate()
+        .map(|(index, session)| {
+            session
+                .replace("{f}", &format!("t/{index}.rrd"))
+                .into_bytes()
+        })
+        .collect();
+    let sessions: Vec<&[u8]> = sessions.iter().map(Vec::as_slice).collect();
+    let prepare = |base: &Path| {
+        std::fs::create_dir(base.join("t")).unwrap();
+        for index in 0..sessions.len() {
+            std::fs::write(base.join(format!("t/{index}.rrd")), &old).unwrap();
+        }
+    };
+    let observed = work.differential_with(&["-B"], &sessions, prepare);
+    assert!(observed[0][3].contains("\nrra[0].rows 1 7\n"));
+    assert!(observed[0][4].contains("\nrrd_version 2 0004\n"));
+    assert_same(&observed);
+}
+
 /// RC-92: the words after the argument vector's file name change the
 /// structure as `rrdtool tune` does, after the options and with the last
 /// `--step`, and every outcome is answered `0 Success`.

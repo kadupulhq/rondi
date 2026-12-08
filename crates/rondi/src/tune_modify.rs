@@ -10,7 +10,7 @@
 use crate::holt_winters::Role;
 use crate::rrd_binary::{
     CDP_PREP_LEN, DS_DEF_LEN, FLOAT_COOKIE, LIVE_HEAD_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RRA_PTR_LEN,
-    RrdFileLock, STAT_HEAD_LEN, VALUE_LEN, open_rrd_write, rrd_nan,
+    RrdFileLock, STAT_HEAD_LEN, TuneLayout, VALUE_LEN, open_rrd_write, rrd_nan,
 };
 use crate::rrd_definitions::{CreateArchive, SourceWord};
 use crate::storage::StoreError;
@@ -60,11 +60,13 @@ pub enum RrdStructureOp {
 
 /// Applies `ops` to the RRD file at `path` and replaces the file with the
 /// result. `new_step` is the `--step` value read as C `atoi`; zero or less
-/// leaves the step alone (TM-49).
+/// leaves the step alone (TM-49). The file is read in the `layout` the command
+/// first read it with (TM-75).
 pub fn modify_rrd_file(
     path: impl AsRef<Path>,
     ops: &[RrdStructureOp],
     new_step: i32,
+    layout: TuneLayout,
 ) -> Result<(), StoreError> {
     let path = path.as_ref();
     // TM-56: the original stays locked from open until the replacement.
@@ -72,7 +74,7 @@ pub fn modify_rrd_file(
     file.seek(SeekFrom::Start(0))?;
     let mut input = Vec::new();
     file.read_to_end(&mut input)?;
-    let output = restructure(&input, ops, new_step, usize::MAX)?;
+    let output = restructure(&input, ops, new_step, usize::MAX, layout.live_head_len())?;
     replace_file(path, &file, &output)?;
     drop(file);
     Ok(())
@@ -88,6 +90,7 @@ pub fn modify_rrd_file(
 /// rename the name must still lead to the file that was read; with
 /// `follow_links` false it must be that file itself, not a link to it.
 #[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
 pub fn modify_rrd_file_at(
     directory: &std::fs::File,
     name: &std::ffi::CStr,
@@ -96,6 +99,7 @@ pub fn modify_rrd_file_at(
     new_step: i32,
     max_bytes: u64,
     follow_links: bool,
+    layout: TuneLayout,
 ) -> Result<(), StoreError> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let original = file.metadata()?;
@@ -107,13 +111,18 @@ pub fn modify_rrd_file_at(
     let limit = usize::try_from(max_bytes)
         .unwrap_or(usize::MAX)
         .max(input.len());
-    let output = restructure(&input, ops, new_step, limit).map_err(|error| match error {
-        StoreError::Rrd(text) if text == "out of memory" => StoreError::RrdUnsupported(format!(
-            "the file would exceed the daemon's {} MiB limit",
-            max_bytes >> 20
-        )),
-        other => other,
-    })?;
+    let output =
+        restructure(&input, ops, new_step, limit, layout.live_head_len()).map_err(|error| {
+            match error {
+                StoreError::Rrd(text) if text == "out of memory" => {
+                    StoreError::RrdUnsupported(format!(
+                        "the file would exceed the daemon's {} MiB limit",
+                        max_bytes >> 20
+                    ))
+                }
+                other => other,
+            }
+        })?;
     // TM-53: the reference's text when no file can be made beside the
     // original.
     let staging = crate::safe_fs::PrivateDirectory::create(directory)
@@ -157,8 +166,9 @@ fn restructure(
     ops: &[RrdStructureOp],
     new_step: i32,
     max_bytes: usize,
+    live_head_len: usize,
 ) -> Result<Vec<u8>, StoreError> {
-    let model = Model::parse(input)?;
+    let model = Model::parse_in(input, live_head_len)?;
     let plan = Plan::new(&model, ops, new_step)?;
     // TM-51: a step change first rewrites the file with no operations and
     // stretches it; the operations then apply to that file.
@@ -329,21 +339,43 @@ struct Model {
 }
 
 impl Model {
+    /// A file in the version 0003 layout, for the tests.
+    #[cfg(test)]
     fn parse(bytes: &[u8]) -> Result<Self, StoreError> {
+        Self::parse_in(bytes, LIVE_HEAD_LEN)
+    }
+
+    /// Reads `bytes` with a live head of `live_head_len` bytes: 16, or 8
+    /// when the command first read a version below 3 (TM-75).
+    fn parse_in(bytes: &[u8], live_head_len: usize) -> Result<Self, StoreError> {
         let mut cursor = Cursor { bytes, position: 0 };
         let head = cursor.take(STAT_HEAD_LEN)?;
         if &head[..4] != b"RRD\0" {
             return Err(invalid("not an RRD file"));
         }
-        let mut version = [0_u8; 4];
-        version.copy_from_slice(&head[4..8]);
-        // Only the layouts with a 16-byte last-update record are handled.
-        if !matches!(&version, b"0003" | b"0004" | b"0005") || head[8] != 0 {
+        // Rondi policy (TM-75, ID-008): RRDtool overflows its copy of a
+        // version field whose 5 bytes hold no NUL; Rondi refuses such a
+        // file and leaves it unchanged.
+        if !head[4..9].contains(&0) {
             return Err(StoreError::RrdUnsupported(format!(
                 "tune cannot change the structure of RRD version {}",
-                String::from_utf8_lossy(field_text(&head[4..9]))
+                String::from_utf8_lossy(&head[4..9])
             )));
         }
+        let text = field_text(&head[4..9]);
+        // Compatibility: the version the file holds now, read as C `atoi`,
+        // must be 3, 4 or 5, and only its text up to the first NUL is
+        // written back (TM-75). Provenance: black-box;
+        // docs/compatibility/tune-modify.md TM-75.
+        if !(3..=5).contains(&crate::rrd_binary::version_number(text)) {
+            return Err(StoreError::Rrd(
+                "direct modification is only supported for version 3, 4 or 5 of RRD files. \
+                 Consider to dump/restore before retrying a modification"
+                    .into(),
+            ));
+        }
+        let mut version = [0_u8; 4];
+        version[..text.len()].copy_from_slice(text);
         if get_f64(head, 16) != FLOAT_COOKIE {
             return Err(invalid("float cookie mismatch"));
         }
@@ -356,8 +388,14 @@ impl Model {
         }
         let source_defs = cursor.records::<DS_DEF_LEN>(source_count)?;
         let archive_defs = cursor.records::<RRA_DEF_LEN>(archive_count)?;
+        // Compatibility: a version 0001 or 0002 live head, with no
+        // microseconds, is written back as a version 0003 one holding 0
+        // microseconds (TM-75). Provenance: black-box;
+        // docs/compatibility/tune-modify.md TM-75.
         let mut live = [0_u8; LIVE_HEAD_LEN];
-        live.copy_from_slice(cursor.take(LIVE_HEAD_LEN)?);
+        let stored = cursor.take(live_head_len)?;
+        let kept = stored.len().min(LIVE_HEAD_LEN);
+        live[..kept].copy_from_slice(&stored[..kept]);
         let pdp = cursor.records::<PDP_PREP_LEN>(source_count)?;
         let cdp_count = source_count
             .checked_mul(archive_count)
@@ -1457,7 +1495,7 @@ mod tests {
 
     fn run(model: &Model, ops: &[RrdStructureOp], new_step: i32) -> Result<Model, StoreError> {
         let bytes = model.to_bytes(usize::MAX).unwrap();
-        Model::parse(&restructure(&bytes, ops, new_step, 1 << 24)?)
+        Model::parse(&restructure(&bytes, ops, new_step, 1 << 24, LIVE_HEAD_LEN)?)
     }
 
     fn column(archive: &Archive, source: usize, width: usize) -> Vec<f64> {
@@ -2013,7 +2051,7 @@ mod tests {
                 .map(|_| random_op(&mut random))
                 .collect();
             let new_step = [-1, 0, 1, 7, 10, 20, 30, 60, i32::MAX][random.below(9)];
-            if let Ok(output) = restructure(&bytes, &ops, new_step, 1 << 22) {
+            if let Ok(output) = restructure(&bytes, &ops, new_step, 1 << 22, LIVE_HEAD_LEN) {
                 assert!(Model::parse(&output).is_ok(), "round {round}: {ops:?}");
             }
         }

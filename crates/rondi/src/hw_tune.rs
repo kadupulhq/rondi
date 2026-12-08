@@ -11,8 +11,8 @@ use std::path::Path;
 
 use crate::holt_winters::{MAX_WINDOW_LEN, Role, cdp, param};
 use crate::rrd_binary::{
-    CDP_PREP_LEN, DS_DEF_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RrdFileLock, RrdInfo, STAT_HEAD_LEN,
-    VALUE_LEN, open_rrd_write, read_info, rrd_nan,
+    CDP_PREP_LEN, DS_DEF_LEN, LIVE_HEAD_LEN, PDP_PREP_LEN, RRA_DEF_LEN, RrdFileLock, RrdInfo,
+    STAT_HEAD_LEN, TuneLayout, VALUE_LEN, open_rrd_write, read_info_pinned, rrd_nan,
 };
 use crate::storage::StoreError;
 
@@ -138,12 +138,24 @@ impl Tuned<'_> {
         (record + 40 + VALUE_LEN * slot) as u64
     }
 
-    fn cdp_offset(&self, archive: usize, source: usize) -> u64 {
-        let start = STAT_HEAD_LEN
+    /// Where the CDP state starts with a live head of `live_head_len` bytes.
+    fn cdp_start(&self, live_head_len: usize) -> u64 {
+        (STAT_HEAD_LEN
             + self.sources() * (DS_DEF_LEN + PDP_PREP_LEN)
             + self.info.archives.len() * RRA_DEF_LEN
-            + self.info.live_head_len;
-        (start + (archive * self.sources() + source) * CDP_PREP_LEN) as u64
+            + live_head_len) as u64
+    }
+
+    fn cdp_offset(&self, archive: usize, source: usize) -> u64 {
+        self.cdp_start(self.info.live_head_len)
+            + ((archive * self.sources() + source) * CDP_PREP_LEN) as u64
+    }
+
+    /// How far past the layout the file was read with `--aberrant-reset`
+    /// writes the rows and the CDP state: the 8 bytes a version 0001 or 0002
+    /// live head lacks (HW-35a).
+    fn reset_shift(&self) -> u64 {
+        LIVE_HEAD_LEN.saturating_sub(self.info.live_head_len) as u64
     }
 
     fn write(&mut self, offset: u64, bytes: &[u8]) -> Result<(), StoreError> {
@@ -157,9 +169,15 @@ impl Tuned<'_> {
         self.write(self.param_offset(archive, slot), &word.to_le_bytes())
     }
 
-    fn set_cdp(&mut self, archive: usize, source: usize, slot: usize) -> Result<(), StoreError> {
+    fn set_cdp(
+        &mut self,
+        archive: usize,
+        source: usize,
+        slot: usize,
+        word: u64,
+    ) -> Result<(), StoreError> {
         let offset = self.cdp_offset(archive, source) + (slot * VALUE_LEN) as u64;
-        self.write(offset, &rrd_nan().to_le_bytes())
+        self.write(offset, &word.to_le_bytes())
     }
 
     /// Zeroes the first `length` history bytes of `source` (HW-14).
@@ -190,22 +208,49 @@ impl Tuned<'_> {
         Ok(())
     }
 
-    /// Sets every row of `source` in `archive` to unknown.
-    fn clear_rows(&mut self, archive: usize, source: usize) -> Result<(), StoreError> {
-        let sources = self.sources();
-        self.check_rows(archive)?;
+    /// Sets the `source` value of every row of `archive` to unknown, each
+    /// written `shift` bytes past where the rows are stored (HW-35a). The
+    /// caller has checked that the shifted values lie in the file.
+    fn clear_rows(&mut self, archive: usize, source: usize, shift: u64) -> Result<(), StoreError> {
+        let row_len = self.sources() * VALUE_LEN;
         let info = &self.info.archives[archive];
-        let start = info.data_offset;
-        let length = usize::try_from(info.rows * (sources * VALUE_LEN) as u64)
-            .map_err(|_| StoreError::RrdFormat("archive larger than memory".into()))?;
+        if info.rows == 0 {
+            return Ok(());
+        }
+        let start = info.data_offset + shift;
+        // From the first row to the value of the last: with a shift, the
+        // rest of the last row may lie past the end of the file.
+        let length = usize::try_from((info.rows - 1) * row_len as u64)
+            .ok()
+            .and_then(|length| length.checked_add((source + 1) * VALUE_LEN))
+            .ok_or_else(|| StoreError::RrdFormat("archive larger than memory".into()))?;
         let mut block = vec![0_u8; length];
         self.file.seek(SeekFrom::Start(start))?;
         self.file.read_exact(&mut block)?;
-        for row in block.chunks_exact_mut(sources * VALUE_LEN) {
-            row[source * VALUE_LEN..(source + 1) * VALUE_LEN]
-                .copy_from_slice(&rrd_nan().to_le_bytes());
+        for at in (source * VALUE_LEN..length).step_by(row_len) {
+            block[at..at + VALUE_LEN].copy_from_slice(&rrd_nan().to_le_bytes());
         }
         self.write(start, &block)
+    }
+
+    /// Whether the `source` value of the last row of `archive`, `shift`
+    /// bytes past where it is stored, lies in a file of `file_len` bytes.
+    /// The caller has checked that the unshifted rows do.
+    fn shifted_rows_in_file(
+        &self,
+        archive: usize,
+        source: usize,
+        shift: u64,
+        file_len: u64,
+    ) -> bool {
+        let info = &self.info.archives[archive];
+        let row_len = (self.sources() * VALUE_LEN) as u64;
+        info.rows == 0
+            || info.data_offset
+                + (info.rows - 1) * row_len
+                + ((source + 1) * VALUE_LEN) as u64
+                + shift
+                <= file_len
     }
 
     /// The header's row counts are untrusted and its offsets wrap: an
@@ -224,29 +269,48 @@ impl Tuned<'_> {
 
     /// HW-35: forgets what every Holt-Winters archive learned for `source`.
     fn aberrant_reset(&mut self, source: usize) -> Result<(), StoreError> {
+        let shift = self.reset_shift();
+        let file_len = self.file.metadata()?.len();
         // Every row range is checked before the first write, so a malformed
         // file is refused unchanged.
         for archive in 0..self.info.archives.len() {
             if matches!(self.role(archive), Some(Role::Seasonal | Role::DevSeasonal)) {
                 self.check_rows(archive)?;
+                // Compatibility: RRDtool fails with this text when a shifted
+                // row value would end past the file (HW-35a); Rondi refuses
+                // before writing anything, where RRDtool has written the
+                // values before it (docs/COMPATIBILITY_DEFECTS.md ID-007).
+                // Provenance: black-box; docs/compatibility/holt-winters.md HW-35a.
+                if !self.shifted_rows_in_file(archive, source, shift, file_len) {
+                    return Err(failed(&format!(
+                        "reset_aberrant_coefficients: write failed data source {source} rra {}",
+                        self.info.archives[archive].consolidation
+                    )));
+                }
             }
         }
         for archive in 0..self.info.archives.len() {
             match self.role(archive) {
                 Some(Role::Prediction { .. }) => {
+                    let nan = rrd_nan().to_bits();
                     for slot in [
                         cdp::INTERCEPT,
                         cdp::LAST_INTERCEPT,
                         cdp::SLOPE,
                         cdp::LAST_SLOPE,
                     ] {
-                        self.set_cdp(archive, source, slot)?;
+                        self.set_cdp(archive, source, slot, nan)?;
                     }
+                    // Compatibility: both NaN counts restart at 1 (HW-35).
+                    // Provenance: black-box; docs/compatibility/holt-winters.md HW-35.
+                    self.set_cdp(archive, source, cdp::NAN_COUNT, 1)?;
+                    self.set_cdp(archive, source, cdp::LAST_NAN_COUNT, 1)?;
                 }
                 Some(Role::Seasonal | Role::DevSeasonal) => {
-                    self.set_cdp(archive, source, cdp::SEASONAL)?;
-                    self.set_cdp(archive, source, cdp::LAST_SEASONAL)?;
-                    self.clear_rows(archive, source)?;
+                    let nan = rrd_nan().to_bits();
+                    self.set_cdp(archive, source, cdp::SEASONAL, nan)?;
+                    self.set_cdp(archive, source, cdp::LAST_SEASONAL, nan)?;
+                    self.clear_rows(archive, source, shift)?;
                 }
                 Some(Role::Failures) => {
                     let window = self.info.archives[archive].param_u64(param::WINDOW_LEN);
@@ -254,6 +318,19 @@ impl Tuned<'_> {
                 }
                 Some(Role::DevPredict) | None => {}
             }
+        }
+        if shift > 0 {
+            // Compatibility: with a version 0001 or 0002 live head the whole
+            // CDP state, as the file now holds it, is then written again
+            // `shift` bytes later, over the start of the current-row words,
+            // even in a file without Holt-Winters archives (HW-35a).
+            // Provenance: black-box; docs/compatibility/holt-winters.md HW-35a.
+            let start = self.cdp_start(self.info.live_head_len);
+            let length = self.sources() * self.info.archives.len() * CDP_PREP_LEN;
+            let mut state = vec![0_u8; length];
+            self.file.seek(SeekFrom::Start(start))?;
+            self.file.read_exact(&mut state)?;
+            self.write(start + shift, &state)?;
         }
         Ok(())
     }
@@ -308,9 +385,14 @@ impl Tuned<'_> {
     }
 }
 
-/// Applies `options` to the RRD at `path`, in order.
-pub fn tune_holt_winters(path: &Path, options: &[HwTuneOption]) -> Result<(), StoreError> {
-    tune_holt_winters_file(open_rrd_write(path)?, path, options)
+/// Applies `options` to the RRD at `path`, in order, reading the file in
+/// the `layout` the command first read it with.
+pub fn tune_holt_winters(
+    path: &Path,
+    options: &[HwTuneOption],
+    layout: TuneLayout,
+) -> Result<(), StoreError> {
+    tune_holt_winters_file(open_rrd_write(path)?, path, options, layout)
 }
 
 /// [`tune_holt_winters`] on a file the caller opened read-write. `path`
@@ -319,10 +401,11 @@ pub fn tune_holt_winters_file(
     file: File,
     path: &Path,
     options: &[HwTuneOption],
+    layout: TuneLayout,
 ) -> Result<(), StoreError> {
     let mut file = RrdFileLock::exclusive(file)?;
     file.seek(SeekFrom::Start(0))?;
-    let info = read_info(&mut file, path)?;
+    let info = read_info_pinned(&file, path, layout.live_head_len())?;
     let mut tuned = Tuned {
         file: &mut file,
         info,
@@ -371,7 +454,8 @@ mod tests {
     }
 
     fn tune(path: &Path, options: &[HwTuneOption]) -> Result<(), String> {
-        tune_holt_winters(path, options).map_err(|error| error.to_string())
+        let info = crate::inspect_rrd_file(path).map_err(|error| error.to_string())?;
+        tune_holt_winters(path, options, TuneLayout::of(&info)).map_err(|error| error.to_string())
     }
 
     const GROUP: &str = "RRA:HWPREDICT:20:0.1:0.01:5";
@@ -575,7 +659,7 @@ mod tests {
 
     fn set_history(path: &Path, archive: usize, source: usize, bytes: &[u8]) {
         let mut file = open_rrd_write(path).unwrap();
-        let info = read_info(&mut file, path).unwrap();
+        let info = crate::rrd_binary::read_info(&mut file, path).unwrap();
         let tuned = Tuned {
             file: &mut file,
             info,
@@ -677,6 +761,41 @@ mod tests {
         assert!(std::fs::read(&path).unwrap() == bytes, "file changed");
     }
 
+    /// HW-35a: in a version 0001 file the reset row values are written 8
+    /// bytes late. When the last one would then end past the file, the
+    /// reset is refused before anything is written (ID-007).
+    #[test]
+    fn old_layout_reset_past_the_file_is_refused_unchanged() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = create(
+            temp.path(),
+            "a.rrd",
+            &[
+                "RRA:HWPREDICT:20:0.1:0.01:5:3",
+                "RRA:DEVSEASONAL:5:0.1:1",
+                "RRA:SEASONAL:5:0.1:1",
+            ],
+        );
+        let current = std::fs::read(&path).unwrap();
+        // The version 0001 layout: the live head without its 8 microsecond
+        // bytes.
+        let live = STAT_HEAD_LEN + 2 * DS_DEF_LEN + 3 * RRA_DEF_LEN;
+        let mut old = current[..live + 8].to_vec();
+        old.extend_from_slice(&current[live + LIVE_HEAD_LEN..]);
+        old[4..8].copy_from_slice(b"0001");
+        std::fs::write(&path, &old).unwrap();
+        assert_eq!(
+            tune(&path, &[O::AberrantReset(1)]),
+            Err("reset_aberrant_coefficients: write failed data source 1 rra SEASONAL".into())
+        );
+        assert!(std::fs::read(&path).unwrap() == old, "file changed");
+        // The first DS's last value lands inside the file, on the second's.
+        tune(&path, &[O::AberrantReset(0)]).unwrap();
+        let after = std::fs::read(&path).unwrap();
+        assert_eq!(after.len(), old.len());
+        assert_eq!(after[old.len() - 8..], rrd_nan().to_le_bytes());
+    }
+
     /// Review Focus 5 (HW-35): a reset of one DS changes only that DS's
     /// learned state, in every Holt-Winters archive.
     #[test]
@@ -698,6 +817,10 @@ mod tests {
                 "archive {index}: DS y changed"
             );
             let (was0, now0) = (was.cdp_prep[0].words, now.cdp_prep[0].words);
+            let prediction = matches!(
+                Role::from_cf(&now.raw_consolidation),
+                Some(Role::Prediction { .. })
+            );
             let reset: &[usize] = match Role::from_cf(&now.raw_consolidation) {
                 Some(Role::Prediction { .. }) => &[2, 3, 4, 5],
                 Some(Role::Seasonal | Role::DevSeasonal) => &[2, 3],
@@ -706,6 +829,8 @@ mod tests {
             for slot in 0..10 {
                 if reset.contains(&slot) {
                     assert_eq!(now0[slot], nan, "archive {index} slot {slot}");
+                } else if prediction && (slot == cdp::NAN_COUNT || slot == cdp::LAST_NAN_COUNT) {
+                    assert_eq!(now0[slot], 1, "archive {index} slot {slot}");
                 } else if index != 5 || slot >= 4 {
                     assert_eq!(now0[slot], was0[slot], "archive {index} slot {slot}");
                 }

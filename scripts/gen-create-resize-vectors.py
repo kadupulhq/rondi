@@ -574,6 +574,36 @@ def build_inputs(rrdtool, tmp):
             ["tune", "in.rrd", "--smoothing-window", "1", "DELRRA:0"],
         ],
     )
+    # Stage 8 (HW-34b, HW-35a, TM-75): `tune` of version 0001 and 0002
+    # files with Holt-Winters archives, a file whose SEASONAL archive is
+    # last, files whose NaN counts are not 1 (HW-35) and version texts
+    # that structure words accept or refuse.
+    made["hw"]["hwtunev1"] = legacy_v1(made["hw"]["hwtune"])
+    made["hw"]["hwtunev2"] = patch_version(made["hw"]["hwtunev1"], "0002")
+    made["hw"]["hwfailv1"] = legacy_v1(made["hw"]["hwfail"])
+    hw(
+        "hwlast",
+        "RRA:HWPREDICT:40:0.37:0.13:6:3",
+        "RRA:DEVSEASONAL:6:0.29:1",
+        "RRA:SEASONAL:6:0.21:1",
+        ds=two,
+        updates=[hw_pair(i) for i in range(20)],
+    )
+    made["hw"]["hwlastv1"] = legacy_v1(made["hw"]["hwlast"])
+    hw(
+        "mhwtune",
+        *[d.replace("HWPREDICT", "MHWPREDICT") for d in tune_defs],
+        ds=two,
+        updates=[hw_pair(i) for i in range(20)],
+    )
+    for name in ("hwtune", "mhwtune"):
+        counted = made["hw"][name]
+        for source, slot, count in ((0, 6, 5), (0, 7, 7), (1, 6, 0), (1, 7, 2)):
+            counted = patch_cdp(counted, 1, source, slot, count)
+        made["hw"][f"{name}n"] = counted
+    for name, text in (("3", "3"), ("sp3", " 3"), ("p3", "+3"), ("3x", "3x"),
+                       ("m3", "-3"), ("0003x", "0003X"), ("pad", "3\0XYZ")):
+        made["hw"][f"hwnonever{name}"] = patch_version(made["hw"]["hwnone"], text)
 
     # Holt-Winters DEF inputs (graph.md GR-116 to GR-123): a 60 s step and
     # a wave with a gap and a spike, so that the predictions, deviations
@@ -1486,6 +1516,62 @@ def hw_cases():
     for name in ("hwnonev1", "hwnonev2", "hwnonev5", "hwnonexy"):
         tune(name, "-s", "0.5")
         tune(name, "-S", "x")
+
+    # Stage 8 (HW-34b): after `-s` or `-S` raised a version 0001 or 0002
+    # file to 0004, the later options and structure words still read it in
+    # the layout it was opened with. HW-35a: `--aberrant-reset` writes the
+    # rows and then the whole CDP state 8 bytes later in such a file.
+    for name in ("hwtunev1", "hwtunev2"):
+        for args in (
+            ["-b", "x"],
+            ["-b", "y"],
+            ["-b", "x", "-b", "y"],
+            ["-s", "0.5", "-x", "0.4"],
+            ["-s", "0.5", "-b", "x"],
+            ["-s", "0.5", "-S", "0.3", "-p", "3"],
+            ["-s", "0.5", "-r", "x:z", "-b", "z"],
+            ["-s", "0.5", "-d", "x:COUNTER"],
+            ["-s", "0.5", "-h", "x:5", "-i", "x:0", "-a", "x:9"],
+            ["-s", "0.5", "DEL:y"],
+            ["-s", "0.5", "RRA#0:+2"],
+            ["-s", "0.5", "RRA#1:-3"],
+            ["-s", "0.5", "RRA:AVERAGE:0.5:1:5"],
+            ["-s", "0.5", "DELRRA:0"],
+            ["-s", "0.5", "-t", "5", "RRA#0:+0"],
+            ["-s", "0.5", "-b", "x", "RRA#0:+0"],
+            ["-S", "0.5", "-b", "y", "DEL:x"],
+            ["RRA#0:+0"],
+            ["-s", "1.5", "RRA#0:+0"],
+        ):
+            tune(name, *args)
+    for args in (
+        ["-s", "0.5", "-w", "9"],
+        ["-s", "0.5", "-f", "2"],
+        ["-b", "x", "-w", "9"],
+        ["-b", "x", "-f", "2", "-b", "x"],
+    ):
+        tune("hwfailv1", *args)
+    tune("hwnonev1", "-b", "x")
+    tune("hwlastv1", "-b", "x")
+    tune("hwlast", "-b", "y")
+    # The last row's value of y would end 8 bytes past the file: RRDtool
+    # fails after writing part of the reset, Rondi before writing any
+    # (docs/COMPATIBILITY_DEFECTS.md ID-007).
+    tune("hwlastv1", "-b", "y", expect="divergent", note="ID-007")
+    tune("hwlastv1", "-s", "0.5", "-b", "y", expect="divergent", note="ID-007")
+    # HW-35: the prediction archive's NaN counts restart at 1.
+    tune("hwtunen", "-b", "x")
+    tune("hwtunen", "-b", "y")
+    tune("mhwtunen", "-b", "x")
+    # TM-75: structure words need a stored version that reads as 3, 4 or 5.
+    # A version field without a NUL overflows RRDtool's copy of it: macOS
+    # stops the process, Linux rewrites the file (ID-008).
+    for name in ("3", "sp3", "p3", "3x", "m3"):
+        tune(f"hwnonever{name}", "RRA#0:+1")
+    tune("hwnonexy", "RRA#0:+1")
+    tune("hwnonever0003x", "RRA#0:+1", expect="clean-error", note="ID-008")
+    # Bytes after the version's NUL are dropped from the written version.
+    tune("hwnoneverpad", "RRA#0:+1")
     return c
 
 
