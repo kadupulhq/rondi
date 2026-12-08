@@ -385,9 +385,11 @@ path follows two step outlines over the run: the *upper* edge (per column
 the higher of value and base) and the *lower* edge (the lower of the two).
 It starts at the upper edge's first point, goes down to the lower edge,
 along the lower edge to the end of the run, up to the upper edge and back
-along it, then `Z` (`svg-area-040`). Columns at either end of a run
-where value and base coincide are left out, so a run that starts with
-zeros starts at its first non-zero column. A `STACK` column is unknown
+along it, then `Z` (`svg-area-040`). Columns where value and base
+coincide are left out, so a run that starts with zeros starts at its
+first non-zero column, and such a column inside a run splits it into two
+paths (the value 50 over `-l 50 -u 300 -r` in `svg-grad-207`, whose plain
+`AREA` RRDtool splits there; `svg-logd-192`). A `STACK` column is unknown
 when its own value is unknown; an unknown value below it counts as 0
 (the same holds for stacked lines, `svg-line-034`). Values above the
 graph make the path extend past the top; the clip of SV-13 applies.
