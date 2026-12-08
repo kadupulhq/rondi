@@ -67,7 +67,7 @@ Each behavior change below merged to `main` with differential tests against RRDt
 - Requires a 64-bit little-endian target (`rrd_binary.rs`, `target_pointer_width` and `target_endian` check). READ-ONLY.
 - Supports GAUGE, COUNTER, DERIVE, ABSOLUTE, DCOUNTER, DDERIVE and COMPUTE (docs/compatibility/compute.md) with AVERAGE, MIN, MAX, LAST. Holt-Winters `create`, `info`, `dump`, `update`, the `tune` options and `tune` structure changes (tune-modify.md TM-68 to TM-74) work; `update` refuses, leaving the file unchanged, Holt-Winters links that `holt-winters.md` HW-26 lists as unmodelled (such as a SEASONAL archive naming a prediction archive that does not name it back, or a link past the last archive), and a Holt-Winters group whose archives differ in PDPs per row (HW-23, open). COMPUTE is pinned by the `compute`, `create` and `restore` vectors.
 - Updates no longer sync each write (EXECUTED: no `sync` call in `rrd_binary.rs`). `update --locking` and `RRD_LOCKING` are accepted (EXECUTED: `update --locking none` succeeds).
-- `tune` performs the structure operations (#91). `resize` accepts v3 and v4 only (READ-ONLY).
+- `tune` performs the structure operations (#91), including the row times of an archive grown after a deletion (tune-modify.md TM-40). `resize` accepts v3 and v4 only (READ-ONLY).
 - Damaged headers open as upstream does; three cases that would need undefined behavior are refused on purpose (ID-001 to ID-003).
 - The NaN bit pattern follows the target architecture (`rrd_nan`, READ-ONLY); aarch64 update arithmetic fuses `a * b + c` where the pinned builds do.
 
