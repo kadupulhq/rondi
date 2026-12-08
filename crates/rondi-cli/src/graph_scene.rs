@@ -81,8 +81,8 @@ struct Plot {
 }
 
 impl Plot {
-    /// The pixel row of a value; NaN for a value a logarithmic scale cannot
-    /// place.
+    /// The pixel row of a value; on a logarithmic scale 0 lies infinitely
+    /// low and a negative value is NaN.
     fn y(&self, value: f64) -> f64 {
         if !self.logarithmic {
             return self.bottom
@@ -572,9 +572,7 @@ impl Builder<'_> {
         // wherever it is in the run, which splits the area there; under
         // `--logarithmic` that includes columns whose value and base both
         // lie below the range.
-        // Provenance: black-box; docs/compatibility/graph-svg.md SV-33,
-        // SV-124 (`svg-grad-207`: RRDtool splits a plain AREA at such a
-        // column mid-run).
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-33, SV-124.
         for (height, base) in heights.iter_mut().zip(&base_heights) {
             if *height == Some(*base) {
                 *height = None;
@@ -820,6 +818,9 @@ impl Builder<'_> {
 
     /// The three strokes of a y grid line at `y` (SV-24).
     fn y_line(&mut self, y: f64, major: bool) {
+        // Compatibility: minor lines reach one pixel past the ticks, major
+        // lines two.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-24.
         let (left, right) = (self.plot.left, self.plot.right);
         let ticks = [
             segment((left - 2.0, y), (left, y)),
@@ -1139,6 +1140,49 @@ mod tests {
                 Segment::Close => None,
             })
             .collect()
+    }
+
+    fn plot(logarithmic: bool) -> Plot {
+        Plot {
+            left: 51.0,
+            top: 15.0,
+            right: 171.0,
+            bottom: 75.0,
+            width: 120,
+            start: 0,
+            end: 1200,
+            min: 1.0,
+            max: 1e6,
+            logarithmic,
+            log_scale: logarithmic
+                .then(|| graph_grid::LogScale::new(1.0, 1e6, 60.0))
+                .flatten(),
+        }
+    }
+
+    #[test]
+    fn data_below_a_logarithmic_range_lies_on_the_bottom_edge() {
+        let log = plot(true);
+        // SV-124: 10 decades per 60 px.
+        assert_eq!(log.data_y(1000.0), 45.0);
+        for value in [0.5, 0.0, -3.0, f64::NEG_INFINITY] {
+            assert_eq!(log.data_y(value), 75.0, "{value}");
+        }
+        assert!(log.data_y(f64::NAN).is_nan());
+        // Rules are not moved: 0 and below lie nowhere in the graph, 0.5
+        // below it.
+        for value in [0.0, -3.0, 0.5] {
+            assert!(!(15.0..=75.0).contains(&log.y(value)), "{value}");
+        }
+        // A linear graph places values below the range below the graph.
+        assert!(plot(false).data_y(0.0) > 75.0);
+        // A range with no logarithmic scale places nothing in it.
+        let flat = Plot {
+            log_scale: None,
+            ..log
+        };
+        assert!(flat.data_y(5.0).is_nan());
+        assert_eq!(flat.data_y(0.5), 75.0);
     }
 
     #[test]

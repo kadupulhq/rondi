@@ -516,7 +516,7 @@ impl LogScale {
             .then_some(Self { low, per_decade })
     }
 
-    /// Pixels above the bottom; NaN for a value of 0 or below.
+    /// Pixels above the bottom; −∞ for 0 and NaN below it.
     pub(crate) fn offset(self, value: f64) -> f64 {
         (value.log10() - self.low) * self.per_decade
     }
@@ -671,15 +671,16 @@ pub(crate) fn log_grid(axis: &LogAxis) -> Option<Vec<Line>> {
     let mut lines = Vec::new();
     let mut minors: Vec<f64> = Vec::new();
     for (value, major) in walk {
-        // A power of ten beyond the double range is 0 or infinite: no line.
-        if !(value.is_finite() && value > 0.0) {
-            continue;
-        }
+        // A power of ten beyond the double range is 0 or infinite: no line,
+        // but a major one still ends the minor lines below it.
+        let placeable = value.is_finite() && value > 0.0;
         if !major {
-            minors.push(value);
+            if placeable {
+                minors.push(value);
+            }
             continue;
         }
-        if drawn(value) {
+        if placeable && drawn(value) {
             lines.push(Line {
                 at: value,
                 major: true,
@@ -1396,14 +1397,17 @@ mod tests {
             (1e300, f64::MAX),
             (1.0, 1e100),
         ];
+        let mut grids = 0;
         for (min, max) in ranges {
             for height in [1.0, 3.0, 60.0, 1e4, 1e7] {
-                let Some(lines) = log_grid(&LogAxis {
+                // Every one of these ranges has a scale; heights below a
+                // pixel per decade still draw no more than a few lines.
+                let lines = log_grid(&LogAxis {
                     si: height > 100.0,
                     ..log_axis(min, max, height)
-                }) else {
-                    continue;
-                };
+                })
+                .unwrap_or_else(|| panic!("{min}..{max} at {height}: no grid"));
+                grids += usize::from(!lines.is_empty());
                 assert!(lines.len() < 10_000, "{min}..{max} at {height}");
                 for line in &lines {
                     assert!(line.at.is_finite() && line.at >= min, "{min}..{max}");
@@ -1414,6 +1418,8 @@ mod tests {
                 }
             }
         }
+        // Most of the 35 grids draw lines; the 1 px ones may draw none.
+        assert!(grids >= 29, "only {grids} grids draw lines");
         // Ranges with no logarithmic scale have no grid.
         for (min, max, height) in [
             (0.0, 1.0, 60.0),

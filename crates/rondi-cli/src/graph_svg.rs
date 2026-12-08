@@ -266,9 +266,10 @@ pub(crate) fn number(value: f64) -> String {
 }
 
 /// SV-12: path coordinates go to the nearest 1/256 of an output pixel.
-/// A coordinate too large to scale is far from any pixel and kept as is,
-/// so that a finite coordinate never becomes infinite or NaN.
 fn snap(value: f64, zoom: f64) -> f64 {
+    // Divergence: a coordinate too large to scale is far from any pixel
+    // and kept as is, so that a finite coordinate never becomes infinite
+    // or NaN; RRDtool's output there was not probed.
     let scaled = value * zoom * 256.0;
     if scaled.is_finite() {
         scaled.round() / (zoom * 256.0)
