@@ -3,8 +3,9 @@
 //! Written from black-box runs of RRDtool 1.11.0, recorded as SV-100 to
 //! SV-116 in docs/compatibility/graph-svg.md: the automatic and the
 //! alternative (`--alt-y-grid`) linear y grids, the right axis labels and
-//! the x grid rows for up to 12000 seconds per pixel. The logarithmic grid
-//! and the other x rows are not known; the callers decline them.
+//! the x grid rows for up to 12000 seconds per pixel; SV-119 to SV-123 give
+//! the logarithmic y grid. The other x rows are not known; the callers
+//! decline them.
 
 use super::graph_args::AxisFormatter;
 use super::print_format::{local_tm, locale_decimal_point, strftime_text};
@@ -253,9 +254,6 @@ pub(crate) struct YAxis<'a> {
     pub(crate) units_exponent: Option<i32>,
     /// `--left-axis-format`, used by the alternative grid.
     pub(crate) left_format: Option<&'a str>,
-    /// The graph is logarithmic: the linear grid stands in for the
-    /// logarithmic one and keeps to the range.
-    pub(crate) logarithmic: bool,
 }
 
 /// The lines of the y grid, from the bottom up, and the steps they follow.
@@ -305,11 +303,7 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
     // Compatibility: automatic lines (either grid) are drawn up to half a
     // pixel outside the value range; `--y-grid` lines only within it.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-116.
-    let slack = if axis.explicit.is_some() || axis.logarithmic {
-        0.0
-    } else {
-        0.5
-    };
+    let slack = if axis.explicit.is_some() { 0.0 } else { 0.5 };
     let drawn = |value: f64| {
         let offset = (value - min) * height / range;
         (min..=max).contains(&value) || (slack > 0.0 && (-slack..=height + slack).contains(&offset))
@@ -498,6 +492,241 @@ fn alternative_label(axis: &YAxis<'_>, label_step: f64, value: f64) -> String {
     label(&text)
 }
 
+/// A logarithmic value scale: how many pixels a value lies above the
+/// bottom of the graph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LogScale {
+    /// The logarithm of the lower end of the range.
+    low: f64,
+    /// Pixels per decade.
+    per_decade: f64,
+}
+
+impl LogScale {
+    /// The scale of `min..max` over `height` pixels, `None` when the range
+    /// cannot be placed on one (not positive, empty, inverted or not
+    /// finite).
+    pub(crate) fn new(min: f64, max: f64, height: f64) -> Option<Self> {
+        let (low, high) = (min.log10(), max.log10());
+        // Compatibility: a value lies (log10 v − log10 lo)·p above the
+        // bottom, with p = height / (log10 hi − log10 lo).
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-119, SV-124.
+        let per_decade = height / (high - low);
+        (min > 0.0 && low.is_finite() && per_decade.is_finite() && per_decade > 0.0)
+            .then_some(Self { low, per_decade })
+    }
+
+    /// Pixels above the bottom; −∞ for 0 and NaN below it.
+    pub(crate) fn offset(self, value: f64) -> f64 {
+        (value.log10() - self.low) * self.per_decade
+    }
+}
+
+/// Which lines of each decade a logarithmic grid draws (SV-119).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LogRow {
+    /// Rows A to E: these mantissas of every decade, major and minor.
+    Mantissas {
+        major: &'static [u8],
+        minor: &'static [u8],
+    },
+    /// Row F: a major line every `every` decades (a multiple of 3), and
+    /// minor lines a third and two thirds of the way to the next.
+    Decades { every: i32 },
+}
+
+/// The most decades between two major lines of row F: far more than the
+/// 650 decades of the whole double range need.
+const MOST_DECADES_PER_MAJOR: f64 = 1e6;
+
+impl LogRow {
+    /// The row for `per_decade` pixels per decade.
+    fn of(per_decade: f64) -> Option<Self> {
+        // Compatibility: rows A to D need 16 pixels between their largest
+        // major mantissa and the next power of ten, row E 24 pixels per
+        // decade; below that whole decades are skipped.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-119.
+        let room = |mantissa: f64| per_decade * (10.0 / mantissa).log10() >= 16.0;
+        let row = if room(9.0) {
+            Self::Mantissas {
+                major: &[1, 2, 3, 4, 5, 6, 7, 8, 9],
+                minor: &[],
+            }
+        } else if room(8.0) {
+            Self::Mantissas {
+                major: &[1, 2, 4, 6, 8],
+                minor: &[3, 5, 7, 9],
+            }
+        } else if room(7.0) {
+            Self::Mantissas {
+                major: &[1, 2, 5, 7],
+                minor: &[3, 4, 6, 8, 9],
+            }
+        } else if room(5.0) {
+            Self::Mantissas {
+                major: &[1, 5],
+                minor: &[2, 3, 4, 6, 7, 8, 9],
+            }
+        } else if per_decade >= 24.0 {
+            Self::Mantissas {
+                major: &[1],
+                minor: &[2, 3, 4, 5, 6, 7, 8, 9],
+            }
+        } else {
+            // Compatibility: the smallest multiple of 3 decades whose
+            // major lines are at least 24 pixels apart.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-119.
+            let mut thirds = (8.0 / per_decade).ceil().max(1.0);
+            if thirds >= MOST_DECADES_PER_MAJOR {
+                return None;
+            }
+            if 3.0 * thirds * per_decade < 24.0 {
+                thirds += 1.0;
+            }
+            // Below MOST_DECADES_PER_MAJOR, so the cast is exact.
+            Self::Decades {
+                every: 3 * thirds as i32,
+            }
+        };
+        Some(row)
+    }
+}
+
+/// What the logarithmic y grid depends on.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LogAxis {
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+    /// The graph height in pixels.
+    pub(crate) height: f64,
+    /// `--units=si`.
+    pub(crate) si: bool,
+}
+
+/// `10^exponent * mantissa`, as a line value.
+fn line_value(mantissa: u8, exponent: i32) -> f64 {
+    f64::from(mantissa) * 10_f64.powf(f64::from(exponent))
+}
+
+/// The lines of the logarithmic y grid in drawing order, majors labelled,
+/// or `None` when the range has no logarithmic scale.
+pub(crate) fn log_grid(axis: &LogAxis) -> Option<Vec<Line>> {
+    let LogAxis {
+        min, max, height, ..
+    } = *axis;
+    let scale = LogScale::new(min, max, height)?;
+    let high = max.log10();
+    if !high.is_finite() {
+        return None;
+    }
+    // Both logarithms of finite positive doubles lie within ±324, so the
+    // exponents below are small.
+    let lowest = min.log10().floor() as i32 - 1;
+    // Compatibility: a line is drawn from the lower end of the range up to
+    // half a pixel below the top; none outside the graph.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-120.
+    let drawn = |value: f64| value >= min && scale.offset(value) <= height - 0.5;
+    // Every line of the walk as (value, major), in increasing value, from
+    // below the range to the first major line above it.
+    let mut walk: Vec<(f64, bool)> = Vec::new();
+    match LogRow::of(scale.per_decade)? {
+        LogRow::Mantissas { major, minor } => {
+            let mut exponent = lowest;
+            loop {
+                for mantissa in 1..=9 {
+                    let is_major = major.contains(&mantissa);
+                    if is_major || minor.contains(&mantissa) {
+                        walk.push((line_value(mantissa, exponent), is_major));
+                    }
+                }
+                if f64::from(exponent) > high {
+                    break;
+                }
+                exponent += 1;
+            }
+        }
+        LogRow::Decades { every } => {
+            // Compatibility: the major lines are counted from the first
+            // power of ten at or above the lower end, moved up by its
+            // remainder after division by the step.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-120.
+            let ceiling = min.log10().ceil() as i32;
+            let anchor = ceiling + (ceiling % every).abs();
+            let mut exponent = anchor - (anchor - lowest).div_euclid(every) * every - every;
+            loop {
+                walk.push((line_value(1, exponent), true));
+                if f64::from(exponent) > high {
+                    break;
+                }
+                for third in 1..=2 {
+                    walk.push((line_value(1, exponent + third * every / 3), false));
+                }
+                exponent += every;
+            }
+        }
+    }
+    // Compatibility: each major line comes with its label, then the minor
+    // lines between the previous major line and it.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-121.
+    let mut lines = Vec::new();
+    let mut minors: Vec<f64> = Vec::new();
+    for (value, major) in walk {
+        // A power of ten beyond the double range is 0 or infinite: no line,
+        // but a major one still ends the minor lines below it.
+        let placeable = value.is_finite() && value > 0.0;
+        if !major {
+            if placeable {
+                minors.push(value);
+            }
+            continue;
+        }
+        if placeable && drawn(value) {
+            lines.push(Line {
+                at: value,
+                major: true,
+                label: Some(log_label(value, axis.si)),
+            });
+        }
+        lines.extend(minors.drain(..).filter(|&v| drawn(v)).map(|at| Line {
+            at,
+            major: false,
+            label: None,
+        }));
+    }
+    Some(lines)
+}
+
+/// The power of 1000 `value` is written in under `--units=si`.
+fn thousands(value: f64) -> i32 {
+    if value == 0.0 {
+        0
+    } else {
+        // A saturating cast: a non-finite value gives a power no prefix
+        // names.
+        (value.abs().log10() / 3.0).floor() as i32
+    }
+}
+
+/// `value` divided by its power of 1000, written with `format`, then a
+/// space and the prefix of that power from `prefixes`.
+fn si_label(format: &str, value: f64, prefixes: &[char]) -> String {
+    let power = thousands(value);
+    let number = label_printf(format, value / 1000_f64.powf(f64::from(power)));
+    label_text(&format!("{number} {}", prefix(prefixes, power)))
+}
+
+/// The left label of a logarithmic grid line.
+fn log_label(value: f64, si: bool) -> String {
+    // Compatibility: `%.0e`, or under `--units=si` the value in its power
+    // of 1000 as `%3.0f` and the prefix of SV-103.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-121.
+    if si {
+        si_label("%3.0f", value, &LEFT_PREFIXES)
+    } else {
+        label_printf("%.0e", value)
+    }
+}
+
 /// What the right axis labels depend on (`--right-axis` and the options
 /// that go with it).
 #[derive(Clone, Debug)]
@@ -575,6 +804,22 @@ impl RightAxis<'_> {
         }
     }
 
+    /// The right label of a major line of the logarithmic grid at `value`.
+    pub(crate) fn logarithmic_label(&self, value: f64, si: bool) -> String {
+        // Compatibility: under `--logarithmic` the right value is written
+        // with `--right-axis-format`, else `%.0e`, else under `--units=si`
+        // in its own power of 1000 as `%4.0f` with the prefix of SV-107
+        // (`a` to `E`, `?` beyond);
+        // the formatter and `--right-axis-range` are ignored.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-123.
+        let right = value * self.scale + self.shift;
+        match self.format {
+            Some(format) => label_printf(format, right),
+            None if si => si_label("%4.0f", right, &RIGHT_PREFIXES),
+            None => label_printf("%.0e", right),
+        }
+    }
+
     fn text(&self, value: f64, magnitude: i32, decimal: bool) -> Option<String> {
         // Compatibility: a format or another formatter writes the value as
         // is; the numeric default divides it and adds the prefix, also for
@@ -649,7 +894,6 @@ mod tests {
             base: 1000.0,
             units_exponent: None,
             left_format: None,
-            logarithmic: false,
         }
     }
 
@@ -909,19 +1153,6 @@ mod tests {
     }
 
     #[test]
-    fn logarithmic_graphs_keep_the_linear_lines_in_the_range() {
-        // Over 2..1000 the line at 0 lies within half a pixel below the
-        // range, which a logarithmic scale cannot place.
-        let logarithmic = YAxis {
-            logarithmic: true,
-            ..axis(2.0, 1000.0, 60.0)
-        };
-        let grid = y_grid(&logarithmic).unwrap();
-        assert!(grid.lines.iter().all(|line| line.at >= 2.0));
-        assert!(y_grid(&axis(2.0, 1000.0, 60.0)).unwrap().lines[0].at < 2.0);
-    }
-
-    #[test]
     fn right_labels_follow_major_lines_without_left_labels() {
         // SV-115: `--alt-y-grid` with `--y-grid` has no left labels.
         let explicit = YAxis {
@@ -975,6 +1206,248 @@ mod tests {
         assert_eq!(right(560.0, 0.0).magnitude(0.2, 0.6, 3.0), 0);
         assert_eq!(one.magnitude(5.0, -25.0, 25.0), 0);
         assert_eq!(right(1e-21, 0.0).magnitude(5.0, 0.0, 25.0), -7);
+    }
+
+    fn log_axis(min: f64, max: f64, height: f64) -> LogAxis {
+        LogAxis {
+            min,
+            max,
+            height,
+            si: false,
+        }
+    }
+
+    /// The values of the logarithmic grid in drawing order.
+    fn log_values(min: f64, max: f64, height: f64) -> Vec<f64> {
+        log_grid(&log_axis(min, max, height))
+            .unwrap()
+            .into_iter()
+            .map(|line| line.at)
+            .collect()
+    }
+
+    fn log_majors(min: f64, max: f64, height: f64) -> Vec<f64> {
+        log_grid(&log_axis(min, max, height))
+            .unwrap()
+            .into_iter()
+            .filter(|line| line.major)
+            .map(|line| line.at)
+            .collect()
+    }
+
+    #[test]
+    fn log_rows_follow_the_bisected_boundaries() {
+        let every = |per_decade: f64| match LogRow::of(per_decade).unwrap() {
+            LogRow::Mantissas { major, .. } => -(major.len() as i32),
+            LogRow::Decades { every } => every,
+        };
+        // SV-119: rows A to E by their major mantissas, F by its step.
+        for (per_decade, row) in [
+            (349.67, -9),
+            (348.0, -5),
+            (165.11, -5),
+            (165.09, -4),
+            (103.3, -4),
+            (103.28, -2),
+            (53.1509, -2),
+            (53.1507, -1),
+            (24.0, -1),
+            (23.99, 3),
+            (8.0, 3),
+            (7.99, 6),
+            (4.0, 6),
+            (3.99, 9),
+            (2.67, 9),
+            (2.66, 12),
+            (2.0, 12),
+            (1.99, 15),
+            (1.6, 15),
+            (1.34, 18),
+            (0.5, 48),
+            (0.49, 51),
+        ] {
+            assert_eq!(every(per_decade), row, "{per_decade}");
+        }
+        // Steps beyond any finite range are refused, not overflowed.
+        assert_eq!(LogRow::of(1e-300), None);
+        assert_eq!(LogRow::of(f64::MIN_POSITIVE), None);
+    }
+
+    #[test]
+    fn log_lines_come_major_by_major() {
+        // SV-121: 1..1e6 at 60 px; the line 1e6 on the top is not drawn.
+        let grid = log_grid(&log_axis(1.0, 1e6, 60.0)).unwrap();
+        let order: Vec<(f64, Option<&str>)> = grid
+            .iter()
+            .map(|line| (line.at, line.label.as_deref()))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                (1.0, Some("1e+00")),
+                (1000.0, Some("1e+03")),
+                (10.0, None),
+                (100.0, None),
+                (1e4, None),
+                (1e5, None),
+            ]
+        );
+        // Row D at 400 px.
+        assert_eq!(
+            log_values(1.0, 1e6, 400.0)[..11],
+            [1.0, 5.0, 2.0, 3.0, 4.0, 10.0, 6.0, 7.0, 8.0, 9.0, 50.0]
+        );
+    }
+
+    #[test]
+    fn log_majors_depend_on_the_lower_end() {
+        // SV-120.
+        assert_eq!(log_majors(100.0, 1e8, 60.0), [1e4, 1e7]);
+        assert_eq!(log_majors(3.0, 3e6, 60.0), [1e2, 1e5]);
+        assert_eq!(log_majors(1e-8, 1e-2, 60.0), [1e-6, 1e-3]);
+        assert_eq!(log_majors(10.0, 1e13, 60.0), [1e2, 1e8]);
+        assert_eq!(log_majors(1.0, 1e30, 60.0), [1.0, 1e12, 1e24]);
+    }
+
+    #[test]
+    fn log_lines_stay_inside_the_graph() {
+        // SV-120: half a pixel below the top is the limit, the lower end
+        // itself is drawn.
+        assert!(!log_values(1.0, 1.1e6, 60.0).contains(&1e6));
+        assert!(log_values(1.0, 1.2e6, 60.0).contains(&1e6));
+        assert!(!log_values(2.0001, 1000.0, 120.0).contains(&2.0));
+        assert!(log_values(1.0, 2070.0, 120.0).contains(&2000.0));
+        assert_eq!(
+            log_values(2.0, 9.0, 60.0),
+            [5.0, 2.0, 3.0, 4.0, 6.0, 7.0, 8.0]
+        );
+        assert!(log_values(1.1, 1.9, 60.0).is_empty());
+        assert_eq!(log_majors(7.0, 13.0, 60.0), [8.0, 10.0]);
+    }
+
+    #[test]
+    fn log_labels_follow_the_probes() {
+        assert_eq!(log_label(1e103, false), "1e+103");
+        assert_eq!(log_label(0.05, false), "5e-02");
+        // SV-121 under `--units=si`.
+        for (value, text) in [
+            (1.0, "  1  "),
+            (5.0, "  5  "),
+            (10.0, " 10  "),
+            (1000.0, "  1 k"),
+            (1e5, "100 k"),
+            (1e24, "  1 Y"),
+            (1e27, "  1 ?"),
+            (1e-30, "  1 ?"),
+            (0.5, "500 m"),
+        ] {
+            assert_eq!(log_label(value, true), text, "{value}");
+        }
+    }
+
+    #[test]
+    fn log_right_labels_follow_the_probes() {
+        let label = |scale: f64, shift: f64, value: f64, si: bool| {
+            right(scale, shift).logarithmic_label(value, si)
+        };
+        // SV-123.
+        assert_eq!(label(2.0, 0.0, 1.0, false), "2e+00");
+        assert_eq!(label(2.0, 0.0, 1000.0, false), "2e+03");
+        assert_eq!(label(-1.0, 5.0, 1.0, false), "4e+00");
+        assert_eq!(label(-1.0, 5.0, 1000.0, false), "-1e+03");
+        assert_eq!(label(1000.0, 0.0, 1.0, true), "   1 k");
+        assert_eq!(label(1000.0, 0.0, 1000.0, true), "   1 M");
+        assert_eq!(label(1.0, -1.0, 1.0, true), "   0  ");
+        assert_eq!(label(1.0, -1.0, 1000.0, true), " 999  ");
+        assert_eq!(label(0.9999, 0.0, 1.0, true), "1000 m");
+        assert_eq!(label(0.9999, 0.0, 1000.0, true), "1000  ");
+        assert_eq!(label(-2.5, 0.0, 1.0, true), "  -2  ");
+        assert_eq!(label(-2.5, 0.0, 1000.0, true), "  -2 k");
+        assert_eq!(label(1e30, 0.0, 1.0, true), "   1 ?");
+        // SV-123: the right prefixes stop at `a` and `E` (SV-107), while
+        // the left ones go on to `y` and `Y`.
+        assert_eq!(label(1.0, 0.0, 1e-22, true), " 100 ?");
+        assert_eq!(label(1.0, 0.0, 1e-18, true), "   1 a");
+        assert_eq!(label(1.0, 0.0, 1e18, true), "   1 E");
+        assert_eq!(label(1.0, 0.0, 1e21, true), "   1 ?");
+        assert_eq!(label(-1.0, 0.0, 1e-19, true), "-100 ?");
+        assert_eq!(log_label(1e-22, true), "100 y");
+        // The format wins, also under `--units=si`; formatter and range are
+        // ignored.
+        let formatted = RightAxis {
+            format: Some("%.2lf"),
+            formatter: AxisFormatter::Duration,
+            range: (Some(0.0), Some(10.0)),
+            ..right(1.0, 0.0)
+        };
+        assert_eq!(formatted.logarithmic_label(1000.0, true), "1000.00");
+        let timestamp = RightAxis {
+            formatter: AxisFormatter::Timestamp,
+            ..right(1000.0, 0.0)
+        };
+        assert_eq!(timestamp.logarithmic_label(1.0, false), "1e+03");
+        // Values beyond the double range give text, not a panic.
+        for (scale, shift) in [(1e308, 1e308), (f64::NAN, 0.0), (-f64::MAX, -f64::MAX)] {
+            for si in [false, true] {
+                let text = right(scale, shift).logarithmic_label(1e6, si);
+                assert!(text.chars().count() <= 29, "{scale} {shift}: {text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn log_grids_of_extreme_ranges_are_bounded() {
+        let ranges = [
+            (1e-300, 1e300),
+            (5e-324, f64::MAX),
+            (f64::MIN_POSITIVE, 1e-300),
+            (1e-320, 1e-310),
+            (1.0, 1.0 + f64::EPSILON),
+            (1e300, f64::MAX),
+            (1.0, 1e100),
+        ];
+        let mut grids = 0;
+        for (min, max) in ranges {
+            for height in [1.0, 3.0, 60.0, 1e4, 1e7] {
+                // Every one of these ranges has a scale; heights below a
+                // pixel per decade still draw no more than a few lines.
+                let lines = log_grid(&LogAxis {
+                    si: height > 100.0,
+                    ..log_axis(min, max, height)
+                })
+                .unwrap_or_else(|| panic!("{min}..{max} at {height}: no grid"));
+                grids += usize::from(!lines.is_empty());
+                assert!(lines.len() < 10_000, "{min}..{max} at {height}");
+                for line in &lines {
+                    assert!(line.at.is_finite() && line.at >= min, "{min}..{max}");
+                    let offset = LogScale::new(min, max, height).unwrap().offset(line.at);
+                    assert!((0.0..=height).contains(&offset), "{min}..{max} {offset}");
+                    assert_eq!(line.label.is_some(), line.major);
+                    assert!(line.label.iter().all(|text| text.chars().count() <= 29));
+                }
+            }
+        }
+        // Most of the 35 grids draw lines; the 1 px ones may draw none.
+        assert!(grids >= 29, "only {grids} grids draw lines");
+        // Ranges with no logarithmic scale have no grid.
+        for (min, max, height) in [
+            (0.0, 1.0, 60.0),
+            (-1.0, 1.0, 60.0),
+            (1.0, 1.0, 60.0),
+            (2.0, 1.0, 60.0),
+            (1.0, f64::INFINITY, 60.0),
+            (1.0, f64::NAN, 60.0),
+            (f64::NAN, 1.0, 60.0),
+            (1.0, 10.0, 0.0),
+            (1.0, 10.0, -5.0),
+            (1.0, 10.0, f64::NAN),
+            (1.0, 10.0, f64::INFINITY),
+        ] {
+            assert!(
+                log_grid(&log_axis(min, max, height)).is_none(),
+                "{min}..{max} {height}"
+            );
+        }
     }
 
     #[test]

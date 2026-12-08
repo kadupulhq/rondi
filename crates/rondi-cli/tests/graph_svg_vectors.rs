@@ -33,6 +33,11 @@ const FILE_TIME_SECS: u64 = 1_000_000_000;
 const ALL: &[&str] = &["linux-aarch64", "linux-x86_64", "macos"];
 const LINUX: &[&str] = &["linux-aarch64", "linux-x86_64"];
 
+/// Pending reasons shared by the logarithmic vectors.
+const LOG_EXTREME: &str =
+    "SV-120: grids of ranges beyond about 1e40 follow no settled rule; Rondi draws the SV-119 rows";
+const LOG_HIGH_DATA: &str = "not specified: RRDtool draws values far above a sub-decade logarithmic range at one limiting height; Rondi places each at its SV-124 position";
+
 /// Vectors Rondi's SVG renderer does not match yet, the hosts whose
 /// expectation it misses, and why. Each is still run: a pending vector
 /// that starts to match fails the test so that it is removed from here.
@@ -63,11 +68,6 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         "SV-81: an extra labelled y line in an autoscaled range",
     ),
     (
-        "svg-doc-013",
-        ALL,
-        "the logarithmic y grid is not implemented",
-    ),
-    (
         "svg-doc-014",
         ALL,
         "SV-81: an extra labelled y line at the top of an autoscaled range",
@@ -76,11 +76,6 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         "svg-doc-021",
         ALL,
         "graphs too low for labels: RRDtool labels every line and writes empty runs",
-    ),
-    (
-        "svg-area-046",
-        ALL,
-        "gradient areas under --slope-mode are not implemented",
     ),
     (
         "svg-text-058",
@@ -124,11 +119,6 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         "SV-80: host font metrics of zoomed text; Rondi follows the macOS ones",
     ),
     (
-        "svg-raxis-116",
-        ALL,
-        "SV-110: the logarithmic grid, and the right labels on it, are not drawn",
-    ),
-    (
         "svg-alty-137",
         ALL,
         "SV-30: steps of the line closer than 1/256 px are joined by RRDtool; the rule is not specified",
@@ -138,6 +128,10 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         &["linux-aarch64", "macos"],
         "SV-113: the extra labelled line of these hosts is not modelled; Rondi gives the linux-x86_64 result",
     ),
+    ("svg-log-157", ALL, LOG_HIGH_DATA),
+    ("svg-log-160", ALL, LOG_HIGH_DATA),
+    ("svg-log-175", ALL, LOG_EXTREME),
+    ("svg-log-191", ALL, LOG_EXTREME),
 ];
 
 /// The pending reason of a vector on this host.
@@ -642,7 +636,7 @@ fn svg_blob_size_is_checked() {
 #[test]
 fn svg_vectors_cover_the_specification() {
     let (table, vectors) = load();
-    assert!(vectors.len() >= 140, "only {} vectors", vectors.len());
+    assert!(vectors.len() >= 211, "only {} vectors", vectors.len());
     assert!(
         table["oracle"]
             .as_str()
@@ -665,7 +659,8 @@ fn svg_vectors_cover_the_specification() {
         "SV-23", "SV-24", "SV-25", "SV-26", "SV-30", "SV-31", "SV-32", "SV-33", "SV-34", "SV-35",
         "SV-36", "SV-40", "SV-41", "SV-42", "SV-70", "SV-71", "SV-72", "SV-73", "SV-74", "SV-90",
         "SV-92", "SV-27", "SV-103", "SV-105", "SV-106", "SV-107", "SV-108", "SV-109", "SV-110",
-        "SV-111", "SV-112", "SV-113", "SV-114", "SV-115", "SV-116",
+        "SV-111", "SV-112", "SV-113", "SV-114", "SV-115", "SV-116", "SV-119", "SV-120", "SV-121",
+        "SV-122", "SV-123", "SV-124", "SV-125",
     ] {
         assert!(rules.contains(rule), "no vector pins {rule}");
     }
@@ -888,5 +883,93 @@ fn rrdtool_reproduces_svg_vectors() {
         failures.len(),
         vectors.len(),
         failures.join("\n")
+    );
+}
+
+/// Hostile ranges, heights and gradient heights under `--logarithmic` and
+/// with gradient areas: no panic (overflow checks are on in test builds),
+/// and no coordinate in the document is infinite or NaN.
+#[test]
+fn extreme_logarithmic_and_gradient_graphs_stay_finite() {
+    let (table, _) = load();
+    let temp = tempfile::tempdir().unwrap();
+    let rondi = link_rondi(temp.path());
+    let fixture = temp.path().join("fixture");
+    setup(&rondi, &fixture, &table);
+    let base = [
+        "graph",
+        "-",
+        "--imgformat",
+        "SVG",
+        "-w",
+        "120",
+        "--start",
+        "1000000000",
+        "--end",
+        "1000001200",
+        "DEF:x=f.rrd:x:AVERAGE",
+        "DEF:y=f.rrd:y:AVERAGE",
+        "CDEF:huge=x,1e306,*",
+        "LINE1:x#ff0000",
+        "AREA:y#00ff00#0000ff:g",
+        "AREA:x#ff00ff#00ffff::STACK",
+        "LINE1:huge#000000",
+    ];
+    let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    let mut cases: Vec<Vec<String>> = Vec::new();
+    for range in [
+        "-l 1e-300 -u 1e300",
+        "-l 5e-324 -u 1e308",
+        "-l 1 -u inf",
+        "-l 1 -u nan",
+        "-l 1 -u 1",
+        "-l 10 -u 1",
+        "-l 1 -u 1.0000000000000002",
+        "-l 1e300 -u 1e301",
+        "-l 1e-320 -u 1e-310",
+    ] {
+        for height in ["10", "60", "3000"] {
+            for extra in ["", " --units=si --slope-mode"] {
+                cases.push(words(&format!(
+                    "--logarithmic -r --right-axis 1e308:1e308 {range} -h {height}{extra}"
+                )));
+            }
+        }
+    }
+    for gradient in ["inf", "-inf", "nan", "1e308", "-1e308"] {
+        for scale in ["-l 0 -u 25 -r", "--logarithmic -l 1 -u 25 -r"] {
+            let mut case = words(&format!("{scale} -h 60 --slope-mode"));
+            case.push(format!("AREA:x#ff0000#0000ff:grad:gradheight={gradient}"));
+            cases.push(case);
+        }
+    }
+    let mut documents = 0;
+    for case in &cases {
+        let output = Command::new(&rondi)
+            .args(base)
+            .args(case)
+            .current_dir(&fixture)
+            .env("TZ", "UTC")
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            matches!(output.status.code(), Some(0 | 1)) && !stderr.contains("panicked"),
+            "{case:?}: {:?} {stderr}",
+            output.status
+        );
+        let document = String::from_utf8_lossy(&output.stdout);
+        documents += usize::from(document.contains("</svg>"));
+        assert!(
+            !document.contains("nan") && !document.contains("inf"),
+            "{case:?} writes a non-finite number"
+        );
+    }
+    // Only the infinite upper limits draw nothing (graph.md GR-70).
+    assert!(
+        documents >= cases.len() - 6,
+        "{documents} of {}",
+        cases.len()
     );
 }

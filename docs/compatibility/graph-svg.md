@@ -46,15 +46,17 @@ document, ending in a line feed.
 
 ## Compatibility tests
 
-- `crates/rondi-cli/tests/data/graph_svg_vectors.json` holds 148 frozen
+- `crates/rondi-cli/tests/data/graph_svg_vectors.json` holds 214 frozen
   cases. The fixture is `f.rrd` (step 60, sources `x` = 1..20 and
   `y` = (-1)^i·10·i, row 8 unknown, as in graph.md) and an empty `e.rrd`,
   restored from XML dumps by the program under test. Most cases render
   `graph -` at `-w 120 -h 60` over 1000000000 to 1000001200, with
   `-l 0 -u 25 -r` so that the grid does not depend on the host (SV-81).
   The right-axis cases (`svg-raxis-*`) keep those limits unless they set
-  others; the `--alt-y-grid` cases (`svg-alty-*`) and the grid cases
-  (`svg-grid-*`) set their own range with `-l`, `-u` and `-r`.
+  others; the `--alt-y-grid` cases (`svg-alty-*`), the grid cases
+  (`svg-grid-*`), the logarithmic cases (`svg-log-*`, `svg-logd-*`) and
+  the gradient cases (`svg-grad-*`) set their own range with `-l`, `-u`
+  and `-r`, and the logarithmic grid cases their own height.
 - `scripts/graph-svg-vectors.py` captures the table (`write KEY`, run in
   the pinned container), records other hosts (`record-platform KEY OUT`,
   `merge-platform KEY FILE`) and writes raw outputs for analysis (`raw
@@ -180,6 +182,15 @@ For a clipped element:
   intersection of the ink box and the clip rectangle, and the element is
   written between `<g clip-path="url(#clip-N)">` and `</g>`.
 
+Consecutive clipped elements that need the same rectangle share one
+definition and one group: the group holds them all, in drawing order,
+and a new definition and group start only when the rectangle changes or
+an element drawn without a clip comes between. Two `LINE1:y` over
+`-l 0 -u 40 -r` are both in `clip-0`, and in `-l 0 -u 40 -r AREA:y#00ff00
+AREA:x#0000ff#ff0000::STACK` two consecutive gradient quads over columns
+88 to 94 share `clip-4`, while a later quad over 76 to 82 gets a new
+`clip-5` with the rectangle of `clip-3` (probes on linux-aarch64, no
+vector).
 `N` counts from 0 in drawing order. A `LINE2.5` whose path runs from x 54
 to 244 and from y 17.05 to 95 on an 80 px graph at *T* = 15 gets
 `M 52 15 L 246 15 L 246 96 L 52 96 Z M 52 15`. A `TICK` line from (55, 96)
@@ -224,8 +235,9 @@ when present):
 5. the x grid: all minor lines, then all major lines, then the x labels
    (SV-24);
 6. the y grid, with each label written just before its major line
-   (SV-24); under `--right-axis` the right-axis label of a major line
-   comes before its left label;
+   (SV-24), or just after it on a logarithmic grid (SV-121); under
+   `--right-axis` the right-axis label of a major line comes before its
+   left label;
 7. the left vertical label, then the right vertical label (SV-25);
 8. the title;
 9. the RRDtool tag (`RRDTOOL / TOBI OETIKER`, rotated, at the right
@@ -284,8 +296,9 @@ The dashed stroke has `stroke-dasharray="ON OFF"` from `--grid-dash`
 written, one whose OFF value is 0 (`1:0`, `0:0`) writes a solid line
 without `stroke-dasharray`. Which values get grid lines and labels is graph layout,
 not specified in graph.md beyond the value range: SV-101 to SV-103 give the
-automatic grids, SV-112 to SV-114 the `--alt-y-grid` one and SV-116 the
-lines just outside the graph area; the vectors pin it, and it can differ
+automatic grids, SV-112 to SV-114 the `--alt-y-grid` one, SV-116 the
+lines just outside the graph area and SV-119 to SV-122 the logarithmic
+one; the vectors pin it, and it can differ
 between hosts (SV-81, SV-113). `--right-axis` adds no grid lines, only
 labels (SV-105). `--x-grid none` and `--y-grid none`
 remove the respective lines and labels, `--no-minor` the minor lines.
@@ -365,8 +378,9 @@ Cairo `OOPS` error (unsettled 6).
 
 **SV-32** (bb; compat). `--slope-mode` moves the start of every step one
 pixel right, so the riser becomes a slope: `M 55 94.433594 L 64 94.433594
-L 65 90.175781 …` instead of `M 54 … L 64 … L 64 …`. `AREA` and gradient
-polygons follow the same points.
+L 65 90.175781 …` instead of `M 54 … L 64 … L 64 …`. `AREA` polygons
+follow the same points, and gradient areas are cut from those polygons
+as SV-125 says.
 
 **SV-33** (bb; compat). `AREA`. One filled path per run of known values,
 enclosing the steps of SV-30 and the base line. For positive values over
@@ -380,15 +394,21 @@ path follows two step outlines over the run: the *upper* edge (per column
 the higher of value and base) and the *lower* edge (the lower of the two).
 It starts at the upper edge's first point, goes down to the lower edge,
 along the lower edge to the end of the run, up to the upper edge and back
-along it, then `Z` (`svg-area-040`). Columns at either end of a run
-where value and base coincide are left out, so a run that starts with
-zeros starts at its first non-zero column. A `STACK` column is unknown
+along it, then `Z` (`svg-area-040`). Columns where value and base
+coincide are left out, so a run that starts with zeros starts at its
+first non-zero column, and such a column inside a run splits it into two
+paths (`svg-logd-192`; the gradient outline of `svg-grad-207` splits at
+the value 50 over `-l 50 -u 300 -r`, and so does the same graph's plain
+`AREA`, probe without a vector). A `STACK` column is unknown
 when its own value is unknown; an unknown value below it counts as 0
 (the same holds for stacked lines, `svg-line-034`). Values above the
 graph make the path extend past the top; the clip of SV-13 applies.
 
-**SV-34** (bb; compat). `AREA` with a second color (gradient). Each step
-of the area is its own quadrilateral
+**SV-34** (bb; compat). `AREA` with a second color (gradient). This rule
+describes the common case of positive values over a base at the graph
+bottom without `--slope-mode`; SV-125 gives the general rule, which
+reduces to this one there. Each step of the area is its own
+quadrilateral
 `M xr B L xr yt L xl yt L xl B Z M xr B`, written from the right-most step
 to the left-most within each run of known values (runs are written left
 to right), each filled with its own gradient
@@ -761,10 +781,8 @@ writes `  2.0 k` (`svg-raxis-092`).
 - `--right-axis-formatter duration` writes the right value as
   milliseconds by format-strings.md FS-40 to FS-44, by default
   `%H:%02m:%02s` (`0:00:10` for 10000, `svg-raxis-099`).
-- Under `--logarithmic` the right labels sit on the labelled lines of the
-  logarithmic grid and are the right value written `%.0e` (`2e+01` beside
-  `1e+01` for scale 2, `svg-raxis-116`). With `--units=si` they are
-  written otherwise (`   1 k` for 1000); that form was not settled.
+- Under `--logarithmic` the right labels follow SV-123 instead (`2e+01`
+  beside `1e+01` for scale 2, `svg-raxis-116`).
 
 **SV-111** (bb; compat). Right vertical label. `--right-axis-label`
 writes its text as one run in the UNIT font, rotated by
@@ -874,7 +892,7 @@ y labels of SV-25. Examples: 0..1 gives ` 0`, ` 1`; 0..13 gives `  0`,
   label room stays (`svg-alty-140`). `--right-axis` still labels the major
   lines (`-l 0 -u 25 -r -Y --y-grid 5:2 --right-axis 2:0` writes
   `    0  `, `   20  `, `   40  `; probe, no vector).
-- `--logarithmic` ignores `--alt-y-grid`.
+- `--logarithmic` ignores `--alt-y-grid` (SV-122).
 - `--right-axis` labels the same major lines (SV-105), with the minor step
   of SV-112 in SV-108 (`svg-raxis-115`).
 
@@ -925,6 +943,219 @@ no vector).
 RRDtool also stops this way for some huge finite angles (2e307, 5e307
 and 1e308, either sign, on macOS; not 1e307); where the limit lies and
 why was not settled, and Rondi draws those labels.
+
+## 8d. Logarithmic y grid
+
+`--logarithmic` (`-o`) replaces the automatic linear grid of SV-102 and
+the labels of SV-103. In this section *lo* and *hi* are the value range
+(`value_min`, `value_max`, graph.md GR-72), *h* is `graph_height` and
+*p* = *h* / (log10 *hi* − log10 *lo*) is the number of pixels per
+decade. A *decade line* is a value 10^*e* for an integer *e*; a
+*mantissa line* is *m*·10^*e* for a digit *m* from 1 to 9. All the
+`svg-log-*` vectors are identical on the three hosts.
+
+**SV-119** (bb; compat). Rows. The grid is the first row of this table
+whose condition holds:
+
+| Row | Condition | Major (labelled) lines | Minor lines |
+|---|---|---|---|
+| A | *p*·log10(10/9) ≥ 16, so *p* ≥ 349.67 | *m* = 1 to 9 | none |
+| B | *p*·log10(10/8) ≥ 16, so *p* ≥ 165.10 | *m* = 1, 2, 4, 6, 8 | *m* = 3, 5, 7, 9 |
+| C | *p*·log10(10/7) ≥ 16, so *p* ≥ 103.29 | *m* = 1, 2, 5, 7 | *m* = 3, 4, 6, 8, 9 |
+| D | *p*·log10 2 ≥ 16, so *p* ≥ 53.1508 | *m* = 1, 5 | *m* = 2, 3, 4, 6, 7, 8, 9 |
+| E | *p* ≥ 24 | *m* = 1 (every decade) | *m* = 2 to 9 |
+| F | otherwise | every *S*-th decade line (SV-120) | every (*S*/3)-th decade line between them |
+
+In rows A to E the lines are the mantissa lines of every decade with the
+listed digits. Each of rows A to D thus needs 16 pixels between its largest
+major digit and the next power of ten. In row F, *S* is the smallest
+multiple of 3 with *S*·*p* ≥ 24: 3 for 8 ≤ *p* < 24, 6 for 4 ≤ *p* < 8,
+9 from 24/9, 12 from 2, 15 from 1.6, 18 from 24/18, and so on. The
+boundaries were bisected over the pixels per decade: D at 53.1509 and E
+at 53.1507, C at 103.3 and D at 103.28, B at 165.11 and C at 165.09, A
+at 349.67 and B at 348, E at 24 and *S* = 3 at 23.99, and *S* = 3 at 8
+and 6 at 7.99; the other probes (*p* = 4 and 3.99, 2.67 and 2.66, 2 and
+1.99, 1.34 and 1.33, 1 and 0.99, 0.5 and 0.49) agree with the rule for
+*S*. Which side an exact boundary falls on is not known. The row depends on nothing but
+*p*: neither the axis font (`--font AXIS:12:` draws the same lines,
+probe) nor `--base` changes it. Examples at 60 px unless given: 1..10^6
+is row F with *S* = 3 (*p* = 10, `svg-log-149`), 1..10^12 *S* = 6
+(`-150`), 1..10^30 *S* = 12 (`-151`); 1..10^6 is F at 143 px
+(*p* = 23.83, `-153`), E at 150 px (`-152`) and D at 400 px (`-154`);
+1..316 at 300 px is C (`-155`), 1..10 at 200 px B (`-156`) and 0.8..1.6
+at 200 px A (majors 0.8, 0.9 and 1, `-157`).
+
+**SV-120** (bb; compat). Which lines. In row F let *c* = ⌈log10 *lo*⌉
+and *r* the remainder of *c* divided by *S* with the sign of *c* (so −8
+leaves −2 for *S* = 3). The major lines are the decade lines 10^(*M* +
+*kS*) for every integer *k*, with *M* = *c* + |*r*|, and the minor lines
+the decade lines *S*/3 and 2*S*/3 decades above each major line. Above 1
+the majors therefore depend on *lo* and are not multiples of *S*:
+100..10^8 has majors 10^4 and 10^7 (`svg-log-163`), 3..3·10^6 has 10^2
+and 10^5 (`-164`), 1e-8..1e-2 has 1e-6 and 1e-3 (`-165`) and 10..10^13
+(*S* = 6) has 10^2 and 10^8 (`-166`).
+
+A line of value *v* is drawn when *v* ≥ *lo* and its position
+*y* = *B* − (log10 *v* − log10 *lo*)·*p* lies at least half a pixel
+below the top, *y* ≥ *T* + 0.5 (bisected to 0.01 px); *y* is rounded as
+SV-12 says. Unlike the linear grids (SV-116), no line outside the graph
+area is drawn, a line exactly at *lo* is, and a line less than half a
+pixel below *T* is not: over 1..10^6 at 60 px the line 10^6 on *T* is not
+drawn (`svg-log-149`), over 1..1.1·10^6 it is not (0.41 px below *T*,
+`-167`) and over 1..1.2·10^6 it is (0.78 px, `-168`); 2.0001..1000 does
+not draw the minor line 2, just below *lo* (`-169`),
+and 1..2070 at 120 px draws the minor line 2000, 0.54 px below *T*
+(`-170`). Sub-decade ranges draw the lines of their row that fall
+inside, and a range that holds none draws no y line or label at all:
+2..9 (row D) the
+major 5 and the minors 2, 3, 4, 6, 7 and 8, 3..7 the major 5 and the
+minors 3, 4 and 6, 1.1..1.9 (row B) nothing, 7..13 (row B) the majors 8 and 10
+and the minors 7 and 9, 0.03..0.07 the major 0.05 and the minors 0.03, 0.04 and 0.06
+(`svg-log-158` to `-162`). An autoscaled range (graph.md GR-72) follows the same rules
+(`-190`).
+
+For ranges reaching beyond about 10^40 or below about 10^−40 the grid
+follows no rule found: 1..10^60 at 600 px (*S* = 3) draws the majors only
+up to 10^39 and the minors up to 10^41 (`svg-log-191`), 1e100..1e106 a
+single major labelled `1e+103` slightly off its position (`-175`), and
+ranges near 10^±300 draw lines and labels at unrelated positions
+(probes). The two vectors pin the first two cases; see Unsettled
+questions.
+
+**SV-121** (bb; compat). Order and labels. The lines are written in
+increasing value, major by major: for each major line in turn, the
+major line when it is drawn, then its labels, then the drawn minor lines
+between the previous major line and this one, in increasing value. The
+walk goes on to the first major line above the range, which is not
+drawn, so that the minor lines below it are. Over 1..10^6 at 60 px the
+order is the major 1 and its label, the major 1000 and its label, then
+the minors 10, 100, 10^4 and 10^5 (`svg-log-149`); in row D it is 1, 5,
+2, 3, 4, 10, 6, 7, 8, 9, 50, … (`-154`). Each label is written just
+after its line, not before it as on the linear grids (SV-20); the right
+label comes before the left one (SV-123). Every drawn major line is
+labelled and no minor line is. The strokes are those of SV-24.
+
+The left label is the line's value written with C's `%.0e` (`1e+00`,
+`5e-02`, `1e+103`). With `--units=si` it is instead the value divided by
+1000^*n*, *n* = ⌊log10(*v*)/3⌋, written `%3.0f`, then a space and the
+prefix of *n* from the table of SV-103, a space for *n* = 0 and `?`
+beyond `y` and `Y`, the value still divided: `  1  `, `  5  `, ` 10  `,
+`  1 k`, `100 k`, `  1 Y` for 10^24, `  1 ?` for 10^27 and 10^−30
+(`svg-log-171` to `-174`), and `500 m` for 0.5 (probe, no vector). Labels are placed as the y labels of
+SV-25, so `1e+103` starts 6 px left of `1e+00`.
+
+**SV-122** (bb; compat). Options. Under `--logarithmic`,
+`--alt-y-grid` (SV-115), `--units-exponent`, `--no-minor`, `--y-grid
+step:factor`, `--base 1024` and `--left-axis-format` change neither the
+lines nor the labels (`svg-log-176` to `-179`; with `--base 1024
+--units=si` 1000 is still `  1 k`). `--y-grid none` removes every line
+and label, and the label room with them (`-180`).
+
+**SV-123** (bb; compat). Right axis. Under `--logarithmic` every drawn
+major line gets a right label at *R* + 7 on the baseline of its left
+label (SV-105), written just before the left label. Its value is *r* =
+*v*·*s* + *k* (SV-106) and its text, each label taking its own
+magnitude (SV-108 does not apply):
+
+- with `--right-axis-format f`: *r* written with *f* as SV-110 says,
+  also with `--units=si` (`%.2lf` gives `1.00` and `1000.00`,
+  `svg-log-188`);
+- otherwise without `--units=si`: *r* written `%.0e` (`2e+00` and
+  `2e+03` for scale 2, `4e+00` and `-1e+03` for `-1:5`; `-181`, `-182`);
+- otherwise: *r* divided by 1000^*n*, *n* = ⌊log10 |*r*| / 3⌋ (0 when
+  *r* is 0), written `%4.0f`, then a space and the prefix of *n* from the
+  table of SV-107 (`a` to `E` for −6 to 6, a space for 0, `?` for any
+  other power), not the longer table of the left labels (`   1 k` and
+  `   1 M` for scale 1000, `   0  ` and ` 999  ` for
+  `1:-1`, `1000 m` and `1000  ` for scale 0.9999, `  -2  ` and `  -2 k`
+  for scale −2.5, `   1 ?` for scale 10^30; `-183` to `-187`). Over
+  1e-24..1e-15 the right labels of 1e-22 and 1e-21 are ` 100 ?` and
+  `   1 ?` beside the left `100 y` and `  1 z`, over 1e18..1e26 that of
+  1e21 is `   1 ?` beside `  1 Z`, and with scale −1 over 1e-20..1e-3
+  that of 1e-19 is `-100 ?` (`svg-log-212` to `-214`).
+
+`--right-axis-formatter timestamp` and `duration` and
+`--right-axis-range` are ignored: the labels are written as above
+(`svg-log-189`).
+
+SV-119 to SV-121 reproduce the lines, their positions, their order and
+the left labels of 139 of 140 random ranges between 10^−30 and 10^49 at
+30 to 400 px, with and without `--units=si` (probes on macOS); the
+exception reaches past 10^41 (SV-120).
+
+## 8e. Logarithmic data and gradient outlines
+
+**SV-124** (bb; compat). Data under `--logarithmic`. A value *v* is
+placed at *B* − (log10 *v* − log10 *lo*)·*p* (SV-119), and every value
+below *lo*, whether positive, zero or negative, at *B* itself, not below
+it as on a linear scale. A `LINE` therefore runs along *B* through such
+values without a break (only unknown values break it), and the base of
+an `AREA`, the value 0, is *B*; columns whose value and base both lie on
+*B* are left out as SV-33 says (`svg-logd-192` to `-194`: `y` over
+1..250, `x` over 3..25, and a `CDEF` of zeros). Stacked elements add the
+values first and place the sum the same way (`-195`). Values above *hi*
+lie above *T* and are clipped (SV-13, `-196`). An `HRULE` at 0 or below
+*lo* draws no stroke, one inside the range is at its logarithmic
+position (`-195`). Gradient areas are cut from the resulting outline
+(SV-125, `-197`).
+
+**SV-125** (bb; compat). Gradient quads. An `AREA` with a second color
+is drawn from the outline that the same `AREA` without the second color
+would have (SV-33, with the slopes of SV-32 under `--slope-mode` and the
+placement of SV-124 under `--logarithmic`). Let one closed subpath of
+that outline be the points *P*0, *P*1, …, *P*n−1 as written, and let
+*ref* be the y of *P*1, the first point after the start. The segments
+(*P*1, *P*2), …, (*P*n−2, *P*n−1) and then (*P*n−1, *P*0′), where *P*0′
+is *P*0 moved one pixel right, are taken in this order. Each segment
+from (*xa*, *ya*) to (*xb*, *yb*) with *xa* ≠ *xb* and *yb* ≠ *ref* is
+written as the fill
+
+```
+M xa ref L xa yb L xb yb L xb ref Z M xa ref
+```
+
+with its own gradient (SV-34) from x1 = *xa* to x2 = *xb*. With *c* =
+(*ya* + *yb*)/2 computed from the value positions before the rounding of
+SV-12, the gradient's y1 and y2 are *c* + *g* and *c* for *g* > 0, *ref*
+and *c* for *g* = 0, and *ref* and *ref* + *g* for *g* < 0. Each quad is
+an element of its own for the clip rule of SV-13: its own ink box decides
+whether it is written as is, not written (a quad wholly outside the clip
+rectangle, `svg-grad-207`, `-208`) or clipped, and consecutive quads that
+need the same clip rectangle share one clip group as SV-13 says.
+
+Consequences:
+
+- For positive values over a base at the graph bottom, *ref* is *B* and
+  the quads are the steps from right to left of SV-34.
+- Under `--slope-mode` each step and each one-pixel slope between two
+  steps is a quad; a slope's quad is as high as the slope's second point
+  in outline order and its gradient is anchored at the mean of both
+  ends: the slope from (89, 58.199219) to (88, 59.800781) is
+  `M 89 75 L 89 59.800781 L 88 59.800781 L 88 75` with y2 = 59
+  (`svg-area-046`, `svg-grad-203`; more slopes in `svg-grad-199`, `-202`
+  and `-211`).
+- With values below the base the outline runs along the lower edge
+  first (SV-33), so those quads come first, from left to right and
+  hanging down from *ref*, then the quads of the upper edge from right to
+  left (`svg-grad-198`).
+- *ref* is the lower point of the run's first column, not the base: a
+  run that starts with a value below the base hangs all its quads from
+  that value (y 49 for a base at 45 in the second run of `svg-grad-198`),
+  including quads for the base line itself.
+- For `STACK` the lower edge is the previous element's values, so its
+  steps get quads too, all hanging from the stack's lower point in the
+  first column (`svg-grad-204` to `-206`).
+- A range whose base lies above the graph (−300..−50) or below it
+  (50..300) cuts the same way; in the second case only the quads that
+  reach into the clip rectangle are written (`svg-grad-207` to `-209`).
+- Equal neighbouring values make one segment, as in the plain outline
+  (`svg-grad-210`).
+
+This model reproduces every gradient quad and gradient vector of 45
+probe graphs (all values, negative values, `STACK` of areas and lines,
+`--logarithmic`, ranges above and below the base, *g* of 50, 30, 0, −10
+and −20, with and without `--slope-mode`), compared against the plain
+`AREA` of the same graph.
 
 ## 9. Platform variation
 
@@ -988,17 +1219,29 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 127 of the 144 SVG vectors on macOS and on
-Linux x86_64 and 124 on Linux aarch64. Glyph outlines come from the
+the shared layout and matches 192 of the 210 SVG vectors on macOS and on
+Linux x86_64 and 189 on Linux aarch64. Glyph outlines come from the
 built-in 8×8 bitmap face. The right axis (SV-27, SV-105 to SV-111),
-`--alt-y-grid` (SV-112 to SV-115) and the lines within half a pixel
-outside the graph (SV-116) are drawn; the left vertical label is turned
+`--alt-y-grid` (SV-112 to SV-115), the lines within half a pixel
+outside the graph (SV-116), the logarithmic grid and its right labels
+(SV-119 to SV-123), data under `--logarithmic` (SV-124) and gradient
+areas (SV-125) are drawn; the left vertical label is turned
 by `--vertical-label-angle` with the rotation of SV-111 about its SV-25
 anchor (`svg-raxis-107`). Of these rules Rondi does not reproduce the
 extra labelled line of SV-113 on Linux aarch64 and macOS (it draws the
 Linux x86_64 result, `svg-alty-144`), the offset of about 0.002 px of
 glyph origins at angles other than multiples of 90° (SV-111,
-`svg-raxis-109`), or the right labels of the logarithmic grid (SV-110).
+`svg-raxis-109`), or the logarithmic grids of ranges beyond about
+10^±40, where it draws the lines SV-119 and SV-120 give
+(`svg-log-175`, `-191`). Values far above a logarithmic range shorter
+than a decade are placed as SV-124 says, while RRDtool draws them at one
+limiting height that is not specified (`svg-log-157`, `-160`). A
+`gradheight` of NaN is taken as 0 and an infinite one as the largest
+double, so that no gradient end is infinite; RRDtool was not probed there.
+Rondi writes each clipped element in a clip group of its own, with its own
+definition, where RRDtool shares one between consecutive elements with
+the same rectangle (SV-13); the shapes, their order and their gradients
+are the same.
 Rondi writes the blank and off-image label glyphs that RRDtool leaves out
 (SV-117), and draws no y grid where an extreme `--units-exponent` or a
 range near the smallest double makes the steps of SV-112 not finite.
@@ -1008,18 +1251,15 @@ of 10 also with `--base 1024`, where RRDtool steps by 512 over 0..3000.
 `--left-axis-format` is applied only under `--alt-y-grid`, and the
 `timestamp` and `duration` left formatters are not. Not
 implemented yet (those the vectors exercise are pending in the replay test
-with their reason): the
-logarithmic grid, explicit `--x-grid` specs and the month and year rows of
-the automatic x grid, gradient areas under `--slope-mode`, Pango markup
+with their reason): explicit
+`--x-grid` specs and the month and year rows of
+the automatic x grid, Pango markup
 weights, fonts named by `--font` or `RRD_DEFAULT_FONT` (SV-83), the
 per-host metrics of zoomed text (SV-80) and the extra y labels of SV-81
 and SV-102, and the joining of line steps closer than 1/256 px that
-RRDtool shows over large ranges (`svg-alty-137`, not specified). Data under `--logarithmic` are placed on the logarithmic
-scale but the grid stays linear; values of 0 or below leave a gap and an
-AREA stands on the graph bottom (neither probed against RRDtool). The grid follows the local time offset
+RRDtool shows over large ranges (`svg-alty-137`, not specified). The grid follows the local time offset
 at the start of the graph through the whole range, so lines after a
-daylight saving change move by the change. The gradient areas of SV-34
-stand on the graph bottom also for `STACK`, which no vector covers. A `--y-grid` of more than 65535 lines is not drawn.
+daylight saving change move by the change. A `--y-grid` of more than 65535 lines is not drawn.
 
 ## Unsettled questions
 
@@ -1048,8 +1288,17 @@ stand on the graph bottom also for `STACK`, which no vector covers. A `--y-grid`
    the extra labelled line of SV-113 on each host.
 9. **Vertical labels under a north legend** (SV-111): the 17 px offset
    is observed, not explained, and was not probed with a title.
-10. **Right labels under `--logarithmic --units=si`** (SV-110).
+10. **Logarithmic grids of extreme ranges** (SV-120): ranges reaching
+    beyond about 10^40 or below about 10^−40 draw truncated or misplaced
+    lines; no rule was found, and two vectors pin examples. Which side of
+    the row boundaries of SV-119 an exact value falls on is not known.
 11. **Exactly half a pixel** (SV-116): which side the limit falls on.
+12. **A logarithmic line at the lower limit** (SV-120): with an inexact
+    limit the line *m*·10^*e* = *lo* follows no rule found. At 400 px over
+    *lo*..100·*lo* RRDtool draws no bottom line for `-l 5e-6` and
+    `-l 7e-6` and draws it for `-l 3e23` (probes on linux-aarch64, no
+    vector); Rondi compares *m*·10^*e*, computed with `pow`, with *lo*,
+    which agrees for the first two and not for `3e23`.
 
 ## Feasibility of a pure Rust implementation
 

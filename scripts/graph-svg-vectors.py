@@ -298,6 +298,10 @@ def cases() -> list[dict]:
          'inspect': ['c.png']})
     right_axis_cases()
     alt_y_grid_cases()
+    log_grid_cases()
+    log_data_cases()
+    gradient_cases()
+    log_right_prefix_cases()
     for number, entry in enumerate(CASES, 1):
         entry['id'] = f'svg-{entry["group"]}-{number:03d}'
     return CASES
@@ -414,6 +418,132 @@ def alt_y_grid_cases() -> None:
     svg('grid', 'SV-116', line, '-l', '0', '-u', '9.92', '-r', lim=False)
     svg('grid', 'SV-116', line, '-l', '0', '-u', '9.91', '-r', lim=False)
     svg('grid', 'SV-103', line, '-l', '0', '-u', '3e21', '-r', lim=False)
+
+
+def log_grid_cases() -> None:
+    """The logarithmic y grid (SV-119 to SV-123), appended so that the ids
+    above stay stable. Each case fixes its range with --rigid."""
+    line = 'LINE1:x#ff0000'
+
+    def log(rules: str, low: str, high: str, *args: str,
+            height: str = '60') -> None:
+        svg('log', rules, line, '--logarithmic', '-l', low, '-u', high, '-r',
+            *args, lim=False, size=['-w', '120', '-h', height])
+
+    # Rows by pixels per decade (SV-119).
+    log('SV-119 SV-121', '1', '1e6')
+    log('SV-119 SV-121', '1', '1e12')
+    log('SV-119 SV-120', '1', '1e30')
+    log('SV-119', '1', '1e6', height='150')
+    log('SV-119', '1', '1e6', height='143')
+    log('SV-119', '1', '1e6', height='400')
+    log('SV-119', '1', '316', height='300')
+    log('SV-119', '1', '10', height='200')
+    log('SV-119', '0.8', '1.6', height='200')
+    # Sub-decade ranges and the alignment of the major lines (SV-120).
+    log('SV-120', '2', '9')
+    log('SV-120', '3', '7')
+    log('SV-120', '1.1', '1.9')
+    log('SV-120', '7', '13')
+    log('SV-120 SV-121', '0.03', '0.07')
+    log('SV-120', '100', '1e8')
+    log('SV-120', '3', '3e6')
+    log('SV-120', '1e-8', '1e-2')
+    log('SV-120', '10', '1e13')
+    # The ends of the range (SV-120).
+    log('SV-120', '1', '1.1e6')
+    log('SV-120', '1', '1.2e6')
+    log('SV-120', '2.0001', '1000', height='120')
+    log('SV-120', '1', '2070', height='120')
+    # Labels (SV-121).
+    log('SV-121', '1e-18', '1e18', '--units=si', height='400')
+    log('SV-121', '1', '1e6', '--units=si', height='400')
+    log('SV-121', '1e24', '1e30', '--units=si')
+    log('SV-121', '1e-30', '1e-24', '--units=si')
+    log('SV-120 SV-121', '1e100', '1e106')
+    # Options without effect, or with another one (SV-122).
+    log('SV-122', '1', '1e6', '--alt-y-grid')
+    log('SV-122', '1', '1e6', '--units-exponent', '3', '--no-minor')
+    log('SV-122', '1', '1e6', '--y-grid', '2:3', '--base', '1024',
+        '--units=si')
+    log('SV-122', '1', '1e6', '--left-axis-format', '%.1lf')
+    log('SV-122', '1', '1e6', '--y-grid', 'none')
+    # The right axis (SV-123).
+    log('SV-123', '1', '1e6', '--right-axis', '2:0')
+    log('SV-123', '1', '1e6', '--right-axis', '-1:5')
+    log('SV-123', '1', '1e6', '--right-axis', '1000:0', '--units=si')
+    log('SV-123', '1', '1e6', '--right-axis', '1:-1', '--units=si')
+    log('SV-123', '1', '1e6', '--right-axis', '0.9999:0', '--units=si')
+    log('SV-123', '1', '1e6', '--right-axis', '-2.5:0', '--units=si')
+    log('SV-123', '1', '1e6', '--right-axis', '1e30:0', '--units=si')
+    log('SV-123', '1', '1e6', '--right-axis', '1:0',
+        '--right-axis-format', '%.2lf')
+    log('SV-123', '1', '1e6', '--right-axis', '1000:0',
+        '--right-axis-formatter', 'duration', '--right-axis-range', '0:10')
+    # Autoscaled (graph.md GR-72) and an unsettled extreme range.
+    svg('log', 'SV-119 SV-120', line, '--logarithmic', lim=False)
+    log('SV-120', '1', '1e60', height='600')
+
+
+def log_data_cases() -> None:
+    """Data under --logarithmic (SV-124)."""
+    def log(low: str, high: str, *args: str) -> None:
+        svg('logd', 'SV-124', '--logarithmic', '-l', low, '-u', high, '-r',
+            *args, lim=False)
+
+    log('1', '250', 'LINE1:y#ff0000', 'AREA:y#00ff0080')
+    log('3', '25', 'LINE1:x#ff0000', 'AREA:x#00ff0080')
+    log('3', '25', 'CDEF:z=x,5,GT,x,0,IF', 'LINE1:z#ff0000')
+    log('1', '250', 'AREA:y#00ff00', 'AREA:x#0000ff::STACK',
+        'LINE1:x#ff0000::STACK', 'HRULE:0#ff00ff', 'HRULE:0.5#00ffff',
+        'HRULE:5#888888')
+    log('3', '10', 'LINE1:x#ff0000', 'AREA:x#00ff0080', '--slope-mode')
+    svg('logd', 'SV-124 SV-125', '--logarithmic', '-l', '1', '-u', '25',
+        '-r', 'AREA:x#ff0000#0000ff:grad', '--slope-mode', lim=False)
+
+
+def gradient_cases() -> None:
+    """Gradient areas over the AREA outline (SV-125)."""
+    def grad(*args: str) -> None:
+        svg('grad', 'SV-125', *args, lim=False)
+
+    mixed = ['-l', '-200', '-u', '200', '-r']
+    grad(*mixed, 'AREA:y#ff0000#0000ff:grad')
+    grad(*mixed, 'AREA:y#ff0000#0000ff:grad', '--slope-mode')
+    grad(*mixed, 'AREA:y#ff000080#0000ff:grad:gradheight=0', '--slope-mode')
+    grad(*mixed, 'AREA:y#ff0000#0000ff40:grad:gradheight=-20')
+    grad('-l', '0', '-u', '25', '-r', 'CDEF:d=25,x,-',
+         'AREA:d#ff0000#0000ff:grad', '--slope-mode')
+    grad('-l', '0', '-u', '25', '-r', 'AREA:x#ff0000#0000ff:grad:gradheight=0',
+         '--slope-mode')
+    grad('-l', '0', '-u', '50', '-r', 'AREA:x#00ff00:a',
+         'AREA:x#ff0000#0000ff:grad:STACK')
+    grad('-l', '0', '-u', '50', '-r', 'AREA:x#00ff00:a',
+         'AREA:x#ff0000#0000ff:grad:STACK', '--slope-mode')
+    grad(*mixed, 'AREA:x#00ff00', 'AREA:y#ff0000#0000ff:grad:STACK',
+         '--slope-mode')
+    grad('-l', '50', '-u', '300', '-r', 'AREA:y#ff0000#0000ff:grad')
+    grad('-l', '50', '-u', '300', '-r', 'AREA:y#ff0000#0000ff:grad',
+         '--slope-mode')
+    grad('-l', '-300', '-u', '-50', '-r', 'AREA:y#ff0000#0000ff:grad',
+         '--slope-mode')
+    grad(*mixed, 'CDEF:c=y,20,/,FLOOR,20,*', 'AREA:c#ff0000#0000ff:grad',
+         '--slope-mode')
+    grad('-l', '0', '-u', '10', '-r', 'AREA:x#ff0000#0000ff:grad',
+         '--slope-mode')
+
+
+def log_right_prefix_cases() -> None:
+    """The SI prefixes of the right labels of a logarithmic grid (SV-123),
+    which stop at `a` and `E` while the left ones go on to `y` and `Y`."""
+    def log(low: str, high: str, height: str, scale: str) -> None:
+        svg('log', 'SV-121 SV-123', 'LINE1:x#ff0000', '--logarithmic', '-l',
+            low, '-u', high, '-r', '--right-axis', scale, '--units=si',
+            lim=False, size=['-w', '120', '-h', height])
+
+    log('1e-24', '1e-15', '250', '1:0')
+    log('1e18', '1e26', '250', '1:0')
+    log('1e-20', '1e-3', '500', '-1:0')
 
 
 # ------------------------------------------------------- normalization
