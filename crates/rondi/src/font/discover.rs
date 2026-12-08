@@ -122,8 +122,8 @@ pub(super) struct FaceInfo {
 /// The limits one search has used.
 #[derive(Default)]
 pub(super) struct Search {
-    entries: usize,
-    bytes: u64,
+    pub(super) entries: usize,
+    pub(super) bytes: u64,
 }
 
 impl Search {
@@ -133,7 +133,7 @@ impl Search {
     }
 
     /// Adds the regular files under `root` that may hold a face to `files`.
-    fn walk(&mut self, root: &Path, files: &mut Vec<PathBuf>) {
+    pub(super) fn walk(&mut self, root: &Path, files: &mut Vec<PathBuf>) {
         let (Some(parent), Some(name)) = (root.parent(), root.file_name()) else {
             return;
         };

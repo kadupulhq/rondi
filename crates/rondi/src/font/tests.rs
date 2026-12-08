@@ -144,6 +144,61 @@ fn the_builtin_face_has_the_published_metrics() {
     assert_eq!(face.outline('A', 8.0), None);
 }
 
+/// What the default-face search saw, for a failure message.
+fn search_report(stock: &str) -> String {
+    let mut report = format!(
+        "default face loaded: {}, failed since: {:?}\n",
+        default_face().loaded.is_some(),
+        default_face()
+            .loaded
+            .as_ref()
+            .map(|loaded| loaded.failed.load(Ordering::Relaxed))
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let found = discover::default_face_file();
+        report += &format!("search found: {found:?}\n");
+        if let Some((path, index)) = &found {
+            report += &format!(
+                "loading it: {:?}\n",
+                Face::load_file(path, *index).map(|_| ())
+            );
+        }
+        report += &format!(
+            "loading {stock}: {:?}\n",
+            Face::load_file(std::path::Path::new(stock), 0).map(|_| ())
+        );
+        for root in ["/usr/share/fonts", "/usr/local/share/fonts"] {
+            let mut search = discover::Search::default();
+            let mut files = Vec::new();
+            search.walk(std::path::Path::new(root), &mut files);
+            report += &format!(
+                "{root}: {} entries, {} candidate files\n",
+                search.entries,
+                files.len()
+            );
+        }
+        let mut path = std::path::PathBuf::new();
+        for component in std::path::Path::new(stock).components() {
+            path.push(component);
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) => {
+                    report += &format!(
+                        "{}: mode {:o} uid {} link {}\n",
+                        path.display(),
+                        meta.mode(),
+                        meta.uid(),
+                        meta.file_type().is_symlink()
+                    )
+                }
+                Err(error) => report += &format!("{}: {error}\n", path.display()),
+            }
+        }
+    }
+    report
+}
+
 #[test]
 fn the_default_face_keeps_the_published_metrics() {
     // DejaVu Sans Mono and Menlo carry the metrics GR-60 was fitted to, so
@@ -156,7 +211,11 @@ fn the_default_face_keeps_the_published_metrics() {
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
     };
     if std::path::Path::new(stock).is_file() {
-        assert!(!face.is_builtin(), "{stock} is installed but not used");
+        assert!(
+            !face.is_builtin(),
+            "{stock} is installed but not used\n{}",
+            search_report(stock)
+        );
     }
     let builtin = Face::builtin();
     let mut size = 1.0;
