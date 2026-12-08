@@ -360,8 +360,9 @@ CF:
   candidate slot even when only part of it overlaps the target row. The
   divisor is that product as an integer kept to its low 32 bits, read as a
   signed number: 1073741833 known values in 60-second slots divide by
-  540, not 64424509980. Only the long ranges of TM-76 and slots of 2^31
-  seconds or more reach this.
+  540, not 64424509980. RRDtool reaches this with the long ranges of
+  TM-76 (which Rondi refuses past its read budget, TM-77) and with slots
+  of 2^31 seconds or more.
 - MIN and MAX: the smallest or largest known value.
 - LAST: the last known value in the range's reading order, which with the
   wrap of TM-41 is not always the newest.
@@ -884,17 +885,22 @@ whose archive row pointer leads outside it` and leaves the file unchanged
 (`COMPATIBILITY_DEFECTS.md` ID-009; vectors `439`, `440`, `442` and `443`,
 expectation `clean-error`).
 
-A range or fold that would read more rows than the archive holds and more
-than the file holds 8-byte values is refused the same way, with `tune
-cannot change the structure of a file whose archive row pointer would read
-more rows than the archive holds`, before any row is read. RRDtool reads
-them all: a fold of 2^31 − 7 rows took 14 seconds for one added archive
-on a 1.7 KB two-source file on macOS arm64, and every further source and
-added archive adds as much, so a small file can hold the command for
-minutes. Ranges of a valid file never exceed the row count, and the
-refusal is part of ID-009 (vectors `433` to `436`, whose folds run about a
-hundred passes over a 10-row archive in a file of about 200 values,
-expectation `clean-error`).
+Ranges and folds longer than their archive also have a read budget:
+together, over the whole command, they may read at most as many rows as
+the file holds 8-byte values. Ranges of a valid file are never longer than
+the archive, so they do not count. A range or fold that would exceed the
+budget is refused before any of its rows is read, with `tune cannot change
+the structure of a file whose archive row pointers would read more rows
+than the file holds` and the file unchanged. RRDtool reads every row: a
+fold of 2^31 − 7 rows took 14 seconds for one added archive on a 1.7 KB
+two-source file on macOS arm64, every further source and added archive
+adds as much, and a file with many sources makes even short folds add up,
+so a small file can hold the command for minutes. The refusal is part of
+ID-009 (vectors `433` to `436`, whose folds run about a hundred passes
+over a 10-row archive in a file of about 200 values, expectation
+`clean-error`). Pointers a little past the row count or a little below
+zero stay within the budget (vectors `409` to `431`); in 250 further
+random files two were refused by it.
 
 ## Summary by class
 
@@ -1005,7 +1011,8 @@ also runs every case live against the pinned RRDtool build.
   when the file is padded with zeros) or before its start (on Linux
   aarch64 the four of those tried die from SIGSEGV). On
   the vectors the Linux aarch64 image differs from macOS only in the
-  AVERAGE rounding of TM-43 (overrides for `415`, `427` and `436`) and the
+  AVERAGE rounding of TM-43 (overrides for `415` and `427`, and for `436`,
+  which only the live RRDtool replay uses now that Rondi refuses it) and the
   x86_64 image also in its NaN sign (TM-29) and TM-24's masked bytes.
   `scripts/gen-tune-modify-vectors.py overrides --platform linux`, run in a
   Linux container with the pinned build, records the Linux overrides.

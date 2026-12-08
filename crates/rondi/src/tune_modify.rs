@@ -176,7 +176,11 @@ fn restructure(
         Some(factor) => model.rotated()?.stretched(factor)?,
         None => model,
     };
-    model.apply(&plan, max_bytes, input)?.to_bytes(max_bytes)
+    let input = Input {
+        bytes: input,
+        extra_reads: std::cell::Cell::new(0),
+    };
+    model.apply(&plan, max_bytes, &input)?.to_bytes(max_bytes)
 }
 
 fn invalid(message: &str) -> StoreError {
@@ -307,7 +311,9 @@ struct Archive {
     /// row count (TM-76).
     cur_row: u64,
     /// Byte offset of the first row in the file the archive was read from;
-    /// 0 for an archive built in memory.
+    /// 0 for an archive built in memory. The stretched archives of a
+    /// `--step` change keep it, but their pointers are then on their last
+    /// row, so nothing outside them is read.
     rows_at: usize,
     /// Rows in storage order, one value per data source, as raw bits so
     /// copied NaNs keep their sign and payload.
@@ -734,7 +740,7 @@ impl Model {
         target: Classic,
         ranges: &[(usize, RowRange)],
         source: usize,
-        image: &[u8],
+        input: &Input,
     ) -> Result<Option<f64>, StoreError> {
         let sources = self.sources.len();
         for (index, range) in ranges {
@@ -745,9 +751,9 @@ impl Model {
             // range can hold close to 2^31 rows (TM-76), so they are not
             // collected.
             let mut folded: Option<(f64, i128)> = None;
-            let range = range.bounded(read_budget(archive, image))?;
+            let range = input.charge(*range, archive.rows())?;
             for row in range.rows(archive.rows()) {
-                let value = archive.read(row, source, sources, image)?;
+                let value = archive.read(row, source, sources, input.bytes)?;
                 if value.is_nan() {
                     continue;
                 }
@@ -797,7 +803,7 @@ impl Model {
         count: u64,
         columns: &[Option<usize>],
         out: &mut Vec<u64>,
-        image: &[u8],
+        input: &Input,
     ) -> Result<(), StoreError> {
         let nan = unknown();
         // TM-38, TM-69: Holt-Winters targets are not filled.
@@ -824,7 +830,7 @@ impl Model {
                 .collect();
             for column in columns {
                 let value = match column.zip(classic) {
-                    Some((source, classic)) => self.fill_value(classic, &ranges, source, image)?,
+                    Some((source, classic)) => self.fill_value(classic, &ranges, source, input)?,
                     None => None,
                 };
                 out.push(value.map_or(nan, f64::to_bits));
@@ -862,7 +868,7 @@ impl Model {
 
     /// Applies a validated plan, producing the rewritten file (TM-20 to
     /// TM-48). `image` is the file the model was read from (TM-76).
-    fn apply(&self, plan: &Plan, max_bytes: usize, image: &[u8]) -> Result<Self, StoreError> {
+    fn apply(&self, plan: &Plan, max_bytes: usize, input: &Input) -> Result<Self, StoreError> {
         let input_sources = self.sources.len();
         let (columns, sources) = self.output_sources(plan);
         let width = sources.len();
@@ -939,7 +945,7 @@ impl Model {
                     *new_rows - old_rows,
                     &columns,
                     &mut values,
-                    image,
+                    input,
                 )?;
             }
             if width > 0 {
@@ -980,7 +986,7 @@ impl Model {
             let mut values = Vec::new();
             reserve(&mut values, charge(rows)?)?;
             if width > 0 && rows > 0 {
-                self.backfill(cf, slot, rows, rows - 1, rows, &columns, &mut values, image)?;
+                self.backfill(cf, slot, rows, rows - 1, rows, &columns, &mut values, input)?;
             }
             archives.push(Archive {
                 def: *def,
@@ -1006,7 +1012,7 @@ impl Model {
             .fold(0_u64, |total, (_, rows)| total.wrapping_add(*rows));
         for archive in archives.iter_mut().skip(kept.len()) {
             archive.cdp =
-                self.added_cdp(archive, &columns, &sources, rows_before, &new_stream, image)?;
+                self.added_cdp(archive, &columns, &sources, rows_before, &new_stream, input)?;
             rows_before = rows_before.wrapping_add(archive.rows());
         }
 
@@ -1053,7 +1059,7 @@ impl Model {
         sources: &[Source],
         rows_before: u64,
         new_stream: &[u64],
-        image: &[u8],
+        input: &Input,
     ) -> Result<Vec<[u8; CDP_PREP_LEN]>, StoreError> {
         let chosen = self
             .candidates(target.cf)
@@ -1133,7 +1139,7 @@ impl Model {
                         }
                         let fold =
                             RowRange::with_span(i64::try_from(first).unwrap_or(0), span, rows);
-                        let fold = fold.bounded(read_budget(candidate, image))?;
+                        let fold = input.charge(fold, rows)?;
                         for row in fold.rows(rows) {
                             // Every row of the fold is inside the archive.
                             let row = u64::try_from(row).unwrap_or(0);
@@ -1207,25 +1213,6 @@ impl RowRange {
         }
     }
 
-    /// The range itself, if it reads at most `limit` rows.
-    fn bounded(self, limit: u64) -> Result<Self, StoreError> {
-        // Compatibility: a pointer past the row count can make RRDtool read
-        // up to 2^31 rows for one value, passing over the archive again and
-        // again (about 7 seconds for one source). Rondi policy: a range
-        // longer than `read_budget` allows is refused and the file left
-        // unchanged (COMPATIBILITY_DEFECTS.md ID-009), so a hostile file
-        // costs no more than its size allows.
-        // Provenance: black-box; docs/compatibility/tune-modify.md TM-77.
-        if self.length > limit {
-            return Err(StoreError::RrdUnsupported(
-                "tune cannot change the structure of a file whose archive row pointer \
-                 would read more rows than the archive holds"
-                    .into(),
-            ));
-        }
-        Ok(self)
-    }
-
     fn rows(self, rows: u64) -> impl Iterator<Item = i64> {
         // Compatibility: the row after `first` is (first + 1) mod rows with
         // `first` taken as an unsigned 64-bit number, so after a negative
@@ -1241,13 +1228,44 @@ impl RowRange {
     }
 }
 
-/// The most rows one back-fill range or fold may read (TM-77): the
-/// archive's row count, or the number of 8-byte values the file holds if
-/// that is more.
-fn read_budget(archive: &Archive, image: &[u8]) -> u64 {
-    archive
-        .rows()
-        .max(u64::try_from(image.len() / VALUE_LEN).unwrap_or(u64::MAX))
+/// The file a change reads, and the rows read so far by back-fill ranges
+/// and folds longer than their archive (TM-77).
+struct Input<'a> {
+    bytes: &'a [u8],
+    extra_reads: std::cell::Cell<u64>,
+}
+
+impl Input<'_> {
+    /// `range` over an archive of `rows` rows, if the command may read it.
+    fn charge(&self, range: RowRange, rows: u64) -> Result<RowRange, StoreError> {
+        if range.length <= rows {
+            return Ok(range);
+        }
+        // Compatibility: a pointer past the row count can make RRDtool read
+        // up to 2^31 rows for one value, passing over the archive again and
+        // again (14 seconds for one added archive of a 1.7 KB file). Rondi
+        // policy: the rows that ranges and folds longer than their archive
+        // read, together, may not exceed the 8-byte values the file holds;
+        // past that the change is refused and the file left unchanged
+        // (COMPATIBILITY_DEFECTS.md ID-009), so the extra work is linear in
+        // the file's size. Ranges of a valid file are never longer.
+        // Provenance: black-box; docs/compatibility/tune-modify.md TM-77.
+        let budget = u64::try_from(self.bytes.len() / VALUE_LEN).unwrap_or(u64::MAX);
+        let used = self
+            .extra_reads
+            .get()
+            .checked_add(range.length)
+            .filter(|used| *used <= budget)
+            .ok_or_else(|| {
+                StoreError::RrdUnsupported(
+                    "tune cannot change the structure of a file whose archive row pointers \
+                     would read more rows than the file holds"
+                        .into(),
+                )
+            })?;
+        self.extra_reads.set(used);
+        Ok(range)
+    }
 }
 
 /// `stored`, the rows of `archive` in storage order, `sources` values per
@@ -2098,25 +2116,41 @@ mod tests {
 
     #[test]
     fn reads_longer_than_the_file_are_refused_at_once() {
-        // Pointer 2^31 - 1: the fold would read about 2^31 rows, and the
-        // range of an added row that starts before the oldest row would
-        // too. Both are refused without reading them.
+        // Pointer 2^31 - 1 (also as the low bits of 2^40 + 2^31 - 1): the
+        // fold of the added archive would read about 2^31 rows. It is
+        // refused before any row is read.
         let started = std::time::Instant::now();
-        for (cur_row, word) in [
-            (i32::MAX as u64, "AVERAGE:0.5:2:3"),
-            ((1 << 40) + i32::MAX as u64, "MAX:0.5:1:9"),
-            (1 << 31, "AVERAGE:0.5:4:2"),
-        ] {
+        for cur_row in [i32::MAX as u64, (1 << 40) + i32::MAX as u64] {
             let rrd = model(vec![archive("AVERAGE", 4, 1, cur_row)]);
-            if let Err(refused) = run(&rrd, &[add_archive(word)], -1) {
-                let text = refused.to_string();
-                assert!(text.contains("more rows than"), "{cur_row}: {text}");
-            }
+            let refused = error(run(&rrd, &[add_archive("AVERAGE:0.5:2:3")], -1));
+            assert!(
+                refused.contains("would read more rows than the file holds"),
+                "{cur_row}: {refused}"
+            );
         }
-        let rrd = model(vec![archive("AVERAGE", 4, 1, i32::MAX as u64)]);
-        let refused = error(run(&rrd, &[add_archive("AVERAGE:0.5:2:3")], -1));
+        // Pointer 13 folds 14 rows of a 4-row archive, within the file.
+        let rrd = model(vec![archive("AVERAGE", 4, 1, 13)]);
+        assert!(run(&rrd, &[add_archive("AVERAGE:0.5:2:3")], -1).is_ok());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn long_reads_share_one_budget_for_the_command() {
+        // 2,000 sources and a 4-row archive whose pointer is just under the
+        // file's value count: each source's fold alone would fit, together
+        // they do not, so the change is refused at once.
+        let mut rrd = model(vec![archive("AVERAGE", 4, 1, 0)]);
+        let source = rrd.sources[0].clone();
+        rrd.sources = vec![source; 2000];
+        let rows = 4 * 2000;
+        rrd.archives[0].cdp = vec![[0_u8; CDP_PREP_LEN]; 2000];
+        rrd.archives[0].values = (0..rows).map(|v| f64::from(v).to_bits()).collect();
+        let size = rrd.to_bytes(usize::MAX).unwrap().len() as u64;
+        rrd.archives[0].cur_row = size / 8 - 10;
+        let started = std::time::Instant::now();
+        let refused = error(run(&rrd, &[add_archive("AVERAGE:0.5:2:2")], -1));
         assert!(
-            refused.contains("more rows than the archive holds"),
+            refused.contains("more rows than the file holds"),
             "{refused}"
         );
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
@@ -2128,8 +2162,12 @@ mod tests {
         // 4294967400 mod 2^32 = 104.
         let rrd = model(vec![archive("AVERAGE", 2, 35_791_395, 1)]);
         let slot = 2_147_483_700.0;
+        let input = Input {
+            bytes: &[],
+            extra_reads: std::cell::Cell::new(0),
+        };
         let value = rrd
-            .fill_value(Classic::Average, &[(0, RowRange::new(0, 1, 2))], 1, &[])
+            .fill_value(Classic::Average, &[(0, RowRange::new(0, 1, 2))], 1, &input)
             .unwrap();
         assert_eq!(value, Some(accumulate(101.0, slot, 100.0 * slot) / 104.0));
     }
