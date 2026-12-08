@@ -22,6 +22,8 @@ fuzz_target!(|data: &[u8]| {
     let Some((&pick, font)) = data.split_first() else {
         return;
     };
+    // Panics the font guard catches must still reach libFuzzer's hook.
+    rondi::font::report_caught_panics();
     let _ = rondi::font::search_faces(font);
     let index = u32::from(pick & 0x03);
     let size = [5.5, 7.0, 8.0, 40.0][usize::from(pick >> 2 & 0x03)];
@@ -34,6 +36,10 @@ fuzz_target!(|data: &[u8]| {
         let _ = face.width(text, size, 32.0, 16.0);
         for ch in text.chars() {
             let _ = face.outline(ch, size);
+        }
+        // Glyphs from substitution, which the character map never gives.
+        for glyph in shaped.iter().flat_map(|shaped| &shaped.glyphs) {
+            let _ = face.glyph_outline(glyph.id, size);
         }
     }
     let _ = face.line_height(size);

@@ -463,3 +463,31 @@ fn the_search_reads_names_from_font_data() {
     assert_eq!((faces[1].2, faces[1].3), (400, true));
     assert!(search_faces(b"ttcf\0\x01\0\0\xff\xff\xff\xff").is_empty());
 }
+
+/// Run in a child process by `caught_font_panics_print_nothing`.
+#[test]
+fn panic_report_child() {
+    if std::env::var_os("RONDI_FONT_PANIC_CHILD").is_none() {
+        return;
+    }
+    assert_eq!(
+        guarded(|| -> Option<()> { panic!("font-guard-marker") }),
+        None
+    );
+    let loud = std::thread::spawn(|| panic!("unguarded-marker")).join();
+    assert!(loud.is_err());
+}
+
+#[test]
+fn caught_font_panics_print_nothing() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "font::tests::panic_report_child", "--nocapture"])
+        .env("RONDI_FONT_PANIC_CHILD", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(!stderr.contains("font-guard-marker"), "{stderr}");
+    // Panics outside the guard are still reported.
+    assert!(stderr.contains("unguarded-marker"), "{stderr}");
+}

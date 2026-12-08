@@ -11,6 +11,10 @@
 //! working memory is capped and supplied by Rondi, and loading, shaping
 //! and drawing run inside `catch_unwind`. Any failure falls back to the
 //! built-in face, so a bad font degrades a graph rather than failing it.
+//! The first guarded call installs a process-wide panic hook that keeps
+//! the panics it catches off stderr and passes every other panic to the
+//! hook installed before it; a program embedding the library that sets
+//! its own hook afterwards replaces it, and those panics print again.
 //!
 //! The built-in face measures text with DejaVu Sans Mono's published
 //! metrics (GR-60); its glyphs are drawn by the caller from a bitmap, so
@@ -24,11 +28,12 @@
 mod discover;
 mod file;
 
+use std::cell::Cell;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Once, OnceLock};
 
 use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
 use skrifa::{DrawMemory, Font, GlyphSource, GlyphSourceOrder, PathSink, ScalerFont, ScalerSource};
@@ -188,13 +193,59 @@ pub fn search_faces(data: &[u8]) -> Vec<(u32, Vec<String>, u16, bool)> {
 // Neither font crate promises not to panic on malformed input
 // (docs/DEPENDENCIES.md), so their calls stop here.
 fn guarded<T>(step: impl FnOnce() -> Option<T>) -> Option<T> {
-    catch_unwind(AssertUnwindSafe(step)).ok().flatten()
+    quietly(step).ok().flatten()
+}
+
+thread_local! {
+    /// Whether this thread is inside a font guard, whose panics are caught
+    /// and must not be reported.
+    static GUARDED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Set by [`report_caught_panics`].
+static REPORT_CAUGHT: AtomicBool = AtomicBool::new(false);
+
+/// Makes panics the font guard catches go to the panic hook as other
+/// panics do. For the fuzz target, whose hook turns every panic into a
+/// crash; not a stable interface.
+#[doc(hidden)]
+pub fn report_caught_panics() {
+    REPORT_CAUGHT.store(true, Ordering::Relaxed);
+}
+
+/// Runs `step`, catching a panic without printing it.
+//
+// RRDtool never prints a panic message, and a bad font only degrades the
+// graph, so the default hook's report is suppressed for panics caught here.
+// The process-wide hook is installed once and hands every other panic to
+// the hook that was installed before it.
+fn quietly<T>(step: impl FnOnce() -> T) -> std::thread::Result<T> {
+    static HOOK: Once = Once::new();
+    // Replacing the hook while this thread unwinds would abort, so in that
+    // case the guard runs without it until a later call installs it.
+    if !std::thread::panicking() {
+        HOOK.call_once(install_quiet_hook);
+    }
+    let outer = GUARDED.with(|guarded| guarded.replace(true));
+    let result = catch_unwind(AssertUnwindSafe(step));
+    GUARDED.with(|guarded| guarded.set(outer));
+    result
+}
+
+/// Installs the hook [`quietly`] relies on, chained to the current one.
+fn install_quiet_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !GUARDED.with(Cell::get) || REPORT_CAUGHT.load(Ordering::Relaxed) {
+            previous(info);
+        }
+    }));
 }
 
 /// Runs `step` on `loaded`; if it panics, the face is marked failed and
 /// `None` returned.
 fn guarded_by<T>(loaded: &Loaded, step: impl FnOnce() -> Option<T>) -> Option<T> {
-    match catch_unwind(AssertUnwindSafe(step)) {
+    match quietly(step) {
         Ok(result) => result,
         Err(_) => {
             loaded.fail();
