@@ -611,6 +611,52 @@ fn tune_version_0001_files_like_rrdcached() {
     assert_same(&observed);
 }
 
+/// ID-007 and ID-008 through the daemon: the reset that would end past a
+/// version 0001 file, and structure words on an unterminated version field,
+/// are refused with an error and leave the file unchanged. RRDtool diverges
+/// there by design, so only Rondi is checked.
+#[test]
+fn tune_safety_refusals_through_rrdcached() {
+    let Some(work) = Work::new() else { return };
+    let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hw/inputs");
+    work.reset();
+    for name in ["hwlastv1.rrd", "hwnonever0003x.rrd"] {
+        std::fs::copy(inputs.join(name), work.base().join(name)).unwrap();
+    }
+    let mut daemon = work.start(true, &["-B"]);
+    let replies = [
+        (
+            "hwlastv1.rrd",
+            "TUNE hwlastv1.rrd 3 tune -b y\n",
+            "write failed data source",
+        ),
+        (
+            "hwnonever0003x.rrd",
+            "TUNE hwnonever0003x.rrd 3 tune hwnonever0003x.rrd RRA#0:+1\n",
+            "RRD version 0003X",
+        ),
+    ]
+    .map(|(name, session, expected)| {
+        let before = std::fs::read(inputs.join(name)).unwrap();
+        let reply = String::from_utf8_lossy(&work.talk(session.as_bytes())).into_owned();
+        let after = std::fs::read(work.base().join(name)).unwrap();
+        (reply, expected, before == after)
+    });
+    // SAFETY: the child is still running and owned by this test.
+    assert_eq!(
+        unsafe { libc::kill(daemon.id() as libc::pid_t, libc::SIGTERM) },
+        0
+    );
+    daemon.wait().unwrap();
+    for (reply, expected, unchanged) in replies {
+        assert!(
+            reply.starts_with("-1 ") && reply.contains(expected),
+            "{reply:?}"
+        );
+        assert!(unchanged, "{reply:?}");
+    }
+}
+
 /// RC-92: the words after the argument vector's file name change the
 /// structure as `rrdtool tune` does, after the options and with the last
 /// `--step`, and every outcome is answered `0 Success`.

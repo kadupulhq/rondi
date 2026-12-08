@@ -119,7 +119,7 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
 // Rondi policy (RC-92): where the reference writes a partly parsed data
 // source after a `DS:` word fails to parse (TM-18), the file is left
 // unchanged; Rondi's own refusals (a consolidation function it does not
-// know, old file versions, the size limit) are reported as errors
+// know, a version field without a NUL (ID-008), the size limit) are reported as errors
 // instead of being answered with success.
 fn change_structure(
     target: &Target,
