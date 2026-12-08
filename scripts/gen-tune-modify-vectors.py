@@ -244,7 +244,61 @@ def inputs():
          "RRA:AVERAGE:0.5:1:6", "RRA:HWPREDICT:12:0.3:0.2:4"],
         [series(1000000080, 60, 30, hw_sample)],
     )
+
+    # TM-76, TM-77: kept archives whose cur_row is at or past their row
+    # count. `patch-cur` stores a pointer as a damaged file holds it; the
+    # other archives keep the pointers RRDtool left.
+    def cur_sample(i, t):
+        g = "U" if i % 13 == 5 else f"{(i * 7) % 23}.5"
+        return f"{t}:{g}:{100 + i}"
+
+    cur_create = ["--start", "1100000000", "--step", "60",
+                  "DS:g:GAUGE:120:U:U", "DS:h:GAUGE:120:U:U",
+                  "RRA:AVERAGE:0.5:1:10", "RRA:LAST:0.5:1:6",
+                  "RRA:MAX:0.5:2:5", "RRA:MIN:0.5:3:4"]
+    cur_updates = series(1100000000, 60, 40, cur_sample) + ["1100002437:4:7"]
+    out["curpast"] = (cur_create, [cur_updates, ["patch-cur", 0, 13]])
+    out["curwrap"] = (cur_create, [cur_updates, ["patch-cur", 0, 2**64 - 5],
+                                   ["patch-cur", 2, 2**32 + 1]])
+    out["curlong"] = (cur_create, [cur_updates, ["patch-cur", 0, 2**40 + 997]])
+    out["curout"] = (cur_create, [cur_updates, ["patch-cur", 0, 2**32 - 2**30 + 20]])
+    single_g = ["--start", "1100000000", "--step", "60", "DS:g:GAUGE:120:U:U"]
+    g_updates = [f"{1100000000 + 60 * i}:{(i * 7) % 23}.5" for i in range(1, 41)]
+    out["cureof"] = (single_g + ["RRA:AVERAGE:0.5:3:4"],
+                     [g_updates + ["1100002509:4"], ["patch-cur", 0, 4]])
+    # TM-47: a start row just after the newest row folds every row.
+    out["foldall"] = (single_g + ["RRA:AVERAGE:0.5:1:3", "RRA:MAX:0.5:2:4"],
+                      [g_updates + ["1100002526:4"]])
+    # HW-35a: on a version 0001 file `--aberrant-reset` moves the CDP state
+    # over archive 0's cur_row; the MAX archive last puts a double there.
+    out["curv1"] = (
+        ["--start", "1000000080", "--step", "60",
+         "DS:a:GAUGE:120:U:U", "DS:b:GAUGE:120:U:U",
+         "RRA:AVERAGE:0.5:1:6", "RRA:HWPREDICT:12:0.3:0.2:4", "RRA:MAX:0.5:3:5"],
+        [series(1000000080, 60, 30, hw_sample), ["v1"]],
+    )
     return out
+
+
+def patch_cur(path, rra, value):
+    """Stores `value` as archive `rra`'s cur_row (version 3 layout)."""
+    with open(path, "rb") as handle:
+        b = bytearray(handle.read())
+    nds, nrra = word(b, 24), word(b, 32)
+    pointers = 128 + 120 * (nds + nrra) + 16 + 112 * nds + 80 * nds * nrra
+    struct.pack_into("<Q", b, pointers + 8 * rra, value)
+    with open(path, "wb") as handle:
+        handle.write(b)
+
+
+def legacy_v1(path):
+    """Rewrites the file in the version 0001 layout, whose live head is a
+    time_t without microseconds."""
+    with open(path, "rb") as handle:
+        b = handle.read()
+    live = 128 + 120 * (word(b, 24) + word(b, 32))
+    with open(path, "wb") as handle:
+        handle.write(b[:4] + b"0001" + b[8:live + 8] + b[live + 16:])
 
 
 def build_inputs(rrdtool, workdir, only=None):
@@ -257,6 +311,10 @@ def build_inputs(rrdtool, workdir, only=None):
         for step in steps:
             if step and step[0] == "tune":
                 run_checked(rrdtool, ["tune", path] + step[1:])
+            elif step and step[0] == "patch-cur":
+                patch_cur(path, step[1], step[2])
+            elif step and step[0] == "v1":
+                legacy_v1(path)
             else:
                 for chunk in range(0, len(step), 40):
                     run_checked(rrdtool, ["update", path] + step[chunk:chunk + 40])
@@ -683,6 +741,45 @@ def cases():
         ["RRA:SEASONAL:4:0.2:1", "RRA:AVERAGE:0.5:1:3"],
     ]:
         add("base", *args, pending="same", gate="hw")
+
+    # TM-76, TM-77: a cur_row at or past the row count. `curpast` holds 13
+    # in a 10-row archive, `curwrap` 2^64 - 5 (and 2^32 + 1 in archive 2),
+    # `curlong` 2^40 + 997, whose low 32 bits run the fold of TM-47 over
+    # many passes.
+    for args in [["RRA#0:+0"], ["RRA#0:+3"], ["RRA#0:-4"], ["RRA#1:+5"],
+                 ["RRA:AVERAGE:0.5:1:14"], ["RRA:MAX:0.5:5:4"], ["RRA:AVERAGE:0.5:5:4"],
+                 ["RRA:AVERAGE:0.5:3:6"], ["RRA:MIN:0.5:3:6"], ["DELRRA:1"], ["DEL:h"],
+                 ["DS:x:GAUGE:120:U:U"], ["--step", "30", "RRA#0:+0"],
+                 ["--step", "20", "RRA:AVERAGE:0.5:6:4"]]:
+        add("curpast", *args)
+    for args in [["RRA#0:+0"], ["RRA#0:+3"], ["RRA#2:+3"], ["RRA:MAX:0.5:5:4"],
+                 ["RRA:AVERAGE:0.5:5:4"], ["RRA:AVERAGE:0.5:3:6"], ["RRA:MAX:0.5:2:8"],
+                 ["DELRRA:0"], ["--step", "30", "RRA#0:+0"]]:
+        add("curwrap", *args)
+    for args in [["RRA#0:+0"], ["RRA:AVERAGE:0.5:3:6"], ["RRA:LAST:0.5:3:6"],
+                 ["RRA:MAX:0.5:5:4"], ["RRA:AVERAGE:0.5:4:5"]]:
+        add("curlong", *args)
+    # TM-77: reads outside the file. RRDtool dies from a signal (`curout`)
+    # or reads past the end of the file (`cureof`); Rondi refuses.
+    add("curout", "RRA#0:+0")
+    add("curout", "RRA:MIN:0.5:1:8")
+    add("curout", "RRA:MAX:0.5:5:4", expect="clean-error")
+    add("curout", "RRA:LAST:0.5:5:4", expect="clean-error")
+    add("cureof", "RRA#0:+0")
+    add("cureof", "RRA:AVERAGE:0.5:2:7", expect="clean-error")
+    add("cureof", "RRA:MAX:0.5:4:3", expect="clean-error")
+    add("foldall", "RRA:LAST:0.5:4:5")
+    add("foldall", "RRA:MIN:0.5:4:5")
+    # HW-35a then TM-76, and TM-51's count of a moved NaN.
+    for args in [["-s", "0.5", "-b", "a", "RRA#0:+0"],
+                 ["-s", "0.5", "-b", "a", "RRA#0:+3"],
+                 ["-s", "0.5", "-b", "a", "RRA:AVERAGE:0.5:2:5"],
+                 ["-s", "0.5", "-b", "a", "-b", "a", "RRA:MAX:0.5:1:9"],
+                 ["-s", "0.5", "-b", "a", "DEL:b"],
+                 ["-s", "0.5", "-b", "a", "--step", "30", "RRA#0:+0"],
+                 ["-s", "0.5", "-b", "a", "--step", "20", "DEL:zz"],
+                 ["-S", "0.5", "-b", "b", "RRA:LAST:0.5:5:4"]]:
+        add("curv1", *args)
     return c
 
 

@@ -176,7 +176,7 @@ fn restructure(
         Some(factor) => model.rotated()?.stretched(factor)?,
         None => model,
     };
-    model.apply(&plan, max_bytes)?.to_bytes(max_bytes)
+    model.apply(&plan, max_bytes, input)?.to_bytes(max_bytes)
 }
 
 fn invalid(message: &str) -> StoreError {
@@ -303,7 +303,12 @@ struct Archive {
     cf: Cf,
     /// One consolidation state record per data source.
     cdp: Vec<[u8; CDP_PREP_LEN]>,
+    /// The stored `cur_row`, which a damaged file may hold at or past the
+    /// row count (TM-76).
     cur_row: u64,
+    /// Byte offset of the first row in the file the archive was read from;
+    /// 0 for an archive built in memory.
+    rows_at: usize,
     /// Rows in storage order, one value per data source, as raw bits so
     /// copied NaNs keep their sign and payload.
     values: Vec<u64>,
@@ -316,6 +321,72 @@ impl Archive {
 
     fn pdp_per_row(&self) -> u64 {
         get_u64(&self.def, RRA_PDP_OFFSET)
+    }
+
+    /// The row pointer as back-fill and consolidation preparation use it:
+    /// its low 32 bits read as a signed number.
+    fn pointer(&self) -> i32 {
+        // Compatibility: these steps keep only the low 32 bits of `cur_row`,
+        // as a signed value, so 2^32 + 3 reads as 3 and 2^64 - 5 as -5.
+        // Provenance: black-box; docs/compatibility/tune-modify.md TM-76.
+        self.cur_row as u32 as i32
+    }
+
+    /// Storage positions of the rows, oldest first (TM-27).
+    fn rotation(&self) -> impl Iterator<Item = u64> {
+        let rows = self.rows();
+        // Compatibility: row i of the rewritten archive is stored row
+        // ((cur_row + 1 + i) mod 2^64) mod rows, so a `cur_row` at or past
+        // the row count still reads only this archive's rows, and one that
+        // wraps 2^64 repeats some rows and drops others.
+        // Provenance: black-box; docs/compatibility/tune-modify.md TM-76.
+        let oldest = self.cur_row.wrapping_add(1);
+        (0..rows).map(move |offset| oldest.wrapping_add(offset) % rows)
+    }
+
+    /// The bits of the value of input source `source` in storage row `row`,
+    /// which may lie outside the archive: such a read takes the 8 bytes the
+    /// file holds where that row would be stored.
+    fn read(
+        &self,
+        row: i64,
+        source: usize,
+        sources: usize,
+        image: &[u8],
+    ) -> Result<f64, StoreError> {
+        if let Ok(inside) = u64::try_from(row)
+            && inside < self.rows()
+        {
+            return Ok(self.value(inside, source, sources));
+        }
+        // Compatibility: a row pointer past the row count makes RRDtool read
+        // the file's bytes before or after the archive's rows, at the value
+        // position row * sources + source computed in 32-bit signed
+        // arithmetic, wrapping. Rondi policy: where those bytes lie outside
+        // the file, RRDtool reads unrelated memory or dies from a signal, so
+        // the change is refused and the file left unchanged
+        // (COMPATIBILITY_DEFECTS.md ID-009).
+        // Provenance: black-box; docs/compatibility/tune-modify.md TM-77.
+        let position = (row as i32)
+            .wrapping_mul(sources as i32)
+            .wrapping_add(source as i32);
+        let offset = i128::from(position) * VALUE_LEN as i128
+            + i128::try_from(self.rows_at).unwrap_or(i128::MAX);
+        let offset = usize::try_from(offset)
+            .ok()
+            .filter(|offset| {
+                offset
+                    .checked_add(VALUE_LEN)
+                    .is_some_and(|end| end <= image.len())
+            })
+            .ok_or_else(|| {
+                StoreError::RrdUnsupported(
+                    "tune cannot change the structure of a file whose archive row pointer \
+                     leads outside it"
+                        .into(),
+                )
+            })?;
+        Ok(get_f64(image, offset))
     }
 
     fn value(&self, row: u64, source: usize, sources: usize) -> f64 {
@@ -429,9 +500,6 @@ impl Model {
                         .into(),
                 ));
             }
-            if cur_row >= rows {
-                return Err(invalid("archive row pointer out of range"));
-            }
             if pdp_per_row == 0
                 || pdp_per_row
                     .checked_mul(step)
@@ -444,6 +512,7 @@ impl Model {
                 cf,
                 cdp: cdp.by_ref().take(source_count).collect(),
                 cur_row,
+                rows_at: 0,
                 values: Vec::new(),
             });
         }
@@ -454,6 +523,7 @@ impl Model {
                 .and_then(|rows| rows.checked_mul(source_count))
                 .and_then(|count| count.checked_mul(VALUE_LEN))
                 .ok_or_else(|| invalid("archive too large"))?;
+            archive.rows_at = cursor.position;
             archive.values = cursor
                 .take(value_count)?
                 .as_chunks::<VALUE_LEN>()
@@ -539,11 +609,8 @@ impl Model {
     fn rotated(mut self) -> Result<Self, StoreError> {
         let sources = self.sources.len();
         for archive in &mut self.archives {
-            let oldest = (archive.cur_row + 1) % archive.rows();
-            // Bounded by the row data already held.
-            let shift = usize::try_from(oldest).map_err(|_| out_of_memory())? * sources;
-            archive.values.rotate_left(shift);
-            archive.cur_row = archive.rows() - 1;
+            archive.values = rotated_rows(archive, &archive.values, sources)?;
+            archive.cur_row = archive.rows().wrapping_sub(1);
         }
         Ok(self)
     }
@@ -567,8 +634,13 @@ impl Model {
                 continue;
             }
             for record in &mut archive.cdp {
-                let pdps = get_u64(record, CDP_UNKNOWN_OFFSET).wrapping_mul(factor);
-                set_u64(record, CDP_UNKNOWN_OFFSET, pdps);
+                // Compatibility: the count is multiplied as the double its
+                // 8 bytes spell, which for counts below 2^52 / factor is
+                // the integer product, while a NaN, such as one
+                // `--aberrant-reset` moved there, stays the same NaN.
+                // Provenance: black-box; docs/compatibility/tune-modify.md TM-51.
+                let pdps = get_f64(record, CDP_UNKNOWN_OFFSET) * factor as f64;
+                set_f64(record, CDP_UNKNOWN_OFFSET, pdps);
             }
         }
         Ok(self)
@@ -609,7 +681,11 @@ impl Model {
         if age >= rows {
             return None;
         }
-        u64::try_from((i128::from(archive.cur_row) - age).rem_euclid(rows)).ok()
+        // Compatibility: the row is the pointer minus the age in 32-bit
+        // signed arithmetic, wrapping, then taken modulo the row count.
+        // Provenance: black-box; docs/compatibility/tune-modify.md TM-76.
+        let row = archive.pointer().wrapping_sub(age as i32);
+        u64::try_from(i128::from(row).rem_euclid(rows)).ok()
     }
 
     /// TM-41: the candidate rows read for the target interval ending at
@@ -617,22 +693,38 @@ impl Model {
     fn range_for(&self, archive: &Archive, end: i128, slot: i128) -> Option<RowRange> {
         let start = end - slot + 1;
         let rows = archive.rows();
-        let (first, last) = match (self.row_at(archive, start), self.row_at(archive, end)) {
+        let range = match (self.row_at(archive, start), self.row_at(archive, end)) {
             (None, None) => return None,
             // Compatibility: with only the end covered, reading starts at
             // the newest row, which lies after the interval.
             // Provenance: reference-source-inspection; see
             // docs/compatibility/tune-modify.md (TM-41).
-            (None, Some(last)) => (archive.cur_row, last),
+            //
+            // Compatibility: that row is the 32-bit pointer itself, not
+            // reduced modulo the row count, and the count of rows is
+            // computed in 32-bit signed arithmetic, wrapping.
+            // Provenance: black-box; docs/compatibility/tune-modify.md TM-76.
+            (None, Some(last)) => {
+                let pointer = archive.pointer();
+                let span = (last as i32).wrapping_sub(pointer).wrapping_add(1);
+                RowRange::with_span(i64::from(pointer), i128::from(span), rows)
+            }
             // Compatibility: the row before the newest is taken as an
             // unsigned 64-bit decrement, so from row 0 it is
             // (2^64 - 1) mod rows rather than the last row.
             // Provenance: reference-source-inspection; see
             // docs/compatibility/tune-modify.md (TM-41).
-            (Some(first), None) => (first, archive.cur_row.wrapping_sub(1) % rows),
-            (Some(first), Some(last)) => (first, last),
+            //
+            // Compatibility: the decrement is of the 32-bit pointer, wrapping
+            // in 32 bits, and the result is then widened with its sign.
+            // Provenance: black-box; docs/compatibility/tune-modify.md TM-76.
+            (Some(first), None) => {
+                let before = i64::from(archive.pointer().wrapping_sub(1)) as u64;
+                RowRange::new(first, before % rows, rows)
+            }
+            (Some(first), Some(last)) => RowRange::new(first, last, rows),
         };
-        Some(RowRange::new(first, last, rows))
+        Some(range)
     }
 
     /// TM-42: one back-filled value for input source `source`, from the
@@ -642,35 +734,53 @@ impl Model {
         target: Classic,
         ranges: &[(usize, RowRange)],
         source: usize,
-    ) -> Option<f64> {
+        image: &[u8],
+    ) -> Result<Option<f64>, StoreError> {
         let sources = self.sources.len();
-        ranges.iter().find_map(|(index, range)| {
+        for (index, range) in ranges {
             let archive = &self.archives[*index];
-            let slot = self.slot(archive) as f64;
-            let mut known = range
-                .rows(archive.rows())
-                .map(|row| archive.value(row, source, sources))
-                .filter(|value| !value.is_nan());
-            let first = known.next()?;
-            Some(match target {
-                Classic::Average => {
-                    let mut total = first * slot;
-                    let mut count = 1_u64;
-                    for value in known {
-                        total = accumulate(value, slot, total);
-                        count += 1;
+            let slot_length = self.slot(archive);
+            let slot = slot_length as f64;
+            // The known values folded so far and how many there are; a
+            // range can hold close to 2^31 rows (TM-76), so they are not
+            // collected.
+            let mut folded: Option<(f64, i128)> = None;
+            for row in range.rows(archive.rows()) {
+                let value = archive.read(row, source, sources, image)?;
+                if value.is_nan() {
+                    continue;
+                }
+                folded = Some(match folded {
+                    None if target == Classic::Average => (value * slot, 1),
+                    None => (value, 1),
+                    Some((total, count)) => {
+                        let next = match target {
+                            Classic::Average => accumulate(value, slot, total),
+                            Classic::Min if value < total => value,
+                            Classic::Max if value > total => value,
+                            Classic::Min | Classic::Max => total,
+                            Classic::Last => value,
+                        };
+                        (next, count + 1)
                     }
-                    total / (slot * count as f64)
+                });
+            }
+            let Some((folded, count)) = folded else {
+                continue;
+            };
+            return Ok(Some(match target {
+                // Compatibility: the divisor, slot length times the count of
+                // known values, is an integer kept to its low 32 bits as a
+                // signed number, which only long ranges (TM-76) or very long
+                // slots reach.
+                // Provenance: black-box; docs/compatibility/tune-modify.md TM-42.
+                Classic::Average => {
+                    folded / f64::from(slot_length.wrapping_mul(count) as u32 as i32)
                 }
-                Classic::Min => {
-                    known.fold(first, |low, value| if value < low { value } else { low })
-                }
-                Classic::Max => {
-                    known.fold(first, |high, value| if value > high { value } else { high })
-                }
-                Classic::Last => known.last().unwrap_or(first),
-            })
-        })
+                Classic::Min | Classic::Max | Classic::Last => folded,
+            }));
+        }
+        Ok(None)
     }
 
     /// TM-38 to TM-42: `count` new rows, oldest first, for a target archive
@@ -686,7 +796,8 @@ impl Model {
         count: u64,
         columns: &[Option<usize>],
         out: &mut Vec<u64>,
-    ) {
+        image: &[u8],
+    ) -> Result<(), StoreError> {
         let nan = unknown();
         // TM-38, TM-69: Holt-Winters targets are not filled.
         let classic = match target {
@@ -711,13 +822,14 @@ impl Model {
                 })
                 .collect();
             for column in columns {
-                let value = column
-                    .zip(classic)
-                    .and_then(|(source, classic)| self.fill_value(classic, &ranges, source))
-                    .map_or(nan, f64::to_bits);
-                out.push(value);
+                let value = match column.zip(classic) {
+                    Some((source, classic)) => self.fill_value(classic, &ranges, source, image)?,
+                    None => None,
+                };
+                out.push(value.map_or(nan, f64::to_bits));
             }
         }
+        Ok(())
     }
 
     /// TM-23, TM-25: kept sources in order, then the added ones, with the
@@ -748,8 +860,8 @@ impl Model {
     }
 
     /// Applies a validated plan, producing the rewritten file (TM-20 to
-    /// TM-48).
-    fn apply(&self, plan: &Plan, max_bytes: usize) -> Result<Self, StoreError> {
+    /// TM-48). `image` is the file the model was read from (TM-76).
+    fn apply(&self, plan: &Plan, max_bytes: usize, image: &[u8]) -> Result<Self, StoreError> {
         let input_sources = self.sources.len();
         let (columns, sources) = self.output_sources(plan);
         let width = sources.len();
@@ -803,13 +915,11 @@ impl Model {
             // Provenance: reference-source-inspection; see
             // docs/compatibility/tune-modify.md (TM-35).
             let length = archive.values.len();
-            let mut old = stream
+            let stored = stream
                 .get(stream_position..stream_position + length)
-                .map(<[u64]>::to_vec)
-                .unwrap_or_else(|| archive.values.clone());
+                .unwrap_or(&archive.values);
             stream_position += length;
-            let oldest = usize::try_from((archive.cur_row + 1) % old_rows).unwrap_or(0);
-            old.rotate_left(oldest * input_sources);
+            let old = rotated_rows(archive, stored, input_sources)?;
 
             let keep_rows = old_rows.min(*new_rows);
             if *new_rows > old_rows && width > 0 {
@@ -828,7 +938,8 @@ impl Model {
                     *new_rows - old_rows,
                     &columns,
                     &mut values,
-                );
+                    image,
+                )?;
             }
             if width > 0 {
                 let skip = usize::try_from(old_rows - keep_rows).unwrap_or(0);
@@ -852,6 +963,7 @@ impl Model {
                 cf: archive.cf,
                 cdp,
                 cur_row: new_rows - 1,
+                rows_at: 0,
                 values,
             });
         }
@@ -867,7 +979,7 @@ impl Model {
             let mut values = Vec::new();
             reserve(&mut values, charge(rows)?)?;
             if width > 0 && rows > 0 {
-                self.backfill(cf, slot, rows, rows - 1, rows, &columns, &mut values);
+                self.backfill(cf, slot, rows, rows - 1, rows, &columns, &mut values, image)?;
             }
             archives.push(Archive {
                 def: *def,
@@ -877,6 +989,7 @@ impl Model {
                 // period of 0) gets the current row 0 - 1, that is 2^64 - 1.
                 // Provenance: black-box; docs/compatibility/tune-modify.md TM-71.
                 cur_row: rows.wrapping_sub(1),
+                rows_at: 0,
                 values,
             });
         }
@@ -891,7 +1004,7 @@ impl Model {
             .iter()
             .fold(0_u64, |total, (_, rows)| total.wrapping_add(*rows));
         for archive in archives.iter_mut().skip(kept.len()) {
-            archive.cdp = self.added_cdp(archive, &columns, &sources, rows_before, &new_stream);
+            archive.cdp = self.added_cdp(archive, &columns, &sources, rows_before, &new_stream)?;
             rows_before = rows_before.wrapping_add(archive.rows());
         }
 
@@ -938,7 +1051,7 @@ impl Model {
         sources: &[Source],
         rows_before: u64,
         new_stream: &[u64],
-    ) -> Vec<[u8; CDP_PREP_LEN]> {
+    ) -> Result<Vec<[u8; CDP_PREP_LEN]>, StoreError> {
         let chosen = self
             .candidates(target.cf)
             .into_iter()
@@ -966,7 +1079,7 @@ impl Model {
                 // state `create` writes, as a kept one does.
                 // Provenance: black-box; docs/compatibility/tune-modify.md TM-73.
                 let (Some(candidate), Some(input_index)) = (chosen, column) else {
-                    return self.added_source_cdp(target, source);
+                    return Ok(self.added_source_cdp(target, source));
                 };
                 let mut record = [0_u8; CDP_PREP_LEN];
                 // Compatibility: the primary value is read at a position
@@ -998,7 +1111,28 @@ impl Model {
                         // docs/compatibility/tune-modify.md (TM-47).
                         let mut value = 0.0_f64;
                         let mut unknown_pdps = 0_u64;
-                        for row in RowRange::new(first, candidate.cur_row, rows).rows(rows) {
+                        // Compatibility: the rows run from the start row to
+                        // the 32-bit pointer, not reduced modulo the row
+                        // count, so a pointer past the row count folds more
+                        // than one pass over the rows and a negative one
+                        // usually folds none.
+                        // Provenance: black-box;
+                        // docs/compatibility/tune-modify.md TM-76.
+                        //
+                        // Compatibility: a start row just after the newest
+                        // row (the oldest row) folds every row, unlike the
+                        // ranges of TM-41, which read none there.
+                        // Provenance: black-box;
+                        // docs/compatibility/tune-modify.md TM-47.
+                        let mut span = i128::from(candidate.pointer()) - i128::from(first) + 1;
+                        if span == 0 {
+                            span = i128::from(rows);
+                        }
+                        let fold =
+                            RowRange::with_span(i64::try_from(first).unwrap_or(0), span, rows);
+                        for row in fold.rows(rows) {
+                            // Every row of the fold is inside the archive.
+                            let row = u64::try_from(row).unwrap_or(0);
                             let sample = candidate.value(row, *input_index, input_sources);
                             if sample.is_nan() {
                                 unknown_pdps += 1;
@@ -1033,16 +1167,18 @@ impl Model {
                         set_u64(&mut record, CDP_UNKNOWN_OFFSET, unknown_pdps);
                     }
                 }
-                record
+                Ok(record)
             })
             .collect()
     }
 }
 
 /// A run of rows read forward from `first`, wrapping at the row count.
+/// `first` lies outside the archive when a row pointer at or past the row
+/// count starts the run (TM-76); every later row is inside it.
 #[derive(Clone, Copy, Debug)]
 struct RowRange {
-    first: u64,
+    first: i64,
     length: u64,
 }
 
@@ -1050,6 +1186,12 @@ impl RowRange {
     /// TM-41: `last - first + 1` rows, plus the row count when negative.
     fn new(first: u64, last: u64, rows: u64) -> Self {
         let span = i128::from(last) - i128::from(first) + 1;
+        Self::with_span(i64::try_from(first).unwrap_or(i64::MAX), span, rows)
+    }
+
+    /// `span` rows from `first`, plus the row count when `span` is
+    /// negative; none if that is still not positive.
+    fn with_span(first: i64, span: i128, rows: u64) -> Self {
         let span = if span < 0 {
             span + i128::from(rows)
         } else {
@@ -1061,11 +1203,38 @@ impl RowRange {
         }
     }
 
-    fn rows(self, rows: u64) -> impl Iterator<Item = u64> {
-        (0..self.length).map(move |step| {
-            ((u128::from(self.first) + u128::from(step)) % u128::from(rows)) as u64
+    fn rows(self, rows: u64) -> impl Iterator<Item = i64> {
+        // Compatibility: the row after `first` is (first + 1) mod rows with
+        // `first` taken as an unsigned 64-bit number, so after a negative
+        // first row reading goes on at (2^64 + first + 1) mod rows.
+        // Provenance: black-box; docs/compatibility/tune-modify.md TM-76.
+        let rows = u128::from(rows.max(1));
+        let second = u128::from((self.first as u64).wrapping_add(1)) % rows;
+        (0..self.length).map(move |step| match step {
+            0 => self.first,
+            // Below the row count, so it fits.
+            _ => ((second + u128::from(step - 1)) % rows) as i64,
         })
     }
+}
+
+/// `stored`, the rows of `archive` in storage order, `sources` values per
+/// row, rewritten oldest first (TM-27, TM-76).
+fn rotated_rows(archive: &Archive, stored: &[u64], sources: usize) -> Result<Vec<u64>, StoreError> {
+    let mut values = Vec::new();
+    if sources == 0 {
+        return Ok(values);
+    }
+    reserve(&mut values, stored.len())?;
+    for row in archive.rotation() {
+        // `stored` holds every row, so each position is inside it.
+        let start = usize::try_from(row).map_err(|_| out_of_memory())? * sources;
+        let row = stored
+            .get(start..start + sources)
+            .ok_or_else(|| invalid("archive row out of range"))?;
+        values.extend_from_slice(row);
+    }
+    Ok(values)
 }
 
 /// Appends the `rows` of `old` (laid out `input_sources` values per row) for
@@ -1487,6 +1656,7 @@ mod tests {
             cf: Cf::from_field(&def[..CF_LEN]).unwrap(),
             cdp: vec![record; 2],
             cur_row,
+            rows_at: 0,
             values: (0..rows)
                 .flat_map(|row| [(row as f64).to_bits(), (100.0 + row as f64).to_bits()])
                 .collect(),
@@ -1803,6 +1973,107 @@ mod tests {
         }
         assert_eq!(run(&rrd, &ops, 0).unwrap().step, 60);
         assert_eq!(run(&rrd, &ops, -60).unwrap().step, 60);
+    }
+
+    #[test]
+    fn step_change_multiplies_unknown_counts_as_doubles() {
+        let mut average = archive("AVERAGE", 3, 2, 0);
+        set_u64(&mut average.cdp[0], CDP_UNKNOWN_OFFSET, unknown());
+        set_f64(&mut average.cdp[1], CDP_UNKNOWN_OFFSET, 1.5);
+        let out = run(&model(vec![average]), &[delete_source("zz")], 20).unwrap();
+        let cdp = &out.archives[0].cdp;
+        assert_eq!(get_u64(&cdp[0], CDP_UNKNOWN_OFFSET), unknown());
+        assert_eq!(get_f64(&cdp[1], CDP_UNKNOWN_OFFSET), 4.5);
+    }
+
+    #[test]
+    fn a_row_pointer_past_the_rows_rotates_modulo_2_to_the_64() {
+        for (cur_row, a) in [
+            (13, vec![4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 0.0, 1.0, 2.0, 3.0]),
+            (
+                u64::MAX - 4,
+                vec![2.0, 3.0, 4.0, 5.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0],
+            ),
+            (u64::MAX, (0..10).map(f64::from).collect()),
+        ] {
+            let rrd = model(vec![archive("AVERAGE", 10, 1, cur_row)]);
+            let out = run(&rrd, &[delete_source("zz")], -1).unwrap();
+            assert_eq!(out.archives[0].cur_row, 9);
+            assert_eq!(column(&out.archives[0], 0, 2), a, "cur_row {cur_row}");
+        }
+        // --step rewrites the file first, with the same rotation.
+        let rrd = model(vec![archive("AVERAGE", 4, 1, u64::MAX - 1)]);
+        let out = run(&rrd, &[delete_source("zz")], 30).unwrap();
+        assert_eq!(column(&out.archives[0], 1, 2), [103.0, 100.0, 101.0, 102.0]);
+    }
+
+    #[test]
+    fn back_fill_reads_the_low_32_bits_of_the_row_pointer() {
+        let added = |cur_row| {
+            let rrd = model(vec![archive("AVERAGE", 10, 1, cur_row)]);
+            let out = run(&rrd, &[add_archive("AVERAGE:0.5:1:10")], -1).unwrap();
+            (
+                column(&out.archives[0], 0, 2),
+                column(&out.archives[1], 0, 2),
+            )
+        };
+        let (kept, filled) = added((1 << 32) + 3);
+        let (kept_3, filled_3) = added(3);
+        // The lookups read 3; the rotation reads (2^32 + 4) mod 10 = 0.
+        assert_eq!(filled, filled_3);
+        assert_eq!(kept, (0..10).map(f64::from).collect::<Vec<_>>());
+        assert_ne!(kept, kept_3);
+        // 2^64 - 5 reads as -5: the newest row is 5.
+        let (_, filled) = added(u64::MAX - 4);
+        assert_eq!(filled[9], 5.0);
+    }
+
+    #[test]
+    fn a_range_from_a_pointer_past_the_rows_reads_the_bytes_there() {
+        // Archive 0 has 3 rows and pointer 4; the added row ending at 5880
+        // starts before archive 0's oldest row, so its range starts at row
+        // 4, which is stored where archive 1's row 1 is, then reads row 2.
+        let rrd = model(vec![archive("AVERAGE", 3, 1, 4), archive("MAX", 3, 1, 0)]);
+        let out = run(&rrd, &[add_archive("AVERAGE:0.5:2:3")], -1).unwrap();
+        let a = column(&out.archives[2], 0, 2);
+        assert!(a[0].is_nan());
+        assert_eq!(a[1..], [1.5, 0.5]);
+        assert_eq!(column(&out.archives[2], 1, 2)[1], 101.5);
+        // With nothing stored after archive 0 the row lies past the end of
+        // the file: refused.
+        let rrd = model(vec![archive("MAX", 3, 1, 0), archive("AVERAGE", 3, 1, 4)]);
+        let refused = error(run(&rrd, &[add_archive("AVERAGE:0.5:2:3")], -1));
+        assert!(refused.contains("leads outside"), "{refused}");
+    }
+
+    #[test]
+    fn the_consolidation_fold_runs_to_the_32_bit_pointer() {
+        // Start row 0, pointer 13: rows 0 to 3 three times, then 0 and 1.
+        let rrd = model(vec![archive("AVERAGE", 4, 1, 13)]);
+        let out = run(&rrd, &[add_archive("AVERAGE:0.5:2:3")], -1).unwrap();
+        let cdp = &out.archives[1].cdp;
+        assert_eq!(get_f64(&cdp[0], CDP_VALUE_OFFSET), 19.0);
+        assert_eq!(get_f64(&cdp[1], CDP_VALUE_OFFSET), 1419.0);
+        // A negative pointer below the start row folds nothing.
+        let rrd = model(vec![archive("AVERAGE", 4, 1, u64::MAX - 8)]);
+        let out = run(&rrd, &[add_archive("AVERAGE:0.5:2:3")], -1).unwrap();
+        assert_eq!(get_f64(&out.archives[1].cdp[0], CDP_VALUE_OFFSET), 0.0);
+        // A start row just after the newest row folds every row.
+        let rrd = model(vec![archive("AVERAGE", 4, 1, 1)]);
+        let out = run(&rrd, &[add_archive("AVERAGE:0.5:4:2")], -1).unwrap();
+        assert_eq!(get_f64(&out.archives[1].cdp[1], CDP_VALUE_OFFSET), 406.0);
+    }
+
+    #[test]
+    fn the_average_divisor_keeps_32_bits() {
+        // A slot of 2147483700 seconds: two known values divide by
+        // 4294967400 mod 2^32 = 104.
+        let rrd = model(vec![archive("AVERAGE", 2, 35_791_395, 1)]);
+        let slot = 2_147_483_700.0;
+        let value = rrd
+            .fill_value(Classic::Average, &[(0, RowRange::new(0, 1, 2))], 1, &[])
+            .unwrap();
+        assert_eq!(value, Some(accumulate(101.0, slot, 100.0 * slot) / 104.0));
     }
 
     fn link(archive: &Archive) -> u64 {
