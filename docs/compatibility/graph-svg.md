@@ -56,7 +56,8 @@ document, ending in a line feed.
   others; the `--alt-y-grid` cases (`svg-alty-*`), the grid cases
   (`svg-grid-*`), the logarithmic cases (`svg-log-*`, `svg-logd-*`),
   the gradient cases (`svg-grad-*`) and the clip group cases
-  (`svg-clip-*`) set their own range with `-l`, `-u` and `-r`, and the logarithmic grid cases their own height.
+  (`svg-clip-*`) set their own range with `-l`, `-u` and `-r`, and the
+  logarithmic grid cases their own height.
 - `scripts/graph-svg-vectors.py` captures the table (`write KEY`, run in
   the pinned container), records other hosts (`record-platform KEY OUT`,
   `merge-platform KEY FILE`) and writes raw outputs for analysis (`raw
@@ -192,7 +193,8 @@ between. Only what is written counts: an element left out because it
 lies wholly outside the clip rectangle, has a color of alpha 0 (SV-15),
 has no color or has no data in the graph does not end the group, and
 neither do `HRULE`, `VRULE`, `COMMENT` or `GPRINT` between the data
-elements, which draw later or not at all (SV-20; `svg-clip-217`). A
+elements, which draw later or not at all (SV-20; `svg-clip-217` pins
+the `HRULE`, the others were probed on macOS). A
 rectangle equal to an earlier group's but not to the last one's gets a
 new definition (`-221`). The group is closed with `</g>` before the next
 element written as is, which after the data elements is whatever the
@@ -215,7 +217,7 @@ rectangle.
 to 244 and from y 17.05 to 95 on an 80 px graph at *T* = 15 gets
 `M 52 15 L 246 15 L 246 96 L 52 96 Z M 52 15`. A `TICK` line from (55, 96)
 to (55, 71) gets `M 54 70 L 56 70 L 56 96 L 54 96 Z M 54 70`, one clip per
-tick. Whether the ink box of a stroke with miter joins is widened further
+tick, since ticks in different columns never share a rectangle. Whether the ink box of a stroke with miter joins is widened further
 was not tested (every clipped stroke RRDtool draws uses round joins or a
 single straight segment). With `--only-graph` the clip rectangle encloses
 the image, so no clip is written. Under zoom see SV-14.
@@ -452,7 +454,7 @@ is at offset 1, the second at offset 0, each with its own alpha.
 
 **SV-35** (bb; compat). `TICK:v#color:f`. One 1-wide vertical stroke with
 `butt` caps per pixel column with a known non-zero value (a column whose
-value is unknown or 0 has none, and *f* = 0 draws no tick at all), each with its own clip (SV-13): for *f* > 0 from (x, *B*+1) up to (x, *B* − *f*·*h*),
+value is unknown or 0 has none, and *f* = 0 draws no tick at all), each clipped by SV-13 (ticks in different columns have different clip rectangles, so each gets its own group): for *f* > 0 from (x, *B*+1) up to (x, *B* − *f*·*h*),
 for *f* < 0 from (x, *T*−1) down to (x, *T* + |*f*|·*h*), *h* being the
 graph height (`TICK:x#0000ff80:0.3` on an 80 px graph: `M 55 96 L 55 71`).
 
