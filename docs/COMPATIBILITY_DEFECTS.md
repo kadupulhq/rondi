@@ -36,7 +36,7 @@ The audits behind #86 to #98 left these differences open. Each is tracked in the
 | `update` of a Holt-Winters file with an unknown consolidation function: CDP state of the archives before it | RD-021 | Checked (vector `cf-holt-winters`) |
 | Non-UTF-8 DS names in the `fetch` header | RD-022 | Checked |
 | Legend height and position with runs of empty `\u` lines | RD-024 | Checked |
-| PNG bytes and fonts differ; PDF and EPS are refused; SVG matches 211 of 218 vectors on macOS and 208 on Linux x86_64 and Linux aarch64, glyph outlines drawn from the 8×8 bitmap face (`graph-svg.md` Known divergences) | RD-006 | Checked |
+| PNG bytes and fonts differ; PDF and EPS are refused; SVG matches 211 of 218 vectors on macOS and 208 on Linux x86_64 and Linux aarch64, glyph outlines drawn unhinted from the host's default face (DejaVu Sans Mono or Menlo) when installed and otherwise from the 8×8 bitmap face (`graph-svg.md` Known divergences) | RD-006 | Checked |
 | `RRD_DEFAULT_FONT` is not read, and no font name changes text metrics (`graph.md` GR-114); needs the font discovery of `docs/plans/graph-rendering.md` phase 4 | RD-006 | Checked |
 | Legend `coords` under `--zoom` on Linux | RD-006 | Reported |
 | rrdcached `FETCH` stops at 10 million rows | RD-017 | Read from code |
