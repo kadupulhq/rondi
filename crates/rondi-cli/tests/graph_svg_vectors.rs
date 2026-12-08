@@ -33,6 +33,16 @@ const FILE_TIME_SECS: u64 = 1_000_000_000;
 const ALL: &[&str] = &["linux-aarch64", "linux-x86_64", "macos"];
 const LINUX: &[&str] = &["linux-aarch64", "linux-x86_64"];
 
+/// Pending reasons shared by the logarithmic and gradient vectors.
+const LOG_GRID: &str = "SV-119 to SV-122: the logarithmic y grid is not drawn";
+const LOG_RIGHT: &str = "SV-123: the logarithmic y grid and its right labels are not drawn";
+const LOG_EXTREME: &str = "SV-120: grids of ranges beyond about 1e40 follow no settled rule; the logarithmic grid is not drawn";
+const LOG_DATA: &str = "SV-124: values below the range are not drawn on the bottom edge; the logarithmic grid is not drawn";
+const LOG_GRADIENT: &str =
+    "SV-124 and SV-125: the logarithmic grid and the gradient quads are not drawn";
+const GRADIENT: &str =
+    "SV-125: gradient quads do not follow the AREA outline (negative values, STACK, --slope-mode)";
+
 /// Vectors Rondi's SVG renderer does not match yet, the hosts whose
 /// expectation it misses, and why. Each is still run: a pending vector
 /// that starts to match fails the test so that it is removed from here.
@@ -62,11 +72,7 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         ALL,
         "SV-81: an extra labelled y line in an autoscaled range",
     ),
-    (
-        "svg-doc-013",
-        ALL,
-        "the logarithmic y grid is not implemented",
-    ),
+    ("svg-doc-013", ALL, LOG_GRID),
     (
         "svg-doc-014",
         ALL,
@@ -77,11 +83,7 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         ALL,
         "graphs too low for labels: RRDtool labels every line and writes empty runs",
     ),
-    (
-        "svg-area-046",
-        ALL,
-        "gradient areas under --slope-mode are not implemented",
-    ),
+    ("svg-area-046", ALL, GRADIENT),
     (
         "svg-text-058",
         ALL,
@@ -123,11 +125,7 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         LINUX,
         "SV-80: host font metrics of zoomed text; Rondi follows the macOS ones",
     ),
-    (
-        "svg-raxis-116",
-        ALL,
-        "SV-110: the logarithmic grid, and the right labels on it, are not drawn",
-    ),
+    ("svg-raxis-116", ALL, LOG_RIGHT),
     (
         "svg-alty-137",
         ALL,
@@ -138,6 +136,68 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         &["linux-aarch64", "macos"],
         "SV-113: the extra labelled line of these hosts is not modelled; Rondi gives the linux-x86_64 result",
     ),
+    ("svg-log-149", ALL, LOG_GRID),
+    ("svg-log-150", ALL, LOG_GRID),
+    ("svg-log-151", ALL, LOG_GRID),
+    ("svg-log-152", ALL, LOG_GRID),
+    ("svg-log-153", ALL, LOG_GRID),
+    ("svg-log-154", ALL, LOG_GRID),
+    ("svg-log-155", ALL, LOG_GRID),
+    ("svg-log-156", ALL, LOG_GRID),
+    ("svg-log-157", ALL, LOG_GRID),
+    ("svg-log-158", ALL, LOG_GRID),
+    ("svg-log-159", ALL, LOG_GRID),
+    ("svg-log-160", ALL, LOG_GRID),
+    ("svg-log-161", ALL, LOG_GRID),
+    ("svg-log-162", ALL, LOG_GRID),
+    ("svg-log-163", ALL, LOG_GRID),
+    ("svg-log-164", ALL, LOG_GRID),
+    ("svg-log-165", ALL, LOG_GRID),
+    ("svg-log-166", ALL, LOG_GRID),
+    ("svg-log-167", ALL, LOG_GRID),
+    ("svg-log-168", ALL, LOG_GRID),
+    ("svg-log-169", ALL, LOG_GRID),
+    ("svg-log-170", ALL, LOG_GRID),
+    ("svg-log-171", ALL, LOG_GRID),
+    ("svg-log-172", ALL, LOG_GRID),
+    ("svg-log-173", ALL, LOG_GRID),
+    ("svg-log-174", ALL, LOG_GRID),
+    ("svg-log-175", ALL, LOG_EXTREME),
+    ("svg-log-176", ALL, LOG_GRID),
+    ("svg-log-177", ALL, LOG_GRID),
+    ("svg-log-178", ALL, LOG_GRID),
+    ("svg-log-179", ALL, LOG_GRID),
+    ("svg-log-181", ALL, LOG_RIGHT),
+    ("svg-log-182", ALL, LOG_RIGHT),
+    ("svg-log-183", ALL, LOG_RIGHT),
+    ("svg-log-184", ALL, LOG_RIGHT),
+    ("svg-log-185", ALL, LOG_RIGHT),
+    ("svg-log-186", ALL, LOG_RIGHT),
+    ("svg-log-187", ALL, LOG_RIGHT),
+    ("svg-log-188", ALL, LOG_RIGHT),
+    ("svg-log-189", ALL, LOG_RIGHT),
+    ("svg-log-190", ALL, LOG_GRID),
+    ("svg-log-191", ALL, LOG_EXTREME),
+    ("svg-logd-192", ALL, LOG_DATA),
+    ("svg-logd-193", ALL, LOG_DATA),
+    ("svg-logd-194", ALL, LOG_DATA),
+    ("svg-logd-195", ALL, LOG_DATA),
+    ("svg-logd-196", ALL, LOG_DATA),
+    ("svg-logd-197", ALL, LOG_GRADIENT),
+    ("svg-grad-198", ALL, GRADIENT),
+    ("svg-grad-199", ALL, GRADIENT),
+    ("svg-grad-200", ALL, GRADIENT),
+    ("svg-grad-201", ALL, GRADIENT),
+    ("svg-grad-202", ALL, GRADIENT),
+    ("svg-grad-203", ALL, GRADIENT),
+    ("svg-grad-204", ALL, GRADIENT),
+    ("svg-grad-205", ALL, GRADIENT),
+    ("svg-grad-206", ALL, GRADIENT),
+    ("svg-grad-207", ALL, GRADIENT),
+    ("svg-grad-208", ALL, GRADIENT),
+    ("svg-grad-209", ALL, GRADIENT),
+    ("svg-grad-210", ALL, GRADIENT),
+    ("svg-grad-211", ALL, GRADIENT),
 ];
 
 /// The pending reason of a vector on this host.
@@ -642,7 +702,7 @@ fn svg_blob_size_is_checked() {
 #[test]
 fn svg_vectors_cover_the_specification() {
     let (table, vectors) = load();
-    assert!(vectors.len() >= 140, "only {} vectors", vectors.len());
+    assert!(vectors.len() >= 211, "only {} vectors", vectors.len());
     assert!(
         table["oracle"]
             .as_str()
@@ -665,7 +725,8 @@ fn svg_vectors_cover_the_specification() {
         "SV-23", "SV-24", "SV-25", "SV-26", "SV-30", "SV-31", "SV-32", "SV-33", "SV-34", "SV-35",
         "SV-36", "SV-40", "SV-41", "SV-42", "SV-70", "SV-71", "SV-72", "SV-73", "SV-74", "SV-90",
         "SV-92", "SV-27", "SV-103", "SV-105", "SV-106", "SV-107", "SV-108", "SV-109", "SV-110",
-        "SV-111", "SV-112", "SV-113", "SV-114", "SV-115", "SV-116",
+        "SV-111", "SV-112", "SV-113", "SV-114", "SV-115", "SV-116", "SV-119", "SV-120", "SV-121",
+        "SV-122", "SV-123", "SV-124", "SV-125",
     ] {
         assert!(rules.contains(rule), "no vector pins {rule}");
     }
