@@ -163,7 +163,9 @@ subpath is written as its points, `Z`, and then `M` back to its first
 point: the canvas of a 120×60 graph is
 `d="M 51 75 L 171 75 L 171 15 L 51 15 Z M 51 75 "`. Path coordinates are
 rounded to the nearest 1/256 of an output pixel before they are written
-(`94.43359375` is `94.433594`). Text positions (SV-40) are rounded the
+(`94.43359375` is `94.433594`), and a coordinate halfway between two
+goes to the even one (180.5/256 is written `0.703125`, 305.5/256 is
+`1.195312`). Text positions (SV-40) are rounded the
 same way (a title baseline at 23.7 is written `23.699219`); gradient end
 points (SV-34) are not rounded beyond SV-10.
 
@@ -795,8 +797,10 @@ differs gets its own font number (SV-41).
 | `size="x-large"`, `size="small"`, `size="20000"` | 1.44 times, divided by 1.2, and 20000/1024 points (16 px advances) |
 | `<sub>`, `<sup>` | smaller and on a lower or higher baseline, as SV-136 says |
 | `rise` | the baseline that many 1/1024 px higher (SV-136) |
-| `foreground`, `fgcolor`, `color` | the run's fill colour (`#0000ff` gives `rgb(0%, 0%, 100%)`); same face and size |
-| `<s>`, `<u>`, `stretch="condensed"` | same face and size; `<u>` and `<s>` add a filled path under or through the run |
+| `foreground`, `fgcolor`, `color` | the run's fill colour (`#0000ff` gives `rgb(0%, 0%, 100%)`), by number or by name as SV-137 says; same face and size |
+| `alpha`, `fgalpha` | the run's opacity (SV-137) |
+| `<u>`, `underline`, `underline_color`, `<s>`, `strikethrough`, `strikethrough_color` | same face and size; a filled path under or through the run, as SV-137 says |
+| `stretch="condensed"` | same face and size |
 | `variant="smallcaps"` | splits the run into fonts of two sizes (unsettled 13) |
 
 Markup also applies to the title: `-t '<b>TTT</b>'` draws a bold title.
@@ -1700,6 +1704,93 @@ watermarks and vertical labels on macOS (15 markups in ten settings,
 with other fonts, angles of 90, 180, 270 and 45 degrees and `--zoom 2`). The cause of
 the rule for runs of spaces is not known.
 
+**SV-137** (bb; compat; line placement platform-specific). Colours,
+opacity and lines in markup (`--pango-markup`).
+
+*Colours.* `foreground`, `fgcolor`, `color`, `underline_color` and
+`strikethrough_color` take `#` followed by three or four channels of
+one, two or four hexadecimal digits each (`#f00`, `#ff0000`,
+`#ffff00000000`; the fourth channel is the opacity), or a colour name.
+Names are matched without regard to letter case or spaces (`Light Blue`,
+`lightblue`, `R E D`); no other character is skipped. The names are the
+X11 names, with the CSS values where the two lists disagree (`green` is
+0, 128, 0; `gray` and `grey` 128, 128, 128; `maroon` 128, 0, 0;
+`purple` 128, 0, 128), the CSS names X11 lacks (`aqua`, `crimson`,
+`fuchsia`, `indigo`, `lime`, `olive`, `rebeccapurple`, `silver`, `teal`)
+and `gray`*N* or `grey`*N* for *N* from 0 to 100, each channel
+⌊2.55 *N* + 0.5⌋ (`grey50` is 127). `transparent`, `web green`,
+`x11 gray`, `gray101` and `none` are not names. A value that is neither
+form makes the markup one that does not parse (SV-133).
+
+*Opacity.* A run without a markup colour or opacity has the colour and
+opacity of its text (`--color FONT`, the watermark's). A markup colour is
+opaque, whatever the text's opacity, unless it has a fourth channel:
+under `--color FONT#00000080`, `foreground="red"` is written with
+`fill-opacity="1"` and `foreground="#0f08"` with `0.533333`.
+`alpha` or `fgalpha` sets the opacity alone: a whole number from 1 to
+65535 of that many 65535ths, or a percentage, cut to whole 65535ths
+(`50%` is 32767/65535, written `0.499992`; `32768` is `0.500008`).
+Not probed: an opacity set outside a tag that names a colour without one
+(Rondi keeps the outer opacity), an opacity channel in `underline_color`
+or `strikethrough_color` (Rondi ignores it), a signed number (Rondi
+takes none) and leading zeros in a gray's number (Rondi accepts them).
+
+*Lines.* `<u>` and `underline="single"` put a line under a run,
+`underline="double"` two, and `<s>` and `strikethrough="true"` one
+through it; `underline="none"` and `strikethrough="false"` take them
+away, the innermost tag deciding. Each line is a filled rectangle
+(`<path fill-rule="nonzero" fill=... d="M x0 y0 L x1 y0 L x1 y1 L x0 y1 Z
+M x0 y0 "/>`) in the run's colour and opacity, or in `underline_color` or
+`strikethrough_color`. It reaches from the start of the run to its end,
+over spaces and over tabs inside the same tag, also under a run of
+spaces that is itself not drawn (SV-136). It moves with the run's
+baseline (`rise`, `<sub>`, `<sup>`) and is turned with the text.
+
+A line is held back while the next runs carry the same line at the same
+height, thickness and colour, and grows over them: `<u>a<i>b</i></u>`
+draws one rectangle. It is written
+
+- after the glyphs of the first run that does not continue it
+  (`a<u>b</u>c<u>d</u>e` writes `a`, `b`, `c`, the line under `b`, `d`,
+  `e`, the line under `d`);
+- before the glyphs of a run whose colour, opacity, underline colour or
+  strike-through colour differs from the run before it
+  (`<span foreground="#f00"><u>ab</u></span>cd` writes the red line
+  before `cd`);
+- at the end of the text.
+
+An underline that is held back is written before a strike-through line,
+and the lower rectangle of a double underline before the upper; the
+lower one is two thicknesses below the upper.
+
+On macOS (Pango 1.59.0), with *e* the face's em at the run's size in the
+output (`--zoom` included) rounded to a whole 1/1024 px: the underline's
+top is ⌊*p*·*e*⌋ below the baseline and its thickness ⌊*t*·*e*⌋, *p* and
+*t* being the `post` table's underline position and thickness in ems
+(130/2048 and 90/2048 in Menlo: 722 and 500 units, `0.703125` to
+`1.195312` below the baseline, at 8 points; the thickness is 874 units
+at 14 points, where *t*·*e* is 874.99). The strike-through line has the
+same thickness, and its top is a third of the face's ascent above the
+baseline, ⌊⌊*a*·*e*⌋/3⌋ (3520 units at 8 points). Under `--zoom` each
+figure is divided by the zoom and cut to whole units again before it is
+scaled (thickness 499 units at 8 points and `--zoom 4`).
+
+On Linux (Pango 1.56.3) both lines lie on whole pixels of the unzoomed
+image and are scaled by `--zoom`: a thickness is the face's figure
+rounded up (1 px up to 16 points for the underline of DejaVu Sans Mono,
+2 px at 20), the underline's top is the face's underline position
+rounded down (the baseline itself up to 36 points: 40/2048 em), and the
+strike-through's top is the `OS/2` strike-out position rounded up (3 px
+above the baseline at 8 points, 4 px at 10). The strike-through line
+there is only as wide as the ink of its run's glyphs
+(`a<s>b</s>` at 8 points: 24 to 29 where the run reaches from 23 to 30),
+unless `strikethrough_color` is given.
+
+Probes (RRDtool 1.11.0): 99 legends, titles, labels and watermarks on
+macOS and on Linux aarch64 (underline and strike-through at 14 sizes from
+6 to 64 points, 28 nestings and attributes at 8 and 10 points, `--zoom 2`
+and `--zoom 4`), and 792 colour names, each beside a marker.
+
 ## 9. Platform variation
 
 **SV-80** (bb; platform-specific). After normalization the documents of
@@ -1776,8 +1867,8 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 266 of the 269 SVG vectors on macOS and
-260 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
+the shared layout and matches 272 of the 275 SVG vectors on macOS and
+265 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
 face each text's font selects (SV-127 to SV-132): the host's default face
 (DejaVu Sans Mono under `/usr/share/fonts`
 or `/usr/local/share/fonts` on Linux, Menlo under `/System/Library/Fonts`
@@ -1836,10 +1927,16 @@ at the start of the graph through the whole range, so lines after a
 daylight saving change move by the change. A `--y-grid` of more than 65535 lines is not drawn.
 
 Markup (SV-133, SV-136) is drawn in legend text, titles, vertical
-labels and the watermark. `<u>` and `<s>` draw no line, colour
-names (`foreground="blue"`) are ignored where `#` colours are honoured,
-and `variant`, `letter_spacing` and the background attributes change
-nothing. A script that follows another script can get a font number of
+labels and the watermark. On Linux a strike-through line is as wide as
+its run, where RRDtool's is as wide as the ink of the run's glyphs
+(SV-137; `svg-markup-273`): the ink of hinted glyphs is not known to
+Rondi. `underline="low"` is drawn as a single underline,
+`underline="error"` draws nothing where RRDtool draws a zigzag, an
+unknown colour name or malformed `#` colour is ignored where RRDtool
+takes the whole text as markup that does not parse, a tag that holds
+nothing but tabs draws no line (not probed), and `variant`, `letter_spacing` and the
+background attributes change nothing. A face without usable underline or
+strike-out figures gets the default face's. A script that follows another script can get a font number of
 its own in RRDtool where Rondi reuses one (`svg-markup-257` on Linux;
 Helvetica at 11 points on macOS), its offset can differ by 1/1024 px,
 and a script inside a script in macOS's Times is placed differently.

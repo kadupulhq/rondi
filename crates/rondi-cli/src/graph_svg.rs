@@ -274,14 +274,15 @@ pub(crate) fn number(value: f64) -> String {
     if text == "-0" { "0".to_owned() } else { text }
 }
 
-/// SV-12: path coordinates go to the nearest 1/256 of an output pixel.
+/// SV-12: path coordinates go to the nearest 1/256 of an output pixel, and
+/// one halfway between two goes to the even one.
 pub(crate) fn snap(value: f64, zoom: f64) -> f64 {
     // Divergence: a coordinate too large to scale is far from any pixel
     // and kept as is, so that a finite coordinate never becomes infinite
     // or NaN; RRDtool's output there was not probed.
     let scaled = value * zoom * 256.0;
     if scaled.is_finite() {
-        scaled.round() / (zoom * 256.0)
+        scaled.round_ties_even() / (zoom * 256.0)
     } else {
         value
     }
@@ -828,7 +829,11 @@ mod tests {
     #[test]
     fn coordinates_snap_to_256ths() {
         assert_eq!(number(snap(94.43359375, 1.0)), "94.433594");
-        assert_eq!(number(snap(114.439453125, 1.0)), "114.441406");
+        // Halfway between two steps goes to the even one: an underline 722
+        // to 1222 units below a baseline at 105 (SV-137).
+        assert_eq!(number(snap(105.705078125, 1.0)), "105.703125");
+        assert_eq!(number(snap(106.193359375, 1.0)), "106.195312");
+        assert_eq!(number(snap(114.439453125, 1.0)), "114.4375");
         assert_eq!(number(snap(90.1777, 2.0)), "90.177734");
         // Coordinates too large to scale stay finite.
         assert_eq!(snap(-1e308, 1.0), -1e308);
