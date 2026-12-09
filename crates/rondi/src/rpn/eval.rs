@@ -70,7 +70,7 @@ impl Cursor<'_> {
         // Compatibility: a coarser variable lags the expression's row
         // count, so history windows in early rows reach before its first
         // sample; RRDtool reads zeros there. Past the end, Rondi reads
-        // unknown.
+        // unknown, except for the PREDICT family (`predicted`).
         // Provenance: black-box compatibility test (mixedstep-06, -07) and
         // probes of `z,60,TREND` in a 10 s CDEF over a 30 s DEF; see
         // "Variable cursors" in docs/compatibility/rpn.md.
