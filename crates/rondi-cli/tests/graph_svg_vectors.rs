@@ -95,7 +95,17 @@ fn pending_here(id: &str) -> Option<&'static str> {
 
 /// Vectors whose text is in a face other than the built-in one's metrics:
 /// they can match only where the host's fonts are found and trusted.
-const HOST_FACES: &[&str] = &["svg-font-", "svg-text-058", "svg-text-059", "svg-text-060"];
+const HOST_FACES: &[&str] = &[
+    "svg-font-",
+    "svg-text-058",
+    "svg-text-059",
+    "svg-text-060",
+    // Markup that selects a bold or italic face.
+    "svg-text-061",
+    "svg-markup-259",
+    "svg-markup-260",
+    "svg-markup-263",
+];
 
 /// Whether Rondi reads this host's fonts. Where the default face is missing
 /// or its font tree is not trusted (GitHub's hosted runners have a
