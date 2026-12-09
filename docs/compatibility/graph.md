@@ -146,6 +146,7 @@ directory as `<dir>`.
 | `fit` | the fitted legend and frame rules of GR-60 to GR-66 at several font sizes, and random combinations from a fixed seed |
 | `range` | the value range rules of GR-70 to GR-73 found by black-box probes |
 | `up` | `\u` lines after and between other lines at several legend sizes (GR-66) |
+| `upmix` | runs of `\u` lines at the start and the end of a legend, and `\u` with `\s`, at whole and fractional line heights (GR-66) |
 | `prep` | data preparation: fetch steps, reduction, CDEF windows, the export grid, VDEF windows and SHIFT (GR-47 to GR-49) |
 | `data` | `--imgformat` XML, XMLENUM, JSON, JSONTIME, CSV, TSV, SSV |
 | `xport` | `xport` options, elements and output |
@@ -1456,9 +1457,9 @@ legend and watermark sizes (GR-60):
   label, right-axis label or watermark takes no room.
 - `image_height` = `graph_top` + H + *x* + the legend block + floor(2·*w*)
   with a watermark, where *x* = floor(2.5·*a*) for the x-axis labels (0
-  with `--x-grid none`). The legend block is the advance of its lines
-  (GR-66, not below 0) plus floor(0.6·floor(2·*g*)), so 9 at the default
-  size even without legend lines (141 for the default graph);
+  with `--x-grid none`). The legend block is the last position of
+  its lines plus 0.6·floor(2·*g*), cut toward zero (GR-66), so 9 at the
+  default size even without legend lines (141 for the default graph);
   `--no-legend` makes it 7 (139), or 8 in `--full-size-mode`.
 - The size line prints `<image_width>x<image_height>`.
 
@@ -1559,15 +1560,29 @@ The vectors pin the exact coordinates of each combination.
   line-ending marker that is wider than the room on its own ends its line
   at once (`legend-012`, `-013`, `-014`, `-087`, `fit-061` to `-063`).
   Items are not cut.
-- Vertical advance after a line: a line with items advances
-  floor(1.8·*g*); `\s` advances floor(1.8·*g*) − ceil(*g*) (6 at the
-  default size). `\u` moves back up over the line with items that it ends
-  or follows: by ceil(1.8·*g*) when that line is not the first legend line,
-  otherwise (and after an empty line) by floor(1.8·*g*). A line with items
-  that ends in `\u` first advances as usual, so the next line starts 0 or
-  1 px higher (`legend-005`, `up-001` to `-028`). The legend's height is the
-  sum of the advances and may be negative. A legend that starts with empty
-  `\u` lines, or ends with several, is open (RD-024, `comment-009`). An
+- Vertical position. Each line starts a whole number of pixels below
+  the first, 0 for the first. A move adds its exact length to that
+  number and cuts the sum toward zero. A line with items moves on by
+  1.8·*g*. `\s` moves on by 1.8·*g* and then back up by *g*, cut after
+  each (6 px at the default size). `\u` moves back up by 1.8·*g*; a line
+  with items that ends in `\u` first moves on as usual. So below the
+  first line a move down is floor(1.8·*g*) and a move up ceil(1.8·*g*),
+  and above the first line the other way round: at 7 points (12.6) the
+  lines `a\l`, `b\u`, `c\l` start at 0, 12 and 11, and `\u`, `\u`,
+  `a\l`, `b\l` put `a` at −24 and `b` at −11. The legend block is the
+  last position plus 0.6·floor(2·*g*), cut toward zero as one sum, so it
+  may be negative, and a legend that ends more than that above its first
+  line is a pixel taller than the positions alone give: `COMMENT:\u`
+  alone at 7 points is trunc(−12 + 8.4) = −3, 11 px less than no line at
+  all (`legend-005`, `up-001` to `-028`, `upmix-001` to `-053`,
+  `comment-009`).
+  **Platform-specific:** on `linux-aarch64` and `macos` each product is
+  fused with its sum, so it is not rounded first. This shows only where
+  the rounded product or the sum is whole: at 5 points a line that starts
+  10 px above the first moves on by 10 px, not 9, and at 10 points a
+  legend that ends 10 px above its first line has a block of 1 px, not 2.
+  On `linux-x86_64` the products are rounded first (`upmix` at sizes 5,
+  7.5 and 10). An
   empty line advances a whole line only when right-aligned or centered
   (`COMMENT:\r` between two lines). Any element after the last marker,
   even a `DEF`, `CDEF` or an element without a legend, opens one more
@@ -2247,7 +2262,6 @@ their class; the expectation stays RRDtool's. They are summarized here.
 | `font-003`, `layout-049` (macOS); `font-019` (Linux) | GR-60 | defect | one font's metrics for every family |
 | `legend-030` | GR-60 | defect | CJK fallback metrics |
 | none | GR-114 | defect | `RRD_DEFAULT_FONT` is not read; no font name changes metrics or glyphs |
-| `comment-009` | GR-66 | defect | a legend that starts with an empty `\u` line is 1 px off (RD-024) |
 | `layout-026` to `-028` (Linux) | GR-81 | defect | legend `coords` under `--zoom` |
 
 ## Unsettled questions
@@ -2287,13 +2301,7 @@ provenance.
 10. **Message length**: option errors are cut to 47 bytes after `ERROR: `
     (GR-12); whether `invalid option` messages are cut the same way was not
     tested with a long enough name.
-11. **Runs of empty `\u` lines.** GR-66 covers `\u` after other lines.
-    A legend that starts with empty `\u` lines, or ends with several, is
-    1 to 4 px off when 1.8 times the legend size is not a whole number:
-    `COMMENT:\u` alone gives an image 13 px lower than without a legend
-    line at the default size (18 at size 10, `comment-009`), and two
-    leading `\u` lines move the second line after them 15 px down, not 14.
-    The exact values are in RD-024 of docs/COMPATIBILITY_DEFECTS.md.
+11. (Settled: runs of empty `\u` lines follow GR-66.)
 12. **Tab stops with a fractional `--tabwidth`** under `--y-grid none` do
     not fall on multiples of the value (`-T 16.5` gives stops at 16, 33,
     50 and 67); only whole tab widths are specified there (GR-64).

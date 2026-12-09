@@ -142,12 +142,6 @@ const KNOWN_DIVERGENCES: &[Divergence] = &[
         "GR-81: legend coords under zoom",
     ),
     div(
-        "graph-comment-009",
-        ALL,
-        DEFECT,
-        "GR-66: a legend that starts with empty \\u lines (open, COMPATIBILITY_DEFECTS.md)",
-    ),
-    div(
         "graph-legend-030",
         ALL,
         DEFECT,
