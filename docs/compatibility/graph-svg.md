@@ -1730,6 +1730,10 @@ under `--color FONT#00000080`, `foreground="red"` is written with
 `alpha` or `fgalpha` sets the opacity alone: a whole number from 1 to
 65535 of that many 65535ths, or a percentage, cut to whole 65535ths
 (`50%` is 32767/65535, written `0.499992`; `32768` is `0.500008`).
+Not probed: an opacity set outside a tag that names a colour without one
+(Rondi keeps the outer opacity), an opacity channel in `underline_color`
+or `strikethrough_color` (Rondi ignores it), a signed number (Rondi
+takes none) and leading zeros in a gray's number (Rondi accepts them).
 
 *Lines.* `<u>` and `underline="single"` put a line under a run,
 `underline="double"` two, and `<s>` and `strikethrough="true"` one
@@ -1928,8 +1932,9 @@ its run, where RRDtool's is as wide as the ink of the run's glyphs
 (SV-137; `svg-markup-273`): the ink of hinted glyphs is not known to
 Rondi. `underline="low"` is drawn as a single underline,
 `underline="error"` draws nothing where RRDtool draws a zigzag, an
-unknown colour name is ignored where RRDtool takes the whole text as
-markup that does not parse, and `variant`, `letter_spacing` and the
+unknown colour name or malformed `#` colour is ignored where RRDtool
+takes the whole text as markup that does not parse, a tag that holds
+nothing but tabs draws no line (not probed), and `variant`, `letter_spacing` and the
 background attributes change nothing. A face without usable underline or
 strike-out figures gets the default face's. A script that follows another script can get a font number of
 its own in RRDtool where Rondi reuses one (`svg-markup-257` on Linux;

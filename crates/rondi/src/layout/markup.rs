@@ -336,7 +336,12 @@ fn order(runs: &[Run], zoom: f64) -> Vec<Piece> {
         let joins = |held: &Bar, next: &Bar| {
             (held.top, held.thickness, held.right) == (next.top, next.thickness, next.left)
         };
-        let wanted = (run.underline != Underline::None && below.1 > 0.0)
+        // A run without a size has no lines, and neither has one whose
+        // figures are out of range.
+        let drawable = |(top, thickness): (f64, f64)| {
+            run.size > 0.0 && top.is_finite() && thickness.is_finite() && thickness > 0.0
+        };
+        let wanted = (run.underline != Underline::None && drawable(below))
             .then(|| (bar(below, run.underline_color), run.underline));
         match (&mut under, wanted) {
             (Some((held, kind)), Some((next, wanted))) if *kind == wanted && joins(held, &next) => {
@@ -347,7 +352,7 @@ fn order(runs: &[Run], zoom: f64) -> Vec<Piece> {
                 under = wanted;
             }
         }
-        let wanted = (run.strike && above.1 > 0.0).then(|| bar(above, run.strike_color));
+        let wanted = (run.strike && drawable(above)).then(|| bar(above, run.strike_color));
         match (&mut through, wanted) {
             (Some(held), Some(next)) if joins(held, &next) => held.right = next.right,
             (_, wanted) => {
@@ -738,6 +743,11 @@ fn color(value: &str) -> Option<([u8; 3], Option<f64>)> {
 /// An opacity: a whole number from 1 to 65535 of that many 65535ths, or a
 /// percentage, which is cut to whole 65535ths.
 fn alpha(value: &str) -> Option<f64> {
+    // Digits only: a sign is not part of either form.
+    let digits = value.strip_suffix('%').unwrap_or(value);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
     let parts = match value.strip_suffix('%') {
         Some(percent) => {
             let percent = percent
@@ -1012,6 +1022,8 @@ mod tests {
             (None, Some(32768.0 / 65535.0))
         );
         assert_eq!(paint("<span alpha=\"0\">x</span>"), (None, None));
+        assert_eq!(paint("<span alpha=\"+5\">x</span>"), (None, None));
+        assert_eq!(paint("<span alpha=\"+50%\">x</span>"), (None, None));
         assert_eq!(paint("<span alpha=\"101%\">x</span>"), (None, None));
         // An opacity outside the colour stays when the colour has none.
         assert_eq!(
