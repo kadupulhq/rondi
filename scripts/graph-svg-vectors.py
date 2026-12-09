@@ -681,6 +681,14 @@ def markup_layout_cases() -> None:
     markup('plain', 'COMMENT:<sup>x</sup>y', 'COMMENT:<sub>x</sub>\\l',
            'COMMENT:<small><span rise="5461">x</span></small>')
     markup('<sup>x</sup><sub><sub>y</sub></sub>', '--font', 'LEGEND:10')
+    # The title, the watermark and the turned labels are marked up too.
+    markup('plain', '-t', '<b>a</b>  <sup>b</sup><span size="20000">c</span>')
+    markup('plain', '--watermark', 'x<sup>y</sup> <i>z</i>')
+    markup('plain', '-v', 'a <i>b</i>  <sup>c</sup>',
+           '--right-axis', '1:0', '--right-axis-label',
+           '<big>x</big><span rise="4096">y</span>')
+    markup('plain', '-t', '<sub>x</sub>y', '-v', '<small>s</small>t',
+           '--vertical-label-angle', '270')
 
 
 def normalize_svg(text: str) -> str:

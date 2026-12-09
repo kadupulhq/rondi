@@ -7,6 +7,7 @@ use super::graph_args::{ColorTag, GraphArgs, LegendPlacement, YGrid};
 use super::graph_grid;
 use super::graph_svg::{
     Cap, Font, Glyph, Item, Join, Orientation, Path, Pen, Rgba, Scene, Segment, box_path, segment,
+    snap,
 };
 use rondi::font::Face;
 use rondi::graph::{Graph, Kind};
@@ -962,20 +963,31 @@ impl Builder<'_> {
         }
         let size = self.sizes.unit;
         let face = self.faces.unit.clone();
-        let width = face.width(text, size, 0.0, 0.0);
-        let height = face.ascent(size) + face.descent(size);
+        let font = self.faces.unit_font.clone();
+        let line = self.marked_line(text, &face, &font, size, (0.0, 0.0));
+        let (width, height, ascent) = match &line {
+            Some(line) => (line.width, line.height, line.ascent),
+            None => (
+                face.width(text, size, 0.0, 0.0),
+                face.ascent(size) + face.descent(size),
+                face.ascent(size),
+            ),
+        };
         // Compatibility: the run starts half its width before the centre
         // and half its height above it, along and across the turned text.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-25, SV-111.
         let along = -(width / 2.0).floor();
-        let across = -(height / 2.0).floor() + face.ascent(size);
+        let across = -(height / 2.0).floor() + ascent;
         let orientation = Orientation::from_degrees(degrees);
         let (cos, sin) = orientation.turn();
         let start = (
             x + along * cos + across * sin,
             y - along * sin + across * cos,
         );
-        self.text(text, &face, size, start, orientation, self.palette.font);
+        match &line {
+            Some(line) => self.runs(line, start, orientation, self.palette.font),
+            None => self.text(text, &face, size, start, orientation, self.palette.font),
+        }
     }
 
     /// SV-25.
@@ -985,9 +997,23 @@ impl Builder<'_> {
         };
         let size = self.sizes.title;
         let face = self.faces.title.clone();
+        let font = self.faces.title_font.clone();
+        let middle = (width / 2.0).floor();
+        let top = 1.3 * size;
+        if let Some(line) = self.marked_line(&text, &face, &font, size, (0.0, 0.0)) {
+            // Compatibility: the line hangs from the title's top, which is
+            // rounded like a path point before the runs are placed.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-136.
+            let start = (
+                middle - (line.width / 2.0).floor(),
+                snap(top, self.zoom) + line.ascent,
+            );
+            self.runs(&line, start, Orientation::Upright, self.palette.font);
+            return;
+        }
         let text_width = face.width(&text, size, 0.0, 0.0);
-        let x = (width / 2.0).floor() - (text_width / 2.0).floor();
-        let y = 1.3 * size + face.ascent(size);
+        let x = middle - (text_width / 2.0).floor();
+        let y = top + face.ascent(size);
         self.text(
             &text,
             &face,
@@ -1027,40 +1053,71 @@ impl Builder<'_> {
             .clone()
             .filter(|text| !text.is_empty())
         {
-            let text_width = face.width(&text, size, 0.0, 0.0);
-            let x = (width / 2.0).floor() - (text_width / 2.0).floor();
-            let y = height - 6.0 - face.descent(size);
-            self.text(&text, &face, size, (x, y), Orientation::Upright, color);
+            let font = self.faces.watermark_font.clone();
+            let middle = (width / 2.0).floor();
+            let bottom = height - 6.0;
+            if let Some(line) = self.marked_line(&text, &face, &font, size, (0.0, 0.0)) {
+                let start = (
+                    middle - (line.width / 2.0).floor(),
+                    bottom - line.height + line.ascent,
+                );
+                self.runs(&line, start, Orientation::Upright, color);
+            } else {
+                let text_width = face.width(&text, size, 0.0, 0.0);
+                let x = middle - (text_width / 2.0).floor();
+                let y = bottom - face.descent(size);
+                self.text(&text, &face, size, (x, y), Orientation::Upright, color);
+            }
         }
     }
 
-    /// SV-136: the runs of a legend item's markup, each on its own
-    /// baseline in its own face, size and colour.
-    fn marked_up(&mut self, item: &rondi::layout::Placed, face: &Face, size: f64) {
-        let base = rondi::layout::markup::Base {
-            face,
-            font: &self.faces.legend_font,
-            size,
-        };
-        let line = rondi::layout::markup::line(&item.text, &base, self.tab, (2.0 * size).floor());
-        let baseline = item.bottom - line.height + line.ascent;
-        for run in line.runs.iter().filter(|run| run.drawn) {
-            let color = run.color.map_or(self.palette.font, |[red, green, blue]| {
+    /// The text laid out as markup when `--pango-markup` is given (SV-136).
+    /// `font` is what selected `face`.
+    fn marked_line(
+        &self,
+        text: &str,
+        face: &Face,
+        font: &rondi::font::Description,
+        size: f64,
+        (tab, skip): (f64, f64),
+    ) -> Option<rondi::layout::markup::Line> {
+        self.options.pango_markup.then(|| {
+            let base = rondi::layout::markup::Base { face, font, size };
+            rondi::layout::markup::line(text, &base, tab, skip)
+        })
+    }
+
+    /// SV-136: the runs of a marked-up line, each on its own baseline in
+    /// its own face, size and colour. `start` is where the line's baseline
+    /// begins; a run's `foreground` replaces `color`.
+    fn runs(
+        &mut self,
+        line: &rondi::layout::markup::Line,
+        (x, y): (f64, f64),
+        orientation: Orientation,
+        color: Rgba,
+    ) {
+        let (cos, sin) = orientation.turn();
+        for run in &line.runs {
+            let fill = run.color.map_or(color, |[red, green, blue]| {
                 Rgba::new(
                     f64::from(red) / 255.0,
                     f64::from(green) / 255.0,
                     f64::from(blue) / 255.0,
-                    self.palette.font.alpha,
+                    color.alpha,
                 )
             });
-            self.text(
-                &run.text,
-                &run.face,
-                run.size,
-                (item.left + run.left, baseline - run.rise),
-                Orientation::Upright,
-                color,
+            // The run starts `left` along the line and `rise` above it,
+            // turned with the text.
+            let (along, across) = (run.left, -run.rise);
+            let at = (
+                x + along * cos + across * sin,
+                y - along * sin + across * cos,
             );
+            if !run.drawn_at(at.1 * self.zoom) {
+                continue;
+            }
+            self.text(&run.text, &run.face, run.size, at, orientation, fill);
             // Compatibility: a run's baseline is a whole number of markup
             // units from the top of its line and is written as that.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-136.
@@ -1080,10 +1137,18 @@ impl Builder<'_> {
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-26
         // (33 macOS faces at 8 points).
         let advance = face.advances("o", size).first().copied().unwrap_or(0.0);
+        let font = self.faces.legend_font.clone();
+        let stops = (self.tab, (2.0 * size).floor());
         for item in placed {
             let element = &self.im.elements[item.element];
-            if self.options.pango_markup {
-                self.marked_up(item, &face, size);
+            if let Some(line) = self.marked_line(&item.text, &face, &font, size, stops) {
+                let baseline = item.bottom - line.height + line.ascent;
+                self.runs(
+                    &line,
+                    (item.left, baseline),
+                    Orientation::Upright,
+                    self.palette.font,
+                );
             } else {
                 let shown = &item.text;
                 let baseline = item.bottom - face.descent(size);

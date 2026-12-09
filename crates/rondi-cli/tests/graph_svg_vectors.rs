@@ -105,6 +105,9 @@ const HOST_FACES: &[&str] = &[
     "svg-markup-259",
     "svg-markup-260",
     "svg-markup-263",
+    "svg-markup-266",
+    "svg-markup-267",
+    "svg-markup-268",
 ];
 
 /// Whether Rondi reads this host's fonts. Where the default face is missing
@@ -621,7 +624,7 @@ fn svg_blob_size_is_checked() {
 #[test]
 fn svg_vectors_cover_the_specification() {
     let (table, vectors) = load();
-    assert!(vectors.len() >= 265, "only {} vectors", vectors.len());
+    assert!(vectors.len() >= 269, "only {} vectors", vectors.len());
     assert!(
         table["oracle"]
             .as_str()

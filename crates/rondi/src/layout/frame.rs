@@ -33,8 +33,12 @@ pub struct Faces {
     pub axis: Face,
     pub unit: Face,
     pub legend: Face,
-    /// What selected `legend`, which markup changes parts of (SV-133).
+    /// What selected `title`, `unit`, `legend` and `watermark`, which
+    /// markup changes parts of (SV-133).
+    pub title_font: Description,
+    pub unit_font: Description,
     pub legend_font: Description,
+    pub watermark_font: Description,
     /// The rotated tag and the `--watermark` text.
     pub watermark: Face,
 }
@@ -48,7 +52,10 @@ impl Default for Faces {
             axis: face.clone(),
             unit: face.clone(),
             legend: face.clone(),
+            title_font: default_description(),
+            unit_font: default_description(),
             legend_font: default_description(),
+            watermark_font: default_description(),
             watermark: face.clone(),
         }
     }
