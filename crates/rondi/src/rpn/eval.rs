@@ -11,9 +11,11 @@ pub(crate) enum Source<'a> {
     /// A VDEF: the same value in every row, also through `PREV(name)`.
     Constant(f64),
     /// A DEF or CDEF series at its own step. `first` is the sample read in
-    /// the first evaluated row.
+    /// the first evaluated row, `beyond` what the PREDICT family reads one
+    /// sample past the last.
     Series {
         values: &'a [f64],
+        beyond: f64,
         step: u64,
         first: usize,
     },
@@ -56,6 +58,7 @@ enum Step {
 #[derive(Debug)]
 struct Cursor<'a> {
     values: &'a [f64],
+    beyond: f64,
     step: u64,
     position: i64,
 }
@@ -67,7 +70,7 @@ impl Cursor<'_> {
         // Compatibility: a coarser variable lags the expression's row
         // count, so history windows in early rows reach before its first
         // sample; RRDtool reads zeros there. Past the end, Rondi reads
-        // unknown.
+        // unknown, except for the PREDICT family (`predicted`).
         // Provenance: black-box compatibility test (mixedstep-06, -07) and
         // probes of `z,60,TREND` in a 10 s CDEF over a 30 s DEF; see
         // "Variable cursors" in docs/compatibility/rpn.md.
@@ -78,6 +81,23 @@ impl Cursor<'_> {
             .ok()
             .and_then(|index| self.values.get(index).copied())
             .unwrap_or_else(rrd_nan)
+    }
+
+    /// The sample the PREDICT family reads `offset` positions after the
+    /// current one.
+    fn predicted(&self, offset: i64) -> f64 {
+        // Compatibility: its window starts one sample after the current
+        // one, which in the series' last row is past the end. RRDtool
+        // reads on there and counts what it finds: 0 after a series as
+        // fetched or computed, an archive row after a reduced one.
+        // Provenance: black-box compatibility test (predict-25 to -28) and
+        // probes; see "PREDICT, PREDICTSIGMA, PREDICTPERC" in
+        // docs/compatibility/rpn.md.
+        let index = self.position.saturating_add(offset);
+        if usize::try_from(index).is_ok_and(|index| index == self.values.len()) {
+            return self.beyond;
+        }
+        self.sample(offset)
     }
 
     /// Whether the cursor moves on after a row at `time`.
@@ -125,11 +145,13 @@ impl<'a> Evaluator<'a> {
                     Source::Constant(value) => Step::Push(value),
                     Source::Series {
                         values,
+                        beyond,
                         step,
                         first,
                     } => {
                         cursors.push(Cursor {
                             values,
+                            beyond,
                             step: step.max(1),
                             position: i64::try_from(first).unwrap_or(i64::MAX),
                         });
@@ -585,7 +607,7 @@ fn predict(
             return Err(RpnError::OutOfMemory(shift_count));
         }
         for offset in first..=last {
-            let value = cursor.sample(next - offset);
+            let value = cursor.predicted(next - offset);
             if !value.is_nan() {
                 samples.push(value);
             }

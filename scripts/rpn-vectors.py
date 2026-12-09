@@ -542,6 +542,22 @@ def cases() -> list[dict]:
     x('PREDICTPERC', 'boundary', '60,-4,30,50,a,PREDICTPERC',
       window=long_window, defs=pdefs, tags=['host-sort'])
 
+    # A window that starts at the next sample reads past the series in
+    # its last row: after rows as fetched, and after rows combined to a
+    # coarser step.
+    end_window = ['--start', str(BASE + 1500), '--end', str(BASE + 1625)]
+    coarse = ['DEF:a=f.rrd:a:AVERAGE:step=30']
+    x('PREDICT', 'boundary', '0,1,30,a,PREDICT', window=end_window)
+    x('PREDICT', 'boundary', '20,0,2,30,a,PREDICT', window=end_window)
+    x('PREDICT', 'boundary', '0,1,60,a,PREDICT', window=end_window,
+      defs=coarse)
+    x('PREDICT', 'boundary', '0,-2,30,a,PREDICT', window=long_window,
+      defs=coarse)
+    x('PREDICTSIGMA', 'boundary', '0,1,30,a,PREDICTSIGMA',
+      window=end_window, tags=['fma'])
+    x('PREDICTPERC', 'boundary', '0,1,30,75,a,PREDICTPERC',
+      window=end_window, tags=['host-sort'])
+
     # Mixed resolutions; the first rows are masked, see the specification.
     for expr in ['z', 'a,z,+', 'PREV(z)', 'z,PREV,ADDNAN', 'z,60,TREND',
                  'z,90,TRENDNAN', '30,-2,60,z,PREDICT',

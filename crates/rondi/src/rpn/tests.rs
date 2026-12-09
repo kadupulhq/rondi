@@ -4,6 +4,8 @@
 use super::*;
 
 const A: [f64; 8] = [1.25, 15.5, 6.75, -3.0, f64::NAN, 2.5, -6.25, 7.0];
+/// What the PREDICT family reads after the last sample of `a`.
+const BEYOND: f64 = 4.0;
 const B: [f64; 8] = [2.0, 3.0, -3.0, -2.0, f64::NAN, 0.0, 1.0, 2.0];
 const VDEF_VALUE: f64 = 42.0;
 
@@ -17,11 +19,13 @@ fn bind(element: usize) -> Source<'static> {
     match element {
         0 => Source::Series {
             values: &A,
+            beyond: BEYOND,
             step: 10,
             first: 0,
         },
         1 => Source::Series {
             values: &B,
+            beyond: 0.0,
             step: 10,
             first: 0,
         },
@@ -163,6 +167,16 @@ fn trend_and_predict_windows() {
     let next = run("0,1,0,a,PREDICT", 3).unwrap();
     assert!(next[0].is_nan());
     assert_eq!(&next[1..], &A[2..4]);
+    // In the series' last row that sample is the one after its end, which
+    // counts: the mean of it, 7 and -6.25, and their spread.
+    let last = |text: &str| run(text, A.len()).unwrap()[A.len() - 1];
+    assert_eq!(last("0,1,0,a,PREDICT"), BEYOND);
+    assert_eq!(last("0,1,20,a,PREDICT"), (BEYOND + 7.0 - 6.25) / 3.0);
+    assert_eq!(last("0,1,10,50,a,PREDICTPERC"), (BEYOND + 7.0) / 2.0);
+    // A window that starts further back does not reach it.
+    assert_eq!(last("10,1,10,a,PREDICT"), (7.0 - 6.25) / 2.0);
+    // TREND ends at the current sample and never reads it.
+    assert_eq!(last("a,20,TREND"), (7.0 - 6.25) / 2.0);
     assert_eq!(
         first("-60,1,30,a,PREDICT"),
         Err(RpnError::NegativeShift(-60))

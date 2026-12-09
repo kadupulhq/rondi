@@ -365,6 +365,7 @@ fn read(def: &DefSpec, pending: &mut Option<Vec<u8>>) -> Result<Series, ReadErro
         start: fetched.start,
         step: fetched.step.max(1),
         values,
+        beyond: 0.0,
     })
 }
 
@@ -393,6 +394,7 @@ fn fetched(
         start,
         step: step.max(1),
         values,
+        beyond: 0.0,
     })
 }
 
@@ -406,6 +408,7 @@ fn unknown_series(def: &DefSpec) -> Result<Series, StoreError> {
         start,
         step,
         values: unknown_values(row_count(start, end, step)?)?,
+        beyond: 0.0,
     })
 }
 
@@ -445,6 +448,12 @@ fn reduce(mut series: Series, wanted: u64, cf: Cf) -> Result<Series, StoreError>
     let end = round_up(given_end, span)?;
     let buckets = row_count(start, end, new_step)?;
     let per_bucket = usize::try_from(factor).unwrap_or(usize::MAX);
+    // Compatibility: after the last combined row the PREDICT family reads
+    // the archive row with that row's number, counted from the first row
+    // read.
+    // Provenance: black-box; docs/compatibility/rpn.md "PREDICT,
+    // PREDICTSIGMA, PREDICTPERC".
+    let beyond = series.values.get(buckets).copied().unwrap_or(0.0);
     let values = (0..buckets)
         .map(|bucket| {
             // Every bucket ends by `end`, so its start fits.
@@ -461,6 +470,7 @@ fn reduce(mut series: Series, wanted: u64, cf: Cf) -> Result<Series, StoreError>
         start,
         step: new_step,
         values,
+        beyond,
     })
 }
 
@@ -517,6 +527,7 @@ fn cdef(graph: &Graph, index: usize) -> Result<Series, StoreError> {
         if variable == index {
             return Source::Series {
                 values: &[],
+                beyond: 0.0,
                 step,
                 first: 0,
             };
@@ -533,6 +544,7 @@ fn cdef(graph: &Graph, index: usize) -> Result<Series, StoreError> {
         .unwrap_or(0);
         Source::Series {
             values: &own.values,
+            beyond: own.beyond,
             step: own.step,
             first,
         }
@@ -561,6 +573,7 @@ fn cdef(graph: &Graph, index: usize) -> Result<Series, StoreError> {
         start,
         step,
         values,
+        beyond: 0.0,
     })
 }
 
@@ -707,6 +720,7 @@ mod tests {
             start,
             step,
             values: values.to_vec(),
+            beyond: 0.0,
         }
     }
 
@@ -972,12 +986,32 @@ mod tests {
     }
 
     #[test]
+    fn reduced_rows_keep_the_sample_after_their_end() {
+        // rpn.md, PREDICT: rows 381 to 391 of a 300 s archive, as probed.
+        let rows = Series {
+            start: 1_699_999_800 + 300 * 380,
+            step: 300,
+            values: (381..=391).map(f64::from).collect(),
+            beyond: 0.0,
+        };
+        let by_two = reduce(rows.clone(), 600, Cf::Average).unwrap();
+        assert_eq!(by_two.values.len(), 6);
+        assert_eq!(by_two.beyond, 387.0);
+        let by_three = reduce(rows.clone(), 900, Cf::Average).unwrap();
+        assert_eq!(by_three.values.len(), 4);
+        assert_eq!(by_three.beyond, 385.0);
+        // Rows that are not combined have nothing after them.
+        assert_eq!(reduce(rows, 300, Cf::Average).unwrap().beyond, 0.0);
+    }
+
+    #[test]
     fn unaligned_daemon_rows() {
         // GR-115: without reduction the rows keep the given start.
         let rows = Series {
             start: T + 10,
             step: 60,
             values: vec![1.0, 2.0],
+            beyond: 0.0,
         };
         let kept = reduce(rows.clone(), 60, Cf::Average).unwrap();
         assert_eq!((kept.start, kept.values), (T + 10, vec![1.0, 2.0]));
@@ -993,6 +1027,7 @@ mod tests {
                 start,
                 step: 60,
                 values: vec![1.0; 4],
+                beyond: 0.0,
             };
             let _ = reduce(rows.clone(), 60, Cf::Average);
             let _ = reduce(rows, 600, Cf::Average);

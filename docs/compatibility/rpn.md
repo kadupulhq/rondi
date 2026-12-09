@@ -20,7 +20,7 @@ contract and the conflict is noted.
 
 ## Compatibility tests
 
-- `crates/rondi-cli/tests/data/rpn_vectors.json`: 805 vectors, each an
+- `crates/rondi-cli/tests/data/rpn_vectors.json`: 811 vectors, each an
   `rrdtool` argument list, an environment, tags, and the expected result
   (exit status, stderr, and either the `xport` rows or the `graphv`
   `print[...]` lines, or stdout on failure). The fixture commands that build
@@ -543,6 +543,22 @@ Rules: [bb] unless marked
   row's sample: `0,1,0,a,PREDICT` in row `t` equals `a` in row `t + 1`, and
   row 0 is always unknown. A negative window gives an empty set. Unknown
   samples are skipped.
+- Offset 0 in the last row of `x`'s series names a sample after its end.
+  RRDtool reads on and counts what it finds as a sample. After a series
+  as fetched, and after a CDEF's, that is 0: with samples 1 to 391,
+  `0,1,900,x,PREDICT` at a 300 s step ends with `(0 + 391 + 390 + 389) / 4`.
+  After a series combined to a coarser step (a DEF's `step=`, or the
+  reduction to the graph's width) it is the archive row whose number,
+  counted from the first row read for the DEF, is the number of combined
+  rows: 11 rows 381 to 391 combined by two give six rows, and the sample
+  after them is 387. A DEF that ends before the export (`end=`) is read
+  the same way in its own last row. The series ends with the export when
+  `--end` is not a multiple of the step; when it is, the fetch holds one
+  more row and offset 0 reads that. `predict-25` to `-28`,
+  `predictsigma-25` and `predictperc-22`; 735 more cases agreed on the
+  three hosts. Where the 0 is the only sample or the smallest one
+  (`0,1,0,x,PREDICT`, a low `PREDICTPERC`) Linux can show a number below
+  1e-300 in its place; Rondi uses 0.
 - `PREDICT`: mean of the set; unknown when empty.
 - `PREDICTSIGMA`: with `n` samples, sum `s` and sum of squares `q`,
   `sqrt((n*q - s*s) / (n*(n-1)))`; unknown when `n < 2` or the radicand is
