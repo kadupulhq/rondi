@@ -106,7 +106,7 @@ Estimated at `de820e9`: 13 to 17 engineer-weeks, of which locking, sync policy a
 - `argv[0]` dispatch for `rrdtool`, `rrdcached`, `rrdupdate`, `rrdcreate`, `rrdinfo`, `rrdtool-proxy`, `rrdproxy`. No `rrdcgi`.
 - Pipe mode runs every command through an implementation compatible with RRDtool 1.11.0 dispatch and `CreateArgs`. EXECUTED (macOS probe): a session of `cd /tmp`, `pwd`, `xport ...` and `quit` gives the same output as upstream once the timing digits are masked, and `info no\:such.rrd` prints `opening 'no\:such.rrd'` from both.
 - No-argument help for `create`, `last`, `flushcached`, `first` and `lastupdate` matches upstream byte for byte apart from the `Compiled` line. EXECUTED (macOS probe).
-- `--daemon` and `RRDCACHED_ADDRESS` parse as RRDtool 1.11.0 does; `RRDCACHED_STRIPPATH` follows `get_path` (#76, #96). `RRD_DEFAULT_FONT` is not read (EXECUTED: grep).
+- `--daemon` and `RRDCACHED_ADDRESS` parse as RRDtool 1.11.0 does; `RRDCACHED_STRIPPATH` follows `get_path` (#76, #96). `RRD_DEFAULT_FONT` selects the default face of every text (graph.md GR-114, graph-svg.md SV-127).
 - After a failed daemon connection, `fetch`, `first`, `last`, `info`, `lastupdate` and `dump` print only the error where RRDtool also prints a local read (RD-010). EXECUTED (macOS probe).
 - `tune --daemon` sends its command line, structure words included, as RRDtool does, and Rondi's rrdcached applies it (`rrdcached.md` RC-92, RC-93). EXECUTED (macOS probe, all four client and daemon pairings).
 - The upstream `tests/` shell suite has not been run against `main`; there is no CI job for it.
@@ -141,7 +141,7 @@ Estimated at `de820e9`: 9 to 12 engineer-weeks, of which pipe mode, the tokenize
 
 ### What Rondi does
 
-- PNG through the `png` crate with its own rasterizer and font; CSV, TSV, SSV, XML and JSON data output. `--imgformat SVG` writes the document [compatibility/graph-svg.md](compatibility/graph-svg.md) specifies, from the same layout, with glyphs drawn from the host's default face through `skrifa` and `harfrust` when installed and from the bitmap face otherwise; 211 of its 218 SVG vectors match on macOS and 208 on Linux x86_64 and Linux aarch64 and `graph_svg_vectors.rs` lists the rest as pending with reasons. `PDF` and `EPS` exit 1 with `RRDtool graph format X is unsupported`; the same file has PDF and EPS samples and a feasibility estimate.
+- PNG through the `png` crate with its own rasterizer and font; CSV, TSV, SSV, XML and JSON data output. `--imgformat SVG` writes the document [compatibility/graph-svg.md](compatibility/graph-svg.md) specifies, from the same layout, with glyphs drawn from the host's default face through `skrifa` and `harfrust` when installed and from the bitmap face otherwise; font names in `--font` and `RRD_DEFAULT_FONT` select faces from one per-process walk of the host's font directories; 238 of its 245 SVG vectors match on macOS and 234 on Linux x86_64 and Linux aarch64 and `graph_svg_vectors.rs` lists the rest as pending with reasons. `PDF` and `EPS` exit 1 with `RRDtool graph format X is unsupported`; the same file has PDF and EPS samples and a feasibility estimate.
 - Every option in the RRDtool 1.11.0 table is accepted and validated. EXECUTED (macOS probe): `--logarithmic --slope-mode --right-axis 1:0 --watermark w --utc --x-grid none --units-exponent 0 --no-gridfit --legend-position=east --dynamic-labels` succeed for both and print the same `585x126`.
 - `graphv` output for a 400x100 LINE graph is identical to upstream; the PNG has the same size but different bytes. EXECUTED (macOS probe).
 - Elements parse through an implementation compatible with RRDtool 1.11.0; data preparation and PRINT values follow `data_fetch`, `data_calc` and `print_calc` (#92).
@@ -158,7 +158,7 @@ Rondi is pure Rust, so the renderer is a Rust rasterizer and font stack in its o
 
 ### Gaps
 
-SVG (specified in graph-svg.md, not implemented; estimated there at 4 to 6 weeks after the scene of the rendering plan), EPS and PDF (samples and estimates only); PNG pixels and fonts (tier 2, perceptual); legend `coords` under `--zoom` on Linux (reported in #93); text in fonts other than the default; stroke and gradient rendering; the PREDICT last-row difference.
+SVG (specified in graph-svg.md, not implemented; estimated there at 4 to 6 weeks after the scene of the rendering plan), EPS and PDF (samples and estimates only); PNG pixels and fonts (tier 2, perceptual); legend `coords` under `--zoom` on Linux (reported in #93); Pango markup font attributes and text in families with many weights; stroke and gradient rendering; the PREDICT last-row difference.
 
 The clean-room specification of the graph front end is [compatibility/graph.md](compatibility/graph.md), with 2,213 frozen cases in `crates/rondi-cli/tests/data/graph_spec_vectors.json` replayed against the live oracle by `graph_spec_vectors.rs`. Its `KNOWN_DIVERGENCES` list holds 49 defect cases (some on one platform only) and 21 policy cases (READ-ONLY: counted in the test source). The option parser was replaced by the clean-room `graph_args.rs` (#125) and the layout by the `layout` module (#128); `graph.rs`, which parses the elements and prepares the data, is the module still to replace. The specification lists its remaining unsettled questions.
 

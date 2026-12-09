@@ -1420,8 +1420,9 @@ keep the GR-60 metrics, while the legend `legend text here` at size 8, 126
 px wide by default, is 101 px with `Sans`, a path or an unknown name and 102
 px with `Times` or the empty value; on macOS without DejaVu, `Monospace`
 keeps the GR-60 metrics and the other names, `DejaVu Sans Mono` included,
-give 84 px (80 px for the empty value). No vectors: the variable is cleared
-by the harness (section "Compatibility tests").
+give 84 px (80 px for the empty value). The graph vectors clear the variable
+(section "Compatibility tests"); the SVG vectors `svg-font-232`, `-239`
+and `-240` set it.
 
 **GR-125** (bb; platform-specific). Which face a font name selects, on
 each host, is specified in graph-svg.md SV-127 to SV-134; the face's
@@ -1438,7 +1439,10 @@ legend and watermark sizes (GR-60):
 
 - `graph_left` = 15 + floor(2·*u*) with `--vertical-label` + L·*c*, where
   L is `--units-length` (default 6) and *c* the character advance at the
-  axis size, so 51 by default. `--y-grid none` sets L to 0 unless
+  axis size, so 51 by default. With a proportional axis face *c* is the
+  advance of `0` rounded to whole pixels (Helvetica 5 px and DejaVu Sans
+  6 px at 7 points, Georgia 7, Arial Narrow 5 and Zapfino 12 at 8;
+  fitted on 33 macOS faces at 7 and 8 points, GR-125). `--y-grid none` sets L to 0 unless
   `--units-length` is given explicitly (`layout-039`, `-041`). L is not
   checked; a negative L that makes `graph_left` negative prints the value
   as an unsigned 64-bit number (`L=-5` gives `18446744073709551601`,
