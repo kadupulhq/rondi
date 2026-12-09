@@ -1678,7 +1678,7 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
 the shared layout and matches 240 of the 247 SVG vectors on macOS and
-236 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
+235 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
 face each text's font selects (SV-127 to SV-132): the host's default face
 (DejaVu Sans Mono under `/usr/share/fonts`
 or `/usr/local/share/fonts` on Linux, Menlo under `/System/Library/Fonts`

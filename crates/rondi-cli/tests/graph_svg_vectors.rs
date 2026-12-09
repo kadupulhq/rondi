@@ -68,6 +68,11 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         "SV-80: host font metrics of zoomed text; Rondi follows the macOS ones",
     ),
     (
+        "svg-tick-247",
+        LINUX,
+        "SV-80: host font metrics of zoomed text; Rondi follows the macOS ones",
+    ),
+    (
         "svg-out-065",
         LINUX,
         "graph.md GR-81: zoomed legend coords differ by host; Rondi follows macOS",
