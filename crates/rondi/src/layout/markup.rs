@@ -3,10 +3,12 @@
 //!
 //! Markup splits a text into runs. Each run has its own face, size, colour
 //! and height above the baseline, and the runs of one text share a line
-//! whose height and baseline come from all of them.
+//! whose height and baseline come from all of them. Lines under and
+//! through runs are bars drawn between the runs (SV-137).
 
 use std::collections::HashMap;
 
+use super::colors;
 use crate::font::{Description, Face, PIXELS_PER_POINT, Script, Slant, select};
 
 /// Markup units in one point of size or one pixel of rise.
@@ -43,6 +45,9 @@ pub struct Base<'a> {
     pub font: &'a Description,
     /// Size in points.
     pub size: f64,
+    /// The output's `--zoom`, which the bars under and through runs are
+    /// measured at (SV-137); it changes nothing else here.
+    pub zoom: f64,
 }
 
 /// One run of a line: text drawn in one face, size and colour.
@@ -56,8 +61,48 @@ pub struct Run {
     pub rise: f64,
     /// The `foreground` colour, when the markup names one.
     pub color: Option<[u8; 3]>,
+    /// The opacity the markup gives, from 0 to 1, when it gives one.
+    pub alpha: Option<f64>,
     /// Pixels from the start of the line to the start of the run.
     pub left: f64,
+    /// The stretch of the line a line under or through the run covers:
+    /// the run and any tab beside it inside the same tag.
+    pub covers: (f64, f64),
+    pub underline: Underline,
+    pub strike: bool,
+    /// The colours of those lines, when they are not the run's.
+    pub underline_color: Option<[u8; 3]>,
+    pub strike_color: Option<[u8; 3]>,
+}
+
+/// The line under a run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Underline {
+    #[default]
+    None,
+    Single,
+    Double,
+}
+
+/// A line under or through one or more runs: a filled rectangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bar {
+    /// Pixels from the start of the text's line to the bar's ends.
+    pub left: f64,
+    pub right: f64,
+    /// Pixels from the text's baseline down to the bar's top edge.
+    pub top: f64,
+    pub thickness: f64,
+    pub color: Option<[u8; 3]>,
+    pub alpha: Option<f64>,
+}
+
+/// One thing a line draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Piece {
+    /// The run at this place in [`Line::runs`].
+    Run(usize),
+    Bar(Bar),
 }
 
 impl Run {
@@ -75,6 +120,8 @@ impl Run {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub runs: Vec<Run>,
+    /// The runs and the bars under and through them, in drawing order.
+    pub order: Vec<Piece>,
     pub width: f64,
     /// Pixels from the top of the line to its baseline.
     pub ascent: f64,
@@ -107,6 +154,11 @@ struct Style {
     font: Description,
     steps: Vec<Step>,
     color: Option<[u8; 3]>,
+    alpha: Option<f64>,
+    underline: Underline,
+    strike: bool,
+    underline_color: Option<[u8; 3]>,
+    strike_color: Option<[u8; 3]>,
 }
 
 /// A stretch of text between two tags.
@@ -142,6 +194,8 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
         } else {
             select(&base.font.merged(&span.style.font))
         };
+        // A line under or through the span runs on over its tabs.
+        let (first, mut covered) = (runs.len(), pen);
         for (index, part) in span.text.split('\t').enumerate() {
             if index > 0 {
                 // Without tab stops a tab advances like any character, as
@@ -162,9 +216,21 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
                 size,
                 rise,
                 color: span.style.color,
+                alpha: span.style.alpha,
                 left: pen,
+                covers: (covered, pen + width),
+                underline: span.style.underline,
+                strike: span.style.strike,
+                underline_color: span.style.underline_color,
+                strike_color: span.style.strike_color,
             });
             pen += width;
+            covered = pen;
+        }
+        if runs.len() > first
+            && let Some(last) = runs.last_mut()
+        {
+            last.covers.1 = pen;
         }
     }
     // Compatibility: the line reaches from the highest ascent to the lowest
@@ -181,11 +247,130 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
     let descent =
         reach(Face::descent, -1.0).map_or_else(|| base.face.descent(base.size), |low| low.max(0.0));
     Line {
+        order: order(&runs, base.zoom),
         runs,
         width: pen,
         ascent,
         height: (ascent + descent).ceil(),
     }
+}
+
+/// Pixels from a run's baseline down to the top of its underline and of
+/// its strike-through line, each with the line's thickness, in the
+/// unzoomed image.
+// Compatibility: on macOS the figures are taken at the size the run has in
+// the output, in whole 1/1024 px: the underline is where the face's `post`
+// table puts it, and the strike-through line has the underline's thickness
+// with its top a third of the face's ascent above the baseline. Each
+// figure is cut to whole 1/1024 px there and again once divided by the
+// zoom. On Linux both lines lie on whole pixels of the unzoomed image: a
+// thickness is rounded up, the underline's top is the face's underline
+// position rounded down (towards the baseline), and the strike-through's
+// top is the face's strike-out position rounded up.
+// Provenance: black-box; docs/compatibility/graph-svg.md SV-137.
+fn rules(face: &Face, size: f64, zoom: f64) -> ((f64, f64), (f64, f64)) {
+    // A figure that is a whole number is not to fall below it by the
+    // error of the arithmetic.
+    const SLACK: f64 = 1e-6;
+    let rules = face.rules();
+    let down = |value: f64| (value + SLACK).floor();
+    if cfg!(target_os = "macos") {
+        let zoom = if zoom.is_finite() && zoom > 0.0 {
+            zoom
+        } else {
+            1.0
+        };
+        let em = (size * zoom * PIXELS_PER_POINT * UNITS).round();
+        let unzoomed = |units: f64| down(units / zoom) / UNITS;
+        let thickness = unzoomed(down(rules.underline.1 * em));
+        (
+            (unzoomed(down(rules.underline.0 * em)), thickness),
+            (-unzoomed(down(down(rules.ascent * em) / 3.0)), thickness),
+        )
+    } else {
+        let pixels = size * PIXELS_PER_POINT;
+        let up = |value: f64| (value - SLACK).ceil();
+        (
+            (
+                down(rules.underline.0 * pixels),
+                up(rules.underline.1 * pixels).max(1.0),
+            ),
+            (
+                -up(rules.strike.0 * pixels),
+                up(rules.strike.1 * pixels).max(1.0),
+            ),
+        )
+    }
+}
+
+/// The runs and their bars in drawing order (SV-137).
+// Compatibility: a bar is held back while the runs after it carry the same
+// line at the same height, thickness and colour, and grows over them. It
+// is drawn after the first run that does not, or before a run whose
+// colours differ from those of the run before it, or at the end of the
+// text; an underline held back is drawn before a strike-through line.
+// Provenance: black-box; docs/compatibility/graph-svg.md SV-137.
+fn order(runs: &[Run], zoom: f64) -> Vec<Piece> {
+    let mut pieces = Vec::with_capacity(runs.len());
+    let mut under: Option<(Bar, Underline)> = None;
+    let mut through: Option<Bar> = None;
+    let mut colors = None;
+    for (index, run) in runs.iter().enumerate() {
+        let now = (run.color, run.alpha, run.underline_color, run.strike_color);
+        if colors.is_some_and(|before| before != now) {
+            draw_underline(under.take(), &mut pieces);
+            pieces.extend(through.take().map(Piece::Bar));
+        }
+        colors = Some(now);
+        pieces.push(Piece::Run(index));
+
+        let (below, above) = rules(&run.face, run.size, zoom);
+        let bar = |(top, thickness): (f64, f64), color: Option<[u8; 3]>| Bar {
+            left: run.covers.0,
+            right: run.covers.1,
+            top: top - run.rise,
+            thickness,
+            color: color.or(run.color),
+            alpha: run.alpha,
+        };
+        let joins = |held: &Bar, next: &Bar| {
+            (held.top, held.thickness, held.right) == (next.top, next.thickness, next.left)
+        };
+        let wanted = (run.underline != Underline::None && below.1 > 0.0)
+            .then(|| (bar(below, run.underline_color), run.underline));
+        match (&mut under, wanted) {
+            (Some((held, kind)), Some((next, wanted))) if *kind == wanted && joins(held, &next) => {
+                held.right = next.right;
+            }
+            (_, wanted) => {
+                draw_underline(under.take(), &mut pieces);
+                under = wanted;
+            }
+        }
+        let wanted = (run.strike && above.1 > 0.0).then(|| bar(above, run.strike_color));
+        match (&mut through, wanted) {
+            (Some(held), Some(next)) if joins(held, &next) => held.right = next.right,
+            (_, wanted) => {
+                pieces.extend(through.take().map(Piece::Bar));
+                through = wanted;
+            }
+        }
+    }
+    draw_underline(under, &mut pieces);
+    pieces.extend(through.map(Piece::Bar));
+    pieces
+}
+
+/// A double underline is two bars one thickness apart, the lower first.
+fn draw_underline(held: Option<(Bar, Underline)>, pieces: &mut Vec<Piece>) {
+    let Some((bar, kind)) = held else { return };
+    if kind == Underline::Double {
+        pieces.push(Piece::Bar(Bar {
+            top: bar.top + 2.0 * bar.thickness,
+            ..bar
+        }));
+    }
+    pieces.push(Piece::Bar(bar));
 }
 
 /// The size in points and the rise in pixels the steps give, outermost
@@ -351,6 +536,8 @@ fn open(tag: &str, number: usize, style: &mut Style) {
         "tt" => style.font.families = vec!["monospace".to_owned()],
         "big" => style.steps.push(Step::Scale(STEP)),
         "small" => style.steps.push(Step::Scale(1.0 / STEP)),
+        "u" => style.underline = Underline::Single,
+        "s" => style.strike = true,
         "sub" | "sup" => style.steps.push(Step::Script {
             tag: number,
             up: name == "sup",
@@ -445,8 +632,37 @@ fn attribute(key: &str, value: &str, style: &mut Style) {
             }
         }
         "foreground" | "fgcolor" | "color" => {
-            if let Some(color) = hex_color(value) {
+            if let Some((color, alpha)) = color(value) {
                 style.color = Some(color);
+                style.alpha = alpha.or(style.alpha);
+            }
+        }
+        "alpha" | "fgalpha" => {
+            if let Some(alpha) = alpha(value) {
+                style.alpha = Some(alpha);
+            }
+        }
+        // Divergence: `low` is drawn as a single underline and `error`
+        // is not drawn (graph-svg.md, Known divergences).
+        "underline" => match value {
+            "none" | "error" => style.underline = Underline::None,
+            "single" | "low" => style.underline = Underline::Single,
+            "double" => style.underline = Underline::Double,
+            _ => {}
+        },
+        "strikethrough" => match value {
+            "true" => style.strike = true,
+            "false" => style.strike = false,
+            _ => {}
+        },
+        "underline_color" => {
+            if let Some((color, _)) = color(value) {
+                style.underline_color = Some(color);
+            }
+        }
+        "strikethrough_color" => {
+            if let Some((color, _)) = color(value) {
+                style.strike_color = Some(color);
             }
         }
         _ => {}
@@ -486,27 +702,56 @@ fn size(value: &str) -> Option<Step> {
     }
 }
 
-/// `#rgb`, `#rrggbb` or `#rrrrggggbbbb`; colour names are not modelled.
-fn hex_color(value: &str) -> Option<[u8; 3]> {
-    let digits = value.strip_prefix('#')?;
+/// A colour and, when the value carries one, its opacity: a name
+/// (SV-137), or `#` and three or four channels of one, two or four
+/// hexadecimal digits each, the fourth being the opacity.
+fn color(value: &str) -> Option<([u8; 3], Option<f64>)> {
+    let Some(digits) = value.strip_prefix('#') else {
+        return colors::named(value).map(|color| (color, None));
+    };
     if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
-    let each = match digits.len() {
-        3 | 6 | 12 => digits.len() / 3,
+    let (channels, each) = match digits.len() {
+        3 | 6 | 12 => (3, digits.len() / 3),
+        4 | 8 | 16 => (4, digits.len() / 4),
         _ => return None,
     };
+    // A channel as sixteen bits: a shorter one is repeated to fill them.
     let channel = |index: usize| {
-        let text = &digits[index * each..(index + 1) * each];
-        let value = u32::from_str_radix(text, 16).ok()?;
-        // The most significant eight bits; one digit is repeated.
+        let value = u32::from_str_radix(&digits[index * each..(index + 1) * each], 16).ok()?;
         Some(match each {
-            1 => (value * 17) as u8,
-            2 => value as u8,
-            _ => (value >> 8) as u8,
+            1 => value * 0x1111,
+            2 => value * 0x101,
+            _ => value,
         })
     };
-    Some([channel(0)?, channel(1)?, channel(2)?])
+    let byte = |index: usize| channel(index).map(|value| (value >> 8) as u8);
+    let alpha = if channels == 4 {
+        Some(f64::from(channel(3)?) / 65535.0)
+    } else {
+        None
+    };
+    Some(([byte(0)?, byte(1)?, byte(2)?], alpha))
+}
+
+/// An opacity: a whole number from 1 to 65535 of that many 65535ths, or a
+/// percentage, which is cut to whole 65535ths.
+fn alpha(value: &str) -> Option<f64> {
+    let parts = match value.strip_suffix('%') {
+        Some(percent) => {
+            let percent = percent
+                .parse::<u32>()
+                .ok()
+                .filter(|&percent| percent <= 100)?;
+            percent * 65535 / 100
+        }
+        None => value
+            .parse::<u32>()
+            .ok()
+            .filter(|parts| (1..=65535).contains(parts))?,
+    };
+    Some(f64::from(parts) / 65535.0)
 }
 
 #[cfg(test)]
@@ -520,8 +765,14 @@ mod tests {
             face: &face,
             font: &font,
             size: 8.0,
+            zoom: 1.0,
         };
         line(markup, &base, 40.0, 16.0)
+    }
+
+    /// The style of a markup's first stretch of text.
+    fn style(markup: &str) -> Style {
+        spans(markup).remove(0).style
     }
 
     fn close(left: f64, right: f64) -> bool {
@@ -678,7 +929,6 @@ mod tests {
 
     #[test]
     fn attributes_change_what_they_name() {
-        let style = |markup: &str| spans(markup).remove(0).style;
         let bold = style("<span weight=\"bold\" style='italic'>x</span>");
         assert_eq!(
             (bold.font.weight, bold.font.slant),
@@ -722,8 +972,250 @@ mod tests {
             style("<span color=\"#102030\">x</span>").color,
             Some([16, 32, 48])
         );
-        assert_eq!(style("<span foreground=\"blue\">x</span>").color, None);
-        assert_eq!(style("<u>x</u>"), Style::default());
+        assert_eq!(
+            style("<span foreground=\"Light Blue\">x</span>").color,
+            Some([173, 216, 230])
+        );
+        assert_eq!(style("<span foreground=\"nosuch\">x</span>").color, None);
+        assert_eq!(style("<span background=\"red\">x</span>"), Style::default());
+    }
+
+    #[test]
+    fn colours_carry_an_opacity_when_they_have_a_fourth_channel() {
+        let paint = |markup: &str| {
+            let style = style(markup);
+            (style.color, style.alpha)
+        };
+        assert_eq!(
+            paint("<span color=\"#0f08\">x</span>"),
+            (Some([0, 255, 0]), Some(0x8888 as f64 / 65535.0))
+        );
+        assert_eq!(
+            paint("<span color=\"#ff000080\">x</span>"),
+            (Some([255, 0, 0]), Some(0x8080 as f64 / 65535.0))
+        );
+        assert_eq!(
+            paint("<span color=\"#ffff000000004000\">x</span>"),
+            (Some([255, 0, 0]), Some(0x4000 as f64 / 65535.0))
+        );
+        assert_eq!(
+            paint("<span color=\"#f00\">x</span>"),
+            (Some([255, 0, 0]), None)
+        );
+        assert_eq!(paint("<span color=\"#ff0000f\">x</span>"), (None, None));
+        assert_eq!(
+            paint("<span alpha=\"50%\">x</span>"),
+            (None, Some(32767.0 / 65535.0))
+        );
+        assert_eq!(
+            paint("<span fgalpha=\"32768\">x</span>"),
+            (None, Some(32768.0 / 65535.0))
+        );
+        assert_eq!(paint("<span alpha=\"0\">x</span>"), (None, None));
+        assert_eq!(paint("<span alpha=\"101%\">x</span>"), (None, None));
+        // An opacity outside the colour stays when the colour has none.
+        assert_eq!(
+            paint("<span alpha=\"25%\"><span color=\"red\">x</span></span>"),
+            (Some([255, 0, 0]), Some(16383.0 / 65535.0))
+        );
+    }
+
+    #[test]
+    fn tags_and_attributes_ask_for_lines() {
+        let lines = |markup: &str| {
+            let style = style(markup);
+            (style.underline, style.strike)
+        };
+        assert_eq!(lines("<u>x</u>"), (Underline::Single, false));
+        assert_eq!(lines("<s>x</s>"), (Underline::None, true));
+        assert_eq!(lines("<u><s>x</s></u>"), (Underline::Single, true));
+        assert_eq!(
+            lines("<span underline=\"double\">x</span>"),
+            (Underline::Double, false)
+        );
+        assert_eq!(
+            lines("<span underline=\"low\">x</span>"),
+            (Underline::Single, false)
+        );
+        assert_eq!(
+            lines("<u><span underline=\"none\">x</span></u>"),
+            (Underline::None, false)
+        );
+        assert_eq!(
+            lines("<span underline=\"none\"><u>x</u></span>"),
+            (Underline::Single, false)
+        );
+        assert_eq!(
+            lines("<s><span strikethrough=\"false\">x</span></s>"),
+            (Underline::None, false)
+        );
+        assert_eq!(
+            lines("<span strikethrough=\"true\">x</span>"),
+            (Underline::None, true)
+        );
+        let style = style("<span underline_color=\"#f00\" strikethrough_color=\"blue\">x</span>");
+        assert_eq!(style.underline_color, Some([255, 0, 0]));
+        assert_eq!(style.strike_color, Some([0, 0, 255]));
+    }
+
+    /// The drawing order of a line: a digit for each run, `-` for a bar.
+    fn drawn(markup: &str) -> String {
+        base_line(markup)
+            .order
+            .iter()
+            .map(|piece| match piece {
+                Piece::Run(index) => index.to_string(),
+                Piece::Bar(_) => "-".to_owned(),
+            })
+            .collect()
+    }
+
+    fn bars(line: &Line) -> Vec<Bar> {
+        line.order
+            .iter()
+            .filter_map(|piece| match piece {
+                Piece::Bar(bar) => Some(*bar),
+                Piece::Run(_) => None,
+            })
+            .collect()
+    }
+
+    /// Where the built-in face has its lines at 8 points: top and
+    /// thickness of the underline, then of the strike-through line.
+    const LINES: ((f64, f64), (f64, f64)) = if cfg!(target_os = "macos") {
+        (
+            (722.0 / 1024.0, 500.0 / 1024.0),
+            (-3520.0 / 1024.0, 500.0 / 1024.0),
+        )
+    } else {
+        ((0.0, 1.0), (-3.0, 1.0))
+    };
+
+    #[test]
+    fn bars_are_drawn_after_the_run_that_ends_them() {
+        // After the first run without the line, and at the end.
+        assert_eq!(drawn("a<u>b</u>c<u>d</u>e"), "012-34-");
+        assert_eq!(drawn("<u>a</u>"), "0-");
+        // Neighbouring runs share a bar.
+        assert_eq!(drawn("a<u>b</u><u>c</u>d"), "0123-");
+        // The underline comes before the strike-through line.
+        assert_eq!(drawn("a<u>b<s>c</s></u>d"), "0123--");
+        assert_eq!(drawn("<s>a</s><u>b</u>c"), "01-2-");
+        // A run on another baseline or of another size ends the bar.
+        assert_eq!(drawn("<u>a<sup>b</sup>c</u>"), "01-2--");
+        // Where both sizes put the line on the same pixels, as Linux does
+        // here, the bar goes on.
+        let across_sizes = if cfg!(target_os = "macos") {
+            "01--"
+        } else {
+            "01-"
+        };
+        assert_eq!(drawn("<u>a<big>b</big></u>"), across_sizes);
+    }
+
+    #[test]
+    fn a_change_of_colour_draws_the_bars_first() {
+        assert_eq!(drawn("<span foreground=\"#f00\"><u>ab</u></span>cd"), "0-1");
+        assert_eq!(
+            drawn("<u>a<span foreground=\"#f00\">b</span>c</u>"),
+            "0-1-2-"
+        );
+        assert_eq!(
+            drawn("<span underline=\"single\" underline_color=\"#f00\">a</span>b"),
+            "0-1"
+        );
+        assert_eq!(
+            drawn("<span strikethrough=\"true\" strikethrough_color=\"#00f\">a</span>b"),
+            "0-1"
+        );
+        // A colour change with nothing held back draws nothing.
+        assert_eq!(drawn("a<span foreground=\"#f00\">b</span>"), "01");
+    }
+
+    #[test]
+    fn bars_cover_their_runs_and_the_tabs_inside_the_tag() {
+        let ends = |markup: &str| -> Vec<(f64, f64)> {
+            bars(&base_line(markup))
+                .iter()
+                .map(|bar| (bar.left, bar.right))
+                .collect()
+        };
+        // The built-in face advances 7 px at 8 points; tab stops are 40 px apart.
+        assert_eq!(ends("a<u>b</u><u>c</u>d"), [(7.0, 21.0)]);
+        assert_eq!(ends("a<u>b<s>c</s></u>d"), [(7.0, 21.0), (14.0, 21.0)]);
+        assert_eq!(ends("<u>a\tb</u>c"), [(0.0, 47.0)]);
+        assert_eq!(ends("<u>a\t</u>c"), [(0.0, 40.0)]);
+        assert_eq!(ends("<u>a</u>\tc"), [(0.0, 7.0)]);
+        // A run of spaces alone is underlined even where it is not drawn.
+        assert_eq!(ends("<u>  </u>x"), [(0.0, 14.0)]);
+    }
+
+    #[test]
+    fn bars_lie_where_the_host_puts_them() {
+        let (under, through) = LINES;
+        let places = |markup: &str| -> Vec<(f64, f64)> {
+            bars(&base_line(markup))
+                .iter()
+                .map(|bar| (bar.top, bar.thickness))
+                .collect()
+        };
+        assert_eq!(places("<u>a</u>"), [under]);
+        assert_eq!(places("<s>a</s>"), [through]);
+        // The lower bar of a double underline comes first, two
+        // thicknesses down.
+        assert_eq!(
+            places("<span underline=\"double\">a</span>"),
+            [(under.0 + 2.0 * under.1, under.1), under]
+        );
+        // A bar moves with its run's baseline.
+        assert_eq!(
+            places("<span rise=\"2048\"><u>a</u></span>"),
+            [(under.0 - 2.0, under.1)]
+        );
+    }
+
+    #[test]
+    fn bars_take_the_colour_named_for_them_or_the_runs() {
+        let colors = |markup: &str| -> Vec<(Option<[u8; 3]>, Option<f64>)> {
+            bars(&base_line(markup))
+                .iter()
+                .map(|bar| (bar.color, bar.alpha))
+                .collect()
+        };
+        assert_eq!(colors("<u>a</u>"), [(None, None)]);
+        assert_eq!(
+            colors("<span color=\"#f00\"><u>a</u></span>"),
+            [(Some([255, 0, 0]), None)]
+        );
+        assert_eq!(
+            colors("<span color=\"#f00\" underline_color=\"#00f\"><u><s>a</s></u></span>"),
+            [(Some([0, 0, 255]), None), (Some([255, 0, 0]), None)]
+        );
+        assert_eq!(
+            colors("<span alpha=\"50%\"><u>a</u></span>"),
+            [(None, Some(32767.0 / 65535.0))]
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bars_are_measured_at_the_zoomed_size() {
+        let face = Face::builtin();
+        let font = Description::default();
+        let thickness = |size: f64, zoom: f64| {
+            let base = Base {
+                face: &face,
+                font: &font,
+                size,
+                zoom,
+            };
+            bars(&line("<u>a</u>", &base, 40.0, 16.0))[0].thickness * 1024.0
+        };
+        // 90/2048 of the em, which is a whole number of 1/1024 px.
+        assert_eq!(thickness(8.0, 1.0), 500.0);
+        assert_eq!(thickness(14.0, 1.0), 874.0);
+        assert_eq!(thickness(8.0, 4.0), 499.0);
+        assert_eq!(thickness(8.0, 2.0), 500.0);
     }
 
     #[test]
@@ -735,6 +1227,7 @@ mod tests {
                 face: &face,
                 font: &font,
                 size: 8.0,
+                zoom: 1.0,
             };
             assert_eq!(
                 line(text, &base, 0.0, 16.0).width,

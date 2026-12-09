@@ -717,6 +717,14 @@ impl Face {
         }
     }
 
+    /// Where the face puts the lines under and through its text.
+    pub fn rules(&self) -> Rules {
+        match self.live() {
+            Some(loaded) => loaded.rules,
+            None => builtin::RULES,
+        }
+    }
+
     /// Height of one line of text at `size` points.
     pub fn line_height(&self, size: f64) -> f64 {
         self.ascent(size) + self.descent(size)
@@ -753,7 +761,7 @@ impl Face {
 // Provenance: black-box compatibility test; see GR-60 in
 // docs/compatibility/graph.md.
 mod builtin {
-    use super::{PIXELS_PER_POINT, Script, whole_pixels};
+    use super::{PIXELS_PER_POINT, Rules, Script, whole_pixels};
 
     /// DejaVu Sans Mono's script figures; Menlo's are the same.
     pub(super) const SUBSCRIPT: Script = Script {
@@ -765,6 +773,19 @@ mod builtin {
         offset: 983.0 / EM_UNITS,
     };
 
+    /// The underline and strike-out figures of the host's default face:
+    /// Menlo on macOS, DejaVu Sans Mono elsewhere.
+    pub(super) const RULES: Rules = Rules {
+        underline: (UNDERLINE_UNITS / EM_UNITS, 90.0 / EM_UNITS),
+        strike: (530.0 / EM_UNITS, 102.0 / EM_UNITS),
+        ascent: ASCENT_UNITS / EM_UNITS,
+    };
+
+    const UNDERLINE_UNITS: f64 = if cfg!(target_os = "macos") {
+        130.0
+    } else {
+        40.0
+    };
     const EM_UNITS: f64 = 2048.0;
     const ADVANCE_UNITS: f64 = 1233.0;
     const ASCENT_UNITS: f64 = 1901.0;
@@ -793,6 +814,19 @@ pub struct Script {
     pub offset: f64,
 }
 
+/// Where a face puts the lines under and through its text, in ems.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rules {
+    /// From the baseline down to the top of the underline, and the
+    /// underline's thickness.
+    pub underline: (f64, f64),
+    /// From the baseline up to the top of the strike-through line, and
+    /// that line's thickness.
+    pub strike: (f64, f64),
+    /// From the baseline up to the top of a line of text.
+    pub ascent: f64,
+}
+
 /// A parsed face, kept for the process.
 struct Loaded {
     font: Font,
@@ -806,6 +840,7 @@ struct Loaded {
     descent: f64,
     subscript: Option<Script>,
     superscript: Option<Script>,
+    rules: Rules,
     /// Set when shaping or drawing failed in a way that marks the whole
     /// face as bad; the face is then treated as the built-in one.
     failed: AtomicBool,
@@ -858,6 +893,27 @@ impl Loaded {
             .superscript
             .map(|em| (em.y_size.to_f64(), em.y_offset.to_f64()))
             .and_then(script);
+        // A line the face does not describe, or describes as empty, many
+        // ems thick or many ems away, is drawn where the built-in face
+        // has it.
+        let rule = |(position, thickness): (f64, f64)| {
+            let (position, thickness) = (position / units_per_em, thickness / units_per_em);
+            (thickness > 0.0 && thickness <= 1.0 && position.abs() <= 4.0)
+                .then_some((position, thickness))
+        };
+        let rules = Rules {
+            underline: style
+                .underline
+                .map(|line| (-line.position.to_f64(), line.thickness.to_f64()))
+                .and_then(rule)
+                .unwrap_or(builtin::RULES.underline),
+            strike: style
+                .strike_through
+                .map(|line| (line.position.to_f64(), line.thickness.to_f64()))
+                .and_then(rule)
+                .unwrap_or(builtin::RULES.strike),
+            ascent: ascent / units_per_em,
+        };
         Some(Self {
             font,
             bytes,
@@ -867,6 +923,7 @@ impl Loaded {
             descent,
             subscript,
             superscript,
+            rules,
             failed: AtomicBool::new(false),
         })
     }

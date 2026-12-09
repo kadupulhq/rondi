@@ -9,6 +9,7 @@
 //! Text is measured with the faces [`Options::faces`] gives each text kind,
 //! by default the host's default face ([`crate::font::default_face`]).
 
+pub mod colors;
 mod frame;
 mod legend;
 pub mod markup;

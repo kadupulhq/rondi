@@ -135,6 +135,8 @@ impl Metrics {
                     face: &self.face,
                     font,
                     size: self.size,
+                    // Measuring does not depend on the zoom.
+                    zoom: 1.0,
                 };
                 let line = markup::line(text, &base, self.tab, self.gap());
                 (line.width, line.height)

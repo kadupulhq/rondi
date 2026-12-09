@@ -1082,14 +1082,20 @@ impl Builder<'_> {
         (tab, skip): (f64, f64),
     ) -> Option<rondi::layout::markup::Line> {
         self.options.pango_markup.then(|| {
-            let base = rondi::layout::markup::Base { face, font, size };
+            let base = rondi::layout::markup::Base {
+                face,
+                font,
+                size,
+                zoom: self.zoom,
+            };
             rondi::layout::markup::line(text, &base, tab, skip)
         })
     }
 
-    /// SV-136: the runs of a marked-up line, each on its own baseline in
-    /// its own face, size and colour. `start` is where the line's baseline
-    /// begins; a run's `foreground` replaces `color`.
+    /// SV-136, SV-137: the runs of a marked-up line, each on its own
+    /// baseline in its own face, size and colour, and the bars under and
+    /// through them. `start` is where the line's baseline begins; a run's
+    /// `foreground` replaces `color`.
     fn runs(
         &mut self,
         line: &rondi::layout::markup::Line,
@@ -1097,32 +1103,65 @@ impl Builder<'_> {
         orientation: Orientation,
         color: Rgba,
     ) {
+        use rondi::layout::markup::Piece;
         let (cos, sin) = orientation.turn();
-        for run in &line.runs {
-            let fill = run.color.map_or(color, |[red, green, blue]| {
-                Rgba::new(
-                    f64::from(red) / 255.0,
-                    f64::from(green) / 255.0,
-                    f64::from(blue) / 255.0,
-                    color.alpha,
-                )
-            });
-            // The run starts `left` along the line and `rise` above it,
-            // turned with the text.
-            let (along, across) = (run.left, -run.rise);
-            let at = (
+        // A point `along` the line and `across` it, below the baseline,
+        // turned with the text.
+        let turned = |along: f64, across: f64| {
+            (
                 x + along * cos + across * sin,
                 y - along * sin + across * cos,
-            );
-            if !run.drawn_at(at.1 * self.zoom) {
-                continue;
-            }
-            self.text(&run.text, &run.face, run.size, at, orientation, fill);
-            // Compatibility: a run's baseline is a whole number of markup
-            // units from the top of its line and is written as that.
-            // Provenance: black-box; docs/compatibility/graph-svg.md SV-136.
-            if let Some(Item::Text { exact, .. }) = self.items.last_mut() {
-                *exact = true;
+            )
+        };
+        // Compatibility: a colour from the markup is opaque unless the
+        // markup gives an opacity, whatever the opacity of the text's own
+        // colour.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-137.
+        let paint = |named: Option<[u8; 3]>, alpha: Option<f64>| match named {
+            Some([red, green, blue]) => Rgba::new(
+                f64::from(red) / 255.0,
+                f64::from(green) / 255.0,
+                f64::from(blue) / 255.0,
+                alpha.unwrap_or(1.0),
+            ),
+            None => Rgba::new(
+                color.red,
+                color.green,
+                color.blue,
+                alpha.unwrap_or(color.alpha),
+            ),
+        };
+        for piece in &line.order {
+            match *piece {
+                Piece::Run(index) => {
+                    let Some(run) = line.runs.get(index) else {
+                        continue;
+                    };
+                    let at = turned(run.left, -run.rise);
+                    if !run.drawn_at(at.1 * self.zoom) {
+                        continue;
+                    }
+                    let fill = paint(run.color, run.alpha);
+                    self.text(&run.text, &run.face, run.size, at, orientation, fill);
+                    // Compatibility: a run's baseline is a whole number of
+                    // markup units from the top of its line and is written
+                    // as that.
+                    // Provenance: black-box; docs/compatibility/graph-svg.md
+                    // SV-136.
+                    if let Some(Item::Text { exact, .. }) = self.items.last_mut() {
+                        *exact = true;
+                    }
+                }
+                Piece::Bar(bar) => {
+                    let bottom = bar.top + bar.thickness;
+                    let path = polygon(&[
+                        turned(bar.left, bar.top),
+                        turned(bar.right, bar.top),
+                        turned(bar.right, bottom),
+                        turned(bar.left, bottom),
+                    ]);
+                    self.fill(path, paint(bar.color, bar.alpha));
+                }
             }
         }
     }

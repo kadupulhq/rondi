@@ -690,6 +690,23 @@ def markup_layout_cases() -> None:
     markup('plain', '-t', '<sub>x</sub>y', '-v', '<small>s</small>t',
            '--vertical-label-angle', '270')
 
+    # Lines under and through runs, colour names and opacity.
+    def marked(legend: str, *args: str) -> None:
+        svg('markup', 'SV-137 SV-133', f'LINE1:x#ff0000:{legend}',
+            '--pango-markup', *args)
+
+    marked('a<u>b</u>c<u>d<span foreground="#00f">e</span></u>f')
+    marked('<span underline="double">a</span>'
+           '<span underline="single" underline_color="#f00">b</span>c')
+    marked('a<span foreground="red">b</span><span color="Light Blue">c</span>'
+           '<span fgcolor="grey50">d</span><span foreground="#0f08">e</span>'
+           '<span alpha="50%">f</span>', '--color', 'FONT#00000080')
+    marked('a<s>b</s>c<span strikethrough="true" '
+           'strikethrough_color="#00f">d</span>')
+    marked('plain', '-t', '<u>ab</u>c', '-v',
+           '<span underline="double">a</span>b')
+    marked('<u>a\tb</u><sub><u>c</u></sub><big><u>d</u></big>')
+
 
 def normalize_svg(text: str) -> str:
     """SV-60 to SV-62: glyph outlines, the empty masks some hosts write for
