@@ -460,7 +460,7 @@ fn make_step(ctx: &Context, step: &Map<String, Value>, path: &Value) {
         }
         "socket" => {
             // The path must fit a socket address (104 bytes on macOS).
-            drop(std::os::unix::net::UnixListener::bind(&target).unwrap());
+            common::stale_socket(&target);
         }
         _ => std::os::unix::fs::symlink(step["to"].as_str().unwrap(), &target).unwrap(),
     }

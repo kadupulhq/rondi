@@ -45,6 +45,27 @@ pub fn io_timeout() -> Duration {
     Duration::from_secs(seconds)
 }
 
+/// Leaves a socket file at `path` that nothing listens on.
+///
+/// The listener is closed here, but a child process another test thread is
+/// starting at that moment holds a copy of its descriptor until it calls
+/// exec, and connections still succeed for that long. Returning only once a
+/// connection is refused keeps a daemon started next from finding the
+/// socket live, and a test from taking the stale socket for the daemon's.
+#[cfg(unix)]
+pub fn stale_socket(path: &std::path::Path) {
+    drop(std::os::unix::net::UnixListener::bind(path).unwrap());
+    let deadline = std::time::Instant::now() + io_timeout();
+    while std::os::unix::net::UnixStream::connect(path).is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{} still accepts connections",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[allow(unused_macros)]
 macro_rules! oracle_skip {
     ($($arg:tt)*) => {
