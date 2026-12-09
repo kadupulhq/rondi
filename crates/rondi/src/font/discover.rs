@@ -1,4 +1,5 @@
-//! Finding the host's default face on disk (graph-svg.md SV-132).
+//! Finding the host's default face on disk (graph-svg.md SV-132) and
+//! listing the faces of its font directories for the index (SV-129).
 //!
 //! The walk follows Rondi's file-system rules (docs/plans/graph-rendering.md,
 //! "Font discovery"): directories and files are opened relative to their
@@ -37,7 +38,7 @@ const MAX_READ_BYTES: u64 = 64 << 20;
 /// Longest family name kept, in characters.
 const MAX_NAME_CHARS: usize = 256;
 /// Most distinct family names kept per face.
-pub(super) const MAX_NAMES_PER_FACE: usize = 32;
+const MAX_NAMES_PER_FACE: usize = 32;
 /// The usual weight of a regular face.
 const REGULAR_WEIGHT: u16 = 400;
 /// The usual width class of a face that is neither condensed nor expanded.

@@ -382,6 +382,15 @@ impl LoadCache {
         }
     }
 
+    /// Drops every entry no text holds when they are over the budget, as
+    /// the faces of a finished graph can be.
+    fn trim(&mut self) {
+        let unheld = self.entries.values().filter(|face| !held(face)).count();
+        if unheld > self.unheld.entries || self.unheld_bytes() > self.unheld.bytes {
+            self.entries.retain(|_, face| held(face));
+        }
+    }
+
     /// The cached face for `key`, or the face `load` gives for a file of
     /// `size` bytes when there is room for it.
     fn get_or_load(
@@ -391,7 +400,10 @@ impl LoadCache {
         load: impl FnOnce() -> Option<Face>,
     ) -> Option<Face> {
         if let Some(face) = self.entries.get(&key) {
-            return face.clone();
+            // The caller's copy holds the face, so trimming keeps it.
+            let face = face.clone();
+            self.trim();
+            return face;
         }
         self.make_room(size);
         if !self.fits(size) {
@@ -639,8 +651,9 @@ impl Face {
     }
 
     /// The advance of one character cell at `size` points, in whole pixels:
-    /// the advance of `0`. The default faces are monospaced, so every
-    /// character has it (GR-60).
+    /// the advance of `0`. In the monospaced default faces every character
+    /// has it (GR-60); a proportional face gives the cell RRDtool
+    /// measures with (GR-61).
     pub fn advance(&self, size: f64) -> f64 {
         self.advances("0", size).first().copied().unwrap_or(0.0)
     }

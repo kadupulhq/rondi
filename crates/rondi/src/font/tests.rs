@@ -557,6 +557,68 @@ fn the_search_reads_names_from_font_data() {
     assert!(search_faces(b"ttcf\0\x01\0\0\xff\xff\xff\xff").is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn the_search_keeps_a_few_names_per_face() {
+    let names: Vec<String> = (0..40).map(|number| format!("Family {number}")).collect();
+    let encoded: Vec<Vec<u8>> = names
+        .iter()
+        .map(|text| text.encode_utf16().flat_map(u16::to_be_bytes).collect())
+        .collect();
+    let u16s = |values: &[u16]| -> Vec<u8> {
+        values
+            .iter()
+            .flat_map(|value| value.to_be_bytes())
+            .collect()
+    };
+    let mut name = u16s(&[0, names.len() as u16, 6 + 12 * names.len() as u16]);
+    let mut at = 0;
+    for bytes in &encoded {
+        name.extend(u16s(&[3, 1, 0x409, 1, bytes.len() as u16, at]));
+        at += bytes.len() as u16;
+    }
+    name.extend(encoded.concat());
+    let mut tables = tables("Rondi Test", 400, false);
+    tables.last_mut().unwrap().1 = name;
+    let faces = search_faces(&face_bytes(&tables, 0));
+    assert_eq!(faces.len(), 1);
+    assert_eq!(faces[0].1, names[..32]);
+}
+
+#[test]
+fn synthetic_styles_change_the_outline_only() {
+    let plain = Face::from_bytes(sample_font(), 0).unwrap();
+    let styled = |slant, embolden| Face {
+        synthetic: Synthetic { slant, embolden },
+        ..plain.clone()
+    };
+    // SV-131: a point moves right by its height times the slant, so the
+    // square's top right corner, 25/3 px up, moves from 25/3 to 10.
+    let slanted = styled(0.2, false);
+    assert_eq!(slanted.synthetic_slant(), 0.2);
+    assert_ne!(slanted, plain);
+    let outline = slanted.outline('0', 12.0).unwrap();
+    assert_eq!(outline.len(), 5);
+    assert_eq!(outline[0], Segment::MoveTo(0.0, -0.0));
+    assert!(matches!(outline[2], Segment::LineTo(x, y)
+        if (x - 10.0).abs() < 1e-9 && (y + 25.0 / 3.0).abs() < 1e-9));
+    // An emboldened outline adds a copy 1/25 of the size in pixels right
+    // and up: 2/3 px at 12 points.
+    let bold = styled(0.0, true);
+    assert!(bold.emboldened());
+    let outline = bold.outline('0', 12.0).unwrap();
+    assert_eq!(outline.len(), 10);
+    assert_eq!(outline[..5], plain.outline('0', 12.0).unwrap()[..]);
+    assert!(matches!(outline[5], Segment::MoveTo(x, y)
+        if (x - 2.0 / 3.0).abs() < 1e-9 && (y + 2.0 / 3.0).abs() < 1e-9));
+    // Neither changes advances or vertical metrics.
+    for face in [&slanted, &bold] {
+        assert_eq!(face.advance(12.0), plain.advance(12.0));
+        assert_eq!(face.ascent(12.0), plain.ascent(12.0));
+        assert_eq!(face.descent(12.0), plain.descent(12.0));
+    }
+}
+
 /// Run in a child process by `caught_font_panics_print_nothing`.
 #[test]
 fn panic_report_child() {
@@ -620,6 +682,18 @@ fn the_load_cache_stays_within_its_budget() {
         assert!(cache.unheld_bytes() <= 2 * size, "after {number}");
         assert!(cache.entries.len() <= 8);
     }
+    // A finished graph's faces are trimmed by a later graph that only
+    // finds its face cached.
+    let mut reused = LoadCache::new(limits(2 * size, 8), limits(u64::MAX, usize::MAX));
+    let graph: Vec<Face> = (0..5)
+        .map(|number| get(&mut reused, number, size).unwrap())
+        .collect();
+    drop(graph);
+    assert!(reused.unheld_bytes() > 2 * size);
+    let again = get(&mut reused, 0, size).unwrap();
+    assert_eq!(reused.entries.len(), 1);
+    assert_eq!(reused.unheld_bytes(), 0);
+    drop(again);
     // The entry cap holds on its own too.
     let mut few = LoadCache::new(limits(u64::MAX, 3), limits(u64::MAX, usize::MAX));
     for number in 0..50 {

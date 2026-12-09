@@ -1037,7 +1037,9 @@ fn graph_image_output(
     if options.xy_graph {
         return Err("XY diagram not implemented".into());
     }
-    let frame = rondi::layout::frame(&layout_options(options), &legend_entries(im, options))?;
+    // One selection of faces measures the frame and draws the scene.
+    let layout = layout_options(options);
+    let frame = rondi::layout::frame(&layout, &legend_entries(im, options))?;
     output.image_size = (frame.image_width, frame.image_height);
     for (key, value) in [
         ("graph_left", frame.graph_left),
@@ -1071,7 +1073,7 @@ fn graph_image_output(
     output.duration_error = options.unusable_duration_format();
     let legends = graph_legends(&frame, &mut output.report);
     if svg {
-        let scene = graph_scene::build(im, options, &layout_options(options), &frame, &range);
+        let scene = graph_scene::build(im, options, &layout, &frame, &range);
         if scene.invalid_matrix {
             // Compatibility: reported once, and the command still succeeds.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-118.
