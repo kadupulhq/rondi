@@ -4,6 +4,7 @@ pub mod compatibility;
 mod create_prefill;
 mod data_source;
 mod definition;
+pub mod font;
 mod format;
 pub mod format_value;
 pub mod graph;

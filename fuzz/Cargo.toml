@@ -100,3 +100,10 @@ path = "fuzz_targets/rpn_diff.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "font_face"
+path = "fuzz_targets/font_face.rs"
+test = false
+doc = false
+bench = false

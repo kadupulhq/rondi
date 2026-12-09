@@ -1646,7 +1646,18 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
 the shared layout and matches 211 of the 218 SVG vectors on macOS and
 208 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
-built-in 8×8 bitmap face. The right axis (SV-27, SV-105 to SV-111),
+host's default face of SV-132 (DejaVu Sans Mono under `/usr/share/fonts`
+or `/usr/local/share/fonts` on Linux, Menlo under `/System/Library/Fonts`
+on macOS), drawn unhinted, or from the built-in 8×8 bitmap face where
+that face is missing or lacks the character; Linux RRDtool hints them
+(SV-43), which SV-60 masks. Text is shaped with that face, so a combining
+sequence the face composes is one glyph, marks it cannot compose are
+glyphs of their own at the shaper's offsets, a mark at the start of a run
+gets a dotted circle, and default-ignorable characters such as U+200B
+get none, as in RRDtool. One case differs on Linux: a mark after a space
+(`COMMENT:z ffi \u0301w`) is drawn with its dotted circle at a whole
+pixel, where RRDtool on both Linux hosts places both 0.31 px further right
+at 8 points; macOS agrees with Rondi. The right axis (SV-27, SV-105 to SV-111),
 `--alt-y-grid` (SV-112 to SV-115), the lines within half a pixel
 outside the graph (SV-116), the logarithmic grid and its right labels
 (SV-119 to SV-123), data under `--logarithmic` (SV-124), gradient

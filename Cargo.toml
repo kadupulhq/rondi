@@ -39,6 +39,10 @@ roxmltree = "0.21"
 libc = "0.2"
 # Reviewed in docs/DEPENDENCIES.md; 1.1.6 fixes RUSTSEC-2026-0486.
 rustix = { version = "1.1.6", default-features = false, features = ["std", "fs", "process", "mm"] }
+# Graph text (docs/DEPENDENCIES.md): pinned together so both use one
+# read-fonts; upgrade them as a pair after a review.
+skrifa = { version = "=0.49.0", default-features = false, features = ["std"] }
+harfrust = { version = "=0.15.0", default-features = false, features = ["std"] }
 
 [profile.release]
 lto = "thin"

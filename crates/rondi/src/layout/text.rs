@@ -1,62 +1,39 @@
-//! Text measurement with the default monospace face (GR-60).
+//! Text measurement with the default face (GR-60).
 //!
-//! The reference measures text through Pango at 100 dots per inch with a
-//! DejaVu Sans Mono face: every character advances by the same whole
-//! number of pixels, and a line is as tall as the face's ascent plus its
-//! descent, each rounded up. These are the font's published metrics in
-//! units of its 2048-unit em square.
-//
-// Compatibility: widths, heights and tab stops are fitted to `graphv`
-// coordinates at legend sizes from 1 to 40 points in steps of 0.25.
-// Provenance: black-box compatibility test; see GR-60 in
-// docs/compatibility/graph.md.
+//! The reference measures text through Pango at 100 dots per inch with the
+//! host's default face, DejaVu Sans Mono or Menlo (graph-svg.md SV-132):
+//! every character advances by the same whole number of pixels, and a line
+//! is as tall as the face's ascent plus its descent, each rounded up. The
+//! measuring is [`crate::font`]'s, which drawing uses too; without the
+//! face installed it falls back to the same published metrics.
 
-const EM_UNITS: f64 = 2048.0;
-const ADVANCE_UNITS: f64 = 1233.0;
-const ASCENT_UNITS: f64 = 1901.0;
-const DESCENT_UNITS: f64 = 483.0;
-const DOTS_PER_POINT: f64 = 100.0 / 72.0;
-
-fn pixels_per_em(size: f64) -> f64 {
-    size * DOTS_PER_POINT
-}
+use crate::font::default_face;
 
 /// Pixels one character advances at `size` points.
 pub fn advance(size: f64) -> f64 {
-    let exact = pixels_per_em(size) * ADVANCE_UNITS / EM_UNITS;
-    // Half a pixel rounds up, as glyph positions are hinted to whole pixels.
-    (exact + 0.5).floor().max(0.0)
+    default_face().advance(size)
 }
 
 /// Height of one line of text at `size` points.
 pub fn line_height(size: f64) -> f64 {
-    ascent(size) + descent(size)
+    default_face().line_height(size)
 }
 
 /// Pixels from the top of a line of text to its baseline at `size` points.
 pub fn ascent(size: f64) -> f64 {
-    (pixels_per_em(size) * ASCENT_UNITS / EM_UNITS).ceil()
+    default_face().ascent(size)
 }
 
 /// Pixels from the baseline to the bottom of a line of text at `size`
 /// points.
 pub fn descent(size: f64) -> f64 {
-    (pixels_per_em(size) * DESCENT_UNITS / EM_UNITS).ceil()
+    default_face().descent(size)
 }
 
 /// Width of `text` at `size` points. A tab advances to the next multiple of
 /// `tab` pixels from the start of the text that lies beyond `skip` (GR-64).
 pub fn width(text: &str, size: f64, tab: f64, skip: f64) -> f64 {
-    let step = advance(size);
-    let mut pen = 0.0_f64;
-    for ch in text.chars() {
-        if ch == '\t' && tab > 0.0 {
-            pen = ((pen.max(skip) / tab).floor() + 1.0) * tab;
-        } else {
-            pen += step;
-        }
-    }
-    pen
+    default_face().width(text, size, tab, skip)
 }
 
 /// The visible text of Pango markup: tags removed and the five predefined

@@ -5,6 +5,9 @@
 //! runs of RRDtool 1.11.0 with `graphv`. The module knows nothing about how
 //! the graph elements were parsed or computed: callers hand it legend
 //! entries and per-pixel values.
+//!
+//! Text is measured with the host's default face; the first measurement
+//! searches the system font directories for it ([`crate::font::default_face`]).
 
 mod frame;
 mod legend;

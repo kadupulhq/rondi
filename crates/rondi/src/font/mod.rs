@@ -1,0 +1,654 @@
+//! Fonts for graph text: loading a face, measuring text and drawing glyph
+//! outlines.
+//!
+//! Written from docs/plans/graph-rendering.md (phase 4, "Text"), the
+//! conditions docs/DEPENDENCIES.md sets for `skrifa` and `harfrust`, and
+//! the behaviour in docs/compatibility/graph-svg.md (SV-132, SV-134) and
+//! graph.md (GR-60). Font files are data Rondi did not create, so every
+//! step is bounded: files are read whole under a size cap (never mapped),
+//! only TrueType, OpenType and collection files are parsed, collections
+//! are capped in faces, text is capped in length before shaping, glyph
+//! working memory is capped and supplied by Rondi, and loading, shaping
+//! and drawing run inside `catch_unwind`. Any failure falls back to the
+//! built-in face, so a bad font degrades a graph rather than failing it.
+//! The first guarded call installs a process-wide panic hook that keeps
+//! the panics it catches off stderr and passes every other panic to the
+//! hook installed before it; a program embedding the library that sets
+//! its own hook afterwards replaces it, and those panics print again.
+//!
+//! The built-in face measures text with DejaVu Sans Mono's published
+//! metrics (GR-60); its glyphs are drawn by the caller from a bitmap, so
+//! [`Face::outline`] has none for it.
+//!
+//! Only the host's default face (SV-132) is looked up so far. Named faces
+//! (SV-127 to SV-133) will be found by the same directory walk and
+//! returned as the same [`Face`] type.
+
+#[cfg(unix)]
+mod discover;
+mod file;
+
+use std::cell::Cell;
+use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Once, OnceLock};
+
+use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
+use skrifa::{DrawMemory, Font, GlyphSource, GlyphSourceOrder, PathSink, ScalerFont, ScalerSource};
+
+/// Largest font file Rondi reads, in bytes. The largest stock face in the
+/// default search paths (a CJK collection) is well below this.
+pub const MAX_FILE_BYTES: u64 = 64 << 20;
+/// Most faces of one collection file Rondi looks at. Faces after these are
+/// treated as absent.
+pub const MAX_COLLECTION_FACES: u32 = 64;
+/// Longest text, in characters, that is shaped. Longer text is measured
+/// with the built-in face's metrics.
+pub const MAX_SHAPED_CHARS: usize = 4096;
+/// Most working memory, in bytes, one glyph may ask for to be drawn.
+pub const MAX_DRAW_MEMORY: usize = 2 << 20;
+/// Most path segments of one glyph outline.
+pub const MAX_OUTLINE_SEGMENTS: usize = 1 << 16;
+
+/// Text sizes are points at 100 pixels per inch (GR-60, SV-134).
+const PIXELS_PER_POINT: f64 = 100.0 / 72.0;
+
+/// Why a font could not be used.
+#[derive(Debug)]
+pub enum FontError {
+    /// The file could not be opened or read.
+    Io(std::io::Error),
+    /// The file is not a regular file Rondi may read: a link, a directory,
+    /// or a file another account can change.
+    Untrusted,
+    /// The file is larger than [`MAX_FILE_BYTES`].
+    TooLarge,
+    /// The data does not start with a TrueType, OpenType or collection tag.
+    UnknownFormat,
+    /// The collection has no face at the index asked for.
+    NoSuchFace,
+    /// The face could not be parsed, has no outlines, or failed in the
+    /// font library.
+    Unusable,
+}
+
+impl fmt::Display for FontError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(error) => write!(f, "cannot read font: {error}"),
+            Self::Untrusted => f.write_str("font file is not a trusted regular file"),
+            Self::TooLarge => f.write_str("font file is too large"),
+            Self::UnknownFormat => f.write_str("not a TrueType or OpenType font"),
+            Self::NoSuchFace => f.write_str("no such face in font collection"),
+            Self::Unusable => f.write_str("font cannot be used"),
+        }
+    }
+}
+
+impl std::error::Error for FontError {}
+
+impl From<std::io::Error> for FontError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+/// One segment of a glyph outline, in pixels relative to the glyph's
+/// origin on the baseline, y growing downwards.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Segment {
+    MoveTo(f64, f64),
+    LineTo(f64, f64),
+    QuadTo(f64, f64, f64, f64),
+    CurveTo(f64, f64, f64, f64, f64, f64),
+    Close,
+}
+
+/// One character of shaped text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shaped {
+    /// How far the character moves the pen, in whole pixels.
+    pub advance: f64,
+    /// Whether the character is drawn as a glyph of its own. A character
+    /// the shaper merged into an earlier one's glyph (a combining mark) or
+    /// replaced by nothing visible (a zero-width or other default-ignorable
+    /// character) is not.
+    pub drawn: bool,
+    /// The face's glyphs the character became, each placed relative to
+    /// the character's origin: a composed sequence such as `e` with U+0301
+    /// is one composed glyph (SV-40), a base with marks the face cannot
+    /// compose is the base and its marks, and a mark with no base gets the
+    /// shaper's dotted circle. Empty for the built-in face, whose glyph is
+    /// the character itself.
+    pub glyphs: Vec<PlacedGlyph>,
+}
+
+/// A glyph of a loaded face, placed relative to the origin of the
+/// character it belongs to, in pixels (y grows downwards).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedGlyph {
+    /// The face's glyph number; 0 is its glyph for missing characters.
+    pub id: u32,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// A face text is measured and drawn in: a loaded font file, or the
+/// built-in face. Cloning is cheap.
+///
+/// A loaded face that fails to shape text, including by running out of the
+/// shaper's work budget, or that panics while shaping or drawing, is marked
+/// failed and behaves as the built-in face for the rest of the process
+/// (docs/DEPENDENCIES.md). Text measured before the failure keeps its
+/// measurements, so one graph can mix the two faces' metrics; this happens
+/// only with a broken font file.
+#[derive(Clone, Default)]
+pub struct Face {
+    loaded: Option<Arc<Loaded>>,
+}
+
+impl fmt::Debug for Face {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Face")
+            .field("builtin", &self.is_builtin())
+            .finish()
+    }
+}
+
+/// The host's default face (SV-132): DejaVu Sans Mono on Linux and Menlo
+/// on macOS when installed, otherwise the built-in face. Looked up once per
+/// process.
+pub fn default_face() -> &'static Face {
+    static DEFAULT: OnceLock<Face> = OnceLock::new();
+    DEFAULT.get_or_init(|| {
+        // The search parses the name tables of untrusted files, so it is
+        // guarded like loading.
+        #[cfg(unix)]
+        if let Some((path, index)) = guarded(discover::default_face_file)
+            && let Ok(face) = Face::load_file(&path, index)
+        {
+            return face;
+        }
+        Face::builtin()
+    })
+}
+
+/// The faces the font search finds in font data, as (index, family names,
+/// weight, slanted), with the search's limits. For the fuzz target; not a
+/// stable interface.
+#[doc(hidden)]
+#[cfg(unix)]
+pub fn search_faces(data: &[u8]) -> Vec<(u32, Vec<String>, u16, bool)> {
+    discover::Search::default()
+        .faces_in(data)
+        .into_iter()
+        .map(|face| (face.index, face.families, face.weight, face.slanted))
+        .collect()
+}
+
+/// Runs `step` and returns `None` if it panics.
+//
+// Neither font crate promises not to panic on malformed input
+// (docs/DEPENDENCIES.md), so their calls stop here.
+fn guarded<T>(step: impl FnOnce() -> Option<T>) -> Option<T> {
+    quietly(step).ok().flatten()
+}
+
+thread_local! {
+    /// Whether this thread is inside a font guard, whose panics are caught
+    /// and must not be reported.
+    static GUARDED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Set by [`report_caught_panics`].
+static REPORT_CAUGHT: AtomicBool = AtomicBool::new(false);
+
+/// Makes panics the font guard catches go to the panic hook as other
+/// panics do. For the fuzz target, whose hook turns every panic into a
+/// crash; not a stable interface.
+#[doc(hidden)]
+pub fn report_caught_panics() {
+    REPORT_CAUGHT.store(true, Ordering::Relaxed);
+}
+
+/// Runs `step`, catching a panic without printing it.
+//
+// RRDtool never prints a panic message, and a bad font only degrades the
+// graph, so the default hook's report is suppressed for panics caught here.
+// The process-wide hook is installed once and hands every other panic to
+// the hook that was installed before it.
+fn quietly<T>(step: impl FnOnce() -> T) -> std::thread::Result<T> {
+    static HOOK: Once = Once::new();
+    // Replacing the hook while this thread unwinds would abort, so in that
+    // case the guard runs without it until a later call installs it.
+    if !std::thread::panicking() {
+        HOOK.call_once(install_quiet_hook);
+    }
+    let outer = GUARDED.with(|guarded| guarded.replace(true));
+    let result = catch_unwind(AssertUnwindSafe(step));
+    GUARDED.with(|guarded| guarded.set(outer));
+    result
+}
+
+/// Installs the hook [`quietly`] relies on, chained to the current one.
+fn install_quiet_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !GUARDED.with(Cell::get) || REPORT_CAUGHT.load(Ordering::Relaxed) {
+            previous(info);
+        }
+    }));
+}
+
+/// Runs `step` on `loaded`; if it panics, the face is marked failed and
+/// `None` returned.
+fn guarded_by<T>(loaded: &Loaded, step: impl FnOnce() -> Option<T>) -> Option<T> {
+    match quietly(step) {
+        Ok(result) => result,
+        Err(_) => {
+            loaded.fail();
+            None
+        }
+    }
+}
+
+/// Rounds a glyph advance to whole pixels, half a pixel up (GR-60, SV-134).
+fn whole_pixels(advance: f64) -> f64 {
+    (advance + 0.5).floor()
+}
+
+impl Face {
+    /// The built-in face.
+    pub fn builtin() -> Self {
+        Self { loaded: None }
+    }
+
+    /// Whether this is the built-in face, or a loaded face that has failed
+    /// and now behaves as the built-in face.
+    pub fn is_builtin(&self) -> bool {
+        self.live().is_none()
+    }
+
+    /// The loaded face, unless there is none or it has failed.
+    fn live(&self) -> Option<&Loaded> {
+        self.loaded
+            .as_deref()
+            .filter(|loaded| !loaded.failed.load(Ordering::Relaxed))
+    }
+
+    /// Face `index` of the font file at `path`. The file is opened without
+    /// following symbolic links, must be a regular file owned by root or
+    /// the current user that no other account can write, and is read whole
+    /// into memory under [`MAX_FILE_BYTES`].
+    pub fn load_file(path: &Path, index: u32) -> Result<Self, FontError> {
+        let data = file::read(path)?;
+        Self::from_bytes(data, index)
+    }
+
+    /// Face `index` of font data: a TrueType or OpenType font (index 0) or
+    /// a collection.
+    pub fn from_bytes(data: Vec<u8>, index: u32) -> Result<Self, FontError> {
+        if data.len() as u64 > MAX_FILE_BYTES {
+            return Err(FontError::TooLarge);
+        }
+        let offset = file::face_offset(&data, index)?;
+        if !file::is_face_tag(&data, offset) {
+            return Err(FontError::UnknownFormat);
+        }
+        let loaded = guarded(|| Loaded::new(data, index)).ok_or(FontError::Unusable)?;
+        Ok(Self {
+            loaded: Some(Arc::new(loaded)),
+        })
+    }
+
+    /// Each character of `text` shaped at `size` points. Pair kerning
+    /// applies, and each glyph's advance is rounded to whole pixels before
+    /// they are summed per character (SV-134); a character merged into an
+    /// earlier character's glyph advances 0. Text longer than
+    /// [`MAX_SHAPED_CHARS`], and every text of the built-in face, is
+    /// measured with the built-in face's advance for every character.
+    pub fn shape(&self, text: &str, size: f64) -> Vec<Shaped> {
+        let scale = self
+            .live()
+            .map(|loaded| size * PIXELS_PER_POINT / loaded.units_per_em);
+        if let (Some(loaded), Some(scale)) = (self.live(), scale)
+            && scale.is_finite()
+            && text.chars().nth(MAX_SHAPED_CHARS).is_none()
+        {
+            let Some(units) = guarded_by(loaded, || loaded.shape(text)) else {
+                loaded.fail();
+                return self.shape(text, size);
+            };
+            let pixels = |units: i32| whole_pixels(f64::from(units) * scale);
+            return units
+                .into_iter()
+                .map(|glyphs| {
+                    let mut pen = 0.0;
+                    let placed = glyphs
+                        .iter()
+                        .map(|glyph| {
+                            let placed = PlacedGlyph {
+                                id: glyph.id,
+                                x: pen + pixels(glyph.x_offset),
+                                y: -pixels(glyph.y_offset),
+                            };
+                            pen += pixels(glyph.advance);
+                            placed
+                        })
+                        .collect();
+                    Shaped {
+                        advance: pen,
+                        drawn: glyphs.iter().any(|glyph| glyph.advance != 0),
+                        glyphs: placed,
+                    }
+                })
+                .collect();
+        }
+        let advance = builtin::advance(size);
+        text.chars()
+            .map(|_| Shaped {
+                advance,
+                drawn: true,
+                glyphs: Vec::new(),
+            })
+            .collect()
+    }
+
+    /// The advance of each character of `text` at `size` points, in whole
+    /// pixels, as [`shape`](Self::shape) measures them.
+    pub fn advances(&self, text: &str, size: f64) -> Vec<f64> {
+        self.shape(text, size)
+            .into_iter()
+            .map(|shaped| shaped.advance)
+            .collect()
+    }
+
+    /// The advance of one character cell at `size` points, in whole pixels:
+    /// the advance of `0`. The default faces are monospaced, so every
+    /// character has it (GR-60).
+    pub fn advance(&self, size: f64) -> f64 {
+        self.advances("0", size).first().copied().unwrap_or(0.0)
+    }
+
+    /// Width of `text` at `size` points. A tab advances to the next
+    /// multiple of `tab` pixels from the start of the text that lies beyond
+    /// `skip` (GR-64).
+    pub fn width(&self, text: &str, size: f64, tab: f64, skip: f64) -> f64 {
+        let mut pen = 0.0_f64;
+        for (ch, advance) in text.chars().zip(self.advances(text, size)) {
+            if ch == '\t' && tab > 0.0 {
+                pen = ((pen.max(skip) / tab).floor() + 1.0) * tab;
+            } else {
+                pen += advance;
+            }
+        }
+        pen
+    }
+
+    /// Pixels from the top of a line of text to its baseline at `size`
+    /// points, rounded up (GR-60).
+    pub fn ascent(&self, size: f64) -> f64 {
+        match self.live() {
+            Some(loaded) => (size * PIXELS_PER_POINT * loaded.ascent / loaded.units_per_em).ceil(),
+            None => builtin::ascent(size),
+        }
+    }
+
+    /// Pixels from the baseline to the bottom of a line of text at `size`
+    /// points, rounded up (GR-60).
+    pub fn descent(&self, size: f64) -> f64 {
+        match self.live() {
+            Some(loaded) => (size * PIXELS_PER_POINT * loaded.descent / loaded.units_per_em).ceil(),
+            None => builtin::descent(size),
+        }
+    }
+
+    /// Height of one line of text at `size` points.
+    pub fn line_height(&self, size: f64) -> f64 {
+        self.ascent(size) + self.descent(size)
+    }
+
+    /// The unhinted outline of `ch` at `size` points, or `None` when the
+    /// face cannot draw it: the built-in face, a character the face lacks,
+    /// or a glyph that fails or exceeds the limits. A blank glyph has an
+    /// empty outline. A face whose drawing panics is marked failed.
+    pub fn outline(&self, ch: char, size: f64) -> Option<Vec<Segment>> {
+        let loaded = self.live()?;
+        guarded_by(loaded, || {
+            let glyph = loaded.font.charmap().map_unicode(ch)?;
+            loaded.outline(glyph, size)
+        })
+    }
+
+    /// The unhinted outline of the face's glyph `glyph` (from
+    /// [`Shaped::glyphs`]) at `size` points, with the limits of
+    /// [`outline`](Self::outline).
+    pub fn glyph_outline(&self, glyph: u32, size: f64) -> Option<Vec<Segment>> {
+        let loaded = self.live()?;
+        guarded_by(loaded, || loaded.outline(skrifa::GlyphId::new(glyph), size))
+    }
+}
+
+/// The built-in face's metrics: DejaVu Sans Mono's advance, ascent and
+/// descent in its 2048-unit em.
+//
+// Compatibility: widths, heights and tab stops are fitted to `graphv`
+// coordinates at legend sizes from 1 to 40 points in steps of 0.25.
+// Provenance: black-box compatibility test; see GR-60 in
+// docs/compatibility/graph.md.
+mod builtin {
+    use super::{PIXELS_PER_POINT, whole_pixels};
+
+    const EM_UNITS: f64 = 2048.0;
+    const ADVANCE_UNITS: f64 = 1233.0;
+    const ASCENT_UNITS: f64 = 1901.0;
+    const DESCENT_UNITS: f64 = 483.0;
+
+    pub(super) fn advance(size: f64) -> f64 {
+        whole_pixels(size * PIXELS_PER_POINT * ADVANCE_UNITS / EM_UNITS).max(0.0)
+    }
+
+    pub(super) fn ascent(size: f64) -> f64 {
+        (size * PIXELS_PER_POINT * ASCENT_UNITS / EM_UNITS).ceil()
+    }
+
+    pub(super) fn descent(size: f64) -> f64 {
+        (size * PIXELS_PER_POINT * DESCENT_UNITS / EM_UNITS).ceil()
+    }
+}
+
+/// A parsed face, kept for the process.
+struct Loaded {
+    font: Font,
+    /// Draws unhinted outlines in font units; never the automatic hinter.
+    scaler: ScalerFont,
+    units_per_em: f64,
+    /// Font units above and below the baseline, both positive.
+    ascent: f64,
+    descent: f64,
+    /// Set when shaping or drawing failed in a way that marks the whole
+    /// face as bad; the face is then treated as the built-in one.
+    failed: AtomicBool,
+}
+
+impl Loaded {
+    fn new(data: Vec<u8>, index: u32) -> Option<Self> {
+        let font = Font::new(data, index)?;
+        let metrics = font.metrics();
+        // A font whose em is out of range would be measured with a
+        // substitute value; refuse it instead.
+        if metrics.raw_units_per_em != metrics.units_per_em {
+            return None;
+        }
+        let units_per_em = f64::from(metrics.units_per_em);
+        let line = metrics
+            .hhea_line
+            .filter(|line| line.ascender.to_f64() > 0.0 || line.descender.to_f64() < 0.0)
+            .or(metrics.typo_line)?;
+        let (ascent, descent) = (line.ascender.to_f64(), -line.descender.to_f64());
+        // Lines are as tall as these say, so a face whose line is empty,
+        // inverted or more than a few ems tall is refused rather than
+        // allowed to stretch the image.
+        let sensible = |value: f64| (0.0..=4.0 * units_per_em).contains(&value);
+        if !(sensible(ascent) && sensible(descent) && ascent + descent > 0.0) {
+            return None;
+        }
+        // Outline tables only: no bitmaps, colour glyphs, variable
+        // composites or Type 1 charstrings.
+        let order =
+            GlyphSourceOrder::new(&[GlyphSource::Glyf, GlyphSource::Cff2, GlyphSource::Cff]);
+        let scaler = ScalerFont::force_unhinted(ScalerSource::new(font.clone(), order), None);
+        scaler.outline_source()?;
+        // The shaper's tables are built on first use and kept inside the
+        // font, so they are prepared here, once per face, rather than in
+        // the middle of a graph.
+        let _ = ShaperFont::new(&font);
+        Some(Self {
+            font,
+            scaler,
+            units_per_em,
+            ascent,
+            descent,
+            failed: AtomicBool::new(false),
+        })
+    }
+
+    fn fail(&self) {
+        self.failed.store(true, Ordering::Relaxed);
+    }
+
+    /// The glyphs, in font units, that each character of `text` shapes
+    /// into.
+    fn shape(&self, text: &str) -> Option<Vec<Vec<UnitGlyph>>> {
+        let starts: Vec<usize> = text.char_indices().map(|(start, _)| start).collect();
+        if starts.len() > MAX_SHAPED_CHARS {
+            return None;
+        }
+        let mut glyphs = vec![Vec::new(); starts.len()];
+        if starts.is_empty() {
+            return Some(glyphs);
+        }
+        let shaper = ShaperFont::new(&self.font);
+        let mut buffer = Buffer::new();
+        buffer.push_str(text);
+        buffer.guess_segment_properties();
+        if buffer.direction() == Direction::Invalid {
+            buffer.set_direction(Direction::LeftToRight);
+        }
+        if !buffer.allocation_successful() {
+            return None;
+        }
+        harfrust::shape(&shaper, &mut buffer, ShapeOptions::new()).ok()?;
+        // Running out of the shaper's work budget is not an error; the
+        // buffer reports it here, and the caller then treats the face as
+        // failed (docs/DEPENDENCIES.md).
+        if !buffer.allocation_successful() {
+            return None;
+        }
+        for (info, position) in buffer.glyph_infos().iter().zip(buffer.glyph_positions()) {
+            let cluster = usize::try_from(info.cluster).ok()?;
+            // The character the cluster starts at.
+            let character = starts
+                .partition_point(|&start| start <= cluster)
+                .checked_sub(1)?;
+            glyphs[character].push(UnitGlyph {
+                id: info.glyph_id,
+                advance: position.x_advance,
+                x_offset: position.x_offset,
+                y_offset: position.y_offset,
+            });
+        }
+        Some(glyphs)
+    }
+
+    fn outline(&self, glyph: skrifa::GlyphId, size: f64) -> Option<Vec<Segment>> {
+        let scale = size * PIXELS_PER_POINT / self.units_per_em;
+        if !scale.is_finite() {
+            return None;
+        }
+        // A glyph with no outline is blank, as a space is.
+        let Some(outline) = self.scaler.outline(glyph) else {
+            return Some(Vec::new());
+        };
+        // A composite glyph can ask for far more working memory than its
+        // drawing needs; refuse it before allocating (docs/DEPENDENCIES.md).
+        let needed = outline.required_memory_size();
+        if needed > MAX_DRAW_MEMORY {
+            return None;
+        }
+        let mut memory = vec![0_u8; needed];
+        let mut sink = Sink {
+            scale,
+            segments: Vec::new(),
+            overflow: false,
+        };
+        outline
+            .draw(DrawMemory::Buffer(&mut memory), &mut sink)
+            .ok()?;
+        (!sink.overflow).then_some(sink.segments)
+    }
+}
+
+/// A shaped glyph in font units, y upwards.
+#[derive(Clone, Copy)]
+struct UnitGlyph {
+    id: u32,
+    advance: i32,
+    x_offset: i32,
+    y_offset: i32,
+}
+
+/// Collects an outline in font units as pixel segments, y downwards.
+struct Sink {
+    scale: f64,
+    segments: Vec<Segment>,
+    overflow: bool,
+}
+
+impl Sink {
+    fn point(&self, x: f32, y: f32) -> (f64, f64) {
+        (f64::from(x) * self.scale, -f64::from(y) * self.scale)
+    }
+
+    fn push(&mut self, segment: Segment) {
+        if self.segments.len() >= MAX_OUTLINE_SEGMENTS {
+            self.overflow = true;
+        } else {
+            self.segments.push(segment);
+        }
+    }
+}
+
+impl PathSink for Sink {
+    fn move_to(&mut self, x: f32, y: f32) {
+        let (x, y) = self.point(x, y);
+        self.push(Segment::MoveTo(x, y));
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        let (x, y) = self.point(x, y);
+        self.push(Segment::LineTo(x, y));
+    }
+
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        let (cx0, cy0) = self.point(cx0, cy0);
+        let (x, y) = self.point(x, y);
+        self.push(Segment::QuadTo(cx0, cy0, x, y));
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        let (cx0, cy0) = self.point(cx0, cy0);
+        let (cx1, cy1) = self.point(cx1, cy1);
+        let (x, y) = self.point(x, y);
+        self.push(Segment::CurveTo(cx0, cy0, cx1, cy1, x, y));
+    }
+
+    fn close(&mut self) {
+        self.push(Segment::Close);
+    }
+}
+
+#[cfg(test)]
+mod tests;
