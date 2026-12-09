@@ -1037,7 +1037,9 @@ fn graph_image_output(
     if options.xy_graph {
         return Err("XY diagram not implemented".into());
     }
-    let frame = rondi::layout::frame(&layout_options(options), &legend_entries(im, options))?;
+    // One selection of faces measures the frame and draws the scene.
+    let layout = layout_options(options);
+    let frame = rondi::layout::frame(&layout, &legend_entries(im, options))?;
     output.image_size = (frame.image_width, frame.image_height);
     for (key, value) in [
         ("graph_left", frame.graph_left),
@@ -1071,7 +1073,7 @@ fn graph_image_output(
     output.duration_error = options.unusable_duration_format();
     let legends = graph_legends(&frame, &mut output.report);
     if svg {
-        let scene = graph_scene::build(im, options, &layout_options(options), &frame, &range);
+        let scene = graph_scene::build(im, options, &layout, &frame, &range);
         if scene.invalid_matrix {
             // Compatibility: reported once, and the command still succeeds.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-118.
@@ -1412,6 +1414,25 @@ fn configure_graph_image(im: &mut rondi::graph::Graph, options: &graph_args::Gra
     im.allow_missing_ds = options.missing_as_nan;
 }
 
+/// The face of each text (graph-svg.md SV-127, graph.md GR-114): the
+/// `--font` name, or else `RRD_DEFAULT_FONT` when set (even empty), or
+/// else the host's default face.
+fn graph_faces(names: &graph_args::FontNames) -> rondi::layout::Faces {
+    let variable =
+        std::env::var_os("RRD_DEFAULT_FONT").map(|value| value.to_string_lossy().into_owned());
+    let face = |name: &Option<String>| match name.as_deref().or(variable.as_deref()) {
+        Some(spec) => rondi::font::face_for(spec),
+        None => rondi::font::default_face().clone(),
+    };
+    rondi::layout::Faces {
+        title: face(&names.title),
+        axis: face(&names.axis),
+        unit: face(&names.unit),
+        legend: face(&names.legend),
+        watermark: face(&names.watermark),
+    }
+}
+
 /// The image geometry the options ask for (GR-61 to GR-66).
 fn layout_options(options: &graph_args::GraphArgs) -> rondi::layout::Options {
     use graph_args::{LegendOrder, LegendPlacement, YGrid};
@@ -1472,6 +1493,7 @@ fn layout_options(options: &graph_args::GraphArgs) -> rondi::layout::Options {
             legend: sizes.legend.unwrap_or(defaults.legend),
             watermark: sizes.watermark.unwrap_or(defaults.watermark),
         },
+        faces: graph_faces(&options.font_names),
         tab_width: options.tab_width.unwrap_or(40.0),
         tab_margin: options.y_grid != Some(YGrid::Hidden) || options.units_length.is_some(),
         markup: options.pango_markup,

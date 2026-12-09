@@ -356,7 +356,10 @@ on the same square; a part whose color has alpha 0 is left out (SV-15). The fill
 `M x0 y1 L x1 y1 L x1 y0 L x0 y0 Z M x0 y1`; *x0* is the legend entry's
 `coords` left edge, and the square is 8.4 px at the default legend size
 (`M 16 96.238281 L 16 104.640625 L 24.398438 104.640625 …`) and 9.6 px at
-`--font DEFAULT:10:` (unsettled: the vectors pin the sizes). The frame of
+`--font DEFAULT:10:`: 1.2 times the advance of `o` in the legend face,
+rounded to whole pixels, whatever the legend text (7.2 px for Helvetica and
+Times, 8.4 for Helvetica-Bold and Verdana, 6 for Arial Narrow at 8 points;
+fitted on 33 macOS faces, `svg-font-228`). Why `o` is not known. The frame of
 an element with `dashes` has `stroke-dasharray="3"`. Under
 `--dynamic-labels` the markers of lines are single 1-wide `butt`/`miter`
 strokes in the element's color across the same square instead of the box:
@@ -568,20 +571,34 @@ attributes (SV-133) have the form rrdgraph documents: a family list, style
 words and a size, each optional. The details below were observed, not
 documented; the ignored size differs from the documented form.
 
-- Words are separated by white space. Style words and the size are taken
+- Words are separated by white space, and each trailing word also ends
+  at a comma (`Serif,Bold Italic` is bold italic serif). Style words and the size are taken
   from the end only: trailing words are removed while they are style words
-  or a size, and what remains is the family list. `Bold Sans` is one
+  or a size, and what remains is the family list (`Sans,Bold` is bold
+  sans; `Sans Bold,` is the family `Sans Bold`). `Bold Sans` is one
   family named `Bold Sans`, so it falls back (SV-130) to the regular sans
   face, and `Sans Bold-Italic` is the family `Sans Bold-Italic`. The size
   may stand between style words (`Sans 12px Bold` is bold).
-- Style words are matched without regard to case (`sans bold`, `Sans BOLD`
-  and `Sans semibold` work). The probed words are, for weight, `Thin`,
-  `Ultra-Light`, `Extra-Light`, `Light`, `Semi-Light`, `Book`, `Regular`,
-  `Normal`, `Medium`, `Semi-Bold`, `Demi-Bold`, `Bold`, `Ultra-Bold`,
-  `Ultrabold`, `Heavy`, `Black`, `Ultra-Black` and `Ultra-Heavy`; for
-  slant, `Italic`, `Oblique` and `Roman` (upright); for width,
-  `Condensed`, `Semi-Condensed` and `Expanded`; `Small-Caps`; and the
-  rotations `Rotated-Left` and `Upside-Down` (unsettled 13).
+- Style words are matched without regard to ASCII case, with or without
+  their hyphens (`sans bold`, `Sans BOLD`, `Sans semibold`, `Ultrabold`
+  work; `Ultr-abold`, `Bold-` and `-Bold` do not). The words are, for
+  weight, `Thin` (100), `Ultra-Light` and `Extra-Light` (200), `Light`
+  (300), `Semi-Light` and `Demi-Light` (350), `Book` (380), `Regular`
+  (400), `Medium` (500), `Semi-Bold` and `Demi-Bold` (600), `Bold` (700),
+  `Ultra-Bold` and `Extra-Bold` (800), `Heavy` and `Black` (900) and
+  `Ultra-Black`, `Extra-Black`, `Ultra-Heavy` and `Extra-Heavy` (1000);
+  for slant, `Italic`, `Oblique` and `Roman` (upright); for width,
+  `Ultra-Condensed`, `Extra-Condensed`, `Condensed`, `Semi-Condensed`,
+  `Semi-Expanded`, `Expanded`, `Extra-Expanded` and `Ultra-Expanded`;
+  `Small-Caps`; the rotations `Not-Rotated`, `South`, `Upside-Down`,
+  `North`, `Rotated-Left`, `East`, `Rotated-Right` and `West` (unsettled
+  13); and `Normal`, which changes nothing (`Sans Normal Bold` and `Sans
+  Bold Normal` are bold). `Semi-Heavy`, `Hairline`, `Natural`, `Strong`,
+  `Weak`, `Line`, `All-Small-Caps`, `Petite-Caps`, `Unicase` and
+  `Title-Caps` are not style words. Of several words of one kind the
+  leftmost wins: `Sans Bold Light` is bold, `Sans Light Bold` light,
+  `Sans Regular Bold` regular and `Sans Roman Bold Italic` upright bold.
+  (EPS face names for `Helvetica Neue WORD` and `Sans WORD` on macOS.)
 - A trailing word is taken as a style word even when it belongs to an
   installed family's name: `Arial Black` is Arial at black weight
   (DejaVu Sans Bold / Arial-BoldMT), `Helvetica Neue Thin` is Helvetica
@@ -598,9 +615,15 @@ documented; the ignored size differs from the documented form.
   draws the regular serif face.
 - A colon is part of the family name: `Serif:Bold` is an unknown family
   (DejaVu Sans / Helvetica), not bold serif.
-- A size in the specification is ignored in `--font` and
-  `RRD_DEFAULT_FONT` (`Serif 30`, `Serif 30px`, `Sans 0` and `Sans -3`
-  draw at the tag's size); in markup it applies (SV-133).
+- A size is a whole word that reads as a C floating-point number,
+  decimal or hexadecimal, from 0 to 1000000, optionally followed by a
+  lower-case `px`: `0`, `-0`, `+5`, `.5`, `5.`, `1e+2`, `1E3`, `0x10`,
+  `0x1p3` and `1e-400` are sizes; `-3`, `inf`, `nan`, `1e`, `0x`,
+  `1.5.`, `1e400`, `1000000.001`, `5pt` and `5PX` are family words, so
+  `Sans Bold -3` is the unknown family `Sans Bold -3` and is not bold.
+  A size is ignored in `--font` and
+  `RRD_DEFAULT_FONT` (`Serif 30`, `Serif 30px` and `Sans 0` draw at the
+  tag's size); in markup it applies (SV-133).
 - A specification with no family, because it is white space only, only a
   size or only style words, selects the host's serif face: `'  '`, `10`
   and `12` in `--font DEFAULT:0:` give DejaVu Serif / Times-Roman, `Bold`
@@ -624,7 +647,12 @@ in the rest:
   `serif` (DejaVu Serif). `cursive`, `fantasy` and `system-ui` are unknown
   names.
 - `macos`: spaces count (`HelveticaNeue` is unknown, `helvetica neue` is
-  Helvetica Neue), only a face's primary English family name matches
+  Helvetica Neue), only a face's primary family name matches: the first
+  of a Unicode-platform family record, a Macintosh English one and a
+  Windows English one, the typographic family before the legacy one in
+  each (`SFNS.ttf` is `.SF NS`, its Unicode record, not `System Font`, its
+  Windows record, which is an unknown name; Hiragino Sans W3 is `Hiragino
+  Sans`, its Macintosh record)
   (`ヒラギノ角ゴシック` and `Hiragino Sans W3` are unknown, `Hiragino
   Sans` is found), and the hidden system families are unknown (`.SF NS`,
   `SF Mono`, `SF Pro`). `Times` and `Courier` are unknown too, although
@@ -635,7 +663,9 @@ in the rest:
   (Times), `fantasy` (Papyrus) and `system-ui` (`.SFNS-Regular`); `mono`
   and `cursive` are unknown names. Faces in `~/Library/Fonts` and in
   `/System/Library/Fonts/Supplemental` are found (`MesloLGS Nerd Font`,
-  `Arial`, `Georgia`, `Courier New`).
+  `Arial`, `Georgia`, `Courier New`), but not all of them: `Rockwell`,
+  `Bodoni 72` and `Big Caslon` there are unknown names (Helvetica in the
+  EPS); why is not known (unsettled 19).
 
 **SV-130** (bb; platform-specific). Family lists and fallback. The first
 entry that names an installed family or a generic name selects the face;
@@ -787,11 +817,14 @@ fractional advances on Linux (Chalkduster `Hlxgo`: 7, 5, 6.964, 8.165),
 while macOS drew the same text with 7, 5, 7, 8 (unsettled 17). Slanting
 and emboldening (SV-131) do not change advances.
 
-### Proposed vectors
+### Vectors
 
-These commands would pin these rules in
+These commands pin these rules in
 `crates/rondi-cli/tests/data/graph_svg_vectors.json` with per-host
-expectations (SV-83); none is added yet. All use the defaults of the
+expectations (SV-83), as `svg-font-223` to `-235` in this order;
+`svg-font-236` to `-245` add case and space matching, option order and
+precedence against `RRD_DEFAULT_FONT`, a colon in the name, a slanted
+face, kerning, and every text of a graph in a proportional face. All use the defaults of the
 existing `svg-text-*` cases (`-w 120 -h 60 -l 0 -u 25 -r` over 1000000000
 to 1000001200) and `LINE1:x#ff0000:legend`. The outlines are masked
 (SV-60), so each vector checks the face through its advances, its font
@@ -1644,11 +1677,13 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 211 of the 218 SVG vectors on macOS and
-208 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
-host's default face of SV-132 (DejaVu Sans Mono under `/usr/share/fonts`
+the shared layout and matches 238 of the 245 SVG vectors on macOS and
+234 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
+face each text's font selects (SV-127 to SV-132): the host's default face
+(DejaVu Sans Mono under `/usr/share/fonts`
 or `/usr/local/share/fonts` on Linux, Menlo under `/System/Library/Fonts`
-on macOS), drawn unhinted, or from the built-in 8×8 bitmap face where
+on macOS) or a named face found by one walk of those directories (and of
+`/Library/Fonts` and `~/Library/Fonts` on macOS), drawn unhinted, or from the built-in 8×8 bitmap face where
 that face is missing or lacks the character; Linux RRDtool hints them
 (SV-43), which SV-60 masks. Text is shaped with that face, so a combining
 sequence the face composes is one glyph, marks it cannot compose are
@@ -1698,11 +1733,47 @@ implemented yet (those the vectors exercise are pending in the replay test
 with their reason): explicit
 `--x-grid` specs and the month and year rows of
 the automatic x grid, Pango markup
-weights, fonts named by `--font` or `RRD_DEFAULT_FONT` (SV-83), the
+weights, styles, faces and sizes (SV-133), the
 per-host metrics of zoomed text (SV-80), and the joining of line steps closer than 1/256 px that
 RRDtool shows over large ranges (`svg-alty-137`, not specified). The grid follows the local time offset
 at the start of the graph through the whole range, so lines after a
 daylight saving change move by the change. A `--y-grid` of more than 65535 lines is not drawn.
+
+Font selection follows SV-128 to SV-132 with these differences. In
+families with many weights (Helvetica Neue, Avenir Next, Hiragino Sans,
+Apple SD Gothic Neo)
+Rondi takes the face of nearest weight, a tie going to the heavier one,
+which differs from both hosts in some rows of the SV-131 table
+(unsettled 14; `Helvetica Neue Ultra-Light`, `Semi-Bold` and `Heavy`,
+`Avenir Next Light` and `Hiragino Sans` on macOS). Variable fonts are
+drawn at their default instance, so `system-ui` (`.SF NS`) on macOS is
+narrower than RRDtool's. A character the selected face lacks is measured
+and drawn with that face's missing glyph, where macOS draws a fallback
+face's glyph (SV-80); this shows with a family whose first face is a
+symbol face (`Hoefler Text` selects `Hoefler Text Ornaments` on both).
+Emboldening (SV-131, Linux only) adds a copy of the outline moved up and
+right by 1/25 of the pixel size, an approximation (unsettled 17) that
+SV-60 masks. Rondi does not read `fonts.conf`, `FONTCONFIG_FILE` or the
+Linux home font directories (unsettled 15), and on Linux hosts without
+DejaVu it tries Liberation and Noto families for the generic names, which
+was not probed. A specification of commas alone differs: RRDtool draws `,` in the
+default face and `,,` in the unknown-family fallback, while Rondi takes
+both as having no family (serif); with white space or style words
+(`, `, `,Bold`) the two agree. For bounded memory Rondi reads at most
+1024 families of a list, keeps at most 32 family names per face, 20000
+faces and 4 MiB of names in its index, and keeps at most 256 MiB of
+font files (and 8 entries) for faces no text uses any more, such as
+those of earlier graphs in pipe mode; faces the current graph uses are
+kept too, within a hard limit of 1 GiB of font files and 32 entries in
+all, beyond which a text is drawn in the default face. The byte limits
+count file bytes only; what a face derives from its file (the shaper's
+tables) is bounded by the entry limits. On macOS some installed
+families are unknown names to RRDtool although their files are in
+`/System/Library/Fonts/Supplemental` (`Rockwell`, `Bodoni 72`, `Big
+Caslon` draw Helvetica) while Rondi finds them; the rule that tells them
+from the found ones (`Arial`, `Georgia`, `Courier New`) is not known. Font directories and files another account can write are
+not read at all (the trust rule of graph-rendering.md), so such a host
+draws every text in the built-in face.
 
 In some `TICK` graphs (zoom 1.5, or `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x#00f` on the SV-1 file at zoom 1) RRDtool draws a tick in the first graph column that Rondi leaves out; no vector pins it yet.
 
@@ -1772,6 +1843,9 @@ In some `TICK` graphs (zoom 1.5, or `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x
     the probed macOS although `Times.ttc` and `Courier.ttc` are installed
     with those family names; the cause, and whether other macOS versions
     agree, were not checked.
+19. **Some Supplemental families on macOS** (SV-129): `Rockwell`,
+    `Bodoni 72` and `Big Caslon` are installed with ordinary Latin glyphs
+    and still unknown names; the whole folder was not probed.
 
 ## Feasibility of a pure Rust implementation
 

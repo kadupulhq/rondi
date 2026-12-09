@@ -557,6 +557,68 @@ fn the_search_reads_names_from_font_data() {
     assert!(search_faces(b"ttcf\0\x01\0\0\xff\xff\xff\xff").is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn the_search_keeps_a_few_names_per_face() {
+    let names: Vec<String> = (0..40).map(|number| format!("Family {number}")).collect();
+    let encoded: Vec<Vec<u8>> = names
+        .iter()
+        .map(|text| text.encode_utf16().flat_map(u16::to_be_bytes).collect())
+        .collect();
+    let u16s = |values: &[u16]| -> Vec<u8> {
+        values
+            .iter()
+            .flat_map(|value| value.to_be_bytes())
+            .collect()
+    };
+    let mut name = u16s(&[0, names.len() as u16, 6 + 12 * names.len() as u16]);
+    let mut at = 0;
+    for bytes in &encoded {
+        name.extend(u16s(&[3, 1, 0x409, 1, bytes.len() as u16, at]));
+        at += bytes.len() as u16;
+    }
+    name.extend(encoded.concat());
+    let mut tables = tables("Rondi Test", 400, false);
+    tables.last_mut().unwrap().1 = name;
+    let faces = search_faces(&face_bytes(&tables, 0));
+    assert_eq!(faces.len(), 1);
+    assert_eq!(faces[0].1, names[..32]);
+}
+
+#[test]
+fn synthetic_styles_change_the_outline_only() {
+    let plain = Face::from_bytes(sample_font(), 0).unwrap();
+    let styled = |slant, embolden| Face {
+        synthetic: Synthetic { slant, embolden },
+        ..plain.clone()
+    };
+    // SV-131: a point moves right by its height times the slant, so the
+    // square's top right corner, 25/3 px up, moves from 25/3 to 10.
+    let slanted = styled(0.2, false);
+    assert_eq!(slanted.synthetic_slant(), 0.2);
+    assert_ne!(slanted, plain);
+    let outline = slanted.outline('0', 12.0).unwrap();
+    assert_eq!(outline.len(), 5);
+    assert_eq!(outline[0], Segment::MoveTo(0.0, -0.0));
+    assert!(matches!(outline[2], Segment::LineTo(x, y)
+        if (x - 10.0).abs() < 1e-9 && (y + 25.0 / 3.0).abs() < 1e-9));
+    // An emboldened outline adds a copy 1/25 of the size in pixels right
+    // and up: 2/3 px at 12 points.
+    let bold = styled(0.0, true);
+    assert!(bold.emboldened());
+    let outline = bold.outline('0', 12.0).unwrap();
+    assert_eq!(outline.len(), 10);
+    assert_eq!(outline[..5], plain.outline('0', 12.0).unwrap()[..]);
+    assert!(matches!(outline[5], Segment::MoveTo(x, y)
+        if (x - 2.0 / 3.0).abs() < 1e-9 && (y + 2.0 / 3.0).abs() < 1e-9));
+    // Neither changes advances or vertical metrics.
+    for face in [&slanted, &bold] {
+        assert_eq!(face.advance(12.0), plain.advance(12.0));
+        assert_eq!(face.ascent(12.0), plain.ascent(12.0));
+        assert_eq!(face.descent(12.0), plain.descent(12.0));
+    }
+}
+
 /// Run in a child process by `caught_font_panics_print_nothing`.
 #[test]
 fn panic_report_child() {
@@ -583,4 +645,120 @@ fn caught_font_panics_print_nothing() {
     assert!(!stderr.contains("font-guard-marker"), "{stderr}");
     // Panics outside the guard are still reported.
     assert!(stderr.contains("unguarded-marker"), "{stderr}");
+}
+
+#[test]
+fn the_load_cache_stays_within_its_budget() {
+    let data = sample_font();
+    let size = data.len() as u64;
+    let face = || Face::from_bytes(data.clone(), 0).ok();
+    let key = |number: u32| (std::path::PathBuf::from(format!("/f{number}")), 0);
+    // Room for two faces' files no text holds.
+    let limits = |bytes, entries| Limits { bytes, entries };
+    let mut cache = LoadCache::new(limits(2 * size, 8), limits(u64::MAX, usize::MAX));
+    let loads = Cell::new(0);
+    let get = |cache: &mut LoadCache, number: u32, size: u64| {
+        cache.get_or_load(key(number), size, || {
+            loads.set(loads.get() + 1);
+            face()
+        })
+    };
+    // Faces texts hold are kept and do not count: one graph gets every
+    // face it names.
+    let held: Vec<Face> = (0..5)
+        .map(|number| get(&mut cache, number, size).unwrap())
+        .collect();
+    assert_eq!(loads.get(), 5);
+    assert_eq!(cache.unheld_bytes(), 0);
+    // A cached face is the same face, without another read.
+    assert_eq!(get(&mut cache, 0, size).unwrap(), held[0]);
+    assert_eq!(loads.get(), 5);
+    // Faces of earlier graphs stay within the budget, also when a file is
+    // larger than its size said.
+    drop(held);
+    for number in 5..200 {
+        let reported = if number % 3 == 0 { 1 } else { size };
+        assert!(get(&mut cache, number, reported).is_some());
+        assert!(cache.unheld_bytes() <= 2 * size, "after {number}");
+        assert!(cache.entries.len() <= 8);
+    }
+    // A finished graph's faces are trimmed by a later graph that only
+    // finds its face cached.
+    let mut reused = LoadCache::new(limits(2 * size, 8), limits(u64::MAX, usize::MAX));
+    let graph: Vec<Face> = (0..5)
+        .map(|number| get(&mut reused, number, size).unwrap())
+        .collect();
+    drop(graph);
+    assert!(reused.unheld_bytes() > 2 * size);
+    let again = get(&mut reused, 0, size).unwrap();
+    assert_eq!(reused.entries.len(), 1);
+    assert_eq!(reused.unheld_bytes(), 0);
+    drop(again);
+    // The entry cap holds on its own too.
+    let mut few = LoadCache::new(limits(u64::MAX, 3), limits(u64::MAX, usize::MAX));
+    for number in 0..50 {
+        few.get_or_load(key(number), 0, || None);
+        assert!(few.entries.len() <= 3);
+    }
+    // A file that fails to load is read once while it stays cached.
+    let mut failing = LoadCache::new(limits(2 * size, 8), limits(u64::MAX, usize::MAX));
+    let failures = Cell::new(0);
+    for _ in 0..10 {
+        let got = failing.get_or_load((std::path::PathBuf::from("/bad"), 0), 10, || {
+            failures.set(failures.get() + 1);
+            None
+        });
+        assert!(got.is_none());
+    }
+    assert_eq!(failures.get(), 1);
+}
+
+#[test]
+fn held_faces_stay_within_the_hard_limit() {
+    let data = sample_font();
+    let size = data.len() as u64;
+    let limits = |bytes, entries| Limits { bytes, entries };
+    let load = || Face::from_bytes(data.clone(), 0).ok();
+    // Room for three faces in all; none can be dropped while held.
+    let mut cache = LoadCache::new(limits(size, 2), limits(3 * size, 5));
+    let loads = Cell::new(0);
+    let mut held = Vec::new();
+    for number in 0..100_u32 {
+        let face = cache.get_or_load(
+            (std::path::PathBuf::from(format!("/f{number}")), 0),
+            size,
+            || {
+                loads.set(loads.get() + 1);
+                load()
+            },
+        );
+        held.extend(face);
+        assert!(cache.all_bytes() <= 3 * size, "after {number}");
+        assert!(cache.entries.len() <= 5);
+    }
+    // Three are loaded and kept; the rest are refused without being read.
+    assert_eq!(held.len(), 3);
+    assert_eq!(loads.get(), 3);
+    // A file larger than its size said is read, then refused when it does
+    // not fit beside the faces held.
+    drop(held);
+    let mut tight = LoadCache::new(limits(size, 2), limits(size + size / 2, 5));
+    let kept = tight.get_or_load(("/g".into(), 0), 1, load);
+    assert!(kept.is_some());
+    let reads = Cell::new(0);
+    let grown = tight.get_or_load(("/h".into(), 0), 1, || {
+        reads.set(reads.get() + 1);
+        load()
+    });
+    assert!(grown.is_none());
+    assert_eq!(reads.get(), 1);
+    assert!(tight.all_bytes() <= size + size / 2);
+    // The hard entry limit holds with held faces alone.
+    let mut counted = LoadCache::new(limits(u64::MAX, 100), limits(u64::MAX, 3));
+    let mut held = Vec::new();
+    for number in 0..10_u32 {
+        held.extend(counted.get_or_load((format!("/e{number}").into(), 0), 0, load));
+        assert!(counted.entries.len() <= 3);
+    }
+    assert_eq!(held.len(), 3);
 }

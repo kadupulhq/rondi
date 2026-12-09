@@ -303,6 +303,7 @@ def cases() -> list[dict]:
     gradient_cases()
     log_right_prefix_cases()
     clip_group_cases()
+    font_selection_cases()
     for number, entry in enumerate(CASES, 1):
         entry['id'] = f'svg-{entry["group"]}-{number:03d}'
     return CASES
@@ -574,6 +575,47 @@ def clip_group_cases() -> None:
     # line at y 50.4999 is written at 50.5, and its box starts at 50.
     svg('clip', 'SV-12 SV-13', '-l', '0', '-u', '60', '-r',
         'CDEF:c=x,UN,24.5001,24.5001,IF', 'LINE1:c#ff0000', lim=False)
+
+
+def font_selection_cases() -> None:
+    """Which face a font specification selects (SV-127 to SV-134). The
+    outlines are masked (SV-60), so each case checks the face through its
+    advances, font numbers and the layout."""
+    def font(rules: str, *args: str, legend: str = 'legend',
+             env: dict | None = None) -> None:
+        svg('font', rules, f'LINE1:x#ff0000:{legend}', *args, env=env)
+
+    font('SV-127 SV-129', '--font', 'DEFAULT:0:Serif')
+    font('SV-130', '--font', 'DEFAULT:0:NoSuchFont,Serif')
+    font('SV-130', '--font', 'DEFAULT:0:Times,Monospace')
+    font('SV-130', '--font', 'DEFAULT:0:Courier,Times')
+    font('SV-128', '--font', 'DEFAULT:0:Bold')
+    font('SV-131', '--font', 'LEGEND:0:Sans Bold Italic')
+    font('SV-128', '--font', 'LEGEND:0:Serif 30')
+    font('SV-127', '--font', 'WATERMARK:0:Serif', '--watermark', 'wm')
+    font('SV-128', '--font', 'DEFAULT:0:Arial Black')
+    font('SV-128 GR-114', env={'RRD_DEFAULT_FONT': ''})
+    font('SV-133', '--pango-markup',
+         legend='<span font="Serif Bold 12">x</span>')
+    font('SV-133', '--pango-markup', '--font', 'LEGEND:0:Serif',
+         legend='<tt>x</tt>')
+    font('SV-133', '--pango-markup', legend='<big>x</big><sub>x</sub>')
+    # Beyond the proposed list: matching, order, precedence and every
+    # text in a proportional face.
+    font('SV-129 SV-132', '--font', 'DEFAULT:0:dejavusansmono')
+    font('SV-127', '--font', 'LEGEND:0:Serif', '--font', 'DEFAULT:0:Sans')
+    font('SV-127', '--font', 'LEGEND:12:Serif', '--font', 'LEGEND:0:')
+    font('SV-127 GR-114', '--font', 'LEGEND:0:',
+         env={'RRD_DEFAULT_FONT': 'Sans Bold'})
+    font('SV-127 GR-114', '--font', 'LEGEND:0:Monospace',
+         env={'RRD_DEFAULT_FONT': 'Serif'})
+    font('SV-128', '--font', 'LEGEND:0:Serif:Bold')
+    font('SV-131', '--font', 'LEGEND:0:Monospace Italic')
+    font('SV-134', '--font', 'LEGEND:0:Sans', legend='AVATo')
+    font('SV-127 SV-134', '--font', 'DEFAULT:0:Sans', '-t', 'Title',
+         '-v', 'vlabel', '--right-axis', '2:0', '--right-axis-label',
+         'right', '--watermark', 'mark')
+    font('SV-134', '--font', 'AXIS:0:Sans')
 
 
 # ------------------------------------------------------- normalization

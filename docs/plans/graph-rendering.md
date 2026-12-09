@@ -1,6 +1,6 @@
 # Plan: pure Rust graph rendering (M5)
 
-Status: agreed 2026-11-13. Phase 4a (text for the default face: loading, shaping, measuring and outlines, in `crates/rondi/src/font/`) is implemented; named faces are phase 4b. Until the `rondi-graph` crate exists, the font module lives in `rondi` next to `layout`, which measures text with it. Milestone M5 in [ROADMAP.md](../ROADMAP.md). Dependency rules and reviews: [DEPENDENCIES.md](../DEPENDENCIES.md).
+Status: agreed 2026-11-13. Phase 4a (text for the default face: loading, shaping, measuring and outlines, in `crates/rondi/src/font/`) is implemented, and so is the first part of phase 4b: the per-process font index, font specification parsing and matching, synthetic slant and emboldening, and faces per `--font` tag and `RRD_DEFAULT_FONT` (graph-svg.md SV-127 to SV-132, SV-134). Markup attributes (SV-133) remain. Until the `rondi-graph` crate exists, the font module lives in `rondi` next to `layout`, which measures text with it. Milestone M5 in [ROADMAP.md](../ROADMAP.md). Dependency rules and reviews: [DEPENDENCIES.md](../DEPENDENCIES.md).
 
 ## Goal
 

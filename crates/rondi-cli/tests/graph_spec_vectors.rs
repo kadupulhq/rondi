@@ -35,7 +35,6 @@ const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// Platform list of a divergence seen on every platform.
 const ALL: &[&str] = &[];
-const MACOS: &[&str] = &["macos"];
 const LINUX: &[&str] = &["linux-x86_64", "linux-aarch64"];
 
 /// Why Rondi differs from RRDtool on a vector.
@@ -125,24 +124,6 @@ const KNOWN_DIVERGENCES: &[Divergence] = &[
         "GR-54: no Cairo dash warning",
     ),
     div(
-        "graph-font-003",
-        MACOS,
-        DEFECT,
-        "GR-60: font family metrics",
-    ),
-    div(
-        "graph-layout-049",
-        MACOS,
-        DEFECT,
-        "GR-60: font family metrics",
-    ),
-    div(
-        "graph-font-019",
-        LINUX,
-        DEFECT,
-        "GR-60: font family metrics",
-    ),
-    div(
         "graph-layout-026",
         LINUX,
         DEFECT,
@@ -197,6 +178,19 @@ fn platform_key() -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Vectors whose sizes come from a face other than the built-in one's
+/// metrics: they can match only where the host's fonts are found and
+/// trusted.
+const HOST_FACES: &[&str] = &["graph-font-003", "graph-font-019", "graph-layout-049"];
+
+/// Whether Rondi reads this host's fonts. Where the default face is missing
+/// or its font tree is not trusted (GitHub's hosted runners have a
+/// world-writable `/usr/share/fonts`), every text is measured in the
+/// built-in face and the `HOST_FACES` vectors are not compared.
+fn host_faces() -> bool {
+    !rondi::font::default_face().is_builtin()
 }
 
 /// A named zone needs the host's zoneinfo file, which slim images may lack.
@@ -644,6 +638,9 @@ fn check(vector: &Vector, rondi: &Path, ro: &Path, up: &Path, oracle: Option<&Pa
     if failed_to_finish(&got) {
         // Whatever the reference does, Rondi must exit on its own.
         return Outcome::Differs(id, format!("rondi  {got}"), got);
+    }
+    if HOST_FACES.contains(&id.as_str()) && !host_faces() {
+        return Outcome::NotCompared;
     }
     // The reference crashes, hangs, prints a process id, or formats the
     // wall clock for these; Rondi only has to finish.

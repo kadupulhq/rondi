@@ -38,20 +38,24 @@ const LINUX: &[&str] = &["linux-aarch64", "linux-x86_64"];
 /// that starts to match fails the test so that it is removed from here.
 const PENDING: &[(&str, &[&str], &str)] = &[
     (
-        "svg-text-058",
-        ALL,
-        "SV-83: fonts named by --font are not read",
-    ),
-    (
-        "svg-text-059",
-        &["macos"],
-        "SV-83: fonts named by --font are not read",
-    ),
-    ("svg-text-060", ALL, "SV-83: RRD_DEFAULT_FONT is not read"),
-    (
         "svg-text-061",
         ALL,
-        "--pango-markup weights and styles are not drawn",
+        "SV-133: --pango-markup weights and styles are not drawn",
+    ),
+    (
+        "svg-font-233",
+        ALL,
+        "SV-133: --pango-markup font attributes are not drawn",
+    ),
+    (
+        "svg-font-234",
+        ALL,
+        "SV-133: --pango-markup <tt> is not drawn",
+    ),
+    (
+        "svg-font-235",
+        ALL,
+        "SV-133: --pango-markup sizes, subscripts and superscripts are not drawn",
     ),
     (
         "svg-doc-018",
@@ -97,6 +101,31 @@ fn pending_here(id: &str) -> Option<&'static str> {
         .iter()
         .find(|(pending, hosts, _)| *pending == id && hosts.contains(&host))
         .map(|(_, _, reason)| *reason)
+}
+
+/// Vectors whose text is in a face other than the built-in one's metrics:
+/// they can match only where the host's fonts are found and trusted.
+const HOST_FACES: &[&str] = &["svg-font-", "svg-text-058", "svg-text-059", "svg-text-060"];
+
+/// Whether Rondi reads this host's fonts. Where the default face is missing
+/// or its font tree is not trusted (GitHub's hosted runners have a
+/// world-writable `/usr/share/fonts`), every text is drawn in the built-in
+/// face and the `HOST_FACES` vectors are not compared.
+fn host_faces() -> bool {
+    !rondi::font::default_face().is_builtin()
+}
+
+/// Vectors whose family names RRDtool resolves through the host's font
+/// configuration (`Courier,Times`, `Arial Black`), so its result depends
+/// on which fonts are installed: on GitHub's hosted Ubuntu runner RRDtool
+/// 1.11.0 gives another width than in the pinned image the table was
+/// recorded in.
+const FONT_SET: &[&str] = &["svg-font-226", "svg-font-231"];
+
+/// Whether this host has the fonts the table was recorded with: the pinned
+/// image, which sets `RONDI_REQUIRE_ORACLE`, or macOS with its stock fonts.
+fn recorded_font_set() -> bool {
+    cfg!(target_os = "macos") || std::env::var_os("RONDI_REQUIRE_ORACLE").is_some()
 }
 
 /// The policy text Rondi prints for `--imgformat PDF` and `EPS` (RD-006,
@@ -592,7 +621,7 @@ fn svg_blob_size_is_checked() {
 #[test]
 fn svg_vectors_cover_the_specification() {
     let (table, vectors) = load();
-    assert!(vectors.len() >= 211, "only {} vectors", vectors.len());
+    assert!(vectors.len() >= 245, "only {} vectors", vectors.len());
     assert!(
         table["oracle"]
             .as_str()
@@ -616,7 +645,8 @@ fn svg_vectors_cover_the_specification() {
         "SV-36", "SV-40", "SV-41", "SV-42", "SV-70", "SV-71", "SV-72", "SV-73", "SV-74", "SV-90",
         "SV-92", "SV-27", "SV-103", "SV-105", "SV-106", "SV-107", "SV-108", "SV-109", "SV-110",
         "SV-111", "SV-112", "SV-113", "SV-114", "SV-115", "SV-116", "SV-118", "SV-119", "SV-120",
-        "SV-121", "SV-122", "SV-123", "SV-124", "SV-125",
+        "SV-121", "SV-122", "SV-123", "SV-124", "SV-125", "SV-127", "SV-128", "SV-129", "SV-130",
+        "SV-131", "SV-132", "SV-133", "SV-134",
     ] {
         assert!(rules.contains(rule), "no vector pins {rule}");
     }
@@ -639,7 +669,14 @@ fn rondi_matches_svg_vectors() {
     setup(&rondi, &fixture, &table);
     let mut failures = Vec::new();
     let dump = std::env::var_os("RONDI_SVG_DUMP").map(PathBuf::from);
+    let host_faces = host_faces();
+    if !host_faces {
+        eprintln!("the host's fonts are not read here: {HOST_FACES:?} vectors are not compared");
+    }
     for vector in &vectors {
+        if !host_faces && HOST_FACES.iter().any(|id| vector.id.starts_with(id)) {
+            continue;
+        }
         let got = run_vector(&rondi, &fixture, vector);
         if vector.sample() {
             // RD-006: PDF and EPS are refused before any output.
@@ -828,6 +865,9 @@ fn rrdtool_reproduces_svg_vectors() {
     let failures: Vec<String> = vectors
         .iter()
         .filter_map(|vector| {
+            if FONT_SET.contains(&vector.id.as_str()) && !recorded_font_set() {
+                return None;
+            }
             let frozen = vector.frozen()?;
             let got = run_vector(&oracle, &fixture, vector);
             compare(vector, frozen, &got).err()

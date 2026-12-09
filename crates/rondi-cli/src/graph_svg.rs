@@ -8,6 +8,7 @@
 //! as markup (SV-40); the only other text written is numbers and fixed
 //! keywords.
 
+use rondi::font::Face;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -166,16 +167,17 @@ impl Orientation {
 }
 
 /// A face at a size and orientation (SV-41).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Font {
+    pub(crate) face: Face,
     /// Points, at the output scale (`--zoom` included).
     pub(crate) size: f64,
     pub(crate) orientation: Orientation,
 }
 
 impl Font {
-    fn key(self) -> (u64, Orientation) {
-        (self.size.to_bits(), self.orientation)
+    fn key(&self) -> (Face, u64, Orientation) {
+        (self.face.clone(), self.size.to_bits(), self.orientation)
     }
 }
 
@@ -411,7 +413,7 @@ struct Definitions {
     /// Fonts in order of first use, each with its glyphs in order of first
     /// use.
     fonts: Vec<(Font, Vec<GlyphSource>)>,
-    font_numbers: HashMap<(u64, Orientation), usize>,
+    font_numbers: HashMap<(Face, u64, Orientation), usize>,
     /// Glyphs are told apart by the face's glyph where there is one, so
     /// that `e` and a composed `é` differ, and by character otherwise.
     glyph_numbers: HashMap<(usize, Result<u32, char>), usize>,
@@ -422,11 +424,11 @@ struct Definitions {
 }
 
 impl Definitions {
-    fn glyph(&mut self, font: Font, ch: char, id: Option<u32>) -> (usize, usize) {
+    fn glyph(&mut self, font: &Font, ch: char, id: Option<u32>) -> (usize, usize) {
         let next_font = self.fonts.len();
         let font_number = *self.font_numbers.entry(font.key()).or_insert(next_font);
         if font_number == next_font {
-            self.fonts.push((font, Vec::new()));
+            self.fonts.push((font.clone(), Vec::new()));
         }
         let glyphs = &mut self.fonts[font_number].1;
         let next_glyph = glyphs.len();
@@ -625,7 +627,7 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                     }
                 };
                 for glyph in glyphs {
-                    let (font_number, glyph_number) = defs.glyph(*font, glyph.ch, glyph.id);
+                    let (font_number, glyph_number) = defs.glyph(font, glyph.ch, glyph.id);
                     let _ = writeln!(
                         body.text,
                         "<use xlink:href=\"#glyph-{font_number}-{glyph_number}\" x=\"{}\" y=\"{}\"/>",
@@ -652,7 +654,7 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
             for (font_number, (font, glyphs)) in defs.fonts.iter().enumerate() {
                 for (glyph_number, &(ch, id)) in glyphs.iter().enumerate() {
                     let _ = writeln!(out, "<g id=\"glyph-{font_number}-{glyph_number}\">");
-                    let outline = super::graph_glyphs::outline(ch, id, *font);
+                    let outline = super::graph_glyphs::outline(ch, id, font);
                     if !outline.is_empty() {
                         let _ = writeln!(out, "<path d=\"{outline}\"/>");
                     }
