@@ -106,9 +106,9 @@ impl Metrics {
     /// The legend's height with the space below its last line, for lines
     /// that advance `advance` in all.
     // Compatibility: the space is 0.6 of the whole-pixel margin and is
-    // added before the sum is cut to whole pixels, toward zero: 8 px at
-    // 7 points for a legend that advances 12, and 12 px less than that
-    // for one that goes 12 px back up.
+    // added before the sum is cut to whole pixels, toward zero. At
+    // 7 points the space is 8.4, so a legend that advances 12 is 20 px
+    // and one that goes 12 px back up is -3.
     // Provenance: black-box compatibility test (image heights at legend
     // sizes from 1 to 40 points in steps of 0.25, and the `\u` sequences
     // recorded under GR-66).
@@ -400,7 +400,7 @@ pub fn place(
             }
             Align::Justified => (from, 0.0),
         };
-        bottoms.push(first_bottom + cursor);
+        bottoms.push(first_bottom.saturating_add(cursor));
         starts.push((x, spread));
         // Compatibility: a right aligned line takes no room when the image
         // ends at or before the legend margin, and a justified line takes
@@ -529,8 +529,8 @@ mod tests {
         assert_eq!(lefts(&["left\\l", "\\u", "right\\r"])[1], (430.0, 148.0));
         assert_eq!(lefts(&["a\\l", "b\\u", "c\\l"])[2], (16.0, 161.0));
         assert_eq!(lefts(&["\\l", "\\l", "x"])[0], (16.0, 148.0));
-        // An empty `\\u` after a line that is not the first moves up by
-        // ceil(1.8·size); after the first line by floor(1.8·size).
+        // At 8 points a line is 14.4 px: from 28 below the first line an
+        // empty `\\u` moves up to 13, and from 14 to 0.
         assert_eq!(lefts(&["a\\l", "b\\l", "\\u", "c\\l"])[2], (16.0, 161.0));
         assert_eq!(lefts(&["a\\l", "\\u", "b\\l"])[1], (16.0, 148.0));
         // When 1.8·size is whole, both are the same.

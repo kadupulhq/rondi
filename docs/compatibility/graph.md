@@ -1582,8 +1582,8 @@ The vectors pin the exact coordinates of each combination.
   10 px above the first moves on by 10 px, not 9, and at 10 points a
   legend that ends 10 px above its first line has a block of 1 px, not 2.
   On `linux-x86_64` the products are rounded first (`upmix` at sizes 5,
-  7.5 and 10). An
-  empty line advances a whole line only when right-aligned or centered
+  7.5 and 10).
+  An empty line advances a whole line only when right-aligned or centered
   (`COMMENT:\r` between two lines). Any element after the last marker,
   even a `DEF`, `CDEF` or an element without a legend, opens one more
   line, which is empty unless items follow (`fit-049` to `-056`).
