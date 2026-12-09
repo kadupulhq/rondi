@@ -1137,10 +1137,10 @@ impl Builder<'_> {
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-26
         // (33 macOS faces at 8 points).
         let advance = face.advances("o", size).first().copied().unwrap_or(0.0);
+        let font = self.faces.legend_font.clone();
+        let stops = (self.tab, (2.0 * size).floor());
         for item in placed {
             let element = &self.im.elements[item.element];
-            let font = self.faces.legend_font.clone();
-            let stops = (self.tab, (2.0 * size).floor());
             if let Some(line) = self.marked_line(&item.text, &face, &font, size, stops) {
                 let baseline = item.bottom - line.height + line.ascent;
                 self.runs(

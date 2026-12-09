@@ -1687,9 +1687,11 @@ is centred by the width of its runs: over a 201 px image
 `-t 'x<sup>y</sup>'` draws `x` at (94, 26.699219) and the superscript at
 (102, 20.699219). The watermark's line stands on the watermark's
 bottom, 6 px above the image's, like a legend item. A vertical label
-is centred along its direction by the width of its runs and across it
-by ⌈*A* + *D*⌉, with the baseline *A* below the line's top; rises point
-across the turned text.
+is centred along its direction by the width of its runs: the line
+starts half that width, rounded down, before the centre. Across its
+direction the line's top is half of ⌈*A* + *D*⌉, rounded down, from the
+centre and the baseline *A* below that top; rises point across the
+turned text.
 
 Probes (RRDtool 1.11.0; Pango 1.59.0 on macOS, 1.56.3 on Linux): 94
 legends and comments on macOS, 26 on Linux aarch64, legend widths at
