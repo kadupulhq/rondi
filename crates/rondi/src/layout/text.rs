@@ -36,58 +36,6 @@ pub fn width(text: &str, size: f64, tab: f64, skip: f64) -> f64 {
     default_face().width(text, size, tab, skip)
 }
 
-/// The visible text of Pango markup: tags removed and the five predefined
-/// and numeric character entities decoded (GR-64). Markup that changes the
-/// font size is not modelled.
-pub fn markup_text(markup: &str) -> String {
-    let mut out = String::with_capacity(markup.len());
-    let mut rest = markup;
-    while let Some(ch) = rest.chars().next() {
-        match ch {
-            '<' => match rest.find('>') {
-                Some(end) => rest = &rest[end + 1..],
-                None => {
-                    out.push_str(rest);
-                    break;
-                }
-            },
-            '&' => {
-                let decoded = rest.find(';').and_then(|end| {
-                    let name = &rest[1..end];
-                    let ch = match name {
-                        "amp" => Some('&'),
-                        "lt" => Some('<'),
-                        "gt" => Some('>'),
-                        "quot" => Some('"'),
-                        "apos" => Some('\''),
-                        _ => name
-                            .strip_prefix("#x")
-                            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-                            .or_else(|| name.strip_prefix('#').and_then(|dec| dec.parse().ok()))
-                            .and_then(char::from_u32),
-                    }?;
-                    Some((ch, end + 1))
-                });
-                match decoded {
-                    Some((ch, used)) => {
-                        out.push(ch);
-                        rest = &rest[used..];
-                    }
-                    None => {
-                        out.push('&');
-                        rest = &rest[1..];
-                    }
-                }
-            }
-            _ => {
-                out.push(ch);
-                rest = &rest[ch.len_utf8()..];
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,13 +75,5 @@ mod tests {
         // Stops at or before the skip are passed over.
         assert_eq!(width("\tb", 8.0, 10.0, 16.0), 27.0);
         assert_eq!(width("aaa\tb", 8.0, 10.0, 16.0), 37.0);
-    }
-
-    #[test]
-    fn markup_is_reduced_to_its_text() {
-        assert_eq!(markup_text("<b>bold</b> x"), "bold x");
-        assert_eq!(markup_text("&amp;x&lt;&gt;&quot;&apos;"), "&x<>\"'");
-        assert_eq!(markup_text("&#65;&#x42;&bogus;&"), "AB&bogus;&");
-        assert_eq!(markup_text("a<b"), "a<b");
     }
 }

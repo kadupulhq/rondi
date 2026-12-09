@@ -221,6 +221,9 @@ pub(crate) enum Item {
         font: Font,
         color: Rgba,
         glyphs: Vec<Glyph>,
+        /// Glyph origins are written as placed, not rounded to 1/256 px:
+        /// the runs of marked-up text (SV-136).
+        exact: bool,
     },
 }
 
@@ -604,6 +607,7 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                 font,
                 color,
                 glyphs,
+                exact,
             } => {
                 if color.invisible() || glyphs.is_empty() {
                     continue;
@@ -617,10 +621,11 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                 );
                 // Compatibility: glyph origins are rounded like path
                 // points, except in text turned by an angle that is not a
-                // multiple of 90 degrees.
-                // Provenance: black-box; docs/compatibility/graph-svg.md SV-12, SV-111.
+                // multiple of 90 degrees and in marked-up text.
+                // Provenance: black-box; docs/compatibility/graph-svg.md
+                // SV-12, SV-111, SV-136.
                 let place = |value: f64| {
-                    if font.orientation.snaps() {
+                    if font.orientation.snaps() && !exact {
                         snap(value, 1.0)
                     } else {
                         value

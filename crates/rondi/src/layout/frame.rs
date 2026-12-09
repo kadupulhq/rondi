@@ -1,7 +1,7 @@
 //! Image size, graph area and legend position (GR-61 to GR-66).
 
 use super::legend::{self, Entry, Laid, Metrics, Order, Placed};
-use crate::font::{Face, default_face};
+use crate::font::{Description, Face, default_description, default_face};
 
 /// Font sizes in points per text kind (`--font`, GR-23).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,6 +33,8 @@ pub struct Faces {
     pub axis: Face,
     pub unit: Face,
     pub legend: Face,
+    /// What selected `legend`, which markup changes parts of (SV-133).
+    pub legend_font: Description,
     /// The rotated tag and the `--watermark` text.
     pub watermark: Face,
 }
@@ -46,6 +48,7 @@ impl Default for Faces {
             axis: face.clone(),
             unit: face.clone(),
             legend: face.clone(),
+            legend_font: default_description(),
             watermark: face.clone(),
         }
     }
@@ -209,7 +212,7 @@ impl Parts {
             } else {
                 options.tab_width
             },
-            markup: options.markup,
+            markup: options.markup.then(|| options.faces.legend_font.clone()),
             face: options.faces.legend.clone(),
         };
         let units = options.units_length * cell(&options.faces.axis, sizes.axis);

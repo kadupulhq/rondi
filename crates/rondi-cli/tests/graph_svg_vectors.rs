@@ -38,24 +38,9 @@ const LINUX: &[&str] = &["linux-aarch64", "linux-x86_64"];
 /// that starts to match fails the test so that it is removed from here.
 const PENDING: &[(&str, &[&str], &str)] = &[
     (
-        "svg-text-061",
-        ALL,
-        "SV-133: --pango-markup weights and styles are not drawn",
-    ),
-    (
-        "svg-font-233",
-        ALL,
-        "SV-133: --pango-markup font attributes are not drawn",
-    ),
-    (
-        "svg-font-234",
-        ALL,
-        "SV-133: --pango-markup <tt> is not drawn",
-    ),
-    (
-        "svg-font-235",
-        ALL,
-        "SV-133: --pango-markup sizes, subscripts and superscripts are not drawn",
+        "svg-markup-257",
+        LINUX,
+        "SV-136: a script after another script gets a font of its own on Linux",
     ),
     (
         "svg-doc-018",
@@ -110,7 +95,17 @@ fn pending_here(id: &str) -> Option<&'static str> {
 
 /// Vectors whose text is in a face other than the built-in one's metrics:
 /// they can match only where the host's fonts are found and trusted.
-const HOST_FACES: &[&str] = &["svg-font-", "svg-text-058", "svg-text-059", "svg-text-060"];
+const HOST_FACES: &[&str] = &[
+    "svg-font-",
+    "svg-text-058",
+    "svg-text-059",
+    "svg-text-060",
+    // Markup that selects a bold or italic face.
+    "svg-text-061",
+    "svg-markup-259",
+    "svg-markup-260",
+    "svg-markup-263",
+];
 
 /// Whether Rondi reads this host's fonts. Where the default face is missing
 /// or its font tree is not trusted (GitHub's hosted runners have a
@@ -626,7 +621,7 @@ fn svg_blob_size_is_checked() {
 #[test]
 fn svg_vectors_cover_the_specification() {
     let (table, vectors) = load();
-    assert!(vectors.len() >= 255, "only {} vectors", vectors.len());
+    assert!(vectors.len() >= 265, "only {} vectors", vectors.len());
     assert!(
         table["oracle"]
             .as_str()
@@ -651,7 +646,7 @@ fn svg_vectors_cover_the_specification() {
         "SV-92", "SV-27", "SV-103", "SV-105", "SV-106", "SV-107", "SV-108", "SV-109", "SV-110",
         "SV-111", "SV-112", "SV-113", "SV-114", "SV-115", "SV-116", "SV-118", "SV-119", "SV-120",
         "SV-121", "SV-122", "SV-123", "SV-124", "SV-125", "SV-127", "SV-128", "SV-129", "SV-130",
-        "SV-131", "SV-132", "SV-133", "SV-134", "SV-135",
+        "SV-131", "SV-132", "SV-133", "SV-134", "SV-135", "SV-136",
     ] {
         assert!(rules.contains(rule), "no vector pins {rule}");
     }

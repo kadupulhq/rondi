@@ -793,8 +793,10 @@ differs gets its own font number (SV-41).
 | `font` or `font_desc` | a whole SV-128 specification, size included: `Serif Bold 12` is serif bold at 12 points; `12` changes only the size; `Bold` only the weight (the family stays monospace, unlike `--font DEFAULT:0:Bold`) |
 | `<big>`, `<small>` | size times or divided by 1.2 (8 → 9.6 and 6.67 points: 8 and 6 px advances) |
 | `size="x-large"`, `size="small"`, `size="20000"` | 1.44 times, divided by 1.2, and 20000/1024 points (16 px advances) |
-| `<sub>`, `<sup>` | smaller (5 px advances at 8 points; `H` 0.73 of its normal height on macOS), baseline 0.55 px lower or 6 px higher |
-| `<s>`, `<u>`, `foreground`, `stretch="condensed"` | same face and size |
+| `<sub>`, `<sup>` | smaller and on a lower or higher baseline, as SV-136 says |
+| `rise` | the baseline that many 1/1024 px higher (SV-136) |
+| `foreground`, `fgcolor`, `color` | the run's fill colour (`#0000ff` gives `rgb(0%, 0%, 100%)`); same face and size |
+| `<s>`, `<u>`, `stretch="condensed"` | same face and size; `<u>` and `<s>` add a filled path under or through the run |
 | `variant="smallcaps"` | splits the run into fonts of two sizes (unsettled 13) |
 
 Markup also applies to the title: `-t '<b>TTT</b>'` draws a bold title.
@@ -1620,6 +1622,66 @@ part of the columns, as `LINE`, `AREA`, `TICK` and `STACK` in both
 orders, with `--slope-mode`, gradients, `--logarithmic`, an automatic
 range and `-l 5 -u 1 -r`.
 
+**SV-136** (bb; compat; script sizes platform-specific). Layout of
+marked-up text. Under `--pango-markup` every tag, opening or closing,
+ends a run, and each run is its own text group (SV-40) even when its
+font and colour are those of its neighbours: the legend `a<u>b</u>c`
+draws `  a`, `b` and `c` as three groups. A run is as wide as its
+advances in its own face and size, and the runs follow each other
+without gaps; a tab ends a run and moves to the next tab stop
+(GR-64).
+
+A run has a size and a rise, the distance of its baseline above the
+line's. `<big>`, `<small>`, `size` and `font` set the size as SV-133
+says; `rise="N"` sets the rise to N/1024 px, replacing the rise of an
+enclosing span. `<sub>` and `<sup>` change both, by figures taken once
+per tag, for the first text inside it:
+
+- With a run before that text on the line, the figures are those of
+  that run's face (the `OS/2` subscript and superscript sizes and
+  offsets): the size is multiplied by the script's em height over the
+  face's em (1433/2048 in DejaVu Sans Mono and Menlo) and cut to a whole
+  number of 1/1024 points, and the baseline moves down (`<sub>`) or up
+  (`<sup>`) by the script's offset over the em (286/2048 and 983/2048)
+  times the em of that run in pixels, itself rounded to 1/1024 px, the
+  product rounded to 1/1024 px. A legend item always starts with a run,
+  its two leading spaces.
+- With no run before it, the size is divided by 1.2 and the baseline
+  moves by 5000/1024 px.
+- On macOS the outermost script tag of a run multiplies the size by a
+  further 100/96; tags inside it do not, and on Linux none does.
+- Offsets add up with those of enclosing script tags and with the rise.
+- Every size a tag computes (`<big>`, `<small>`, the size names and the
+  scripts) is cut to a whole number of 1/1024 points, so `<small>` and
+  a script with no run before it share a font on Linux.
+
+At 8 points `x<sub>x</sub>` therefore draws the subscript 1589/1024 px
+below the baseline and `x<sup>x</sup>` the superscript 5461/1024 px
+above it.
+
+A text's line reaches from *A* above its baseline to *D* below it:
+with *a* and *d* a run's ascent and descent, each rounded up (GR-60),
+and *r* its rise, *A* is the largest *a* + *r* and *D* the largest
+*d* − *r* over all runs, drawn or not, and not less than 0. The line is
+⌈*A* + *D*⌉ px tall. Its bottom is where the item's bottom would be
+without markup, so the baseline is at bottom − ⌈*A* + *D*⌉ + *A* and a
+run is drawn at that less its rise; `graphv` reports the item's box with
+the top at bottom − ⌈*A* + *D*⌉ and the width of all runs. The image
+size and the positions of the other items do not change. These
+positions are written as computed, not rounded to 1/256 px (SV-12):
+`  x<sup>x</sup>` over a bottom of 108 draws `x` at 104.333008 and the
+superscript at 99.
+
+A run of nothing but spaces is not drawn, except one of two or more
+spaces whose baseline is not on a whole pixel: the two leading spaces of
+`<sup>x</sup>` are drawn (at 104.333008) and those of `<b>x</b>` are
+not.
+
+Probes (RRDtool 1.11.0; Pango 1.59.0 on macOS, 1.56.3 on Linux): 94
+legends and comments on macOS, 26 on Linux aarch64, and legend widths at
+19 sizes from 5 to 20 points for nine nestings on both. The cause of
+the rule for runs of spaces is not known.
+
 ## 9. Platform variation
 
 **SV-80** (bb; platform-specific). After normalization the documents of
@@ -1696,8 +1758,8 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 248 of the 255 SVG vectors on macOS and
-243 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
+the shared layout and matches 262 of the 265 SVG vectors on macOS and
+256 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
 face each text's font selects (SV-127 to SV-132): the host's default face
 (DejaVu Sans Mono under `/usr/share/fonts`
 or `/usr/local/share/fonts` on Linux, Menlo under `/System/Library/Fonts`
@@ -1749,12 +1811,20 @@ of 10 also with `--base 1024`, where RRDtool steps by 512 over 0..3000.
 implemented yet (those the vectors exercise are pending in the replay test
 with their reason): explicit
 `--x-grid` specs and the month and year rows of
-the automatic x grid, Pango markup
-weights, styles, faces and sizes (SV-133), the
+the automatic x grid, the
 per-host metrics of zoomed text (SV-80), and the joining of line steps closer than 1/256 px that
 RRDtool shows over large ranges (`svg-alty-137`, not specified). The grid follows the local time offset
 at the start of the graph through the whole range, so lines after a
 daylight saving change move by the change. A `--y-grid` of more than 65535 lines is not drawn.
+
+Markup (SV-133, SV-136) is drawn in legend text only: a title or label
+with markup is drawn with its tags. `<u>` and `<s>` draw no line, colour
+names (`foreground="blue"`) are ignored where `#` colours are honoured,
+and `variant`, `letter_spacing` and the background attributes change
+nothing. A script that follows another script can get a font number of
+its own in RRDtool where Rondi reuses one (`svg-markup-257` on Linux;
+Helvetica at 11 points on macOS), its offset can differ by 1/1024 px,
+and a script inside a script in macOS's Times is placed differently.
 
 Font selection follows SV-128 to SV-132 with these differences. In
 families with many weights (Helvetica Neue, Avenir Next, Hiragino Sans,
