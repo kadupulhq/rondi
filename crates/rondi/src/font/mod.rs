@@ -20,20 +20,27 @@
 //! metrics (GR-60); its glyphs are drawn by the caller from a bitmap, so
 //! [`Face::outline`] has none for it.
 //!
-//! Only the host's default face (SV-132) is looked up so far. Named faces
-//! (SV-127 to SV-133) will be found by the same directory walk and
-//! returned as the same [`Face`] type.
+//! Faces are found by name ([`face_for`], [`select`]) through a list of the
+//! host's faces built once per process by one walk of its font directories
+//! (SV-128 to SV-132); the default face (SV-132) is looked up on its own,
+//! so a graph that names no font never walks the whole tree.
 
 #[cfg(unix)]
 mod discover;
 mod file;
+#[cfg(unix)]
+mod select;
+mod spec;
+
+pub use spec::{Description, MAX_FAMILIES, Slant};
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Once, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
 
 use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
 use skrifa::{DrawMemory, Font, GlyphSource, GlyphSourceOrder, PathSink, ScalerFont, ScalerSource};
@@ -54,6 +61,11 @@ pub const MAX_OUTLINE_SEGMENTS: usize = 1 << 16;
 
 /// Text sizes are points at 100 pixels per inch (GR-60, SV-134).
 const PIXELS_PER_POINT: f64 = 100.0 / 72.0;
+/// How far an emboldened outline grows up and to the right, as a fraction
+/// of the size in pixels (SV-131).
+const EMBOLDEN: f64 = 1.0 / 25.0;
+/// Most distinct specifications whose faces are remembered.
+const MAX_REMEMBERED_SPECS: usize = 256;
 
 /// Why a font could not be used.
 #[derive(Debug)]
@@ -144,16 +156,45 @@ pub struct PlacedGlyph {
 /// (docs/DEPENDENCIES.md). Text measured before the failure keeps its
 /// measurements, so one graph can mix the two faces' metrics; this happens
 /// only with a broken font file.
+///
+/// Two faces are equal when they draw the same outlines: the same loaded
+/// face (or both built-in) with the same synthetic slant and emboldening.
 #[derive(Clone, Default)]
 pub struct Face {
     loaded: Option<Arc<Loaded>>,
+    synthetic: Synthetic,
+}
+
+/// Changes drawn on a face that lacks the style asked for (SV-131). Neither
+/// changes advances or vertical metrics.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Synthetic {
+    /// Pixels a point moves right per pixel of height above the baseline.
+    slant: f64,
+    embolden: bool,
 }
 
 impl fmt::Debug for Face {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Face")
             .field("builtin", &self.is_builtin())
+            .field("slant", &self.synthetic.slant)
+            .field("embolden", &self.synthetic.embolden)
             .finish()
+    }
+}
+
+impl PartialEq for Face {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Face {}
+
+impl std::hash::Hash for Face {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
     }
 }
 
@@ -167,12 +208,94 @@ pub fn default_face() -> &'static Face {
         // guarded like loading.
         #[cfg(unix)]
         if let Some((path, index)) = guarded(discover::default_face_file)
-            && let Ok(face) = Face::load_file(&path, index)
+            && let Some(face) = shared_face(&path, index)
         {
             return face;
         }
         Face::builtin()
     })
+}
+
+/// The face a font specification selects on this host (SV-128 to SV-132),
+/// for `--font` names, `RRD_DEFAULT_FONT` and markup. A specification
+/// whose family and fallback are not installed, or whose face cannot be
+/// loaded, gives the default face. Each distinct specification is
+/// resolved once per process.
+pub fn face_for(spec: &str) -> Face {
+    static REMEMBERED: OnceLock<Mutex<HashMap<String, Face>>> = OnceLock::new();
+    let remembered = REMEMBERED.get_or_init(Mutex::default);
+    if let Some(face) = remembered
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(spec)
+    {
+        return face.clone();
+    }
+    let face = select(&Description::parse(spec));
+    let mut remembered = remembered.lock().unwrap_or_else(PoisonError::into_inner);
+    if remembered.len() < MAX_REMEMBERED_SPECS {
+        remembered.insert(spec.to_owned(), face.clone());
+    }
+    face
+}
+
+/// The face `description` selects on this host; see [`face_for`].
+pub fn select(description: &Description) -> Face {
+    #[cfg(unix)]
+    {
+        let index = host_index();
+        if let Some(choice) = guarded(|| index.choose(description))
+            && let Some(face) = shared_face(&choice.file, choice.index)
+        {
+            return face.with_synthetic(Synthetic {
+                slant: choice.slant,
+                embolden: choice.embolden,
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = description;
+    default_face().clone()
+}
+
+/// The host's faces, listed once per process.
+#[cfg(unix)]
+fn host_index() -> &'static select::Index {
+    static INDEX: OnceLock<select::Index> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        guarded(|| {
+            Some(select::Index::scan(
+                select::Platform::HOST,
+                &select::host_roots(),
+            ))
+        })
+        .unwrap_or_default()
+    })
+}
+
+/// Face `index` of the file at `path`, loaded once per process and shared
+/// by every text that selects it, so that one face is one font (SV-41).
+/// `None` when it cannot be loaded.
+fn shared_face(path: &Path, index: u32) -> Option<Face> {
+    type Shared = HashMap<(PathBuf, u32), Option<Face>>;
+    static LOADED: OnceLock<Mutex<Shared>> = OnceLock::new();
+    let loaded = LOADED.get_or_init(Mutex::default);
+    let key = (path.to_path_buf(), index);
+    if let Some(face) = loaded
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&key)
+    {
+        return face.clone();
+    }
+    // Loaded outside the lock: parsing a large face takes a while.
+    let face = Face::load_file(path, index).ok();
+    loaded
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(key)
+        .or_insert(face)
+        .clone()
 }
 
 /// The faces the font search finds in font data, as (index, family names,
@@ -184,7 +307,7 @@ pub fn search_faces(data: &[u8]) -> Vec<(u32, Vec<String>, u16, bool)> {
     discover::Search::default()
         .faces_in(data)
         .into_iter()
-        .map(|face| (face.index, face.families, face.weight, face.slanted))
+        .map(|face| (face.index, face.families, face.weight, face.slant.slanted()))
         .collect()
 }
 
@@ -259,10 +382,46 @@ fn whole_pixels(advance: f64) -> f64 {
     (advance + 0.5).floor()
 }
 
+/// What tells faces apart: the loaded face's address and the synthetic
+/// changes.
+type FaceKey = (usize, u64, bool);
+
 impl Face {
     /// The built-in face.
-    pub fn builtin() -> Self {
-        Self { loaded: None }
+    pub const fn builtin() -> Self {
+        Self {
+            loaded: None,
+            synthetic: Synthetic {
+                slant: 0.0,
+                embolden: false,
+            },
+        }
+    }
+
+    fn key(&self) -> FaceKey {
+        (
+            self.loaded
+                .as_ref()
+                .map_or(0, |loaded| Arc::as_ptr(loaded) as usize),
+            self.synthetic.slant.to_bits(),
+            self.synthetic.embolden,
+        )
+    }
+
+    fn with_synthetic(mut self, synthetic: Synthetic) -> Self {
+        self.synthetic = synthetic;
+        self
+    }
+
+    /// The synthetic slant the face is drawn with: pixels a point moves
+    /// right per pixel above the baseline, 0 for none (SV-131).
+    pub fn synthetic_slant(&self) -> f64 {
+        self.synthetic.slant
+    }
+
+    /// Whether the face's outlines are emboldened (SV-131).
+    pub fn emboldened(&self) -> bool {
+        self.synthetic.embolden
     }
 
     /// Whether this is the built-in face, or a loaded face that has failed
@@ -300,6 +459,7 @@ impl Face {
         let loaded = guarded(|| Loaded::new(data, index)).ok_or(FontError::Unusable)?;
         Ok(Self {
             loaded: Some(Arc::new(loaded)),
+            synthetic: Synthetic::default(),
         })
     }
 
@@ -418,7 +578,7 @@ impl Face {
         let loaded = self.live()?;
         guarded_by(loaded, || {
             let glyph = loaded.font.charmap().map_unicode(ch)?;
-            loaded.outline(glyph, size)
+            loaded.outline(glyph, size, self.synthetic)
         })
     }
 
@@ -427,7 +587,9 @@ impl Face {
     /// [`outline`](Self::outline).
     pub fn glyph_outline(&self, glyph: u32, size: f64) -> Option<Vec<Segment>> {
         let loaded = self.live()?;
-        guarded_by(loaded, || loaded.outline(skrifa::GlyphId::new(glyph), size))
+        guarded_by(loaded, || {
+            loaded.outline(skrifa::GlyphId::new(glyph), size, self.synthetic)
+        })
     }
 }
 
@@ -563,7 +725,12 @@ impl Loaded {
         Some(glyphs)
     }
 
-    fn outline(&self, glyph: skrifa::GlyphId, size: f64) -> Option<Vec<Segment>> {
+    fn outline(
+        &self,
+        glyph: skrifa::GlyphId,
+        size: f64,
+        synthetic: Synthetic,
+    ) -> Option<Vec<Segment>> {
         let scale = size * PIXELS_PER_POINT / self.units_per_em;
         if !scale.is_finite() {
             return None;
@@ -581,13 +748,20 @@ impl Loaded {
         let mut memory = vec![0_u8; needed];
         let mut sink = Sink {
             scale,
+            slant: synthetic.slant,
             segments: Vec::new(),
             overflow: false,
         };
         outline
             .draw(DrawMemory::Buffer(&mut memory), &mut sink)
             .ok()?;
-        (!sink.overflow).then_some(sink.segments)
+        if sink.overflow {
+            return None;
+        }
+        if synthetic.embolden {
+            embolden(&mut sink.segments, size * PIXELS_PER_POINT * EMBOLDEN)?;
+        }
+        Some(sink.segments)
     }
 }
 
@@ -600,16 +774,49 @@ struct UnitGlyph {
     y_offset: i32,
 }
 
-/// Collects an outline in font units as pixel segments, y downwards.
+/// Thickens an outline by adding a copy of its contours moved `by` pixels
+/// right and up; under the non-zero fill rule the two copies fill their
+/// union. `None` when the result would exceed [`MAX_OUTLINE_SEGMENTS`].
+//
+// Divergence: an approximation of the reference's emboldening, which grows
+// the box of `H` up and to the right by about 1/25 of the size in pixels;
+// its exact shape is not specified (graph-svg.md SV-131, unsettled 17).
+// Outlines are not compared (SV-60), so no vector depends on it.
+fn embolden(segments: &mut Vec<Segment>, by: f64) -> Option<()> {
+    if segments.len().checked_mul(2)? > MAX_OUTLINE_SEGMENTS {
+        return None;
+    }
+    let shifted: Vec<Segment> = segments
+        .iter()
+        .map(|segment| match *segment {
+            Segment::MoveTo(x, y) => Segment::MoveTo(x + by, y - by),
+            Segment::LineTo(x, y) => Segment::LineTo(x + by, y - by),
+            Segment::QuadTo(cx, cy, x, y) => Segment::QuadTo(cx + by, cy - by, x + by, y - by),
+            Segment::CurveTo(cx0, cy0, cx1, cy1, x, y) => {
+                Segment::CurveTo(cx0 + by, cy0 - by, cx1 + by, cy1 - by, x + by, y - by)
+            }
+            Segment::Close => Segment::Close,
+        })
+        .collect();
+    segments.extend(shifted);
+    Some(())
+}
+
+/// Collects an outline in font units as pixel segments, y downwards,
+/// slanted by `slant`.
 struct Sink {
     scale: f64,
+    slant: f64,
     segments: Vec<Segment>,
     overflow: bool,
 }
 
 impl Sink {
     fn point(&self, x: f32, y: f32) -> (f64, f64) {
-        (f64::from(x) * self.scale, -f64::from(y) * self.scale)
+        let (x, y) = (f64::from(x) * self.scale, f64::from(y) * self.scale);
+        // A synthetic slant moves each point right by its height above
+        // the baseline times the slant (SV-131).
+        (x + self.slant * y, -y)
     }
 
     fn push(&mut self, segment: Segment) {

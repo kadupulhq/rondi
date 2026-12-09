@@ -36,8 +36,12 @@ const MAX_OS2_BYTES: u32 = 4096;
 const MAX_READ_BYTES: u64 = 64 << 20;
 /// Longest family name kept, in characters.
 const MAX_NAME_CHARS: usize = 256;
+/// Most distinct family names kept per face.
+pub(super) const MAX_NAMES_PER_FACE: usize = 32;
 /// The usual weight of a regular face.
 const REGULAR_WEIGHT: u16 = 400;
+/// The usual width class of a face that is neither condensed nor expanded.
+const NORMAL_WIDTH: u16 = 5;
 
 #[cfg(target_os = "macos")]
 const DEFAULT_FAMILY: &str = "Menlo";
@@ -95,7 +99,7 @@ pub(super) fn find(family: &str, roots: &[&Path]) -> Option<(PathBuf, u32)> {
             if !face.families.iter().any(|name| family_key(name) == wanted) {
                 continue;
             }
-            let score = (face.slanted, face.weight.abs_diff(REGULAR_WEIGHT));
+            let score = (face.slant.slanted(), face.weight.abs_diff(REGULAR_WEIGHT));
             if best.as_ref().is_none_or(|(known, _, _)| score < *known) {
                 best = Some((score, path.clone(), face.index));
             }
@@ -112,11 +116,33 @@ pub(super) fn find(family: &str, roots: &[&Path]) -> Option<(PathBuf, u32)> {
 }
 
 /// What the search learned of one face.
+#[derive(Clone, Debug)]
 pub(super) struct FaceInfo {
     pub(super) index: u32,
+    /// Its distinct family names, legacy and typographic, in every
+    /// language, at most [`MAX_NAMES_PER_FACE`].
     pub(super) families: Vec<String>,
+    /// The family name macOS matches (SV-129).
+    pub(super) primary: Option<String>,
+    /// OpenType weight class (400 regular).
     pub(super) weight: u16,
-    pub(super) slanted: bool,
+    /// OpenType width class (5 normal).
+    pub(super) width: u16,
+    pub(super) slant: FaceSlant,
+}
+
+/// How a face's design slants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FaceSlant {
+    Upright,
+    Italic,
+    Oblique,
+}
+
+impl FaceSlant {
+    pub(super) fn slanted(self) -> bool {
+        self != Self::Upright
+    }
 }
 
 /// The limits one search has used.
@@ -207,8 +233,13 @@ impl Search {
         }
     }
 
+    /// Whether the search has read as many bytes as it may.
+    pub(super) fn spent(&self) -> bool {
+        self.bytes >= MAX_READ_BYTES
+    }
+
     /// The faces of the font file at `path`, read at their offsets.
-    fn faces(&mut self, path: &Path) -> Vec<FaceInfo> {
+    pub(super) fn faces(&mut self, path: &Path) -> Vec<FaceInfo> {
         let Ok(file) = crate::safe_fs::open_file(path, OFlags::RDONLY, Mode::empty()) else {
             return Vec::new();
         };
@@ -283,34 +314,69 @@ impl Search {
         let name_data = self.read(file, len, u64::from(name_at), u64::from(name_len))?;
         let name = Name::read(FontData::new(&name_data)).ok()?;
         let strings = name.string_data();
-        let families = name
-            .name_record()
-            .iter()
-            .filter(|record| {
-                matches!(
-                    record.name_id(),
-                    NameId::FAMILY_NAME | NameId::TYPOGRAPHIC_FAMILY_NAME
-                )
-            })
-            .filter_map(|record| record.string(strings).ok())
-            .map(|string| string.chars().take(MAX_NAME_CHARS).collect())
-            .collect();
-        let (mut weight, mut slanted) = (REGULAR_WEIGHT, false);
+        let mut families: Vec<String> = Vec::new();
+        // The name macOS knows the family by, with its rank: a Unicode
+        // record first, then a Macintosh English one, then a Windows
+        // English one, and in each the typographic family before the
+        // legacy one.
+        let mut primary: Option<(u8, String)> = None;
+        for record in name.name_record() {
+            let typographic = match record.name_id() {
+                NameId::TYPOGRAPHIC_FAMILY_NAME => 0,
+                NameId::FAMILY_NAME => 1,
+                _ => continue,
+            };
+            let Ok(string) = record.string(strings) else {
+                continue;
+            };
+            let family: String = string.chars().take(MAX_NAME_CHARS).collect();
+            if family.is_empty() {
+                continue;
+            }
+            // Compatibility: SFNS.ttf is `.SF NS` (Unicode record), not
+            // `System Font` (Windows English); Hiragino Sans W3 is
+            // `Hiragino Sans` (Macintosh), not `Hiragino Sans W3`.
+            // Provenance: black-box compatibility test; graph-svg.md SV-129.
+            let platform = match (record.platform_id(), record.language_id()) {
+                (0, _) => Some(0),
+                (1, 0) => Some(1),
+                (3, 0x0409) => Some(2),
+                _ => None,
+            };
+            if let Some(platform) = platform {
+                let rank = 2 * platform + typographic;
+                if primary.as_ref().is_none_or(|(best, _)| rank < *best) {
+                    primary = Some((rank, family.clone()));
+                }
+            }
+            // Many records can point at one string, so only distinct names
+            // are kept, and only a few of them.
+            if !families.contains(&family) && families.len() < MAX_NAMES_PER_FACE {
+                families.push(family);
+            }
+        }
+        let (mut weight, mut width, mut slant) = (REGULAR_WEIGHT, NORMAL_WIDTH, FaceSlant::Upright);
         if let Some((os2_at, os2_len)) = table(b"OS/2")
             && os2_len <= MAX_OS2_BYTES
             && let Some(os2_data) = self.read(file, len, u64::from(os2_at), u64::from(os2_len))
             && let Ok(os2) = Os2::read(FontData::new(&os2_data))
         {
             weight = os2.us_weight_class();
-            slanted = os2
-                .fs_selection()
-                .intersects(SelectionFlags::ITALIC | SelectionFlags::OBLIQUE);
+            width = os2.us_width_class();
+            let selection = os2.fs_selection();
+            if selection.contains(SelectionFlags::ITALIC) {
+                slant = FaceSlant::Italic;
+            } else if selection.contains(SelectionFlags::OBLIQUE) {
+                slant = FaceSlant::Oblique;
+            }
         }
         Some(FaceInfo {
             index,
             families,
+            primary: primary.map(|(_, name)| name),
             weight,
-            slanted,
+            width,
+            slant,
         })
     }
 
