@@ -107,3 +107,10 @@ path = "fuzz_targets/font_face.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "font_spec"
+path = "fuzz_targets/font_spec.rs"
+test = false
+doc = false
+bench = false
