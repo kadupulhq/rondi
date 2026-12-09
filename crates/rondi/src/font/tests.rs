@@ -211,11 +211,12 @@ fn search_report(stock: &str) -> String {
             path.push(component);
             match std::fs::symlink_metadata(&path) {
                 Ok(meta) => {
+                    // The owner is left out: account ids do not belong in
+                    // test output, and the mode explains the usual cause.
                     report += &format!(
-                        "{}: mode {:o} uid {} link {}\n",
+                        "{}: mode {:o} link {}\n",
                         path.display(),
                         meta.mode(),
-                        meta.uid(),
                         meta.file_type().is_symlink()
                     )
                 }
