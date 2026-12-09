@@ -158,7 +158,7 @@ Rondi is pure Rust, so the renderer is a Rust rasterizer and font stack in its o
 
 ### Gaps
 
-EPS and PDF (samples and estimates only); PNG pixels and fonts (tier 2, perceptual); legend `coords` under `--zoom` on Linux (reported in #93); Pango markup font attributes and text in families with many weights; stroke and gradient rendering; the PREDICT last-row difference.
+EPS and PDF (samples and estimates only); PNG pixels and fonts (tier 2, perceptual); legend `coords` under `--zoom` on Linux (reported in #93); Pango markup in titles and labels and text in families with many weights; stroke and gradient rendering; the PREDICT last-row difference.
 
 The clean-room specification of the graph front end is [compatibility/graph.md](compatibility/graph.md), with 2,213 frozen cases in `crates/rondi-cli/tests/data/graph_spec_vectors.json` replayed against the live oracle by `graph_spec_vectors.rs`. Its `KNOWN_DIVERGENCES` list holds 49 defect cases (some on one platform only) and 21 policy cases (READ-ONLY: counted in the test source). The option parser was replaced by the clean-room `graph_args.rs` (#125) and the layout by the `layout` module (#128); `graph.rs`, which parses the elements and prepares the data, is the module still to replace. The specification lists its remaining unsettled questions.
 

@@ -1651,6 +1651,9 @@ per tag, for the first text inside it:
 - On macOS the outermost script tag of a run multiplies the size by a
   further 100/96; tags inside it do not, and on Linux none does.
 - Offsets add up with those of enclosing script tags and with the rise.
+- Every size a tag computes (`<big>`, `<small>`, the size names and the
+  scripts) is cut to a whole number of 1/1024 points, so `<small>` and
+  a script with no run before it share a font on Linux.
 
 At 8 points `x<sub>x</sub>` therefore draws the subscript 1589/1024 px
 below the baseline and `x<sup>x</sup>` the superscript 5461/1024 px

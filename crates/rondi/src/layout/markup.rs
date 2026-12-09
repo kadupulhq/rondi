@@ -26,6 +26,11 @@ const SCRIPT_SCALE: f64 = if cfg!(target_os = "macos") {
 };
 /// Largest size a run is given, in points.
 const MAX_POINTS: f64 = 1_000_000.0;
+/// Largest rise a run is given, up or down, in pixels.
+const MAX_RISE: f64 = 1_000_000.0;
+/// Most size and baseline changes one run carries; further ones are
+/// ignored, so that the work per run stays bounded.
+const MAX_STEPS: usize = 256;
 /// Deepest nesting of tags that still changes the style. Deeper tags are
 /// read and ignored, so that the work per run stays bounded.
 const MAX_DEPTH: usize = 64;
@@ -129,8 +134,14 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
             select(&base.font.merged(&span.style.font))
         };
         for (index, part) in span.text.split('\t').enumerate() {
-            if index > 0 && tab > 0.0 {
-                pen = ((pen.max(skip) / tab).floor() + 1.0) * tab;
+            if index > 0 {
+                // Without tab stops a tab advances like any character, as
+                // it does in text without markup.
+                pen = if tab > 0.0 {
+                    ((pen.max(skip) / tab).floor() + 1.0) * tab
+                } else {
+                    pen + face.advances("\t", size).iter().sum::<f64>()
+                };
             }
             if part.is_empty() {
                 continue;
@@ -192,8 +203,8 @@ fn resolve(
     let mut outermost = SCRIPT_SCALE;
     for step in steps {
         match *step {
-            Step::Scale(factor) => size *= factor,
-            Step::BaseScale(factor) => size = base * factor,
+            Step::Scale(factor) => size = whole_units(size * factor),
+            Step::BaseScale(factor) => size = whole_units(base * factor),
             Step::Points(points) => size = points,
             Step::Rise(pixels) => rise = pixels,
             Step::Script { tag, up } => {
@@ -208,10 +219,12 @@ fn resolve(
                 let (scale, offset) = *scripts.entry(tag).or_insert_with(|| {
                     previous
                         .and_then(|(face, points)| {
-                            let script: Script = match up {
-                                true => face.superscript(),
-                                false => face.subscript(),
-                            }?;
+                            let script: Option<Script> = if up {
+                                face.superscript()
+                            } else {
+                                face.subscript()
+                            };
+                            let script = script?;
                             // The run's em and the offset at that size
                             // are whole numbers of markup units.
                             let em = (points * PIXELS_PER_POINT * UNITS).round();
@@ -220,15 +233,22 @@ fn resolve(
                         })
                         .unwrap_or((1.0 / STEP, LONE_SCRIPT_RISE))
                 });
-                // The size is cut to a whole number of markup units; the
-                // margin keeps a product that is whole from falling short.
-                let scaled = size * scale * std::mem::replace(&mut outermost, 1.0);
-                size = (scaled * UNITS + 1e-6).floor() / UNITS;
+                size = whole_units(size * scale * std::mem::replace(&mut outermost, 1.0));
                 shift += if up { offset } else { -offset };
             }
         }
     }
-    (size.clamp(0.0, MAX_POINTS), rise + shift)
+    (
+        size.clamp(0.0, MAX_POINTS),
+        (rise + shift).clamp(-MAX_RISE, MAX_RISE),
+    )
+}
+
+/// A scaled size, cut to a whole number of markup units as every size a
+/// tag computes is. The margin keeps a product that is whole from falling
+/// short.
+fn whole_units(points: f64) -> f64 {
+    (points * UNITS + 1e-6).floor() / UNITS
 }
 
 /// Splits markup at its tags. Text that is not inside a readable tag is
@@ -252,7 +272,7 @@ fn spans(markup: &str) -> Vec<Span> {
                         });
                     }
                     let tag = &rest[1..end];
-                    if let Some(_name) = tag.strip_prefix('/') {
+                    if tag.starts_with('/') {
                         if ignored > 0 {
                             ignored -= 1;
                         } else if stack.len() > 1 {
@@ -265,6 +285,7 @@ fn spans(markup: &str) -> Vec<Span> {
                             let mut style = stack.last().cloned().unwrap_or_default();
                             tags += 1;
                             open(tag, tags, &mut style);
+                            style.steps.truncate(MAX_STEPS);
                             stack.push(style);
                         }
                     }
@@ -697,6 +718,47 @@ mod tests {
         );
         assert_eq!(style("<span foreground=\"blue\">x</span>").color, None);
         assert_eq!(style("<u>x</u>"), Style::default());
+    }
+
+    #[test]
+    fn a_tab_without_stops_advances_like_a_character() {
+        let face = Face::builtin();
+        for text in ["a\tb", "\t", "a\t\tb"] {
+            let font = Description::default();
+            let base = Base {
+                face: &face,
+                font: &font,
+                size: 8.0,
+            };
+            assert_eq!(
+                line(text, &base, 0.0, 16.0).width,
+                face.width(text, 8.0, 0.0, 16.0),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hostile_numbers_stay_in_bounds() {
+        for markup in [
+            "<span rise=\"1e308\">x</span>",
+            "<span rise=\"-1e308\">x</span>",
+            "<span size=\"1e308\">x</span>",
+            "<span size=\"nan\" rise=\"inf\">x</span>",
+        ] {
+            let line = base_line(markup);
+            let run = &line.runs[0];
+            assert!(
+                run.size <= MAX_POINTS && run.rise.abs() <= MAX_RISE,
+                "{markup}"
+            );
+            assert!(
+                line.height.is_finite() && line.ascent.is_finite(),
+                "{markup}"
+            );
+        }
+        let many = format!("<span {}>x</span>", "size=\"larger\" ".repeat(5000));
+        assert!(spans(&many)[0].style.steps.len() <= MAX_STEPS);
     }
 
     #[test]
