@@ -130,7 +130,7 @@ Estimated at `de820e9`: 9 to 12 engineer-weeks, of which pipe mode, the tokenize
 - Golden argv corpus (generated from option tables plus fuzz) with stdout, stderr, exit code, and output file hash recorded from upstream.
 - Fuzz the time parser (`time_spec` target) against `rrd_parsetime` with fixed `TZ` and a frozen clock.
 
-## Surface: graphing (RD-006, RD-020)
+## Surface: graphing (RD-006)
 
 ### What RRDtool does
 
@@ -145,7 +145,6 @@ Estimated at `de820e9`: 9 to 12 engineer-weeks, of which pipe mode, the tokenize
 - Every option in the RRDtool 1.11.0 table is accepted and validated. EXECUTED (macOS probe): `--logarithmic --slope-mode --right-axis 1:0 --watermark w --utc --x-grid none --units-exponent 0 --no-gridfit --legend-position=east --dynamic-labels` succeed for both and print the same `585x126`.
 - `graphv` output for a 400x100 LINE graph is identical to upstream; the PNG has the same size but different bytes. EXECUTED (macOS probe).
 - Elements parse through an implementation compatible with RRDtool 1.11.0; data preparation and PRINT values follow `data_fetch`, `data_calc` and `print_calc` (#92).
-- The last `xport` row of a PREDICT-family CDEF with shift 0 differs (RD-020). EXECUTED (macOS probe).
 
 ### The bar
 
@@ -182,7 +181,7 @@ What Rondi does:
 - RPN is reachable from xport and graph, not from COMPUTE data sources.
 - SORT, MEDIAN, PERCENT and PREDICTPERC call the host `qsort`, whose order with NaN and infinities is not defined by the comparator. Tested on macOS and Linux glibc.
 
-Gaps: COMPUTE wiring; the PREDICT last-row difference (RD-020); rows near the ends of a mixed-resolution range where RRDtool reads outside its buffers (undefined, see Risks); `qsort` order emulation if parity beyond glibc and Apple libc is wanted.
+Gaps: COMPUTE wiring; rows near the ends of a mixed-resolution range where RRDtool reads outside its buffers (undefined, see Risks); `qsort` order emulation if parity beyond glibc and Apple libc is wanted.
 
 Effort: 2 to 4 engineer-weeks remaining (estimated at `de820e9` as 3 to 5).
 
@@ -321,9 +320,8 @@ In rough order of value against effort:
 
 1. Local-fallback output after a failed daemon connection (RD-010). It is small, decided, and visible to rrdcached users.
 2. The `tune -s`/`-S` version bump (RD-002), the `update` error on unknown DS types and CF names (RD-021), and the `fetch` header bytes (RD-022).
-3. Trace RD-020 and decide whether it depends on reads past RRDtool's buffers; if so, record it as an intentional difference.
-4. M0: an upstream `tests/` CI job, so the M2 exit criterion can be measured.
-5. COMPUTE, then Holt-Winters (M1).
+3. M0: an upstream `tests/` CI job, so the M2 exit criterion can be measured.
+4. COMPUTE, then Holt-Winters (M1).
 
 RRDProxy (RD-008) is a Cacti protocol, not part of RRDtool. Track it outside this roadmap.
 

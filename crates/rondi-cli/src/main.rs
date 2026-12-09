@@ -5585,11 +5585,13 @@ mod graph_stroke_tests {
                 start,
                 step: 1800,
                 values: vec![1.0; 4],
+                beyond: 0.0,
             };
             im.elements[1].series = rondi::graph::Series {
                 start,
                 step: 1801,
                 values: vec![2.0; 4],
+                beyond: 0.0,
             };
             im
         };

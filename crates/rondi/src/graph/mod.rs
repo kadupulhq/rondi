@@ -189,6 +189,9 @@ pub struct Series {
     pub start: i64,
     pub step: u64,
     pub values: Vec<f64>,
+    /// What the PREDICT family reads one sample past the last value (see
+    /// "PREDICT, PREDICTSIGMA, PREDICTPERC" in docs/compatibility/rpn.md).
+    pub beyond: f64,
 }
 
 impl Series {
@@ -487,6 +490,7 @@ mod tests {
             start: 100,
             step: 10,
             values: vec![1.0, 2.0, 3.0],
+            beyond: 0.0,
         };
         assert!(series.at(100).is_nan());
         assert_eq!(series.at(101), 1.0);
@@ -501,6 +505,7 @@ mod tests {
             start: 105,
             step: 10,
             values: vec![1.0, 2.0],
+            beyond: 0.0,
         };
         assert!(unaligned.at(100).is_nan());
         assert_eq!(unaligned.at(110), 1.0);
