@@ -1,7 +1,7 @@
 //! Legend items, lines and their positions (GR-64 to GR-66).
 
-use super::text;
-use crate::font::Face;
+use super::markup;
+use crate::font::{Description, Face};
 
 /// How an unterminated legend line is aligned (`TEXTALIGN`, GR-56).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -69,6 +69,7 @@ struct Item {
     entry: usize,
     text: String,
     width: f64,
+    height: f64,
     /// Whether the usual gap follows the item (no `\g`).
     gap_after: bool,
 }
@@ -85,7 +86,9 @@ struct Line {
 pub struct Metrics {
     pub size: f64,
     pub tab: f64,
-    pub markup: bool,
+    /// With `--pango-markup`, what selected `face`: text is then read as
+    /// markup, which changes parts of it.
+    pub markup: Option<Description>,
     /// The face legend text is measured in.
     pub face: Face,
 }
@@ -123,12 +126,23 @@ impl Metrics {
         (0.6 * self.gap()).floor() as i64
     }
 
-    fn text_width(&self, text: &str) -> f64 {
-        if self.markup {
-            self.face
-                .width(&text::markup_text(text), self.size, self.tab, self.gap())
-        } else {
-            self.face.width(text, self.size, self.tab, self.gap())
+    /// Width and height of an item's text. Markup can make an item taller
+    /// or shorter than a line of the legend font (SV-136).
+    fn measure(&self, text: &str) -> (f64, f64) {
+        match &self.markup {
+            Some(font) => {
+                let base = markup::Base {
+                    face: &self.face,
+                    font,
+                    size: self.size,
+                };
+                let line = markup::line(text, &base, self.tab, self.gap());
+                (line.width, line.height)
+            }
+            None => (
+                self.face.width(text, self.size, self.tab, self.gap()),
+                self.face.line_height(self.size),
+            ),
         }
     }
 }
@@ -180,7 +194,7 @@ fn lines(entries: &[Entry], metrics: &Metrics, width: Option<f64>) -> Result<Vec
         };
         align = entry.align;
         if !body.is_empty() {
-            let item_width = metrics.text_width(body);
+            let (item_width, item_height) = metrics.measure(body);
             // Compatibility: the fit test uses the line's fill (GR-66). An
             // entry that ends the line always joins it; any other entry
             // starts a new line when the fill with it would not fit.
@@ -208,6 +222,7 @@ fn lines(entries: &[Entry], metrics: &Metrics, width: Option<f64>) -> Result<Vec
                 entry: index,
                 text: body.to_owned(),
                 width: item_width,
+                height: item_height,
                 gap_after: !glue || wrapped,
             });
             // Compatibility: an entry too wide on its own ends its line at
@@ -328,7 +343,6 @@ pub fn place(
 ) -> Result<Laid, String> {
     let gap = metrics.gap();
     let lines = lines(entries, metrics, area.map(|(from, to)| to - from))?;
-    let height_of_text = metrics.face.line_height(metrics.size);
     // Compatibility: a bottom-up order mirrors the positions of items within
     // the lines they occupy, so the space between two lines stays with the
     // pair.
@@ -422,7 +436,7 @@ pub fn place(
                 left: x,
                 bottom: bottom as f64,
                 width: item.width,
-                height: height_of_text,
+                height: item.height,
             });
             x += item.width + if item.gap_after { gap } else { 0.0 } + spread;
         }
@@ -442,7 +456,7 @@ mod tests {
     const METRICS: Metrics = Metrics {
         size: 8.0,
         tab: 56.0,
-        markup: false,
+        markup: None,
         face: Face::builtin(),
     };
 

@@ -1429,6 +1429,10 @@ fn graph_faces(names: &graph_args::FontNames) -> rondi::layout::Faces {
         axis: face(&names.axis),
         unit: face(&names.unit),
         legend: face(&names.legend),
+        legend_font: match names.legend.as_deref().or(variable.as_deref()) {
+            Some(spec) => rondi::font::Description::parse(spec),
+            None => rondi::font::default_description(),
+        },
         watermark: face(&names.watermark),
     }
 }

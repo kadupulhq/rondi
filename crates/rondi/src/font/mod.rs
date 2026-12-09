@@ -60,7 +60,7 @@ pub const MAX_DRAW_MEMORY: usize = 2 << 20;
 pub const MAX_OUTLINE_SEGMENTS: usize = 1 << 16;
 
 /// Text sizes are points at 100 pixels per inch (GR-60, SV-134).
-const PIXELS_PER_POINT: f64 = 100.0 / 72.0;
+pub const PIXELS_PER_POINT: f64 = 100.0 / 72.0;
 /// How far an emboldened outline grows up and to the right, as a fraction
 /// of the size in pixels (SV-131).
 const EMBOLDEN: f64 = 1.0 / 25.0;
@@ -227,6 +227,15 @@ pub fn default_face() -> &'static Face {
         }
         Face::builtin()
     })
+}
+
+/// What selects the default face: the `monospace` family and nothing
+/// else. Markup changes parts of it (SV-133).
+pub fn default_description() -> Description {
+    Description {
+        families: vec!["monospace".to_owned()],
+        ..Description::default()
+    }
 }
 
 /// The face a font specification selects on this host (SV-128 to SV-132),
@@ -691,6 +700,23 @@ impl Face {
         }
     }
 
+    /// The size and placement the face gives subscripts, when it has them.
+    pub fn subscript(&self) -> Option<Script> {
+        match self.live() {
+            Some(loaded) => loaded.subscript,
+            None => Some(builtin::SUBSCRIPT),
+        }
+    }
+
+    /// The size and placement the face gives superscripts, when it has
+    /// them.
+    pub fn superscript(&self) -> Option<Script> {
+        match self.live() {
+            Some(loaded) => loaded.superscript,
+            None => Some(builtin::SUPERSCRIPT),
+        }
+    }
+
     /// Height of one line of text at `size` points.
     pub fn line_height(&self, size: f64) -> f64 {
         self.ascent(size) + self.descent(size)
@@ -727,7 +753,17 @@ impl Face {
 // Provenance: black-box compatibility test; see GR-60 in
 // docs/compatibility/graph.md.
 mod builtin {
-    use super::{PIXELS_PER_POINT, whole_pixels};
+    use super::{PIXELS_PER_POINT, Script, whole_pixels};
+
+    /// DejaVu Sans Mono's script figures; Menlo's are the same.
+    pub(super) const SUBSCRIPT: Script = Script {
+        scale: 1433.0 / EM_UNITS,
+        offset: 286.0 / EM_UNITS,
+    };
+    pub(super) const SUPERSCRIPT: Script = Script {
+        scale: 1433.0 / EM_UNITS,
+        offset: 983.0 / EM_UNITS,
+    };
 
     const EM_UNITS: f64 = 2048.0;
     const ADVANCE_UNITS: f64 = 1233.0;
@@ -747,6 +783,16 @@ mod builtin {
     }
 }
 
+/// The size and placement a face gives subscripts or superscripts, in ems.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Script {
+    /// Height of the script's em.
+    pub scale: f64,
+    /// Distance of the script's baseline from the line's: below it for a
+    /// subscript, above it for a superscript.
+    pub offset: f64,
+}
+
 /// A parsed face, kept for the process.
 struct Loaded {
     font: Font,
@@ -758,6 +804,8 @@ struct Loaded {
     /// Font units above and below the baseline, both positive.
     ascent: f64,
     descent: f64,
+    subscript: Option<Script>,
+    superscript: Option<Script>,
     /// Set when shaping or drawing failed in a way that marks the whole
     /// face as bad; the face is then treated as the built-in one.
     failed: AtomicBool,
@@ -796,6 +844,20 @@ impl Loaded {
         // font, so they are prepared here, once per face, rather than in
         // the middle of a graph.
         let _ = ShaperFont::new(&font);
+        // A script em that is empty or many ems tall is taken as absent.
+        let script = |(size, offset): (f64, f64)| {
+            let (scale, offset) = (size / units_per_em, offset / units_per_em);
+            (scale > 0.0 && scale <= 4.0 && offset.abs() <= 4.0).then_some(Script { scale, offset })
+        };
+        let style = font.style_metrics();
+        let subscript = style
+            .subscript
+            .map(|em| (em.y_size.to_f64(), em.y_offset.to_f64()))
+            .and_then(script);
+        let superscript = style
+            .superscript
+            .map(|em| (em.y_size.to_f64(), em.y_offset.to_f64()))
+            .and_then(script);
         Some(Self {
             font,
             bytes,
@@ -803,6 +865,8 @@ impl Loaded {
             units_per_em,
             ascent,
             descent,
+            subscript,
+            superscript,
             failed: AtomicBool::new(false),
         })
     }

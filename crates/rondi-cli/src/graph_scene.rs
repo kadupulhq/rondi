@@ -428,6 +428,7 @@ impl Builder<'_> {
             font,
             color,
             glyphs,
+            exact: false,
         });
     }
 
@@ -1033,6 +1034,42 @@ impl Builder<'_> {
         }
     }
 
+    /// SV-136: the runs of a legend item's markup, each on its own
+    /// baseline in its own face, size and colour.
+    fn marked_up(&mut self, item: &rondi::layout::Placed, face: &Face, size: f64) {
+        let base = rondi::layout::markup::Base {
+            face,
+            font: &self.faces.legend_font,
+            size,
+        };
+        let line = rondi::layout::markup::line(&item.text, &base, self.tab, (2.0 * size).floor());
+        let baseline = item.bottom - line.height + line.ascent;
+        for run in line.runs.iter().filter(|run| run.drawn) {
+            let color = run.color.map_or(self.palette.font, |[red, green, blue]| {
+                Rgba::new(
+                    f64::from(red) / 255.0,
+                    f64::from(green) / 255.0,
+                    f64::from(blue) / 255.0,
+                    self.palette.font.alpha,
+                )
+            });
+            self.text(
+                &run.text,
+                &run.face,
+                run.size,
+                (item.left + run.left, baseline - run.rise),
+                Orientation::Upright,
+                color,
+            );
+            // Compatibility: a run's baseline is a whole number of markup
+            // units from the top of its line and is written as that.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-136.
+            if let Some(Item::Text { exact, .. }) = self.items.last_mut() {
+                *exact = true;
+            }
+        }
+    }
+
     /// SV-26: each item's text, then its marker.
     fn legend(&mut self, placed: &[rondi::layout::Placed]) {
         let size = self.sizes.legend;
@@ -1045,29 +1082,29 @@ impl Builder<'_> {
         let advance = face.advances("o", size).first().copied().unwrap_or(0.0);
         for item in placed {
             let element = &self.im.elements[item.element];
-            let shown = if self.options.pango_markup {
-                rondi::layout::markup_text(&item.text)
+            if self.options.pango_markup {
+                self.marked_up(item, &face, size);
             } else {
-                item.text.clone()
-            };
-            let baseline = item.bottom - face.descent(size);
-            // A tab ends a run; the next starts at the tab stop the layout
-            // measured (SV-40).
-            let mut start = 0;
-            for part in shown.split('\t') {
-                let pen =
-                    item.left + face.width(&shown[..start], size, self.tab, (2.0 * size).floor());
-                if !part.is_empty() {
-                    self.text(
-                        part,
-                        &face,
-                        size,
-                        (pen, baseline),
-                        Orientation::Upright,
-                        self.palette.font,
-                    );
+                let shown = &item.text;
+                let baseline = item.bottom - face.descent(size);
+                // A tab ends a run; the next starts at the tab stop the
+                // layout measured (SV-40).
+                let mut start = 0;
+                for part in shown.split('\t') {
+                    let pen = item.left
+                        + face.width(&shown[..start], size, self.tab, (2.0 * size).floor());
+                    if !part.is_empty() {
+                        self.text(
+                            part,
+                            &face,
+                            size,
+                            (pen, baseline),
+                            Orientation::Upright,
+                            self.palette.font,
+                        );
+                    }
+                    start += part.len() + 1;
                 }
-                start += part.len() + 1;
             }
             if matches!(
                 element.kind,

@@ -306,6 +306,7 @@ def cases() -> list[dict]:
     font_selection_cases()
     first_column_tick_cases()
     infinite_value_cases()
+    markup_layout_cases()
     for number, entry in enumerate(CASES, 1):
         entry['id'] = f'svg-{entry["group"]}-{number:03d}'
     return CASES
@@ -660,6 +661,26 @@ def infinite_value_cases() -> None:
         '--slope-mode', lim=False)
     svg('inf', 'SV-135 SV-124', '--logarithmic', '-l', '1', '-u', '100',
         '-r', high, low, 'AREA:i#ff0000', 'LINE1:n#0000ff', lim=False)
+
+
+def markup_layout_cases() -> None:
+    """Sizes, scripts, rises and colours of marked-up legend text (SV-136)."""
+    def markup(legend: str, *args: str) -> None:
+        svg('markup', 'SV-136 SV-133', f'LINE1:x#ff0000:{legend}',
+            '--pango-markup', *args)
+
+    markup('x<sub>y<sub>z</sub></sub>')
+    markup('x<sup>y</sup><sub>z</sub>')
+    markup('<big>x<sub>y</sub></big> <small>s</small>')
+    markup('<b>y</b>  <sup>x</sup>')
+    markup('<b>x</b>  <i>y</i>')
+    markup('<span rise="5461">x</span><span rise="-341">y</span>')
+    markup('<sub><span rise="2048">x</span></sub>'
+           '<span foreground="#0000ff">b</span><span size="20000">c</span>')
+    markup('a\t<b>b</b>\tc')
+    markup('plain', 'COMMENT:<sup>x</sup>y', 'COMMENT:<sub>x</sub>\\l',
+           'COMMENT:<small><span rise="5461">x</span></small>')
+    markup('<sup>x</sup><sub><sub>y</sub></sub>', '--font', 'LEGEND:10')
 
 
 def normalize_svg(text: str) -> str:

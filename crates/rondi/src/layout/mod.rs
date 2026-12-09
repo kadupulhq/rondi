@@ -11,10 +11,12 @@
 
 mod frame;
 mod legend;
+pub mod markup;
 mod range;
 mod text;
 
 pub use frame::{Faces, Frame, Options, Placement, Sizes, frame, right_axis_width};
 pub use legend::{Align, Entry, Order, Placed};
+pub use markup::markup_text;
 pub use range::{RangeOptions, Scale, ValueRange, nearly_equal, range_abandons, value_range};
-pub use text::{advance, ascent, descent, line_height, markup_text, width as text_width};
+pub use text::{advance, ascent, descent, line_height, width as text_width};
