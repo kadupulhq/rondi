@@ -459,7 +459,7 @@ is at offset 1, the second at offset 0, each with its own alpha.
 
 **SV-35** (bb; compat). `TICK:v#color:f`. One 1-wide vertical stroke with
 `butt` caps per pixel column with a known non-zero value (a column whose
-value is unknown or 0 has none, and *f* = 0 draws no tick at all), each clipped by SV-13 (in every probe ticks in different columns had different clip rectangles, so each got its own group; at zoom 1.5, and with `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x#00f` at zoom 1, RRDtool also draws a tick in the first graph column that Rondi leaves out, see Known divergences): for *f* > 0 from (x, *B*+1) up to (x, *B* − *f*·*h*),
+value is unknown or 0 has none, and *f* = 0 draws no tick at all), each clipped by SV-13 (in every probe ticks in different columns had different clip rectangles, so each got its own group): for *f* > 0 from (x, *B*+1) up to (x, *B* − *f*·*h*),
 for *f* < 0 from (x, *T*−1) down to (x, *T* + |*f*|·*h*), *h* being the
 graph height (`TICK:x#0000ff80:0.3` on an 80 px graph: `M 55 96 L 55 71`).
 
@@ -1677,8 +1677,8 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 238 of the 245 SVG vectors on macOS and
-234 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
+the shared layout and matches 240 of the 247 SVG vectors on macOS and
+235 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
 face each text's font selects (SV-127 to SV-132): the host's default face
 (DejaVu Sans Mono under `/usr/share/fonts`
 or `/usr/local/share/fonts` on Linux, Menlo under `/System/Library/Fonts`
@@ -1774,8 +1774,6 @@ Caslon` draw Helvetica) while Rondi finds them; the rule that tells them
 from the found ones (`Arial`, `Georgia`, `Courier New`) is not known. Font directories and files another account can write are
 not read at all (the trust rule of graph-rendering.md), so such a host
 draws every text in the built-in face.
-
-In some `TICK` graphs (zoom 1.5, or `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x#00f` on the SV-1 file at zoom 1) RRDtool draws a tick in the first graph column that Rondi leaves out; no vector pins it yet.
 
 ## Unsettled questions
 

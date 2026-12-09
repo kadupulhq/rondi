@@ -68,6 +68,11 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         "SV-80: host font metrics of zoomed text; Rondi follows the macOS ones",
     ),
     (
+        "svg-tick-247",
+        LINUX,
+        "SV-80: host font metrics of zoomed text; Rondi follows the macOS ones",
+    ),
+    (
         "svg-out-065",
         LINUX,
         "graph.md GR-81: zoomed legend coords differ by host; Rondi follows macOS",
@@ -621,7 +626,7 @@ fn svg_blob_size_is_checked() {
 #[test]
 fn svg_vectors_cover_the_specification() {
     let (table, vectors) = load();
-    assert!(vectors.len() >= 245, "only {} vectors", vectors.len());
+    assert!(vectors.len() >= 247, "only {} vectors", vectors.len());
     assert!(
         table["oracle"]
             .as_str()
