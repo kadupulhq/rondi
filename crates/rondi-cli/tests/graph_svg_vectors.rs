@@ -626,7 +626,7 @@ fn svg_blob_size_is_checked() {
 #[test]
 fn svg_vectors_cover_the_specification() {
     let (table, vectors) = load();
-    assert!(vectors.len() >= 247, "only {} vectors", vectors.len());
+    assert!(vectors.len() >= 255, "only {} vectors", vectors.len());
     assert!(
         table["oracle"]
             .as_str()
@@ -651,7 +651,7 @@ fn svg_vectors_cover_the_specification() {
         "SV-92", "SV-27", "SV-103", "SV-105", "SV-106", "SV-107", "SV-108", "SV-109", "SV-110",
         "SV-111", "SV-112", "SV-113", "SV-114", "SV-115", "SV-116", "SV-118", "SV-119", "SV-120",
         "SV-121", "SV-122", "SV-123", "SV-124", "SV-125", "SV-127", "SV-128", "SV-129", "SV-130",
-        "SV-131", "SV-132", "SV-133", "SV-134",
+        "SV-131", "SV-132", "SV-133", "SV-134", "SV-135",
     ] {
         assert!(rules.contains(rule), "no vector pins {rule}");
     }

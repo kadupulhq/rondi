@@ -96,7 +96,8 @@ impl Plot {
     /// The pixel row of a data value (LINE, AREA): as [`Self::y`], except
     /// that the value is first limited to nine range spans beyond either
     /// end, and that a logarithmic graph puts every value below its range,
-    /// 0 and negative values included, on the bottom edge.
+    /// 0 and negative values included, on the bottom edge. An infinite
+    /// value lies on the top or bottom edge.
     fn data_y(&self, value: f64) -> f64 {
         // Compatibility: a data value is limited to min − 9·span ..
         // max + 9·span (span = max − min) before it is placed, on either
@@ -104,6 +105,15 @@ impl Plot {
         // linear scale and at the position of that limit on a logarithmic
         // one.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-126.
+        // Compatibility: an infinite value lies on the top edge (positive)
+        // or the bottom edge (negative) on either scale, whatever the range.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-135.
+        if value == f64::INFINITY {
+            return self.top;
+        }
+        if value == f64::NEG_INFINITY {
+            return self.bottom;
+        }
         let span = self.max - self.min;
         let (low, high) = (self.min - 9.0 * span, self.max + 9.0 * span);
         // Compatibility: the upper limit is applied first and the lower one
@@ -515,7 +525,7 @@ impl Builder<'_> {
                 continue;
             }
             let raw = self.column_values(index);
-            let known = |value: f64| value.is_finite().then_some(value);
+            let known = |value: f64| (!value.is_nan()).then_some(value);
             let (values, bases): (Vec<Option<f64>>, Vec<Option<f64>>) =
                 match (&below, element.stack) {
                     // Compatibility: a stacked column is unknown when its
@@ -1257,6 +1267,25 @@ mod tests {
         };
         assert!(flat.data_y(5.0).is_nan());
         assert_eq!(flat.data_y(0.5), 75.0);
+    }
+
+    #[test]
+    fn infinite_data_values_lie_on_the_edges() {
+        // SV-135: on a linear, a logarithmic, a flat and an inverted range.
+        let linear = plot(false);
+        let flat = Plot {
+            log_scale: None,
+            ..plot(true)
+        };
+        let inverted = Plot {
+            min: -4.95,
+            max: -5.0,
+            ..plot(false)
+        };
+        for plot in [linear, plot(true), flat, inverted] {
+            assert_eq!(plot.data_y(f64::INFINITY), 15.0);
+            assert_eq!(plot.data_y(f64::NEG_INFINITY), 75.0);
+        }
     }
 
     #[test]

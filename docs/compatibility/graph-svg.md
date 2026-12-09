@@ -1599,7 +1599,26 @@ values are not limited; `HRULE` and `TICK` are not data values here.
 Probes: `LINE`, `AREA`, `STACK`, gradients, `--slope-mode` and
 `--logarithmic` with values of ±1e300 over 0..1, −1..1, −3..2 (also
 autoscaled), 1..3, 0.001..0.002 and 1e-10..1e-9. Infinite values are a
-separate case, not yet followed by Rondi (Known divergences).
+separate case (SV-135).
+
+**SV-135** (bb; compat). Infinite data values. A `LINE`, `AREA` or `STACK`
+value of positive infinity (`INF`) is placed on the top edge *T* and one
+of negative infinity (`NEGINF`) on the bottom edge *B*, on a linear and
+on a logarithmic scale, whatever the range, also one that stays inverted
+(SV-126), and without changing the automatic range (GR-70). Such a
+value is known: a line runs through it (over 0..25 at 60 px,
+`CDEF:i=x,10,GT,INF,x,IF LINE1:i` ends `L 106 52.601562 L 106 15 L 166
+15`), an area fills to it, and a `TICK` is drawn for it. A `STACK` sum
+follows the arithmetic of infinities: a finite value on an infinite one,
+or an infinite one on a finite one, is that infinity, and `INF` on
+`NEGINF` (or the reverse) is unknown. An area whose value lies on its
+base is left out as in SV-33, so a plain `AREA` of `NEGINF` over a range
+from 0 draws nothing, an `AREA` standing on `INF` draws nothing, and an
+`AREA` of `NEGINF` stacked on a finite area fills from that area's edge
+down to *B*. Probes: 34 graphs of `INF` and `NEGINF`, constant and in
+part of the columns, as `LINE`, `AREA`, `TICK` and `STACK` in both
+orders, with `--slope-mode`, gradients, `--logarithmic`, an automatic
+range and `-l 5 -u 1 -r`.
 
 ## 9. Platform variation
 
@@ -1677,8 +1696,8 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 240 of the 247 SVG vectors on macOS and
-235 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
+the shared layout and matches 248 of the 255 SVG vectors on macOS and
+243 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
 face each text's font selects (SV-127 to SV-132): the host's default face
 (DejaVu Sans Mono under `/usr/share/fonts`
 or `/usr/local/share/fonts` on Linux, Menlo under `/System/Library/Fonts`
@@ -1709,9 +1728,7 @@ these rules Rondi does not reproduce the offset of about 0.002 px of
 glyph origins at angles other than multiples of 90° (SV-111,
 `svg-raxis-109`), or the decades that carry the major lines of row F
 for lower ends from about 10^33, where it applies the rule of SV-120
-(`svg-log-175`). Infinite data values (`INF`, `NEGINF`) are treated as
-unknown, while RRDtool draws them on the top or bottom edge, as the RPN
-manual says (probes, no vector). On a range that stays inverted (`-l 1 -u -5 -r`)
+(`svg-log-175`). On a range that stays inverted (`-l 1 -u -5 -r`)
 RRDtool stands an `AREA` on the top edge and Rondi on the bottom edge
 (probes, no vector). A
 linear range of very different magnitudes such as `-l 1e-310 -u 1e308`,

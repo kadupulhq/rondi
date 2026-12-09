@@ -305,6 +305,7 @@ def cases() -> list[dict]:
     clip_group_cases()
     font_selection_cases()
     first_column_tick_cases()
+    infinite_value_cases()
     for number, entry in enumerate(CASES, 1):
         entry['id'] = f'svg-{entry["group"]}-{number:03d}'
     return CASES
@@ -636,6 +637,29 @@ def first_column_tick_cases() -> None:
     svg('tick', 'SV-35 SV-13', 'TICK:x#00ff0080:1.2', 'TICK:y#00f:-0.5',
         'LINE3:x#00f')
     svg('tick', 'SV-35 SV-14', 'TICK:x#0000ff80:0.3', '--zoom', '1.5')
+
+
+def infinite_value_cases() -> None:
+    """INF and NEGINF data values lie on the top and bottom edges (SV-135)."""
+    high = 'CDEF:i=x,10,GT,INF,x,IF'
+    low = 'CDEF:n=x,10,GT,NEGINF,x,IF'
+
+    def inf(*args: str, lim: bool = True) -> None:
+        svg('inf', 'SV-135', *args, lim=lim)
+
+    inf(high, low, 'LINE1:i#ff0000', 'LINE2:n#0000ff')
+    inf(high, low, 'AREA:i#ff0000', 'AREA:n#0000ff')
+    inf('CDEF:c=x,POP,INF', 'AREA:c#ff0000')
+    inf('CDEF:t=x,10,GT,INF,UNKN,IF', 'CDEF:u=x,5,LT,NEGINF,UNKN,IF',
+        'TICK:t#ff0000:0.5', 'TICK:u#0000ff:-0.3')
+    inf(high, low, 'AREA:x#00ff00', 'STACK:n#ff0000', 'LINE1:x#000000',
+        'STACK:i#0000ff')
+    inf(high, 'CDEF:m=x,POP,NEGINF', 'AREA:i#00ff00', 'STACK:m#ff0000',
+        'AREA:i#0000ff40', 'STACK:x#ff00ff')
+    inf(high, low, 'AREA:i#ff000080#0000ff40', 'LINE1:n#000000',
+        '--slope-mode', lim=False)
+    svg('inf', 'SV-135 SV-124', '--logarithmic', '-l', '1', '-u', '100',
+        '-r', high, low, 'AREA:i#ff0000', 'LINE1:n#0000ff', lim=False)
 
 
 def normalize_svg(text: str) -> str:
