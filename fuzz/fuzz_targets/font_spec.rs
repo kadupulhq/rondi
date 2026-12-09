@@ -7,6 +7,8 @@ use libfuzzer_sys::fuzz_target;
 use rondi::font::Description;
 
 fuzz_target!(|data: &[u8]| {
+    // Panics the font guard catches must still reach libFuzzer's hook.
+    rondi::font::report_caught_panics();
     let text = String::from_utf8_lossy(data);
     // The second half, after a NUL, is a description merged over the first,
     // as a markup span changes the font of its text.
@@ -19,7 +21,8 @@ fuzz_target!(|data: &[u8]| {
     }
     let merged = base.merged(&Description::parse(second));
     // Choosing a face walks the host's font directories once per process
-    // and then only looks names up.
+    // and then only looks names up, so what this reaches depends on the
+    // host's fonts; the parser above does not.
     let face = rondi::font::select(&merged);
     let _ = face.advances("Hlxgo", 8.0);
 });

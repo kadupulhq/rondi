@@ -32,7 +32,7 @@ pub struct Description {
 }
 
 /// Most families kept from one list.
-pub const MAX_FAMILIES: usize = 32;
+pub const MAX_FAMILIES: usize = 1024;
 /// Largest size accepted, in points or pixels.
 const MAX_SIZE: f64 = 1_000_000.0;
 
@@ -207,6 +207,10 @@ fn c_number(text: &str) -> Option<f64> {
         b'-' => (true, &text[1..]),
         _ => (false, text),
     };
+    // One sign only: `+-0` and `--0` are family words.
+    if unsigned.starts_with(['+', '-']) {
+        return None;
+    }
     let magnitude = match unsigned
         .strip_prefix("0x")
         .or_else(|| unsigned.strip_prefix("0X"))
@@ -228,8 +232,12 @@ fn c_number(text: &str) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-/// Hexadecimal digits with an optional point and `p` exponent.
+/// Hexadecimal digits with an optional point and `p` exponent. The
+/// mantissa keeps its first 15 significant digits and the exponent is
+/// counted apart, so a long mantissa with a negative exponent, or a zero
+/// with a huge one, reads as C reads it.
 fn hex_number(text: &str) -> Option<f64> {
+    const KEPT_DIGITS: u32 = 15;
     let (mantissa, exponent) = match text.find(['p', 'P']) {
         Some(at) => (&text[..at], Some(&text[at + 1..])),
         None => (text, None),
@@ -238,30 +246,55 @@ fn hex_number(text: &str) -> Option<f64> {
     if whole.is_empty() && fraction.is_empty() {
         return None;
     }
-    let mut value = 0.0_f64;
-    for digit in whole.chars() {
-        value = value * 16.0 + f64::from(digit.to_digit(16)?);
-    }
-    let mut scale = 1.0 / 16.0;
-    for digit in fraction.chars() {
-        value += f64::from(digit.to_digit(16)?) * scale;
-        scale /= 16.0;
+    let (mut value, mut kept, mut power) = (0_u64, 0_u32, 0_i64);
+    for (digit, in_fraction) in whole
+        .chars()
+        .map(|digit| (digit, false))
+        .chain(fraction.chars().map(|digit| (digit, true)))
+    {
+        let digit = u64::from(digit.to_digit(16)?);
+        if kept < KEPT_DIGITS && (value != 0 || digit != 0) {
+            value = value * 16 + digit;
+            kept += 1;
+            if in_fraction {
+                power -= 4;
+            }
+        } else if value == 0 {
+            // A leading zero.
+            if in_fraction {
+                power -= 4;
+            }
+        } else if !in_fraction {
+            // A whole digit past the kept ones scales the value.
+            power += 4;
+        }
     }
     if let Some(exponent) = exponent {
         let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
         if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
-        // Exponents beyond the range of `f64` saturate; the size check
-        // refuses the result.
-        let power: i32 = exponent.parse().unwrap_or(if exponent.starts_with('-') {
-            i32::MIN
+        // Exponents beyond any finite result saturate.
+        let given: i64 = exponent.parse().unwrap_or(if exponent.starts_with('-') {
+            -100_000
         } else {
-            i32::MAX
+            100_000
         });
-        value *= 2.0_f64.powi(power.clamp(-2000, 2000));
+        power = power.saturating_add(given.clamp(-100_000, 100_000));
     }
-    Some(value)
+    if value == 0 {
+        return Some(0.0);
+    }
+    // Scaled in steps so that no step overflows or underflows early; the
+    // size check refuses an infinite result.
+    let mut result = value as f64;
+    let mut left = power.clamp(-5000, 5000);
+    while left != 0 && result != 0.0 && result.is_finite() {
+        let step = left.clamp(-1000, 1000);
+        result *= 2.0_f64.powi(step as i32);
+        left -= step;
+    }
+    Some(result)
 }
 
 #[cfg(test)]
@@ -365,6 +398,8 @@ mod tests {
             ("1E3", 1000.0),
             ("0x10", 16.0),
             ("0x1p3", 8.0),
+            ("0x0p9999", 0.0),
+            ("0x.8", 0.5),
             ("1e-400", 0.0),
             ("1000000", 1_000_000.0),
         ] {
@@ -396,6 +431,11 @@ mod tests {
             assert_eq!(parsed.weight, None, "{word}");
             assert_eq!(parsed.size, None, "{word}");
         }
+        let long_hex = format!("0x{}p-2000", "f".repeat(300));
+        assert_eq!(
+            Description::parse(&format!("Sans Bold {long_hex}")).weight,
+            Some(700)
+        );
         // After a comma the size belongs to the list: `1` stays in the
         // family name.
         let comma = Description::parse("Sans Bold 1,5");
@@ -405,7 +445,8 @@ mod tests {
 
     #[test]
     fn specifications_without_a_family() {
-        for text in ["", "  ", "10", "12", "Bold", "Italic", ","] {
+        // A list of commas alone differs (graph-svg.md Known divergences).
+        for text in ["", "  ", "10", "12", "Bold", "Italic", ", "] {
             assert!(families(text).is_empty(), "{text:?}");
         }
         assert_eq!(Description::parse("Bold").weight, Some(700));

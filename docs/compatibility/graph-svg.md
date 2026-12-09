@@ -571,8 +571,8 @@ attributes (SV-133) have the form rrdgraph documents: a family list, style
 words and a size, each optional. The details below were observed, not
 documented; the ignored size differs from the documented form.
 
-- Words are separated by white space, and the last word also ends at a
-  comma. Style words and the size are taken
+- Words are separated by white space, and each trailing word also ends
+  at a comma (`Serif,Bold Italic` is bold italic serif). Style words and the size are taken
   from the end only: trailing words are removed while they are style words
   or a size, and what remains is the family list (`Sans,Bold` is bold
   sans; `Sans Bold,` is the family `Sans Bold`). `Bold Sans` is one
@@ -1753,7 +1753,14 @@ right by 1/25 of the pixel size, an approximation (unsettled 17) that
 SV-60 masks. Rondi does not read `fonts.conf`, `FONTCONFIG_FILE` or the
 Linux home font directories (unsettled 15), and on Linux hosts without
 DejaVu it tries Liberation and Noto families for the generic names, which
-was not probed. Font directories and files another account can write are
+was not probed. A specification of commas alone differs: RRDtool draws `,` in the
+default face and `,,` in the unknown-family fallback, while Rondi takes
+both as having no family (serif); with white space or style words
+(`, `, `,Bold`) the two agree. For bounded memory Rondi reads at most
+1024 families of a list, keeps at most 32 family names per face, 20000
+faces and 4 MiB of names in its index, and loads at most 16 faces per
+process; a text whose face would exceed that is drawn in the default
+face. Font directories and files another account can write are
 not read at all (the trust rule of graph-rendering.md), so such a host
 draws every text in the built-in face.
 

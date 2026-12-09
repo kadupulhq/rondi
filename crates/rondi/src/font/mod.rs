@@ -64,6 +64,8 @@ const PIXELS_PER_POINT: f64 = 100.0 / 72.0;
 /// How far an emboldened outline grows up and to the right, as a fraction
 /// of the size in pixels (SV-131).
 const EMBOLDEN: f64 = 1.0 / 25.0;
+/// Most faces loaded by one process.
+const MAX_LOADED_FACES: usize = 16;
 /// Most distinct specifications whose faces are remembered.
 const MAX_REMEMBERED_SPECS: usize = 256;
 
@@ -287,6 +289,12 @@ fn shared_face(path: &Path, index: u32) -> Option<Face> {
         .get(&key)
     {
         return face.clone();
+    }
+    // Each loaded face keeps its whole file, so a process (pipe mode, or a
+    // program using the library) keeps at most a few; a text naming
+    // another face gets the default one.
+    if loaded.lock().unwrap_or_else(PoisonError::into_inner).len() >= MAX_LOADED_FACES {
+        return None;
     }
     // Loaded outside the lock: parsing a large face takes a while.
     let face = Face::load_file(path, index).ok();
@@ -778,10 +786,11 @@ struct UnitGlyph {
 /// right and up; under the non-zero fill rule the two copies fill their
 /// union. `None` when the result would exceed [`MAX_OUTLINE_SEGMENTS`].
 //
-// Divergence: an approximation of the reference's emboldening, which grows
-// the box of `H` up and to the right by about 1/25 of the size in pixels;
-// its exact shape is not specified (graph-svg.md SV-131, unsettled 17).
-// Outlines are not compared (SV-60), so no vector depends on it.
+// Compatibility: an approximation of the reference's emboldening, which
+// grows the box of `H` up and to the right by about 1/25 of the size in
+// pixels; its exact shape is not specified (unsettled 17). Outlines are
+// not compared (SV-60), so no vector depends on it.
+// Provenance: black-box compatibility test; graph-svg.md SV-131.
 fn embolden(segments: &mut Vec<Segment>, by: f64) -> Option<()> {
     if segments.len().checked_mul(2)? > MAX_OUTLINE_SEGMENTS {
         return None;

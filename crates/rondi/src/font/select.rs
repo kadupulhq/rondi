@@ -22,6 +22,9 @@ use super::spec::{Description, Slant};
 
 /// Most faces the index keeps.
 const MAX_FACES: usize = 20_000;
+/// Most bytes of family names (and their keys) the index keeps; the stock
+/// macOS fonts need about 100 KiB.
+const MAX_NAME_BYTES: usize = 4 << 20;
 /// The weight a specification without a weight asks for.
 const REGULAR: u16 = 400;
 /// The width a specification without a width asks for.
@@ -113,11 +116,12 @@ impl Platform {
     }
 
     /// The family of a list of unknown names.
+    //
+    // Compatibility: DejaVu Sans on Linux, Helvetica on macOS; both are
+    // the hosts' `sans`.
+    // Provenance: black-box compatibility test; graph-svg.md SV-130.
     fn fallback(self) -> &'static str {
-        match self {
-            Self::Linux => "sans",
-            Self::MacOs => "sans",
-        }
+        "sans"
     }
 
     /// Whether a user may name this family. On macOS the hidden system
@@ -214,9 +218,17 @@ impl Index {
         files.sort();
         files.dedup();
         let mut faces = Vec::new();
+        let mut name_bytes = 0_usize;
         'files: for (file, path) in files.iter().enumerate() {
             for info in search.faces(path) {
-                if faces.len() >= MAX_FACES {
+                // Each name is kept, and on Linux also its key, so a crafted
+                // collection of many faces sharing one long name table is
+                // bounded by the bytes it adds, not only by its face count.
+                name_bytes = name_bytes.saturating_add(
+                    2 * info.families.iter().map(String::len).sum::<usize>()
+                        + info.primary.as_ref().map_or(0, String::len),
+                );
+                if faces.len() >= MAX_FACES || name_bytes > MAX_NAME_BYTES {
                     break 'files;
                 }
                 faces.push(Entry { file, info });
