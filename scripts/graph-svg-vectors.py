@@ -304,6 +304,7 @@ def cases() -> list[dict]:
     log_right_prefix_cases()
     clip_group_cases()
     font_selection_cases()
+    first_column_tick_cases()
     for number, entry in enumerate(CASES, 1):
         entry['id'] = f'svg-{entry["group"]}-{number:03d}'
     return CASES
@@ -627,6 +628,14 @@ MASK = re.compile(r'<image id="(source-\d+)" x="0" y="0" width="0" '
 SOURCE = re.compile(r'source-(\d+)')
 BLOB = re.compile(rb'BLOB_SIZE:(\d+)\n')
 SVG_END = b'</svg>\n'
+
+
+def first_column_tick_cases() -> None:
+    """Ticks from the first graph column on, with a line over them and
+    under --zoom."""
+    svg('tick', 'SV-35 SV-13', 'TICK:x#00ff0080:1.2', 'TICK:y#00f:-0.5',
+        'LINE3:x#00f')
+    svg('tick', 'SV-35 SV-14', 'TICK:x#0000ff80:0.3', '--zoom', '1.5')
 
 
 def normalize_svg(text: str) -> str:

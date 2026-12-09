@@ -621,7 +621,7 @@ fn svg_blob_size_is_checked() {
 #[test]
 fn svg_vectors_cover_the_specification() {
     let (table, vectors) = load();
-    assert!(vectors.len() >= 245, "only {} vectors", vectors.len());
+    assert!(vectors.len() >= 247, "only {} vectors", vectors.len());
     assert!(
         table["oracle"]
             .as_str()
