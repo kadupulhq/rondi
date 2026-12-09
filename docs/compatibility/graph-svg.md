@@ -663,7 +663,9 @@ in the rest:
   (Times), `fantasy` (Papyrus) and `system-ui` (`.SFNS-Regular`); `mono`
   and `cursive` are unknown names. Faces in `~/Library/Fonts` and in
   `/System/Library/Fonts/Supplemental` are found (`MesloLGS Nerd Font`,
-  `Arial`, `Georgia`, `Courier New`).
+  `Arial`, `Georgia`, `Courier New`), but not all of them: `Rockwell`,
+  `Bodoni 72` and `Big Caslon` there are unknown names (Helvetica in the
+  EPS); why is not known (unsettled 19).
 
 **SV-130** (bb; platform-specific). Family lists and fallback. The first
 entry that names an installed family or a generic name selects the face;
@@ -1759,9 +1761,13 @@ both as having no family (serif); with white space or style words
 (`, `, `,Bold`) the two agree. For bounded memory Rondi reads at most
 1024 families of a list, keeps at most 32 family names per face, 20000
 faces and 4 MiB of names in its index, and keeps at most 256 MiB of
-font files loaded beyond the faces the current graph uses (faces of
-earlier graphs in pipe mode are dropped first); a text whose face would
-exceed that is drawn in the default face. Font directories and files another account can write are
+font files (and 256 entries) for faces no text uses any more, such as
+those of earlier graphs in pipe mode; faces the current graph uses are
+always kept, at most 64 MiB of file per text. On macOS some installed
+families are unknown names to RRDtool although their files are in
+`/System/Library/Fonts/Supplemental` (`Rockwell`, `Bodoni 72`, `Big
+Caslon` draw Helvetica) while Rondi finds them; the rule that tells them
+from the found ones (`Arial`, `Georgia`, `Courier New`) is not known. Font directories and files another account can write are
 not read at all (the trust rule of graph-rendering.md), so such a host
 draws every text in the built-in face.
 
@@ -1833,6 +1839,9 @@ In some `TICK` graphs (zoom 1.5, or `TICK:x#00ff0080:1.2 TICK:y#00f:-0.5 LINE3:x
     the probed macOS although `Times.ttc` and `Courier.ttc` are installed
     with those family names; the cause, and whether other macOS versions
     agree, were not checked.
+19. **Some Supplemental families on macOS** (SV-129): `Rockwell`,
+    `Bodoni 72` and `Big Caslon` are installed with ordinary Latin glyphs
+    and still unknown names; the whole folder was not probed.
 
 ## Feasibility of a pure Rust implementation
 

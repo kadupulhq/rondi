@@ -64,10 +64,11 @@ const PIXELS_PER_POINT: f64 = 100.0 / 72.0;
 /// How far an emboldened outline grows up and to the right, as a fraction
 /// of the size in pixels (SV-131).
 const EMBOLDEN: f64 = 1.0 / 25.0;
-/// Most bytes of font files the loaded faces of one process keep, beyond
-/// the faces texts still use.
+/// Most bytes of font files the load cache keeps for faces no text uses
+/// any more.
 const MAX_LOADED_BYTES: u64 = 256 << 20;
-/// Most entries, faces and files that failed to load, the load cache keeps.
+/// Most entries no text uses (faces and files that failed to load) the
+/// load cache keeps.
 const MAX_LOADED_ENTRIES: usize = 256;
 
 /// Why a font could not be used.
@@ -266,7 +267,7 @@ fn host_index() -> &'static select::Index {
 
 /// Face `index` of the file at `path`, loaded once per process and shared
 /// by every text that selects it, so that one face is one font (SV-41).
-/// `None` when it cannot be loaded or there is no room for it.
+/// `None` when it cannot be loaded.
 fn shared_face(path: &Path, index: u32) -> Option<Face> {
     static CACHE: OnceLock<Mutex<LoadCache>> = OnceLock::new();
     let cache =
@@ -282,18 +283,26 @@ fn shared_face(path: &Path, index: u32) -> Option<Face> {
     })
 }
 
-/// Loaded faces by file and index, bounded in file bytes and entries.
+/// Loaded faces by file and index.
 ///
-/// Each loaded face keeps its whole file. When there is no room, faces no
-/// text holds any more (those of earlier graphs in pipe mode) are dropped;
-/// faces texts still hold stay, so that one face is one font within a
-/// graph. A face there is still no room for is not read at all, and its
-/// text gets the default face. A file that fails to load is remembered as
-/// failed, so it is not read again.
+/// Each loaded face keeps its whole file. Faces no text holds any more
+/// (those of earlier graphs in pipe mode) are kept up to a budget of file
+/// bytes and entries and dropped, before a file is read, when a new face
+/// would exceed it. Faces texts still hold are never dropped, so that one
+/// face is one font within a graph, and do not count against the budget:
+/// they are bounded by the texts of a graph. A file that fails to load is
+/// remembered as failed until the next drop.
 struct LoadCache {
     entries: HashMap<(PathBuf, u32), Option<Face>>,
     max_bytes: u64,
     max_entries: usize,
+}
+
+/// Whether a cached entry is a face some text still holds.
+fn held(face: &Option<Face>) -> bool {
+    face.as_ref()
+        .and_then(|face| face.loaded.as_ref())
+        .is_some_and(|loaded| Arc::strong_count(loaded) > 1)
 }
 
 impl LoadCache {
@@ -305,17 +314,24 @@ impl LoadCache {
         }
     }
 
-    fn bytes(&self) -> u64 {
+    /// File bytes of the faces only the cache holds.
+    fn unheld_bytes(&self) -> u64 {
         self.entries
             .values()
+            .filter(|face| !held(face))
             .flatten()
             .filter_map(|face| face.loaded.as_ref())
             .map(|loaded| loaded.bytes)
             .sum()
     }
 
-    fn has_room(&self, size: u64) -> bool {
-        self.entries.len() < self.max_entries && self.bytes().saturating_add(size) <= self.max_bytes
+    /// Makes room for a file of `size` bytes by dropping every entry no
+    /// text holds, when keeping them would exceed the budget.
+    fn make_room(&mut self, size: u64) {
+        let unheld = self.entries.values().filter(|face| !held(face)).count();
+        if unheld >= self.max_entries || self.unheld_bytes().saturating_add(size) > self.max_bytes {
+            self.entries.retain(|_, face| held(face));
+        }
     }
 
     /// The cached face for `key`, or the face `load` gives for a file of
@@ -329,26 +345,17 @@ impl LoadCache {
         if let Some(face) = self.entries.get(&key) {
             return face.clone();
         }
-        if !self.has_room(size) {
-            self.entries.retain(|_, face| {
-                face.as_ref()
-                    .and_then(|face| face.loaded.as_ref())
-                    .is_some_and(|loaded| Arc::strong_count(loaded) > 1)
-            });
-            if !self.has_room(size) {
-                return None;
-            }
-        }
+        self.make_room(size);
         let face = load();
-        // A face larger than its file said (it grew) is used but not kept
-        // when that leaves no room.
+        // A file that grew since its size was read may need more room.
         let actual = face
             .as_ref()
             .and_then(|face| face.loaded.as_ref())
             .map_or(0, |loaded| loaded.bytes);
-        if self.has_room(actual) {
-            self.entries.insert(key, face.clone());
+        if actual > size {
+            self.make_room(actual);
         }
+        self.entries.insert(key, face.clone());
         face
     }
 }

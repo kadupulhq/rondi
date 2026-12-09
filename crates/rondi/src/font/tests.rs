@@ -590,40 +590,42 @@ fn the_load_cache_stays_within_its_budget() {
     let data = sample_font();
     let size = data.len() as u64;
     let face = || Face::from_bytes(data.clone(), 0).ok();
-    // Room for two faces' files.
+    let key = |number: u32| (std::path::PathBuf::from(format!("/f{number}")), 0);
+    // Room for two faces' files no text holds.
     let mut cache = LoadCache::new(2 * size, 8);
     let loads = Cell::new(0);
-    let get = |cache: &mut LoadCache, number: u32| {
-        cache.get_or_load(
-            (std::path::PathBuf::from(format!("/f{number}")), 0),
-            size,
-            || {
-                loads.set(loads.get() + 1);
-                face()
-            },
-        )
+    let get = |cache: &mut LoadCache, number: u32, size: u64| {
+        cache.get_or_load(key(number), size, || {
+            loads.set(loads.get() + 1);
+            face()
+        })
     };
-    // Faces texts hold stay; one more has no room and is not even read.
-    let held: Vec<Face> = (0..2)
-        .map(|number| get(&mut cache, number).unwrap())
+    // Faces texts hold are kept and do not count: one graph gets every
+    // face it names.
+    let held: Vec<Face> = (0..5)
+        .map(|number| get(&mut cache, number, size).unwrap())
         .collect();
-    assert_eq!(loads.get(), 2);
-    for number in 2..100 {
-        assert!(get(&mut cache, number).is_none());
-    }
-    assert_eq!(loads.get(), 2);
-    assert!(cache.bytes() <= 2 * size);
+    assert_eq!(loads.get(), 5);
+    assert_eq!(cache.unheld_bytes(), 0);
     // A cached face is the same face, without another read.
-    assert_eq!(get(&mut cache, 0).unwrap(), held[0]);
-    assert_eq!(loads.get(), 2);
-    // Once no text holds them, they make room for others.
+    assert_eq!(get(&mut cache, 0, size).unwrap(), held[0]);
+    assert_eq!(loads.get(), 5);
+    // Faces of earlier graphs stay within the budget, also when a file is
+    // larger than its size said.
     drop(held);
-    for number in 100..200 {
-        assert!(get(&mut cache, number).is_some());
-        assert!(cache.bytes() <= 2 * size);
+    for number in 5..200 {
+        let reported = if number % 3 == 0 { 1 } else { size };
+        assert!(get(&mut cache, number, reported).is_some());
+        assert!(cache.unheld_bytes() <= 2 * size, "after {number}");
+        assert!(cache.entries.len() <= 8);
     }
-    assert_eq!(loads.get(), 102);
-    // A file that fails to load is read once.
+    // The entry cap holds on its own too.
+    let mut few = LoadCache::new(u64::MAX, 3);
+    for number in 0..50 {
+        few.get_or_load(key(number), 0, || None);
+        assert!(few.entries.len() <= 3);
+    }
+    // A file that fails to load is read once while it stays cached.
     let mut failing = LoadCache::new(2 * size, 8);
     let failures = Cell::new(0);
     for _ in 0..10 {
