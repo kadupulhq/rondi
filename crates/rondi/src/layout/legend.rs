@@ -1,6 +1,7 @@
 //! Legend items, lines and their positions (GR-64 to GR-66).
 
 use super::text;
+use crate::font::Face;
 
 /// How an unterminated legend line is aligned (`TEXTALIGN`, GR-56).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -80,11 +81,13 @@ struct Line {
 }
 
 /// The sizes the legend uses, all from the legend font (GR-60, GR-66).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Metrics {
     pub size: f64,
     pub tab: f64,
     pub markup: bool,
+    /// The face legend text is measured in.
+    pub face: Face,
 }
 
 impl Metrics {
@@ -122,9 +125,10 @@ impl Metrics {
 
     fn text_width(&self, text: &str) -> f64 {
         if self.markup {
-            text::width(&text::markup_text(text), self.size, self.tab, self.gap())
+            self.face
+                .width(&text::markup_text(text), self.size, self.tab, self.gap())
         } else {
-            text::width(text, self.size, self.tab, self.gap())
+            self.face.width(text, self.size, self.tab, self.gap())
         }
     }
 }
@@ -324,7 +328,7 @@ pub fn place(
 ) -> Result<Laid, String> {
     let gap = metrics.gap();
     let lines = lines(entries, metrics, area.map(|(from, to)| to - from))?;
-    let height_of_text = text::line_height(metrics.size);
+    let height_of_text = metrics.face.line_height(metrics.size);
     // Compatibility: a bottom-up order mirrors the positions of items within
     // the lines they occupy, so the space between two lines stays with the
     // pair.
@@ -439,6 +443,7 @@ mod tests {
         size: 8.0,
         tab: 56.0,
         markup: false,
+        face: Face::builtin(),
     };
 
     fn entries(texts: &[&str]) -> Vec<Entry> {

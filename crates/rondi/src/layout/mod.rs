@@ -6,15 +6,15 @@
 //! the graph elements were parsed or computed: callers hand it legend
 //! entries and per-pixel values.
 //!
-//! Text is measured with the host's default face; the first measurement
-//! searches the system font directories for it ([`crate::font::default_face`]).
+//! Text is measured with the faces [`Options::faces`] gives each text kind,
+//! by default the host's default face ([`crate::font::default_face`]).
 
 mod frame;
 mod legend;
 mod range;
 mod text;
 
-pub use frame::{Frame, Options, Placement, Sizes, frame, right_axis_width};
+pub use frame::{Faces, Frame, Options, Placement, Sizes, frame, right_axis_width};
 pub use legend::{Align, Entry, Order, Placed};
 pub use range::{RangeOptions, Scale, ValueRange, nearly_equal, range_abandons, value_range};
 pub use text::{advance, ascent, descent, line_height, markup_text, width as text_width};

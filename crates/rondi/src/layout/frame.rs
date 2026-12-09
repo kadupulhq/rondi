@@ -1,7 +1,7 @@
 //! Image size, graph area and legend position (GR-61 to GR-66).
 
 use super::legend::{self, Entry, Laid, Metrics, Order, Placed};
-use super::text;
+use crate::font::{Face, default_face};
 
 /// Font sizes in points per text kind (`--font`, GR-23).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,6 +21,32 @@ impl Default for Sizes {
             unit: 8.0,
             legend: 8.0,
             watermark: 5.5,
+        }
+    }
+}
+
+/// Faces per text kind (`--font` names and `RRD_DEFAULT_FONT`, graph-svg.md
+/// SV-127).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Faces {
+    pub title: Face,
+    pub axis: Face,
+    pub unit: Face,
+    pub legend: Face,
+    /// The rotated tag and the `--watermark` text.
+    pub watermark: Face,
+}
+
+impl Default for Faces {
+    /// The host's default face for every text (SV-132).
+    fn default() -> Self {
+        let face = default_face();
+        Self {
+            title: face.clone(),
+            axis: face.clone(),
+            unit: face.clone(),
+            legend: face.clone(),
+            watermark: face.clone(),
         }
     }
 }
@@ -56,6 +82,7 @@ pub struct Options {
     pub x_labels: bool,
     pub rrdtool_tag: bool,
     pub sizes: Sizes,
+    pub faces: Faces,
     /// `--tabwidth` in points (GR-64).
     pub tab_width: f64,
     /// Whether tab stops include the legend margin; not so when the y-axis
@@ -83,6 +110,7 @@ impl Default for Options {
             x_labels: true,
             rrdtool_tag: true,
             sizes: Sizes::default(),
+            faces: Faces::default(),
             tab_width: 40.0,
             tab_margin: true,
             markup: false,
@@ -182,8 +210,9 @@ impl Parts {
                 options.tab_width
             },
             markup: options.markup,
+            face: options.faces.legend.clone(),
         };
-        let units = options.units_length * text::advance(sizes.axis) as i64;
+        let units = options.units_length * cell(&options.faces.axis, sizes.axis);
         let either = |set: bool, value: i64, otherwise: i64| if set { value } else { otherwise };
         Self {
             border: metrics.gap(),
@@ -207,12 +236,23 @@ impl Parts {
     }
 }
 
+/// The width of one character of the axis labels' room (GR-61): the
+/// advance of `0` in the axis face, in whole pixels.
+//
+// Compatibility: with a proportional face the room is still a number of
+// characters, each as wide as the face's `0` (Helvetica 5 px, DejaVu Sans
+// 6 px, Arial Narrow 4 px at 7 points).
+// Provenance: black-box compatibility test; graph.md GR-125.
+fn cell(face: &Face, size: f64) -> i64 {
+    face.advance(size) as i64
+}
+
 /// The room the right axis and its labels take right of the graph
 /// (GR-61): the margin and the units length in axis characters, or 0
 /// without `--right-axis`.
 pub fn right_axis_width(options: &Options) -> i64 {
     if options.right_axis {
-        MARGIN + options.units_length * text::advance(options.sizes.axis) as i64
+        MARGIN + options.units_length * cell(&options.faces.axis, options.sizes.axis)
     } else {
         0
     }

@@ -8,8 +8,9 @@ use super::graph_grid;
 use super::graph_svg::{
     Cap, Font, Glyph, Item, Join, Orientation, Path, Pen, Rgba, Scene, Segment, box_path, segment,
 };
+use rondi::font::Face;
 use rondi::graph::{Graph, Kind};
-use rondi::layout::{Frame, Sizes, ValueRange};
+use rondi::layout::{Faces, Frame, Sizes, ValueRange};
 
 /// The colours of the graph parts (SV-11): RRDtool's defaults, then
 /// `--color`.
@@ -139,6 +140,7 @@ struct Builder<'a> {
     im: &'a Graph,
     options: &'a GraphArgs,
     sizes: Sizes,
+    faces: Faces,
     /// The legend tab stop distance, as the layout measures it.
     tab: f64,
     palette: Palette,
@@ -181,6 +183,7 @@ pub(crate) fn build(
         im,
         options,
         sizes: layout.sizes,
+        faces: layout.faces.clone(),
         tab: if layout.tab_margin {
             (layout.tab_width + 2.0 * layout.sizes.legend).floor()
         } else {
@@ -358,17 +361,20 @@ fn gradient_quads(outline: &[(f64, f64)], gradient: f64) -> Vec<Quad> {
 }
 
 impl Builder<'_> {
-    fn text_font(&self, size: f64, orientation: Orientation) -> Font {
+    fn text_font(&self, face: &Face, size: f64, orientation: Orientation) -> Font {
         Font {
+            face: face.clone(),
             size: size * self.zoom,
             orientation,
         }
     }
 
-    /// A run of text from `(x, y)` on the baseline, in image pixels.
+    /// A run of text in `face` from `(x, y)` on the baseline, in image
+    /// pixels.
     fn text(
         &mut self,
         text: &str,
+        face: &Face,
         size: f64,
         (x, y): (f64, f64),
         orientation: Orientation,
@@ -380,7 +386,7 @@ impl Builder<'_> {
         // (SV-40, SV-134), measured as the layout measures them. A
         // character the shaper merged into the glyph before it, or made
         // invisible, gets no glyph of its own.
-        let shaped = rondi::font::default_face().shape(text, size);
+        let shaped = face.shape(text, size);
         let mut step = 0.0;
         let mut glyphs = Vec::new();
         for (ch, shaped) in text.chars().zip(shaped) {
@@ -407,7 +413,7 @@ impl Builder<'_> {
             }
             step += shaped.advance;
         }
-        let font = self.text_font(size, orientation);
+        let font = self.text_font(face, size, orientation);
         self.items.push(Item::Text {
             font,
             color,
@@ -741,15 +747,17 @@ impl Builder<'_> {
             );
         }
         let size = self.axis_size();
-        let baseline = bottom + 3.0 + rondi::layout::ascent(size);
+        let face = self.faces.axis.clone();
+        let baseline = bottom + 3.0 + face.ascent(size);
         for (time, text) in grid.labels {
-            let width = rondi::layout::text_width(&text, size, 0.0, 0.0);
+            let width = face.width(&text, size, 0.0, 0.0);
             // Compatibility: labels are centred on their time, starting at
             // a whole pixel.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-104.
             let x = plot.x(time) - (width / 2.0).floor();
             self.text(
                 &text,
+                &face,
                 size,
                 (x, baseline),
                 Orientation::Upright,
@@ -873,20 +881,34 @@ impl Builder<'_> {
     /// SV-105).
     fn y_labels(&mut self, y: f64, right_label: Option<&str>, left_label: Option<&str>) {
         let size = self.axis_size();
-        let baseline =
-            y - (rondi::layout::line_height(size) / 2.0).floor() + rondi::layout::ascent(size);
+        let face = self.faces.axis.clone();
+        let baseline = y - (face.line_height(size) / 2.0).floor() + face.ascent(size);
         let font = self.palette.font;
         // Compatibility: right labels start 7 pixels right of the graph,
         // whatever their width.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-105.
         if let Some(label) = right_label {
             let x = self.plot.right + 7.0;
-            self.text(label, size, (x, baseline), Orientation::Upright, font);
+            self.text(
+                label,
+                &face,
+                size,
+                (x, baseline),
+                Orientation::Upright,
+                font,
+            );
         }
         if let Some(label) = left_label {
-            let width = rondi::layout::text_width(label, size, 0.0, 0.0);
+            let width = face.width(label, size, 0.0, 0.0);
             let x = self.plot.left - size - width;
-            self.text(label, size, (x, baseline), Orientation::Upright, font);
+            self.text(
+                label,
+                &face,
+                size,
+                (x, baseline),
+                Orientation::Upright,
+                font,
+            );
         }
     }
 
@@ -928,20 +950,21 @@ impl Builder<'_> {
             return;
         }
         let size = self.sizes.unit;
-        let width = rondi::layout::text_width(text, size, 0.0, 0.0);
-        let height = rondi::layout::ascent(size) + rondi::layout::descent(size);
+        let face = self.faces.unit.clone();
+        let width = face.width(text, size, 0.0, 0.0);
+        let height = face.ascent(size) + face.descent(size);
         // Compatibility: the run starts half its width before the centre
         // and half its height above it, along and across the turned text.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-25, SV-111.
         let along = -(width / 2.0).floor();
-        let across = -(height / 2.0).floor() + rondi::layout::ascent(size);
+        let across = -(height / 2.0).floor() + face.ascent(size);
         let orientation = Orientation::from_degrees(degrees);
         let (cos, sin) = orientation.turn();
         let start = (
             x + along * cos + across * sin,
             y - along * sin + across * cos,
         );
-        self.text(text, size, start, orientation, self.palette.font);
+        self.text(text, &face, size, start, orientation, self.palette.font);
     }
 
     /// SV-25.
@@ -950,27 +973,37 @@ impl Builder<'_> {
             return;
         };
         let size = self.sizes.title;
-        let text_width = rondi::layout::text_width(&text, size, 0.0, 0.0);
+        let face = self.faces.title.clone();
+        let text_width = face.width(&text, size, 0.0, 0.0);
         let x = (width / 2.0).floor() - (text_width / 2.0).floor();
-        let y = 1.3 * size + rondi::layout::ascent(size);
-        self.text(&text, size, (x, y), Orientation::Upright, self.palette.font);
+        let y = 1.3 * size + face.ascent(size);
+        self.text(
+            &text,
+            &face,
+            size,
+            (x, y),
+            Orientation::Upright,
+            self.palette.font,
+        );
     }
 
     /// SV-25: the tag down the right edge and the watermark at the bottom,
     /// both in the FONT colour at opacity 0.3.
     fn tag_and_watermark(&mut self, width: f64, height: f64) {
         let size = self.sizes.watermark;
+        let face = self.faces.watermark.clone();
         let color = self.palette.font.with_alpha(0.3);
         if !self.options.no_rrdtool_tag {
             // Compatibility: with the legend east the tag is at the left.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-25.
             let x = if self.options.legend_placement == LegendPlacement::East {
-                15.0 - rondi::layout::ascent(size)
+                15.0 - face.ascent(size)
             } else {
-                width - 4.0 - rondi::layout::ascent(size)
+                width - 4.0 - face.ascent(size)
             };
             self.text(
                 "RRDTOOL / TOBI OETIKER",
+                &face,
                 size,
                 (x, 5.0),
                 Orientation::Down,
@@ -983,17 +1016,23 @@ impl Builder<'_> {
             .clone()
             .filter(|text| !text.is_empty())
         {
-            let text_width = rondi::layout::text_width(&text, size, 0.0, 0.0);
+            let text_width = face.width(&text, size, 0.0, 0.0);
             let x = (width / 2.0).floor() - (text_width / 2.0).floor();
-            let y = height - 6.0 - rondi::layout::descent(size);
-            self.text(&text, size, (x, y), Orientation::Upright, color);
+            let y = height - 6.0 - face.descent(size);
+            self.text(&text, &face, size, (x, y), Orientation::Upright, color);
         }
     }
 
     /// SV-26: each item's text, then its marker.
     fn legend(&mut self, placed: &[rondi::layout::Placed]) {
         let size = self.sizes.legend;
-        let advance = rondi::layout::advance(size);
+        let face = self.faces.legend.clone();
+        // Compatibility: the marker's character width is the advance of
+        // `o` in the legend face, whatever the legend text (the same as
+        // every advance in the monospaced default face).
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-26
+        // (33 macOS faces at 8 points).
+        let advance = face.advances("o", size).first().copied().unwrap_or(0.0);
         for item in placed {
             let element = &self.im.elements[item.element];
             let shown = if self.options.pango_markup {
@@ -1001,21 +1040,17 @@ impl Builder<'_> {
             } else {
                 item.text.clone()
             };
-            let baseline = item.bottom - rondi::layout::descent(size);
+            let baseline = item.bottom - face.descent(size);
             // A tab ends a run; the next starts at the tab stop the layout
             // measured (SV-40).
             let mut start = 0;
             for part in shown.split('\t') {
-                let pen = item.left
-                    + rondi::layout::text_width(
-                        &shown[..start],
-                        size,
-                        self.tab,
-                        (2.0 * size).floor(),
-                    );
+                let pen =
+                    item.left + face.width(&shown[..start], size, self.tab, (2.0 * size).floor());
                 if !part.is_empty() {
                     self.text(
                         part,
+                        &face,
                         size,
                         (pen, baseline),
                         Orientation::Upright,

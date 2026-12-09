@@ -35,7 +35,6 @@ const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// Platform list of a divergence seen on every platform.
 const ALL: &[&str] = &[];
-const MACOS: &[&str] = &["macos"];
 const LINUX: &[&str] = &["linux-x86_64", "linux-aarch64"];
 
 /// Why Rondi differs from RRDtool on a vector.
@@ -123,24 +122,6 @@ const KNOWN_DIVERGENCES: &[Divergence] = &[
         ALL,
         DEFECT,
         "GR-54: no Cairo dash warning",
-    ),
-    div(
-        "graph-font-003",
-        MACOS,
-        DEFECT,
-        "GR-60: font family metrics",
-    ),
-    div(
-        "graph-layout-049",
-        MACOS,
-        DEFECT,
-        "GR-60: font family metrics",
-    ),
-    div(
-        "graph-font-019",
-        LINUX,
-        DEFECT,
-        "GR-60: font family metrics",
     ),
     div(
         "graph-layout-026",

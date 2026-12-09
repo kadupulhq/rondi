@@ -271,6 +271,18 @@ pub(crate) struct TextSizes {
     pub(crate) watermark: Option<f64>,
 }
 
+/// Font names per `--font` tag; `None` keeps the default name
+/// (`RRD_DEFAULT_FONT` or the host's default face, graph-svg.md SV-127).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct FontNames {
+    pub(crate) title: Option<String>,
+    pub(crate) axis: Option<String>,
+    pub(crate) unit: Option<String>,
+    pub(crate) legend: Option<String>,
+    /// The rotated tag and the `--watermark` text.
+    pub(crate) watermark: Option<String>,
+}
+
 /// One axis's label formatter and format.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AxisLabels {
@@ -330,6 +342,7 @@ pub(crate) struct GraphArgs {
     pub(crate) right_axis_label_angle: f64,
     pub(crate) watermark: Option<String>,
     pub(crate) text_sizes: TextSizes,
+    pub(crate) font_names: FontNames,
     pub(crate) colors: Vec<(ColorTag, [u8; 4])>,
     pub(crate) upper_limit: Option<f64>,
     pub(crate) lower_limit: Option<f64>,
@@ -407,6 +420,7 @@ impl Default for GraphArgs {
             right_axis_label_angle: 90.0,
             watermark: None,
             text_sizes: TextSizes::default(),
+            font_names: FontNames::default(),
             colors: Vec::new(),
             upper_limit: None,
             lower_limit: None,
@@ -704,8 +718,11 @@ fn apply_graph_option(
             }
         }
         Opt::Font => {
-            let (tag, size) = parse_font(text)?;
+            let (tag, size, name) = parse_font(text)?;
             tag.apply(&mut parsed.text_sizes, size);
+            if let Some(name) = name.filter(|name| !name.is_empty()) {
+                tag.name(&mut parsed.font_names, name);
+            }
         }
         Opt::FontRenderMode => {
             if !matches!(text, "normal" | "light" | "mono") {
@@ -1035,10 +1052,33 @@ impl FontTag {
             *slot = Some(size);
         }
     }
+
+    /// Sets the font name of the texts the tag names (SV-127): `DEFAULT`
+    /// all five, `WATERMARK` the tag and the watermark.
+    fn name(self, names: &mut FontNames, name: &str) {
+        let slots = match self {
+            Self::Default => vec![
+                &mut names.title,
+                &mut names.axis,
+                &mut names.unit,
+                &mut names.legend,
+                &mut names.watermark,
+            ],
+            Self::Title => vec![&mut names.title],
+            Self::Axis => vec![&mut names.axis],
+            Self::Unit => vec![&mut names.unit],
+            Self::Legend => vec![&mut names.legend],
+            Self::Watermark => vec![&mut names.watermark],
+        };
+        for slot in slots {
+            *slot = Some(name.to_owned());
+        }
+    }
 }
 
-/// `--font TAG:size[:font]` (GR-23). The font name only changes pixels.
-fn parse_font(text: &str) -> Result<(FontTag, f64), Failure> {
+/// `--font TAG:size[:font]` (GR-23): the tag, the size and the font name
+/// after the `:` that follows the size, if any.
+fn parse_font(text: &str) -> Result<(FontTag, f64, Option<&str>), Failure> {
     let invalid = || -> Failure { "invalid text property format".into() };
     let letters = text.bytes().take_while(u8::is_ascii_uppercase).count();
     if !(1..=10).contains(&letters) || text.as_bytes().get(letters) != Some(&b':') {
@@ -1068,7 +1108,7 @@ fn parse_font(text: &str) -> Result<(FontTag, f64), Failure> {
     if !rest.starts_with(':') && rest.len() > 2 {
         return Err(format!("expected : after font size in '{text}'").into());
     }
-    Ok((tag, size))
+    Ok((tag, size, rest.strip_prefix(':')))
 }
 
 /// `--color TAG#hex` (GR-22).
@@ -1416,12 +1456,22 @@ mod tests {
 
     #[test]
     fn font_values() {
-        assert_eq!(parse_font("DEFAULT:10").unwrap(), (FontTag::Default, 10.0));
+        assert_eq!(
+            parse_font("DEFAULT:10").unwrap(),
+            (FontTag::Default, 10.0, None)
+        );
         assert_eq!(
             parse_font("TITLE:1e1:Times").unwrap(),
-            (FontTag::Title, 10.0)
+            (FontTag::Title, 10.0, Some("Times"))
         );
-        assert_eq!(parse_font("LEGEND:1;:").unwrap(), (FontTag::Legend, 1.0));
+        assert_eq!(
+            parse_font("LEGEND:1;:").unwrap(),
+            (FontTag::Legend, 1.0, None)
+        );
+        assert_eq!(
+            parse_font("AXIS:0:Sans:Bold 12").unwrap(),
+            (FontTag::Axis, 0.0, Some("Sans:Bold 12"))
+        );
         for bad in [
             "DEFAULT",
             "DEFAULT:",
@@ -1464,6 +1514,35 @@ mod tests {
                 watermark: Some(8.0),
             }
         );
+    }
+
+    #[test]
+    fn font_names_apply_in_order() {
+        let parsed = graph(&[
+            "x",
+            "--font",
+            "LEGEND:0:Serif",
+            "--font",
+            "DEFAULT:0:Sans",
+            "--font",
+            "WATERMARK:12:Mono",
+            "--font",
+            "TITLE:10:",
+        ])
+        .unwrap();
+        assert_eq!(
+            parsed.font_names,
+            FontNames {
+                title: Some("Sans".into()),
+                axis: Some("Sans".into()),
+                unit: Some("Sans".into()),
+                legend: Some("Sans".into()),
+                watermark: Some("Mono".into()),
+            }
+        );
+        let kept = graph(&["x", "--font", "LEGEND:12:Serif", "--font", "LEGEND:0:"]).unwrap();
+        assert_eq!(kept.font_names.legend.as_deref(), Some("Serif"));
+        assert_eq!(kept.text_sizes.legend, Some(12.0));
     }
 
     #[test]

@@ -29,8 +29,8 @@ fn bitmap(ch: char) -> [u8; 8] {
 /// The outline of `ch` in `font`, drawn from the face's glyph `id` when
 /// shaping gave one, relative to its origin on the baseline, as SVG path
 /// data; empty for a blank glyph.
-pub(crate) fn outline(ch: char, id: Option<u32>, font: Font) -> String {
-    let face = rondi::font::default_face();
+pub(crate) fn outline(ch: char, id: Option<u32>, font: &Font) -> String {
+    let face = &font.face;
     let drawn = match id {
         Some(id) => face.glyph_outline(id, font.size),
         None => face.outline(ch, font.size),
@@ -44,7 +44,7 @@ pub(crate) fn outline(ch: char, id: Option<u32>, font: Font) -> String {
 /// A point of the upright glyph, turned counter-clockwise about the origin
 /// (y grows downwards) and placed on the 1/256 pixel grid as path points
 /// are (SV-12).
-fn turned(font: Font) -> impl Fn(f64, f64) -> (f64, f64) {
+fn turned(font: &Font) -> impl Fn(f64, f64) -> (f64, f64) {
     let (cos, sin) = font.orientation.turn();
     move |x, y| (snap(x * cos + y * sin, 1.0), snap(y * cos - x * sin, 1.0))
 }
@@ -52,7 +52,7 @@ fn turned(font: Font) -> impl Fn(f64, f64) -> (f64, f64) {
 /// SVG path data for a face's outline, in the form the reference writes:
 /// moves, lines and cubic curves, with a move back to a closed contour's
 /// start unless another contour begins there.
-fn face_outline(segments: &[Segment], font: Font) -> String {
+fn face_outline(segments: &[Segment], font: &Font) -> String {
     let place = turned(font);
     let mut out = String::new();
     let point = |out: &mut String, command: &str, points: &[(f64, f64)]| {
@@ -109,7 +109,7 @@ fn face_outline(segments: &[Segment], font: Font) -> String {
     out
 }
 
-fn bitmap_outline(ch: char, font: Font) -> String {
+fn bitmap_outline(ch: char, font: &Font) -> String {
     let rows = bitmap(ch);
     let advance = rondi::layout::advance(font.size);
     let ascent = rondi::layout::ascent(font.size);
@@ -155,18 +155,20 @@ mod tests {
     #[test]
     fn blank_glyphs_have_no_outline() {
         let font = Font {
+            face: rondi::font::default_face().clone(),
             size: 8.0,
             orientation: Orientation::Upright,
         };
-        assert!(outline(' ', None, font).is_empty());
-        assert!(outline('A', None, font).starts_with("M "));
+        assert!(outline(' ', None, &font).is_empty());
+        assert!(outline('A', None, &font).starts_with("M "));
         // Markup characters are drawn, not written.
-        assert!(!outline('<', None, font).contains('<'));
+        assert!(!outline('<', None, &font).contains('<'));
     }
 
     #[test]
     fn face_outlines_move_back_only_after_the_last_contour() {
         let font = Font {
+            face: rondi::font::Face::builtin(),
             size: 8.0,
             orientation: Orientation::Upright,
         };
@@ -180,17 +182,18 @@ mod tests {
         };
         let segments: Vec<Segment> = square(0.0).into_iter().chain(square(3.0)).collect();
         assert_eq!(
-            face_outline(&segments, font),
+            face_outline(&segments, &font),
             "M 0 0 L 1 0 C 1 -0.667969 0.667969 -1 0 -1 Z M 3 0 L 4 0 C 4 -0.667969 3.667969 -1 3 -1 Z M 3 0 "
         );
         let turned = Font {
+            face: rondi::font::Face::builtin(),
             size: 8.0,
             orientation: Orientation::Up,
         };
         assert_eq!(
             face_outline(
                 &[Segment::MoveTo(1.0, 0.0), Segment::LineTo(1.0, -2.0)],
-                turned
+                &turned
             ),
             "M 0 -1 L -2 -1 "
         );
