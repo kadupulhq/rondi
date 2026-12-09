@@ -4166,7 +4166,7 @@ fn json_daemon_stages_private_socket_and_rejects_unsafe_paths() {
     assert!(!socket.exists());
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
     // A stale socket is replaced atomically; its permissions are set in staging.
-    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    common::stale_socket(&socket);
     let mut daemon = start_server(&root, &socket);
     wait_for_socket(&mut daemon, &socket);
     assert_eq!(
