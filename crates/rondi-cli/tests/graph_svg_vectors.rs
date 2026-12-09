@@ -105,6 +105,9 @@ const HOST_FACES: &[&str] = &[
     "svg-markup-259",
     "svg-markup-260",
     "svg-markup-263",
+    "svg-markup-266",
+    "svg-markup-267",
+    "svg-markup-268",
 ];
 
 /// Whether Rondi reads this host's fonts. Where the default face is missing
