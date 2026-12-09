@@ -64,10 +64,11 @@ const PIXELS_PER_POINT: f64 = 100.0 / 72.0;
 /// How far an emboldened outline grows up and to the right, as a fraction
 /// of the size in pixels (SV-131).
 const EMBOLDEN: f64 = 1.0 / 25.0;
-/// Most faces loaded by one process.
-const MAX_LOADED_FACES: usize = 16;
-/// Most distinct specifications whose faces are remembered.
-const MAX_REMEMBERED_SPECS: usize = 256;
+/// Most bytes of font files the loaded faces of one process keep, beyond
+/// the faces texts still use.
+const MAX_LOADED_BYTES: u64 = 256 << 20;
+/// Most entries, faces and files that failed to load, the load cache keeps.
+const MAX_LOADED_ENTRIES: usize = 256;
 
 /// Why a font could not be used.
 #[derive(Debug)]
@@ -221,28 +222,16 @@ pub fn default_face() -> &'static Face {
 /// The face a font specification selects on this host (SV-128 to SV-132),
 /// for `--font` names, `RRD_DEFAULT_FONT` and markup. A specification
 /// whose family and fallback are not installed, or whose face cannot be
-/// loaded, gives the default face. Each distinct specification is
-/// resolved once per process.
+/// loaded, gives the default face.
 pub fn face_for(spec: &str) -> Face {
-    static REMEMBERED: OnceLock<Mutex<HashMap<String, Face>>> = OnceLock::new();
-    let remembered = REMEMBERED.get_or_init(Mutex::default);
-    if let Some(face) = remembered
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(spec)
-    {
-        return face.clone();
-    }
-    let face = select(&Description::parse(spec));
-    let mut remembered = remembered.lock().unwrap_or_else(PoisonError::into_inner);
-    if remembered.len() < MAX_REMEMBERED_SPECS {
-        remembered.insert(spec.to_owned(), face.clone());
-    }
-    face
+    select(&Description::parse(spec))
 }
 
 /// The face `description` selects on this host; see [`face_for`].
 pub fn select(description: &Description) -> Face {
+    // The default face is looked up first, so that it is never the face the
+    // load cache has no room for.
+    let fallback = default_face();
     #[cfg(unix)]
     {
         let index = host_index();
@@ -257,7 +246,7 @@ pub fn select(description: &Description) -> Face {
     }
     #[cfg(not(unix))]
     let _ = description;
-    default_face().clone()
+    fallback.clone()
 }
 
 /// The host's faces, listed once per process.
@@ -290,20 +279,45 @@ fn shared_face(path: &Path, index: u32) -> Option<Face> {
     {
         return face.clone();
     }
-    // Each loaded face keeps its whole file, so a process (pipe mode, or a
-    // program using the library) keeps at most a few; a text naming
-    // another face gets the default one.
-    if loaded.lock().unwrap_or_else(PoisonError::into_inner).len() >= MAX_LOADED_FACES {
-        return None;
-    }
     // Loaded outside the lock: parsing a large face takes a while.
     let face = Face::load_file(path, index).ok();
-    loaded
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .entry(key)
-        .or_insert(face)
-        .clone()
+    let mut shared = loaded.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = shared.get(&key) {
+        return known.clone();
+    }
+    // Each loaded face keeps its whole file. When the cache is full, faces
+    // no text holds any more (those of earlier graphs in pipe mode) are
+    // dropped; faces of the current graph stay, so that one face is one
+    // font within a graph. A face with no room is not kept, and its text
+    // gets the default face.
+    let size = |shared: &Shared| -> (usize, u64) {
+        let bytes = shared
+            .values()
+            .flatten()
+            .filter_map(|face| face.loaded.as_ref())
+            .map(|loaded| loaded.bytes)
+            .sum();
+        (shared.len(), bytes)
+    };
+    let needed = face
+        .as_ref()
+        .and_then(|face| face.loaded.as_ref())
+        .map_or(0, |loaded| loaded.bytes);
+    let full = |(count, bytes): (usize, u64)| {
+        count >= MAX_LOADED_ENTRIES || bytes.saturating_add(needed) > MAX_LOADED_BYTES
+    };
+    if full(size(&shared)) {
+        shared.retain(|_, face| {
+            face.as_ref()
+                .and_then(|face| face.loaded.as_ref())
+                .is_some_and(|loaded| Arc::strong_count(loaded) > 1)
+        });
+        if full(size(&shared)) {
+            return None;
+        }
+    }
+    shared.insert(key, face.clone());
+    face
 }
 
 /// The faces the font search finds in font data, as (index, family names,
@@ -632,6 +646,8 @@ mod builtin {
 /// A parsed face, kept for the process.
 struct Loaded {
     font: Font,
+    /// Size of the font file the face keeps.
+    bytes: u64,
     /// Draws unhinted outlines in font units; never the automatic hinter.
     scaler: ScalerFont,
     units_per_em: f64,
@@ -645,6 +661,7 @@ struct Loaded {
 
 impl Loaded {
     fn new(data: Vec<u8>, index: u32) -> Option<Self> {
+        let bytes = data.len() as u64;
         let font = Font::new(data, index)?;
         let metrics = font.metrics();
         // A font whose em is out of range would be measured with a
@@ -677,6 +694,7 @@ impl Loaded {
         let _ = ShaperFont::new(&font);
         Some(Self {
             font,
+            bytes,
             scaler,
             units_per_em,
             ascent,

@@ -1758,9 +1758,10 @@ default face and `,,` in the unknown-family fallback, while Rondi takes
 both as having no family (serif); with white space or style words
 (`, `, `,Bold`) the two agree. For bounded memory Rondi reads at most
 1024 families of a list, keeps at most 32 family names per face, 20000
-faces and 4 MiB of names in its index, and loads at most 16 faces per
-process; a text whose face would exceed that is drawn in the default
-face. Font directories and files another account can write are
+faces and 4 MiB of names in its index, and keeps at most 256 MiB of
+font files loaded beyond the faces the current graph uses (faces of
+earlier graphs in pipe mode are dropped first); a text whose face would
+exceed that is drawn in the default face. Font directories and files another account can write are
 not read at all (the trust rule of graph-rendering.md), so such a host
 draws every text in the built-in face.
 
