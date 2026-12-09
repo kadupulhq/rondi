@@ -115,6 +115,19 @@ fn host_faces() -> bool {
     !rondi::font::default_face().is_builtin()
 }
 
+/// Vectors whose family names RRDtool resolves through the host's font
+/// configuration (`Courier,Times`, `Arial Black`), so its result depends
+/// on which fonts are installed: on GitHub's hosted Ubuntu runner RRDtool
+/// 1.11.0 gives another width than in the pinned image the table was
+/// recorded in.
+const FONT_SET: &[&str] = &["svg-font-226", "svg-font-231"];
+
+/// Whether this host has the fonts the table was recorded with: the pinned
+/// image, which sets `RONDI_REQUIRE_ORACLE`, or macOS with its stock fonts.
+fn recorded_font_set() -> bool {
+    cfg!(target_os = "macos") || std::env::var_os("RONDI_REQUIRE_ORACLE").is_some()
+}
+
 /// The policy text Rondi prints for `--imgformat PDF` and `EPS` (RD-006,
 /// graph.md GR-93), which stay refused.
 const REFUSED: &str = "RRDtool graph format ";
@@ -852,6 +865,9 @@ fn rrdtool_reproduces_svg_vectors() {
     let failures: Vec<String> = vectors
         .iter()
         .filter_map(|vector| {
+            if FONT_SET.contains(&vector.id.as_str()) && !recorded_font_set() {
+                return None;
+            }
             let frozen = vector.frozen()?;
             let got = run_vector(&oracle, &fixture, vector);
             compare(vector, frozen, &got).err()
