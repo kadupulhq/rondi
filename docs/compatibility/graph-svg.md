@@ -1740,7 +1740,8 @@ at the start of the graph through the whole range, so lines after a
 daylight saving change move by the change. A `--y-grid` of more than 65535 lines is not drawn.
 
 Font selection follows SV-128 to SV-132 with these differences. In
-families with many weights (Helvetica Neue, Avenir Next, Hiragino Sans)
+families with many weights (Helvetica Neue, Avenir Next, Hiragino Sans,
+Apple SD Gothic Neo)
 Rondi takes the face of nearest weight, a tie going to the heavier one,
 which differs from both hosts in some rows of the SV-131 table
 (unsettled 14; `Helvetica Neue Ultra-Light`, `Semi-Bold` and `Heavy`,
@@ -1763,7 +1764,8 @@ both as having no family (serif); with white space or style words
 faces and 4 MiB of names in its index, and keeps at most 256 MiB of
 font files (and 256 entries) for faces no text uses any more, such as
 those of earlier graphs in pipe mode; faces the current graph uses are
-always kept, at most 64 MiB of file per text. On macOS some installed
+kept too, within a hard limit of 1 GiB of font files and 512 entries in
+all, beyond which a text is drawn in the default face. On macOS some installed
 families are unknown names to RRDtool although their files are in
 `/System/Library/Fonts/Supplemental` (`Rockwell`, `Bodoni 72`, `Big
 Caslon` draw Helvetica) while Rondi finds them; the rule that tells them

@@ -70,6 +70,12 @@ const MAX_LOADED_BYTES: u64 = 256 << 20;
 /// Most entries no text uses (faces and files that failed to load) the
 /// load cache keeps.
 const MAX_LOADED_ENTRIES: usize = 256;
+/// Most bytes of font files all loaded faces keep together, those texts use
+/// included: room for the five texts of a graph at the 64 MiB file cap
+/// three times over.
+const MAX_ALL_LOADED_BYTES: u64 = 1 << 30;
+/// Most entries the load cache keeps together, those texts use included.
+const MAX_ALL_LOADED_ENTRIES: usize = 512;
 
 /// Why a font could not be used.
 #[derive(Debug)]
@@ -270,8 +276,18 @@ fn host_index() -> &'static select::Index {
 /// `None` when it cannot be loaded.
 fn shared_face(path: &Path, index: u32) -> Option<Face> {
     static CACHE: OnceLock<Mutex<LoadCache>> = OnceLock::new();
-    let cache =
-        CACHE.get_or_init(|| Mutex::new(LoadCache::new(MAX_LOADED_BYTES, MAX_LOADED_ENTRIES)));
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new(LoadCache::new(
+            Limits {
+                bytes: MAX_LOADED_BYTES,
+                entries: MAX_LOADED_ENTRIES,
+            },
+            Limits {
+                bytes: MAX_ALL_LOADED_BYTES,
+                entries: MAX_ALL_LOADED_ENTRIES,
+            },
+        ))
+    });
     // The file's size decides whether there is room before it is read; the
     // read itself refuses a file that grew past the size cap.
     let size = std::fs::symlink_metadata(path).map_or(0, |metadata| metadata.len());
@@ -289,13 +305,30 @@ fn shared_face(path: &Path, index: u32) -> Option<Face> {
 /// (those of earlier graphs in pipe mode) are kept up to a budget of file
 /// bytes and entries and dropped, before a file is read, when a new face
 /// would exceed it. Faces texts still hold are never dropped, so that one
-/// face is one font within a graph, and do not count against the budget:
-/// they are bounded by the texts of a graph. A file that fails to load is
-/// remembered as failed until the next drop.
+/// face is one font within a graph, and do not count against that budget.
+/// A second, hard limit counts every entry: a face that would exceed it is
+/// not kept (and, when its file's size already says so, not read), and its
+/// text gets the default face. A file that fails to load is remembered as
+/// failed until the next drop.
 struct LoadCache {
     entries: HashMap<(PathBuf, u32), Option<Face>>,
-    max_bytes: u64,
-    max_entries: usize,
+    /// For faces no text uses.
+    unheld: Limits,
+    /// For all entries.
+    all: Limits,
+}
+
+#[derive(Clone, Copy)]
+struct Limits {
+    bytes: u64,
+    entries: usize,
+}
+
+/// File bytes of a cached entry.
+fn entry_bytes(face: &Option<Face>) -> u64 {
+    face.as_ref()
+        .and_then(|face| face.loaded.as_ref())
+        .map_or(0, |loaded| loaded.bytes)
 }
 
 /// Whether a cached entry is a face some text still holds.
@@ -306,11 +339,11 @@ fn held(face: &Option<Face>) -> bool {
 }
 
 impl LoadCache {
-    fn new(max_bytes: u64, max_entries: usize) -> Self {
+    fn new(unheld: Limits, all: Limits) -> Self {
         Self {
             entries: HashMap::new(),
-            max_bytes,
-            max_entries,
+            unheld,
+            all,
         }
     }
 
@@ -319,17 +352,29 @@ impl LoadCache {
         self.entries
             .values()
             .filter(|face| !held(face))
-            .flatten()
-            .filter_map(|face| face.loaded.as_ref())
-            .map(|loaded| loaded.bytes)
+            .map(entry_bytes)
             .sum()
+    }
+
+    /// File bytes of every cached face.
+    fn all_bytes(&self) -> u64 {
+        self.entries.values().map(entry_bytes).sum()
+    }
+
+    /// Whether a face of `size` bytes fits within the hard limit.
+    fn fits(&self, size: u64) -> bool {
+        self.entries.len() < self.all.entries
+            && self.all_bytes().saturating_add(size) <= self.all.bytes
     }
 
     /// Makes room for a file of `size` bytes by dropping every entry no
     /// text holds, when keeping them would exceed the budget.
     fn make_room(&mut self, size: u64) {
         let unheld = self.entries.values().filter(|face| !held(face)).count();
-        if unheld >= self.max_entries || self.unheld_bytes().saturating_add(size) > self.max_bytes {
+        if unheld >= self.unheld.entries
+            || self.unheld_bytes().saturating_add(size) > self.unheld.bytes
+            || !self.fits(size)
+        {
             self.entries.retain(|_, face| held(face));
         }
     }
@@ -346,14 +391,17 @@ impl LoadCache {
             return face.clone();
         }
         self.make_room(size);
+        if !self.fits(size) {
+            return None;
+        }
         let face = load();
         // A file that grew since its size was read may need more room.
-        let actual = face
-            .as_ref()
-            .and_then(|face| face.loaded.as_ref())
-            .map_or(0, |loaded| loaded.bytes);
+        let actual = entry_bytes(&face);
         if actual > size {
             self.make_room(actual);
+            if !self.fits(actual) {
+                return None;
+            }
         }
         self.entries.insert(key, face.clone());
         face

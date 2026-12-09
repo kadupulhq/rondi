@@ -592,7 +592,8 @@ fn the_load_cache_stays_within_its_budget() {
     let face = || Face::from_bytes(data.clone(), 0).ok();
     let key = |number: u32| (std::path::PathBuf::from(format!("/f{number}")), 0);
     // Room for two faces' files no text holds.
-    let mut cache = LoadCache::new(2 * size, 8);
+    let limits = |bytes, entries| Limits { bytes, entries };
+    let mut cache = LoadCache::new(limits(2 * size, 8), limits(u64::MAX, usize::MAX));
     let loads = Cell::new(0);
     let get = |cache: &mut LoadCache, number: u32, size: u64| {
         cache.get_or_load(key(number), size, || {
@@ -620,13 +621,13 @@ fn the_load_cache_stays_within_its_budget() {
         assert!(cache.entries.len() <= 8);
     }
     // The entry cap holds on its own too.
-    let mut few = LoadCache::new(u64::MAX, 3);
+    let mut few = LoadCache::new(limits(u64::MAX, 3), limits(u64::MAX, usize::MAX));
     for number in 0..50 {
         few.get_or_load(key(number), 0, || None);
         assert!(few.entries.len() <= 3);
     }
     // A file that fails to load is read once while it stays cached.
-    let mut failing = LoadCache::new(2 * size, 8);
+    let mut failing = LoadCache::new(limits(2 * size, 8), limits(u64::MAX, usize::MAX));
     let failures = Cell::new(0);
     for _ in 0..10 {
         let got = failing.get_or_load((std::path::PathBuf::from("/bad"), 0), 10, || {
@@ -636,4 +637,40 @@ fn the_load_cache_stays_within_its_budget() {
         assert!(got.is_none());
     }
     assert_eq!(failures.get(), 1);
+}
+
+#[test]
+fn held_faces_stay_within_the_hard_limit() {
+    let data = sample_font();
+    let size = data.len() as u64;
+    let limits = |bytes, entries| Limits { bytes, entries };
+    let load = || Face::from_bytes(data.clone(), 0).ok();
+    // Room for three faces in all; none can be dropped while held.
+    let mut cache = LoadCache::new(limits(size, 2), limits(3 * size, 5));
+    let loads = Cell::new(0);
+    let mut held = Vec::new();
+    for number in 0..100_u32 {
+        let face = cache.get_or_load(
+            (std::path::PathBuf::from(format!("/f{number}")), 0),
+            size,
+            || {
+                loads.set(loads.get() + 1);
+                load()
+            },
+        );
+        held.extend(face);
+        assert!(cache.all_bytes() <= 3 * size, "after {number}");
+        assert!(cache.entries.len() <= 5);
+    }
+    // Three are loaded and kept; the rest are refused without being read.
+    assert_eq!(held.len(), 3);
+    assert_eq!(loads.get(), 3);
+    // A file larger than its size said is refused once read when it does
+    // not fit beside the faces held.
+    drop(held);
+    let mut tight = LoadCache::new(limits(size, 2), limits(size, 5));
+    let kept = tight.get_or_load(("/g".into(), 0), 1, load);
+    assert!(kept.is_some());
+    assert!(tight.get_or_load(("/h".into(), 0), 1, load).is_none());
+    assert!(tight.all_bytes() <= size);
 }
