@@ -665,12 +665,26 @@ fn held_faces_stay_within_the_hard_limit() {
     // Three are loaded and kept; the rest are refused without being read.
     assert_eq!(held.len(), 3);
     assert_eq!(loads.get(), 3);
-    // A file larger than its size said is refused once read when it does
+    // A file larger than its size said is read, then refused when it does
     // not fit beside the faces held.
     drop(held);
-    let mut tight = LoadCache::new(limits(size, 2), limits(size, 5));
+    let mut tight = LoadCache::new(limits(size, 2), limits(size + size / 2, 5));
     let kept = tight.get_or_load(("/g".into(), 0), 1, load);
     assert!(kept.is_some());
-    assert!(tight.get_or_load(("/h".into(), 0), 1, load).is_none());
-    assert!(tight.all_bytes() <= size);
+    let reads = Cell::new(0);
+    let grown = tight.get_or_load(("/h".into(), 0), 1, || {
+        reads.set(reads.get() + 1);
+        load()
+    });
+    assert!(grown.is_none());
+    assert_eq!(reads.get(), 1);
+    assert!(tight.all_bytes() <= size + size / 2);
+    // The hard entry limit holds with held faces alone.
+    let mut counted = LoadCache::new(limits(u64::MAX, 100), limits(u64::MAX, 3));
+    let mut held = Vec::new();
+    for number in 0..10_u32 {
+        held.extend(counted.get_or_load((format!("/e{number}").into(), 0), 0, load));
+        assert!(counted.entries.len() <= 3);
+    }
+    assert_eq!(held.len(), 3);
 }

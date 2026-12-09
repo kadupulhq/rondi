@@ -1762,10 +1762,12 @@ both as having no family (serif); with white space or style words
 (`, `, `,Bold`) the two agree. For bounded memory Rondi reads at most
 1024 families of a list, keeps at most 32 family names per face, 20000
 faces and 4 MiB of names in its index, and keeps at most 256 MiB of
-font files (and 256 entries) for faces no text uses any more, such as
+font files (and 8 entries) for faces no text uses any more, such as
 those of earlier graphs in pipe mode; faces the current graph uses are
-kept too, within a hard limit of 1 GiB of font files and 512 entries in
-all, beyond which a text is drawn in the default face. On macOS some installed
+kept too, within a hard limit of 1 GiB of font files and 32 entries in
+all, beyond which a text is drawn in the default face. The byte limits
+count file bytes only; what a face derives from its file (the shaper's
+tables) is bounded by the entry limits. On macOS some installed
 families are unknown names to RRDtool although their files are in
 `/System/Library/Fonts/Supplemental` (`Rockwell`, `Bodoni 72`, `Big
 Caslon` draw Helvetica) while Rondi finds them; the rule that tells them

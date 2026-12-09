@@ -68,14 +68,17 @@ const EMBOLDEN: f64 = 1.0 / 25.0;
 /// any more.
 const MAX_LOADED_BYTES: u64 = 256 << 20;
 /// Most entries no text uses (faces and files that failed to load) the
-/// load cache keeps.
-const MAX_LOADED_ENTRIES: usize = 256;
+/// load cache keeps. Small, because a face also keeps memory its file size
+/// does not show: the shaper's tables, up to about 128 MiB for a hostile
+/// face (docs/DEPENDENCIES.md).
+const MAX_LOADED_ENTRIES: usize = 8;
 /// Most bytes of font files all loaded faces keep together, those texts use
 /// included: room for the five texts of a graph at the 64 MiB file cap
 /// three times over.
 const MAX_ALL_LOADED_BYTES: u64 = 1 << 30;
-/// Most entries the load cache keeps together, those texts use included.
-const MAX_ALL_LOADED_ENTRIES: usize = 512;
+/// Most entries the load cache keeps together, those texts use included: a
+/// graph's five texts and the default face, with room to spare.
+const MAX_ALL_LOADED_ENTRIES: usize = 32;
 
 /// Why a font could not be used.
 #[derive(Debug)]
