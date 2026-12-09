@@ -584,3 +584,54 @@ fn caught_font_panics_print_nothing() {
     // Panics outside the guard are still reported.
     assert!(stderr.contains("unguarded-marker"), "{stderr}");
 }
+
+#[test]
+fn the_load_cache_stays_within_its_budget() {
+    let data = sample_font();
+    let size = data.len() as u64;
+    let face = || Face::from_bytes(data.clone(), 0).ok();
+    // Room for two faces' files.
+    let mut cache = LoadCache::new(2 * size, 8);
+    let loads = Cell::new(0);
+    let get = |cache: &mut LoadCache, number: u32| {
+        cache.get_or_load(
+            (std::path::PathBuf::from(format!("/f{number}")), 0),
+            size,
+            || {
+                loads.set(loads.get() + 1);
+                face()
+            },
+        )
+    };
+    // Faces texts hold stay; one more has no room and is not even read.
+    let held: Vec<Face> = (0..2)
+        .map(|number| get(&mut cache, number).unwrap())
+        .collect();
+    assert_eq!(loads.get(), 2);
+    for number in 2..100 {
+        assert!(get(&mut cache, number).is_none());
+    }
+    assert_eq!(loads.get(), 2);
+    assert!(cache.bytes() <= 2 * size);
+    // A cached face is the same face, without another read.
+    assert_eq!(get(&mut cache, 0).unwrap(), held[0]);
+    assert_eq!(loads.get(), 2);
+    // Once no text holds them, they make room for others.
+    drop(held);
+    for number in 100..200 {
+        assert!(get(&mut cache, number).is_some());
+        assert!(cache.bytes() <= 2 * size);
+    }
+    assert_eq!(loads.get(), 102);
+    // A file that fails to load is read once.
+    let mut failing = LoadCache::new(2 * size, 8);
+    let failures = Cell::new(0);
+    for _ in 0..10 {
+        let got = failing.get_or_load((std::path::PathBuf::from("/bad"), 0), 10, || {
+            failures.set(failures.get() + 1);
+            None
+        });
+        assert!(got.is_none());
+    }
+    assert_eq!(failures.get(), 1);
+}

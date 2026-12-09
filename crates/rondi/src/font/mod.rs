@@ -266,58 +266,91 @@ fn host_index() -> &'static select::Index {
 
 /// Face `index` of the file at `path`, loaded once per process and shared
 /// by every text that selects it, so that one face is one font (SV-41).
-/// `None` when it cannot be loaded.
+/// `None` when it cannot be loaded or there is no room for it.
 fn shared_face(path: &Path, index: u32) -> Option<Face> {
-    type Shared = HashMap<(PathBuf, u32), Option<Face>>;
-    static LOADED: OnceLock<Mutex<Shared>> = OnceLock::new();
-    let loaded = LOADED.get_or_init(Mutex::default);
-    let key = (path.to_path_buf(), index);
-    if let Some(face) = loaded
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&key)
-    {
-        return face.clone();
+    static CACHE: OnceLock<Mutex<LoadCache>> = OnceLock::new();
+    let cache =
+        CACHE.get_or_init(|| Mutex::new(LoadCache::new(MAX_LOADED_BYTES, MAX_LOADED_ENTRIES)));
+    // The file's size decides whether there is room before it is read; the
+    // read itself refuses a file that grew past the size cap.
+    let size = std::fs::symlink_metadata(path).map_or(0, |metadata| metadata.len());
+    let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    // Loading under the lock keeps at most one file being read at a time,
+    // so memory beyond the cache is one file however many threads ask.
+    cache.get_or_load((path.to_path_buf(), index), size, || {
+        Face::load_file(path, index).ok()
+    })
+}
+
+/// Loaded faces by file and index, bounded in file bytes and entries.
+///
+/// Each loaded face keeps its whole file. When there is no room, faces no
+/// text holds any more (those of earlier graphs in pipe mode) are dropped;
+/// faces texts still hold stay, so that one face is one font within a
+/// graph. A face there is still no room for is not read at all, and its
+/// text gets the default face. A file that fails to load is remembered as
+/// failed, so it is not read again.
+struct LoadCache {
+    entries: HashMap<(PathBuf, u32), Option<Face>>,
+    max_bytes: u64,
+    max_entries: usize,
+}
+
+impl LoadCache {
+    fn new(max_bytes: u64, max_entries: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            max_bytes,
+            max_entries,
+        }
     }
-    // Loaded outside the lock: parsing a large face takes a while.
-    let face = Face::load_file(path, index).ok();
-    let mut shared = loaded.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(known) = shared.get(&key) {
-        return known.clone();
-    }
-    // Each loaded face keeps its whole file. When the cache is full, faces
-    // no text holds any more (those of earlier graphs in pipe mode) are
-    // dropped; faces of the current graph stay, so that one face is one
-    // font within a graph. A face with no room is not kept, and its text
-    // gets the default face.
-    let size = |shared: &Shared| -> (usize, u64) {
-        let bytes = shared
+
+    fn bytes(&self) -> u64 {
+        self.entries
             .values()
             .flatten()
             .filter_map(|face| face.loaded.as_ref())
             .map(|loaded| loaded.bytes)
-            .sum();
-        (shared.len(), bytes)
-    };
-    let needed = face
-        .as_ref()
-        .and_then(|face| face.loaded.as_ref())
-        .map_or(0, |loaded| loaded.bytes);
-    let full = |(count, bytes): (usize, u64)| {
-        count >= MAX_LOADED_ENTRIES || bytes.saturating_add(needed) > MAX_LOADED_BYTES
-    };
-    if full(size(&shared)) {
-        shared.retain(|_, face| {
-            face.as_ref()
-                .and_then(|face| face.loaded.as_ref())
-                .is_some_and(|loaded| Arc::strong_count(loaded) > 1)
-        });
-        if full(size(&shared)) {
-            return None;
-        }
+            .sum()
     }
-    shared.insert(key, face.clone());
-    face
+
+    fn has_room(&self, size: u64) -> bool {
+        self.entries.len() < self.max_entries && self.bytes().saturating_add(size) <= self.max_bytes
+    }
+
+    /// The cached face for `key`, or the face `load` gives for a file of
+    /// `size` bytes when there is room for it.
+    fn get_or_load(
+        &mut self,
+        key: (PathBuf, u32),
+        size: u64,
+        load: impl FnOnce() -> Option<Face>,
+    ) -> Option<Face> {
+        if let Some(face) = self.entries.get(&key) {
+            return face.clone();
+        }
+        if !self.has_room(size) {
+            self.entries.retain(|_, face| {
+                face.as_ref()
+                    .and_then(|face| face.loaded.as_ref())
+                    .is_some_and(|loaded| Arc::strong_count(loaded) > 1)
+            });
+            if !self.has_room(size) {
+                return None;
+            }
+        }
+        let face = load();
+        // A face larger than its file said (it grew) is used but not kept
+        // when that leaves no room.
+        let actual = face
+            .as_ref()
+            .and_then(|face| face.loaded.as_ref())
+            .map_or(0, |loaded| loaded.bytes);
+        if self.has_room(actual) {
+            self.entries.insert(key, face.clone());
+        }
+        face
+    }
 }
 
 /// The faces the font search finds in font data, as (index, family names,
