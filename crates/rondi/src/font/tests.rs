@@ -144,6 +144,28 @@ fn the_builtin_face_has_the_published_metrics() {
     assert_eq!(face.outline('A', 8.0), None);
 }
 
+/// Whether `path` and every directory from `root` down to it pass the
+/// search's trust rule, without following links.
+fn trusted_path(root: &str, path: &str) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        // The search opens every component without following links, and
+        // checks ownership and mode from the root down.
+        std::path::Path::new(path).ancestors().all(|ancestor| {
+            std::fs::symlink_metadata(ancestor).is_ok_and(|meta| {
+                !meta.file_type().is_symlink()
+                    && (!ancestor.starts_with(root) || file::trusted(meta.mode(), meta.uid()))
+            })
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (root, path);
+        false
+    }
+}
+
 /// What the default-face search saw, for a failure message.
 fn search_report(stock: &str) -> String {
     let mut report = format!(
@@ -169,7 +191,12 @@ fn search_report(stock: &str) -> String {
             "loading {stock}: {:?}\n",
             Face::load_file(std::path::Path::new(stock), 0).map(|_| ())
         );
-        for root in ["/usr/share/fonts", "/usr/local/share/fonts"] {
+        let roots: &[&str] = if cfg!(target_os = "macos") {
+            &["/System/Library/Fonts"]
+        } else {
+            &["/usr/share/fonts", "/usr/local/share/fonts"]
+        };
+        for root in roots {
             let mut search = discover::Search::default();
             let mut files = Vec::new();
             search.walk(std::path::Path::new(root), &mut files);
@@ -203,14 +230,20 @@ fn search_report(stock: &str) -> String {
 fn the_default_face_keeps_the_published_metrics() {
     // DejaVu Sans Mono and Menlo carry the metrics GR-60 was fitted to, so
     // finding either changes no measurement. Where the stock file is
-    // installed (the Linux oracle images, macOS) the face must be found.
+    // installed and passes the search's trust rule (the Linux oracle
+    // images, macOS) the face must be found. Some hosts, such as GitHub's
+    // Ubuntu runners, make the font tree writable by everyone; the search
+    // refuses it there by design and the built-in face is used.
     let face = default_face();
-    let stock = if cfg!(target_os = "macos") {
-        "/System/Library/Fonts/Menlo.ttc"
+    let (root, stock) = if cfg!(target_os = "macos") {
+        ("/System/Library/Fonts", "/System/Library/Fonts/Menlo.ttc")
     } else {
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+        (
+            "/usr/share/fonts",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        )
     };
-    if std::path::Path::new(stock).is_file() {
+    if std::path::Path::new(stock).is_file() && trusted_path(root, stock) {
         assert!(
             !face.is_builtin(),
             "{stock} is installed but not used\n{}",
