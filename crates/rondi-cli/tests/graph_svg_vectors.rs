@@ -103,6 +103,18 @@ fn pending_here(id: &str) -> Option<&'static str> {
         .map(|(_, _, reason)| *reason)
 }
 
+/// Vectors whose text is in a face other than the built-in one's metrics:
+/// they can match only where the host's fonts are found and trusted.
+const HOST_FACES: &[&str] = &["svg-font-", "svg-text-058", "svg-text-059", "svg-text-060"];
+
+/// Whether Rondi reads this host's fonts. Where the default face is missing
+/// or its font tree is not trusted (GitHub's hosted runners have a
+/// world-writable `/usr/share/fonts`), every text is drawn in the built-in
+/// face and the `HOST_FACES` vectors are not compared.
+fn host_faces() -> bool {
+    !rondi::font::default_face().is_builtin()
+}
+
 /// The policy text Rondi prints for `--imgformat PDF` and `EPS` (RD-006,
 /// graph.md GR-93), which stay refused.
 const REFUSED: &str = "RRDtool graph format ";
@@ -644,7 +656,14 @@ fn rondi_matches_svg_vectors() {
     setup(&rondi, &fixture, &table);
     let mut failures = Vec::new();
     let dump = std::env::var_os("RONDI_SVG_DUMP").map(PathBuf::from);
+    let host_faces = host_faces();
+    if !host_faces {
+        eprintln!("the host's fonts are not read here: {HOST_FACES:?} vectors are not compared");
+    }
     for vector in &vectors {
+        if !host_faces && HOST_FACES.iter().any(|id| vector.id.starts_with(id)) {
+            continue;
+        }
         let got = run_vector(&rondi, &fixture, vector);
         if vector.sample() {
             // RD-006: PDF and EPS are refused before any output.
