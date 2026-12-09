@@ -1424,15 +1424,19 @@ fn graph_faces(names: &graph_args::FontNames) -> rondi::layout::Faces {
         Some(spec) => rondi::font::face_for(spec),
         None => rondi::font::default_face().clone(),
     };
+    let font = |name: &Option<String>| match name.as_deref().or(variable.as_deref()) {
+        Some(spec) => rondi::font::Description::parse(spec),
+        None => rondi::font::default_description(),
+    };
     rondi::layout::Faces {
         title: face(&names.title),
         axis: face(&names.axis),
         unit: face(&names.unit),
         legend: face(&names.legend),
-        legend_font: match names.legend.as_deref().or(variable.as_deref()) {
-            Some(spec) => rondi::font::Description::parse(spec),
-            None => rondi::font::default_description(),
-        },
+        title_font: font(&names.title),
+        unit_font: font(&names.unit),
+        legend_font: font(&names.legend),
+        watermark_font: font(&names.watermark),
         watermark: face(&names.watermark),
     }
 }

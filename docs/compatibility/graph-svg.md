@@ -1673,13 +1673,29 @@ positions are written as computed, not rounded to 1/256 px (SV-12):
 superscript at 99.
 
 A run of nothing but spaces is not drawn, except one of two or more
-spaces whose baseline is not on a whole pixel: the two leading spaces of
-`<sup>x</sup>` are drawn (at 104.333008) and those of `<b>x</b>` are
-not.
+spaces whose *y* in the image is not a whole pixel: the two leading
+spaces of `<sup>x</sup>` are drawn (at 104.333008) and those of
+`<b>x</b>` are not. In a title, whose baseline is fractional (SV-25),
+such a run is drawn; in a label turned by 90 or 270 degrees, whose
+glyphs have whole *y*, it is not.
+
+The title, the watermark and the two vertical labels are marked up the
+same way, each from its own font (TITLE, WATERMARK, UNIT). The title's
+line hangs from its top, 1.3 times the title size below the image's top
+and rounded to 1/256 px, so its baseline is at that top plus *A*, and it
+is centred by the width of its runs: over a 201 px image
+`-t 'x<sup>y</sup>'` draws `x` at (94, 26.699219) and the superscript at
+(102, 20.699219). The watermark's line stands on the watermark's
+bottom, 6 px above the image's, like a legend item. A vertical label
+is centred along its direction by the width of its runs and across it
+by ⌈*A* + *D*⌉, with the baseline *A* below the line's top; rises point
+across the turned text.
 
 Probes (RRDtool 1.11.0; Pango 1.59.0 on macOS, 1.56.3 on Linux): 94
-legends and comments on macOS, 26 on Linux aarch64, and legend widths at
-19 sizes from 5 to 20 points for nine nestings on both. The cause of
+legends and comments on macOS, 26 on Linux aarch64, legend widths at
+19 sizes from 5 to 20 points for nine nestings on both, and 150 titles,
+watermarks and vertical labels on macOS (15 markups in ten settings,
+with other fonts, angles of 90, 180, 270 and 45 degrees and `--zoom 2`). The cause of
 the rule for runs of spaces is not known.
 
 ## 9. Platform variation
@@ -1758,8 +1774,8 @@ of SVG: an unwritable file prints the SV-72 message and exits 0.
 ## Known divergences
 
 Rondi refuses PDF and EPS (graph.md GR-93, RD-006). It writes SVG from
-the shared layout and matches 262 of the 265 SVG vectors on macOS and
-256 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
+the shared layout and matches 266 of the 269 SVG vectors on macOS and
+260 on Linux x86_64 and on Linux aarch64. Glyph outlines come from the
 face each text's font selects (SV-127 to SV-132): the host's default face
 (DejaVu Sans Mono under `/usr/share/fonts`
 or `/usr/local/share/fonts` on Linux, Menlo under `/System/Library/Fonts`
@@ -1817,8 +1833,8 @@ RRDtool shows over large ranges (`svg-alty-137`, not specified). The grid follow
 at the start of the graph through the whole range, so lines after a
 daylight saving change move by the change. A `--y-grid` of more than 65535 lines is not drawn.
 
-Markup (SV-133, SV-136) is drawn in legend text only: a title or label
-with markup is drawn with its tags. `<u>` and `<s>` draw no line, colour
+Markup (SV-133, SV-136) is drawn in legend text, titles, vertical
+labels and the watermark. `<u>` and `<s>` draw no line, colour
 names (`foreground="blue"`) are ignored where `#` colours are honoured,
 and `variant`, `letter_spacing` and the background attributes change
 nothing. A script that follows another script can get a font number of

@@ -58,8 +58,17 @@ pub struct Run {
     pub color: Option<[u8; 3]>,
     /// Pixels from the start of the line to the start of the run.
     pub left: f64,
-    /// Whether the run is drawn; every run is measured.
-    pub drawn: bool,
+}
+
+impl Run {
+    /// Whether the run is drawn with its baseline at `y` in the image.
+    /// Every run is measured.
+    // Compatibility: a run of nothing but spaces is not drawn, unless it
+    // has two or more and its baseline lies between pixel rows.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-136.
+    pub fn drawn_at(&self, y: f64) -> bool {
+        !self.text.chars().all(|ch| ch == ' ') || (self.text.len() >= 2 && y.fract() != 0.0)
+    }
 }
 
 /// A text laid out on one line.
@@ -154,7 +163,6 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
                 rise,
                 color: span.style.color,
                 left: pen,
-                drawn: true,
             });
             pen += width;
         }
@@ -172,14 +180,6 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
     let ascent = reach(Face::ascent, 1.0).unwrap_or_else(|| base.face.ascent(base.size));
     let descent =
         reach(Face::descent, -1.0).map_or_else(|| base.face.descent(base.size), |low| low.max(0.0));
-    for run in &mut runs {
-        // Compatibility: a run of nothing but spaces is not drawn, unless it
-        // has two or more and its baseline lies between pixel rows.
-        // Provenance: black-box; docs/compatibility/graph-svg.md SV-136.
-        if run.text.chars().all(|ch| ch == ' ') {
-            run.drawn = run.text.len() >= 2 && (ascent - run.rise).fract() != 0.0;
-        }
-    }
     Line {
         runs,
         width: pen,
@@ -567,8 +567,10 @@ mod tests {
         let line = base_line(markup);
         line.runs
             .iter()
-            .filter(|run| run.drawn)
             .map(|run| 108.0 - line.height + line.ascent - run.rise)
+            .zip(&line.runs)
+            .filter(|(y, run)| run.drawn_at(*y))
+            .map(|(y, _)| y)
             .collect()
     }
 
@@ -646,7 +648,11 @@ mod tests {
     #[test]
     fn runs_of_spaces_are_drawn_only_between_pixel_rows() {
         let drawn = |markup: &str| -> Vec<bool> {
-            base_line(markup).runs.iter().map(|run| run.drawn).collect()
+            let line = base_line(markup);
+            line.runs
+                .iter()
+                .map(|run| run.drawn_at(108.0 - line.height + line.ascent - run.rise))
+                .collect()
         };
         assert_eq!(drawn("  <b>x</b>  <i>y</i>"), [false, true, false, true]);
         assert_eq!(drawn("  a<b> </b>b"), [true, false, true]);
