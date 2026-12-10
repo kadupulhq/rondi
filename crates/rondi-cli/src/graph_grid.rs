@@ -475,17 +475,26 @@ const RIGHT_PREFIXES: [char; 13] = [
 // Provenance: black-box; docs/compatibility/graph-svg.md SV-117.
 const MOST_LABEL_CHARS: usize = 29;
 
+/// The most characters of a label that is read as markup.
+// Compatibility: under `--pango-markup` the text of a label is cut to its
+// first 99 characters before it is read, so that a tag the cut splits
+// makes the text unreadable (SV-138).
+// Provenance: black-box; docs/compatibility/graph-svg.md SV-140.
+const MOST_MARKUP_LABEL_CHARS: usize = 99;
+
 /// The first [`MOST_LABEL_CHARS`] characters of `field`.
 fn label(field: &Field) -> String {
+    label_up_to(field, MOST_LABEL_CHARS)
+}
+
+/// The first `most` characters of `field`.
+fn label_up_to(field: &Field, most: usize) -> String {
     // No character takes more than 4 bytes in UTF-8, so these bytes hold
     // every character the label keeps; only a character past the cut can
     // be split.
     let mut bytes = Vec::new();
-    field.write_prefix(&mut bytes, 4 * MOST_LABEL_CHARS as u64);
-    String::from_utf8_lossy(&bytes)
-        .chars()
-        .take(MOST_LABEL_CHARS)
-        .collect()
+    field.write_prefix(&mut bytes, 4 * most as u64);
+    String::from_utf8_lossy(&bytes).chars().take(most).collect()
 }
 
 /// `text` cut as a label is.
@@ -498,6 +507,17 @@ fn label_text(text: &str) -> String {
 /// `value` written with a C format, cut as a label is.
 fn label_printf(format: &str, value: f64) -> String {
     label(&printf_field(format, value, &locale_decimal_point()))
+}
+
+/// `value` written with a format of `--left-axis-format` or
+/// `--right-axis-format`, which may hold markup.
+fn formatted_label(format: &str, value: f64, markup: bool) -> String {
+    let most = if markup {
+        MOST_MARKUP_LABEL_CHARS
+    } else {
+        MOST_LABEL_CHARS
+    };
+    label_up_to(&printf_field(format, value, &locale_decimal_point()), most)
 }
 
 /// The prefix of `power` in a table centred on power 0, `?` outside it.
@@ -531,6 +551,8 @@ pub(crate) struct YAxis<'a> {
     pub(crate) units_exponent: Option<i32>,
     /// `--left-axis-format`, used by the alternative grid.
     pub(crate) left_format: Option<&'a str>,
+    /// `--pango-markup`, which lets a format hold markup (SV-140).
+    pub(crate) markup: bool,
 }
 
 /// The lines of the y grid, from the bottom up, and the steps they follow.
@@ -640,7 +662,7 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
     let left_decimal = (max + step) / 1000_f64.powi(automatic_magnitude(axis)) < 10.0;
     if labelled {
         let text = |value: f64| match (axis.alternative, axis.left_format) {
-            (true, Some(format)) => label_printf(format, value),
+            (true, Some(format)) => formatted_label(format, value, axis.markup),
             (true, None) => alternative_label(axis, label_step, value),
             (false, _) => automatic_label(axis, left_decimal, value),
         };
@@ -1131,6 +1153,8 @@ pub(crate) struct RightAxis<'a> {
     pub(crate) range: (Option<f64>, Option<f64>),
     pub(crate) formatter: AxisFormatter,
     pub(crate) format: Option<&'a str>,
+    /// `--pango-markup`, which lets a format hold markup (SV-140).
+    pub(crate) markup: bool,
 }
 
 impl RightAxis<'_> {
@@ -1207,7 +1231,7 @@ impl RightAxis<'_> {
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-123.
         let right = value * self.scale + self.shift;
         match self.format {
-            Some(format) => label_printf(format, right),
+            Some(format) => formatted_label(format, right, self.markup),
             None if si => si_label("%4.0f", right, &RIGHT_PREFIXES),
             None => label_printf("%.0e", right),
         }
@@ -1219,7 +1243,9 @@ impl RightAxis<'_> {
         // 0.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-107, SV-110.
         match (self.formatter, self.format) {
-            (AxisFormatter::Numeric, Some(format)) => Some(label_printf(format, value)),
+            (AxisFormatter::Numeric, Some(format)) => {
+                Some(formatted_label(format, value, self.markup))
+            }
             (AxisFormatter::Numeric, None) => {
                 let format = if decimal { "%5.1f" } else { "%5.0f" };
                 let number = label_printf(format, value / right_unit(self.base, magnitude));
@@ -1288,6 +1314,7 @@ mod tests {
             base: 1000.0,
             units_exponent: None,
             left_format: None,
+            markup: false,
         }
     }
 
@@ -1319,6 +1346,7 @@ mod tests {
             range: (None, None),
             formatter: AxisFormatter::Numeric,
             format: None,
+            markup: false,
         }
     }
 
@@ -1487,6 +1515,34 @@ mod tests {
         assert_eq!(steps(800.1), (100.0, 200.0));
         assert_eq!(steps(7.0), (1.0, 2.0));
         assert_eq!(steps(80.0), (10.0, 20.0));
+    }
+
+    #[test]
+    fn marked_up_labels_are_cut_at_99_characters() {
+        let marked = |format| YAxis {
+            left_format: Some(format),
+            markup: true,
+            ..alternative(0.0, 1.0)
+        };
+        // Markup that is longer than a plain label may be is kept whole.
+        let span = "<span size=\"x-large\">%.1lf</span>";
+        assert_eq!(
+            labels_of(&marked(span)),
+            [
+                "<span size=\"x-large\">0.0</span>",
+                "<span size=\"x-large\">1.0</span>"
+            ]
+        );
+        // Up to the 99th character, which may split a tag.
+        let long = format!("<b>{}%.1lf</b>", "a".repeat(100));
+        let cut = labels_of(&marked(&long));
+        assert_eq!(cut[0].chars().count(), 99);
+        assert!(cut[0].starts_with("<b>aaa") && !cut[0].contains("</b>"));
+        let plain = YAxis {
+            markup: false,
+            ..marked(&long)
+        };
+        assert_eq!(labels_of(&plain)[0].chars().count(), 29);
     }
 
     #[test]
@@ -1861,6 +1917,7 @@ mod tests {
         // ignored.
         let formatted = RightAxis {
             format: Some("%.2lf"),
+            markup: false,
             formatter: AxisFormatter::Duration,
             range: (Some(0.0), Some(10.0)),
             ..right(1.0, 0.0)
