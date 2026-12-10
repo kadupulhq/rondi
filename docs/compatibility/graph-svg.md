@@ -410,9 +410,9 @@ pixel right, so the riser becomes a slope: `M 55 94.433594 L 64 94.433594
 L 65 90.175781 …` instead of `M 54 … L 64 … L 64 …`. `AREA` polygons
 follow the same points.
 
-Under `--slope-mode` the values also have a column in front of the
-graph, whose time is the graph's start (the column −1 of SV-100). A run
-that holds it starts on the left edge *L* with that column's value and
+The values have a column in front of the graph, whose time is the
+graph's start (the column −1 of SV-100), with or without `--slope-mode`
+(SV-35 draws its tick). Under `--slope-mode` a run that holds it starts on the left edge *L* with that column's value and
 slopes to the first column's value at *L* + 1: `M 51 51.40625 L 52 47.875
 L 53 47.875 L 54 44.21875 …` on a graph whose left edge is 51. When that
 column's value is unknown, a run from the first column starts at *L* + 1
@@ -2393,10 +2393,20 @@ draws every text in the built-in face.
     L 52 91.574219 L 53 …` against Rondi's `M 51 70.214844 L 51 81.054688
     L 52 …`), and a level stretch starts at 52 where Rondi's starts at
     53. Which points the quads are cut from there was not settled.
+    Gradient areas differ without `--slope-mode` too: over nearly flat
+    data RRDtool joins the quads of heights that are written alike
+    (4 gradients where Rondi writes 97), and under `--zoom` it writes
+    unscaled gradient ends with a `gradientTransform`.
 24. **The value range at the graph's end**: on a graph whose rows span
     two or more pixels (`--start 1000000082 --end 1000000202 -w 60` over
     60 s rows) RRDtool's automatic y range took in a value that Rondi's
-    left out, so every y differed. Seen once; not examined.
+    left out, so every y differed. The same was seen under
+    `--logarithmic` (`value_min` 5.786 against Rondi's 8.772 for a line
+    whose first value lies in front of the graph). Not examined.
+25. **Seen beside the slope probes, not examined**: `--full-size-mode`
+    with `-w 50` (RRDtool puts the graph at x = 0, Rondi keeps its left
+    margin), and `--rigid` with every value outside the range (RRDtool
+    writes no line, Rondi one outside the graph).
 
 ## Feasibility of a pure Rust implementation
 
