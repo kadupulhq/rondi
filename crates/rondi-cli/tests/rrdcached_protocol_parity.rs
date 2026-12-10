@@ -398,6 +398,65 @@ fn fetch_columns_select_like_rrdcached() {
     );
 }
 
+/// RC-72, RC-74 and CLI-66: data source names that are not UTF-8, or that
+/// the 19-byte cut of FE-12 splits inside a character, are sent and matched
+/// as bytes, and `rrdtool fetch --daemon` prints them as received.
+#[test]
+fn fetch_names_keep_their_bytes() {
+    let Some(work) = Work::new() else { return };
+    let mut file = std::fs::read(work.root.join("baseline.rrd")).unwrap();
+    file[128..131].copy_from_slice(b"\xff\xfe\0");
+    file[248..268].copy_from_slice(b"aaaaaaaaaaaaaaaaaa\xc3\xa9");
+    let sessions: [&[u8]; 5] = [
+        b"FETCH a.rrd AVERAGE 1000000000 1000000600\n",
+        b"FETCHBIN a.rrd AVERAGE 1000000000 1000000600\n",
+        b"FETCH a.rrd AVERAGE 1000000000 1000000600 \xff\xfe\n",
+        b"FETCH a.rrd AVERAGE 1000000000 1000000600 aaaaaaaaaaaaaaaaaa\xc3 \xff\xfe\n",
+        b"FETCHBIN a.rrd AVERAGE 1000000000 1000000600 aaaaaaaaaaaaaaaaaa\xc3\n",
+    ];
+    let client = work.root.join("rrdtool");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rondi"), &client).unwrap();
+    let observed = [false, true].map(|rondi| {
+        work.reset();
+        std::fs::write(work.base().join("a.rrd"), &file).unwrap();
+        let mut daemon = work.start(rondi, &["-B"]);
+        let mut replies: Vec<Vec<u8>> = sessions.iter().map(|session| work.talk(session)).collect();
+        for program in [Path::new("rrdtool"), &client] {
+            let output = Command::new(program)
+                .arg("fetch")
+                .arg(work.base().join("a.rrd"))
+                .args(["AVERAGE", "-s", "1000000000"])
+                .args(["-e", "1000000600", "--daemon"])
+                .arg(format!("unix:{}", work.root.join("s.sock").display()))
+                .env("TZ", "UTC")
+                .env("LC_ALL", "C")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            replies.push(output.stdout);
+        }
+        daemon.stop();
+        replies
+    });
+    let names = b"\nDSName: \xff\xfe aaaaaaaaaaaaaaaaaa\xc3\n";
+    assert!(
+        observed[0][0]
+            .windows(names.len())
+            .any(|part| part == names),
+        "{}",
+        observed[0][0].escape_ascii()
+    );
+    for (rondi, upstream) in observed[1].iter().zip(&observed[0]) {
+        assert_eq!(
+            rondi.escape_ascii().to_string(),
+            upstream.escape_ascii().to_string()
+        );
+    }
+    // Both clients print the same header from either daemon.
+    assert_eq!(observed[0][5], observed[0][6]);
+    assert_eq!(observed[1][5], observed[1][6]);
+}
+
 #[test]
 fn help_reads_only_its_first_field() {
     let Some(work) = Work::new() else { return };

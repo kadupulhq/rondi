@@ -551,7 +551,11 @@ one line per row: the row time right-aligned in 10 characters, `: `, and
 each value separated by single spaces in the C `%.10e` form
 (`1.3333333333e+00`), or `nan` for unknown values. The value form follows
 the platform's printing of NaN (`-nan` on Linux x86_64) and the numeric
-locale (CLI-49). A row time below 10^9 gets a leading space.
+locale (CLI-49). A row time below 10^9 gets a leading space. The name
+bytes are printed as the file stores them, or as the daemon sent them
+with `--daemon`, whether or not they are UTF-8: a name `ff fe` prints as
+those two bytes after 18 spaces, and a name whose 19-byte cut splits a
+character ends in that character's first byte.
 
 **CLI-67** (doc, bb; must). `fetch` reports a start after the end as
 `start (<start>) should be less than end (<end>)`. Row selection and

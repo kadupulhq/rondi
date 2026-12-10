@@ -118,7 +118,12 @@ pub struct RrdFetchRows {
     pub end: i64,
     /// Seconds per row of the archive read.
     pub step: u64,
+    /// The names of `raw_data_sources` as text; bytes that are not UTF-8
+    /// read as U+FFFD.
     pub data_sources: Vec<String>,
+    /// The names of the data sources as a fetch reports them: the first 19
+    /// bytes of each stored name.
+    pub raw_data_sources: Vec<Vec<u8>>,
     /// The error for the last archive whose consolidation function name
     /// is unknown, which `rrdtool fetch` reports after printing the rows.
     pub consolidation_name_error: Option<Vec<u8>>,
@@ -372,14 +377,14 @@ impl Located {
     }
 
     /// The names of the data sources as a fetch reports them.
-    fn data_sources(&self) -> Vec<String> {
+    fn data_sources(&self) -> Vec<Vec<u8>> {
         // Compatibility: a fetch names each source by the first 19 bytes of
         // its name (fetch.md FE-12), as the header and DEF lookups show.
         // Provenance: black-box; fetch.md FE-12.
         self.info
             .data_sources
             .iter()
-            .map(|source| fetched_name(&source.raw_name))
+            .map(|source| fetched_name_bytes(&source.raw_name).to_vec())
             .collect()
     }
 
@@ -448,11 +453,13 @@ fn fetch(
     let Located {
         span, stamps, held, ..
     } = &located;
+    let raw_data_sources = located.data_sources();
     Ok(RrdFetchRows {
         start: stamps.first - stamps.step,
         end: stamps.last(),
         step: span.step.unsigned_abs(),
-        data_sources: located.data_sources(),
+        data_sources: raw_data_sources.iter().map(|name| lossy(name)).collect(),
+        raw_data_sources,
         consolidation_name_error: located.consolidation_name_error(),
         stamps: *stamps,
         held: held.clone(),
@@ -504,10 +511,12 @@ pub(crate) fn fetch_rrd_column(
         values,
         consolidation_name_error,
     };
+    // The DEF's name reaches here as text (COMPATIBILITY_DEFECTS.md
+    // RD-028), so the fetched names are compared as text too.
     let Some(column) = located
         .data_sources()
         .iter()
-        .position(|name| name == data_source)
+        .position(|name| lossy(name) == data_source)
     else {
         return Ok(result(None));
     };
@@ -658,8 +667,17 @@ fn unrepresentable() -> StoreError {
 pub(crate) const FETCHED_NAME_LEN: usize = 19;
 
 /// A source's name as a fetch reports it: its first 19 bytes.
+fn fetched_name_bytes(raw: &[u8]) -> &[u8] {
+    &raw[..raw.len().min(FETCHED_NAME_LEN)]
+}
+
+/// [`fetched_name_bytes`] as text, for names that arrive as text.
 pub(crate) fn fetched_name(raw: &[u8]) -> String {
-    String::from_utf8_lossy(&raw[..raw.len().min(FETCHED_NAME_LEN)]).into_owned()
+    lossy(fetched_name_bytes(raw))
+}
+
+fn lossy(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 #[cfg(test)]

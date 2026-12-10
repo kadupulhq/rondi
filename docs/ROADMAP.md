@@ -116,7 +116,7 @@ Estimated at `de820e9`: 13 to 17 engineer-weeks, of which locking, sync policy a
 1. Local-fallback output after "Unable to connect to rrdcached" for the commands above (decided; RD-010).
 2. The pipe-mode chroot argument (not checked).
 3. Option completeness outside graph (RD-002, RD-004) and an error text corpus beyond the tested set (RD-010).
-4. Non-UTF-8 DS names in the `fetch` header (RD-022).
+4. Non-UTF-8 bytes in `graph`, `graphv` and `xport` arguments (RD-028).
 5. `rrdcgi` only if a consumer needs it.
 7. TLS does not exist in RRDtool 1.11.0 and should not be added under the compatibility names.
 
@@ -300,7 +300,7 @@ Status: partly done. Fuzz targets exist and CI replays their seeds; `RONDI_REQUI
 Status: in progress. Done: legacy 0001/0002 reads, `--locking`, no per-update sync, `tune` modify forms (#91), damaged-header handling (#94), COMPUTE sources in `create`, `update` and `tune`. Holt-Winters `create`, `info`, `dump`, `update`, the `tune` options and `tune` structure changes are done. Open: Holt-Winters `update` of the files of `holt-winters.md` section 5, other layouts, resize v5, the Holt-Winters case of RD-021, `tune` of version 0001 and 0002 files.
 
 **M2: CLI parity (9 to 12 weeks).** Full pipe mode and tokenizer; all non-graph options; `rrdupdate`; `RRDCACHED_STRIPPATH`; local-fallback text; time parser; error corpus. Exit: every upstream `tests/` script that passes with upstream passes with Rondi (graph scripts wait for M5); a golden corpus of at least 2,000 argv cases matches; Cacti poller and maintenance flows pass unchanged in a disposable Kadupul install (closes RD-011 except graphs).
-Status: in progress. Done: pipe mode and tokenizer, `rrdupdate`, `RRDCACHED_STRIPPATH`, daemon address parsing (#96), restore error text (#98). Open: local fallback (RD-010), RD-022, the error corpus, and the exit criteria, none of which has been run.
+Status: in progress. Done: pipe mode and tokenizer, `rrdupdate`, `RRDCACHED_STRIPPATH`, daemon address parsing (#96), restore error text (#98). Open: local fallback (RD-010), RD-028, the error corpus, and the exit criteria, none of which has been run.
 
 **M3: rrdcached (4 to 7 weeks).** TCP and multiple listeners, `-U`/`-G`, daemonizing, socket activation, upstream journal format behind `-j` only, rotation, error parity. Exit: all four client and daemon pairings pass the protocol differential over Unix and TCP; journal handover works both ways; upstream `rrdcached-*` test styles pass.
 Status: mostly done. Done: TCP and multiple listeners, `-U`/`-G`, journal format and handover, handler and signal parity (#95, #97). Open: daemonizing, socket activation, `-V` and `-o`, and the upstream test styles.
@@ -319,7 +319,7 @@ Status: not started; no release exists.
 In rough order of value against effort:
 
 1. Local-fallback output after a failed daemon connection (RD-010). It is small, decided, and visible to rrdcached users.
-2. The `tune -s`/`-S` version bump (RD-002), the `update` error on unknown DS types and CF names (RD-021), and the `fetch` header bytes (RD-022).
+2. The `tune -s`/`-S` version bump (RD-002), the `update` error on unknown DS types and CF names (RD-021), and the `fetch` header bytes (RD-022, done).
 3. M0: an upstream `tests/` CI job, so the M2 exit criterion can be measured.
 4. COMPUTE, then Holt-Winters (M1).
 
