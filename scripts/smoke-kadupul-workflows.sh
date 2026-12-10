@@ -23,8 +23,10 @@
 # A difference is classified when the oracle leg runs:
 #   (a) rondi equals the oracle and the base differs: a 1.7.2 vs 1.11.0 change
 #   (b) rondi differs from the oracle: a Rondi incompatibility with 1.11.0
-#   (c) noise: timestamps, durations and temporary names, which are normalised
-#       before comparing, and listed so the normalisation stays honest
+#   (c) noise: timestamps, durations, temporary names and, for the realtime
+#       poller, the process count it sampled and the steps its sample's time
+#       implies, which are normalised before comparing, and listed so the
+#       normalisation stays honest
 #   (p) image bytes (pixels or markup) differ between rondi and the oracle
 #       while the structure matches: listed, but RD-006 owns it, so it does
 #       not fail the run
@@ -828,6 +830,9 @@ def log_text(value, clock=False):
     if clock:
         # Only the timestamp of a wall-clock sample is masked; its values stay.
         value = scrub(value, r'(--template \S+ )\d{10}:', r'\1<EPOCH>:', 'wall-clock sample times')
+        # The realtime poller samples the machine's process count, which moves
+        # between runs.
+        value = scrub(value, r"(/cache/realtime/\S+ --template proc <EPOCH>:)\d+", r'\1<N>', 'process count samples')
         value = re.sub(r"'-s' '(\d{10})' '-e' '(\d{10})'", fetch_range, value)
     return value
 
@@ -837,12 +842,33 @@ def db_text(value):
     return scrub(value, r'\b\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\b', '<DATETIME>', 'database timestamps')
 
 
+def steps_passed(value):
+    """Replace each count of the steps passed in an unfinished row by a mark when it is what the file's own last update implies."""
+    step = re.search(r'<step>(\d+)</step>', value)
+    last = re.search(r'<lastupdate>(\d+)</lastupdate>', value)
+    if not step or not last:
+        return value
+    steps = int(last.group(1)) // int(step.group(1))
+
+    def archive(found):
+        want = steps % int(found.group(1))
+        return re.sub(r'<unknown_datapoints>%d</unknown_datapoints>' % want,
+                      '<unknown_datapoints><AS ITS TIME IMPLIES></unknown_datapoints>', found.group(0))
+
+    changed = re.sub(r'<pdp_per_row>(\d+)</pdp_per_row>.*?</cdp_prep>', archive, value, flags=re.S)
+    if changed != value:
+        note('steps passed in an unfinished row')
+    return changed
+
+
 def clock_dump(value):
-    """A dump of a file written at the wall clock: where its few samples sit is noise, what they are is not."""
+    """A dump of the realtime poller's file: where its sample sits and the process count it took are noise."""
+    value = steps_passed(value)
     value = scrub(value, r'^\s*<!--[^\n]*--> <row>(<v> NaN </v>)+</row>\n', '', 'all-NaN rows of a wall-clock file')
     value = scrub(value, r'<!--[^\n]*?\d{10} -->', '<!-- <TIME> -->', 'wall-clock row times')
     value = scrub(value, r'<lastupdate>\d+</lastupdate>', '<lastupdate><EPOCH></lastupdate>', 'wall-clock last update')
     value = scrub(value, r'<(value|unknown_sec)>[^<]*</\1>', r'<\1>-</\1>', 'wall-clock partial intervals')
+    value = scrub(value, r'<last_ds>\d+</last_ds>', '<last_ds><N></last_ds>', 'process count samples')
     return scrub(value, r'<!-- \d{4}-\d\d-\d\d[^\n]*-->', '<!-- <DATE> -->', 'wall-clock last update')
 
 
