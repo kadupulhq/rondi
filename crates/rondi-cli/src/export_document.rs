@@ -13,12 +13,15 @@
 
 use std::io::Write;
 
-use rondi::format_value::{PrintFormat, UnitScale, push_data_value};
+use rondi::ArgText;
+
+use rondi::format_value::{UnitScale, push_data_value};
 use rondi::graph::{Export, Graph, Kind, TextAlign};
 
 use super::graph_args::DataFormat;
 use super::print_format::{
-    STRFTIME_CAPACITY, local_tm, strftime_bytes, strftime_text, xport_print_text,
+    STRFTIME_CAPACITY, checked_print_format, local_tm, strftime_bytes, strftime_text,
+    xport_print_text,
 };
 
 /// How a long `--x-grid` time label is cut (GR-109).
@@ -70,7 +73,7 @@ pub(crate) struct ExportStyle<'a> {
     pub(crate) row_times: bool,
     /// The `--x-grid` label format that replaces the seconds of every time
     /// (GR-86).
-    pub(crate) time_format: Option<&'a str>,
+    pub(crate) time_format: Option<&'a ArgText>,
 }
 
 impl<'a> ExportStyle<'a> {
@@ -90,7 +93,7 @@ impl<'a> ExportStyle<'a> {
     }
 
     /// A `graph --imgformat` data format (GR-86).
-    pub(crate) fn graph(format: DataFormat, time_format: Option<&'a str>) -> Self {
+    pub(crate) fn graph(format: DataFormat, time_format: Option<&'a ArgText>) -> Self {
         let (format, row_times) = match format {
             DataFormat::Xml => (
                 ExportFormat::Xml {
@@ -144,7 +147,7 @@ impl EntryKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LegendEntry {
     pub(crate) kind: EntryKind,
-    pub(crate) text: String,
+    pub(crate) text: ArgText,
 }
 
 /// One entry of the `rules` section (GR-99).
@@ -176,8 +179,8 @@ impl Rule {
 pub(crate) struct ExportDocument<'a> {
     pub(crate) data: &'a Export,
     /// One name per column of `data`.
-    pub(crate) columns: Vec<&'a str>,
-    pub(crate) prints: Vec<String>,
+    pub(crate) columns: Vec<ArgText>,
+    pub(crate) prints: Vec<ArgText>,
     pub(crate) entries: Vec<LegendEntry>,
     pub(crate) rules: Vec<Rule>,
 }
@@ -186,11 +189,7 @@ impl<'a> ExportDocument<'a> {
     /// The columns of `data`, named after their legends; the meta
     /// sections start empty.
     pub(crate) fn new(data: &'a Export) -> Self {
-        let columns = data
-            .legends
-            .iter()
-            .map(|legend| without_leading_space(legend))
-            .collect();
+        let columns = data.legends.iter().map(without_leading_space).collect();
         Self {
             data,
             columns,
@@ -222,7 +221,7 @@ impl<'a> ExportDocument<'a> {
                 }
                 Kind::Line => self.entries.push(LegendEntry {
                     kind: EntryKind::Line,
-                    text: without_leading_space(&element.legend).to_owned(),
+                    text: without_leading_space(&element.legend),
                 }),
                 // An AREA entry keeps the two spaces of its colour box.
                 Kind::Area => self.entries.push(LegendEntry {
@@ -235,7 +234,7 @@ impl<'a> ExportDocument<'a> {
                 }),
                 Kind::TextAlign => self.entries.push(LegendEntry {
                     kind: EntryKind::Align,
-                    text: alignment_word(element.align).to_owned(),
+                    text: ArgText::from(alignment_word(element.align)),
                 }),
                 Kind::Hrule => self.rules.push(Rule::Horizontal),
                 Kind::Vrule => self.rules.push(Rule::Vertical),
@@ -326,34 +325,39 @@ impl<'a> ExportDocument<'a> {
         out.extend_from_slice(b"    <legend>\n");
         for name in &self.columns {
             out.extend_from_slice(b"      <entry>");
-            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(&name.to_bytes());
             out.extend_from_slice(b"</entry>\n");
         }
         out.extend_from_slice(b"    </legend>\n");
     }
 
     fn write_xml_sections(&self, out: &mut Vec<u8>) {
-        let element = |out: &mut Vec<u8>, tag: &str, text: &str| {
-            let _ = writeln!(out, "        <{tag}>{text}</{tag}>");
+        // Compatibility: texts are written as the bytes they carry, which
+        // need not be UTF-8.
+        // Provenance: black-box; docs/compatibility/graph.md GR-127.
+        let element = |out: &mut Vec<u8>, tag: &str, text: &[u8]| {
+            let _ = write!(out, "        <{tag}>");
+            out.extend_from_slice(text);
+            let _ = writeln!(out, "</{tag}>");
         };
         if !self.prints.is_empty() {
             out.extend_from_slice(b"    <prints>\n");
             for text in &self.prints {
-                element(out, "print", text);
+                element(out, "print", &text.to_bytes());
             }
             out.extend_from_slice(b"    </prints>\n");
         }
         if !self.entries.is_empty() {
             out.extend_from_slice(b"    <gprints>\n");
             for entry in &self.entries {
-                element(out, entry.kind.tag(), &entry.text);
+                element(out, entry.kind.tag(), &entry.text.to_bytes());
             }
             out.extend_from_slice(b"    </gprints>\n");
         }
         if !self.rules.is_empty() {
             out.extend_from_slice(b"    <rules>\n");
             for rule in &self.rules {
-                element(out, rule.tag(), rule.text());
+                element(out, rule.tag(), rule.text().as_bytes());
             }
             out.extend_from_slice(b"    </rules>\n");
         }
@@ -429,7 +433,7 @@ impl<'a> ExportDocument<'a> {
                 out.extend_from_slice(b",\n");
             }
             out.extend_from_slice(b"      \"");
-            push_json_string(out, name);
+            push_json_string(out, &name.to_bytes());
             out.push(b'"');
         }
         out.extend_from_slice(b"\n          ]\n");
@@ -441,7 +445,7 @@ impl<'a> ExportDocument<'a> {
     fn write_json_sections(&self, out: &mut Vec<u8>) {
         if !self.prints.is_empty() {
             out.extend_from_slice(b"    \"prints\": [\n");
-            let items = self.prints.iter().map(|text| ("print", text.as_str()));
+            let items = self.prints.iter().map(|text| ("print", text.to_bytes()));
             push_json_objects(out, items);
             out.extend_from_slice(b"\n        ],\n");
         }
@@ -450,13 +454,18 @@ impl<'a> ExportDocument<'a> {
             let items = self
                 .entries
                 .iter()
-                .map(|entry| (entry.kind.tag(), entry.text.as_str()));
+                .map(|entry| (entry.kind.tag(), entry.text.to_bytes()));
             push_json_objects(out, items);
             out.extend_from_slice(b"\n        ]\n");
         }
         if !self.rules.is_empty() {
             out.extend_from_slice(b"    ,\"rules\": [\n");
-            let items = self.rules.iter().map(|rule| (rule.tag(), rule.text()));
+            let items = self.rules.iter().map(|rule| {
+                (
+                    rule.tag(),
+                    std::borrow::Cow::Borrowed(rule.text().as_bytes()),
+                )
+            });
             push_json_objects(out, items);
             out.extend_from_slice(b"\n        ]\n");
         }
@@ -520,7 +529,7 @@ impl<'a> ExportDocument<'a> {
         for name in &self.columns {
             out.push(separator);
             out.push(b'"');
-            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(&name.to_bytes());
             out.push(b'"');
         }
         out.extend_from_slice(b"\r\n");
@@ -588,7 +597,7 @@ pub(crate) struct PreparedExport<'a> {
     document: ExportDocument<'a>,
     /// The PRINT texts of the `prints` section, empty for the delimited
     /// formats.
-    pub(crate) prints: Vec<String>,
+    pub(crate) prints: Vec<ArgText>,
     /// Why a PRINT or GPRINT could not be formatted. The document is then
     /// written up to its meta sections.
     pub(crate) error: Option<String>,
@@ -658,8 +667,13 @@ pub(crate) fn prepare_export<'a>(
 // GPRINT and AREA entries keep theirs.
 // Provenance: black-box compatibility test (`xport` and `graph -a XML`,
 // `-a CSV` and `--json` with legends starting with each of those bytes).
-fn without_leading_space(legend: &str) -> &str {
-    legend.trim_start_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r'])
+fn without_leading_space(legend: &ArgText) -> ArgText {
+    ArgText::from_pieces(
+        legend
+            .parse_str()
+            .trim_start_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r'])
+            .to_owned(),
+    )
 }
 
 fn alignment_word(align: TextAlign) -> &'static str {
@@ -678,7 +692,7 @@ struct ItemTexts {
     /// The time of the last VDEF an item read; `None` until one did.
     shown_time: Option<i64>,
     /// The text of the previous item.
-    previous: String,
+    previous: ArgText,
 }
 
 impl ItemTexts {
@@ -686,17 +700,17 @@ impl ItemTexts {
         Self {
             scale: UnitScale::new(si_base),
             shown_time: None,
-            previous: String::new(),
+            previous: ArgText::default(),
         }
     }
 
-    fn format(&mut self, graph: &mut Graph, index: usize) -> Result<String, String> {
+    fn format(&mut self, graph: &mut Graph, index: usize) -> Result<ArgText, String> {
         let text = self.text(graph, index)?;
         self.previous.clone_from(&text);
         Ok(text)
     }
 
-    fn text(&mut self, graph: &mut Graph, index: usize) -> Result<String, String> {
+    fn text(&mut self, graph: &mut Graph, index: usize) -> Result<ArgText, String> {
         let value = graph.print_value(index);
         let element = &graph.elements[index];
         let vdef_time = element
@@ -732,8 +746,11 @@ impl ItemTexts {
         // Provenance: black-box compatibility test (xport and graph -a XML
         // with PRINT and GPRINT `%Y:valstrftime`, `%H:valstrfduration`,
         // `%s%%`).
-        if PrintFormat::parse(&element.format).is_err() {
-            return Err(format!("bad format for PRINT in \"{}'", element.format));
+        if checked_print_format(&element.format).is_err() {
+            return Err(format!(
+                "bad format for PRINT in \"{}'",
+                element.format.parse_str()
+            ));
         }
         // The first `%S` of the format becomes `%s` for later passes.
         let mut format = std::mem::take(&mut graph.elements[index].format);
@@ -791,14 +808,16 @@ fn push_limited(out: &mut Vec<u8>, write: impl FnOnce(&mut Vec<u8>)) {
 
 /// A time as seconds, or as its label when `--x-grid` gave a format,
 /// cut as the host cuts it; the label is not escaped (GR-86, GR-107).
-fn push_time(out: &mut Vec<u8>, time: i64, format: Option<&str>) {
+fn push_time(out: &mut Vec<u8>, time: i64, format: Option<&ArgText>) {
     push_time_within(out, time, format, HOST_LABEL_LIMIT);
 }
 
 /// [`push_time`] with the label kept within `limit`.
-fn push_time_within(out: &mut Vec<u8>, time: i64, format: Option<&str>, limit: LabelLimit) {
+fn push_time_within(out: &mut Vec<u8>, time: i64, format: Option<&ArgText>, limit: LabelLimit) {
     match format {
-        Some(format) => out.extend_from_slice(&time_label(format, &local_tm(time), limit)),
+        Some(format) => {
+            out.extend_from_slice(&time_label(&format.to_bytes(), &local_tm(time), limit));
+        }
         None => {
             let _ = write!(out, "{time}");
         }
@@ -808,7 +827,7 @@ fn push_time_within(out: &mut Vec<u8>, time: i64, format: Option<&str>, limit: L
 /// `format` applied to `tm` by the C library's `strftime`, piece by
 /// piece, within `limit` (GR-109). Both limits count bytes, so the label
 /// may end inside a UTF-8 sequence.
-fn time_label(format: &str, tm: &libc::tm, limit: LabelLimit) -> Vec<u8> {
+fn time_label(format: &[u8], tm: &libc::tm, limit: LabelLimit) -> Vec<u8> {
     let mut label = Vec::new();
     let mut converted;
     for piece in label_pieces(format) {
@@ -839,35 +858,43 @@ enum LabelPiece<'a> {
     Literal(&'a u8),
     /// `%`, optional flags, width and `E`/`O` modifier, then the
     /// conversion character; a `%` that ends the format is one too.
-    Conversion(&'a str),
+    Conversion(&'a [u8]),
 }
 
 /// Splits a strftime format into its literal bytes and whole conversions.
-fn label_pieces(format: &str) -> impl Iterator<Item = LabelPiece<'_>> {
-    let bytes = format.as_bytes();
+/// A byte that is not part of a valid character is a character of its own.
+fn label_pieces(format: &[u8]) -> impl Iterator<Item = LabelPiece<'_>> {
+    // The length of the character that starts `bytes`.
+    fn character_len(bytes: &[u8]) -> usize {
+        bytes
+            .utf8_chunks()
+            .next()
+            .and_then(|chunk| chunk.valid().chars().next())
+            .map_or(usize::from(!bytes.is_empty()), char::len_utf8)
+    }
     let mut position = 0;
     std::iter::from_fn(move || {
-        let byte = bytes.get(position)?;
+        let byte = format.get(position)?;
         if *byte != b'%' {
             position += 1;
             return Some(LabelPiece::Literal(byte));
         }
-        // `%` is ASCII, so it always starts a character.
         let rest = &format[position..];
         let after = &rest[1..];
         let prefix = after
-            .find(|c: char| !matches!(c, '_' | '-' | '0' | '^' | '#' | '+') && !c.is_ascii_digit())
+            .iter()
+            .position(|c| {
+                !matches!(c, b'_' | b'-' | b'0' | b'^' | b'#' | b'+') && !c.is_ascii_digit()
+            })
             .unwrap_or(after.len());
-        let mut tail = after[prefix..].chars();
+        let tail = &after[prefix..];
         let mut length = 1 + prefix;
-        match tail.next() {
-            Some(modifier @ ('E' | 'O')) => {
-                length += modifier.len_utf8();
-                if let Some(conversion) = tail.next() {
-                    length += conversion.len_utf8();
-                }
+        match tail.first() {
+            Some(b'E' | b'O') => {
+                length += 1;
+                length += character_len(&tail[1..]);
             }
-            Some(conversion) => length += conversion.len_utf8(),
+            Some(_) => length += character_len(tail),
             None => {}
         }
         position += length;
@@ -877,7 +904,7 @@ fn label_pieces(format: &str) -> impl Iterator<Item = LabelPiece<'_>> {
 
 /// A `start` or `end` meta time in JSON: a number, or a quoted label
 /// (GR-103).
-fn push_json_time(out: &mut Vec<u8>, time: i64, format: Option<&str>) {
+fn push_json_time(out: &mut Vec<u8>, time: i64, format: Option<&ArgText>) {
     if format.is_some() {
         out.push(b'"');
         push_time(out, time, format);
@@ -888,21 +915,24 @@ fn push_json_time(out: &mut Vec<u8>, time: i64, format: Option<&str>) {
 }
 
 /// `{ "<tag>": "<text>" }` objects joined by `,⏎`.
-fn push_json_objects<'t>(out: &mut Vec<u8>, items: impl Iterator<Item = (&'t str, &'t str)>) {
+fn push_json_objects<'t>(
+    out: &mut Vec<u8>,
+    items: impl Iterator<Item = (&'t str, std::borrow::Cow<'t, [u8]>)>,
+) {
     for (index, (tag, text)) in items.enumerate() {
         if index > 0 {
             out.extend_from_slice(b",\n");
         }
         let _ = write!(out, "        {{ \"{tag}\": \"");
-        push_json_string(out, text);
+        push_json_string(out, &text);
         out.extend_from_slice(b"\" }");
     }
 }
 
 /// `text` with the JSON escapes of GR-107; every other character is
 /// copied.
-fn push_json_string(out: &mut Vec<u8>, text: &str) {
-    for &byte in text.as_bytes() {
+fn push_json_string(out: &mut Vec<u8>, text: &[u8]) {
+    for &byte in text {
         match byte {
             b'"' => out.extend_from_slice(b"\\\""),
             b'\\' => out.extend_from_slice(b"\\\\"),
@@ -927,6 +957,7 @@ mod tests {
         EntryKind, ExportDocument, ExportFormat, ExportStyle, LabelLimit, LabelPiece, LegendEntry,
         Rows, Rule, label_pieces, push_json_string, time_label,
     };
+    use rondi::ArgText;
     use rondi::graph::{Export, Graph};
 
     fn text(bytes: Vec<u8>) -> String {
@@ -956,7 +987,7 @@ mod tests {
     fn document<'a>(data: &'a Export, columns: &[&'a str]) -> ExportDocument<'a> {
         ExportDocument {
             data,
-            columns: columns.to_vec(),
+            columns: columns.iter().map(|name| ArgText::from(*name)).collect(),
             prints: Vec::new(),
             entries: Vec::new(),
             rules: Vec::new(),
@@ -965,15 +996,15 @@ mod tests {
 
     fn annotated<'a>(data: &'a Export, columns: &[&'a str]) -> ExportDocument<'a> {
         let mut document = document(data, columns);
-        document.prints = vec![String::from("p\"r\\ 2")];
+        document.prints = vec![ArgText::from("p\"r\\ 2")];
         document.entries = vec![
             LegendEntry {
                 kind: EntryKind::Line,
-                text: String::from("a<b>&c"),
+                text: ArgText::from("a<b>&c"),
             },
             LegendEntry {
                 kind: EntryKind::Comment,
-                text: String::from("q\"b\tt"),
+                text: ArgText::from("q\"b\tt"),
             },
         ];
         document.rules = vec![Rule::Horizontal, Rule::Vertical];
@@ -1082,20 +1113,20 @@ mod tests {
 
     #[test]
     fn labels_split_into_literal_bytes_and_whole_conversions() {
-        let pieces: Vec<LabelPiece> = label_pieces("a%Y%-d%Ec%%é%5H%").collect();
+        let pieces: Vec<LabelPiece> = label_pieces("a%Y%-d%Ec%%é%5H%".as_bytes()).collect();
         let e = "é".as_bytes();
         assert_eq!(
             pieces,
             [
                 LabelPiece::Literal(&b'a'),
-                LabelPiece::Conversion("%Y"),
-                LabelPiece::Conversion("%-d"),
-                LabelPiece::Conversion("%Ec"),
-                LabelPiece::Conversion("%%"),
+                LabelPiece::Conversion(b"%Y"),
+                LabelPiece::Conversion(b"%-d"),
+                LabelPiece::Conversion(b"%Ec"),
+                LabelPiece::Conversion(b"%%"),
                 LabelPiece::Literal(&e[0]),
                 LabelPiece::Literal(&e[1]),
-                LabelPiece::Conversion("%5H"),
-                LabelPiece::Conversion("%"),
+                LabelPiece::Conversion(b"%5H"),
+                LabelPiece::Conversion(b"%"),
             ]
         );
     }
@@ -1106,12 +1137,18 @@ mod tests {
         let format = format!("{}é", "x".repeat(253));
         let mut expected = "x".repeat(253).into_bytes();
         expected.push("é".as_bytes()[0]);
-        assert_eq!(time_label(&format, &tm, LabelLimit::Bytes(254)), expected);
+        assert_eq!(
+            time_label(format.as_bytes(), &tm, LabelLimit::Bytes(254)),
+            expected
+        );
         expected.pop();
         expected.pop();
         expected.push("é".as_bytes()[0]);
         let format = format!("{}é", "x".repeat(252));
-        assert_eq!(time_label(&format, &tm, LabelLimit::Pieces(253)), expected);
+        assert_eq!(
+            time_label(format.as_bytes(), &tm, LabelLimit::Pieces(253)),
+            expected
+        );
     }
 
     #[test]
@@ -1121,7 +1158,7 @@ mod tests {
         let style = ExportStyle {
             format: ExportFormat::Json,
             row_times: false,
-            time_format: Some(&format),
+            time_format: Some(&ArgText::from(format.as_str())),
         };
         let bytes = document(&data, &["x"]).render_rows(&style, &values);
         let start = b"    \"start\": \"";
@@ -1136,16 +1173,19 @@ mod tests {
     fn macos_cuts_long_labels_inside_a_conversion() {
         let tm = utc_tm(1_000_000_000);
         let format = format!("{}%M", "x".repeat(252));
-        let label = time_label(&format, &tm, LabelLimit::Bytes(254));
+        let label = time_label(format.as_bytes(), &tm, LabelLimit::Bytes(254));
         assert_eq!(label, format!("{}46", "x".repeat(252)).as_bytes());
         let label = time_label(
-            &format!("{}%Y", "x".repeat(252)),
+            format!("{}%Y", "x".repeat(252)).as_bytes(),
             &tm,
             LabelLimit::Bytes(254),
         );
         assert_eq!(label, format!("{}20", "x".repeat(252)).as_bytes());
-        assert_eq!(time_label("%Y-%m", &tm, LabelLimit::Bytes(254)), b"2001-09");
-        let whole = time_label(&"L".repeat(300), &tm, LabelLimit::Whole);
+        assert_eq!(
+            time_label(b"%Y-%m", &tm, LabelLimit::Bytes(254)),
+            b"2001-09"
+        );
+        let whole = time_label("L".repeat(300).as_bytes(), &tm, LabelLimit::Whole);
         assert_eq!(whole.len(), 300);
     }
 
@@ -1153,13 +1193,13 @@ mod tests {
     fn linux_stops_before_a_piece_that_does_not_fit() {
         let tm = utc_tm(1_000_000_000);
         let format = format!("{}%M", "x".repeat(252));
-        let label = time_label(&format, &tm, LabelLimit::Pieces(253));
+        let label = time_label(format.as_bytes(), &tm, LabelLimit::Pieces(253));
         assert_eq!(label, "x".repeat(252).as_bytes());
         let format = format!("{}%Mabc", "x".repeat(250));
-        let label = time_label(&format, &tm, LabelLimit::Pieces(253));
+        let label = time_label(format.as_bytes(), &tm, LabelLimit::Pieces(253));
         assert_eq!(label, format!("{}46a", "x".repeat(250)).as_bytes());
         assert_eq!(
-            time_label("%Y-%m", &tm, LabelLimit::Pieces(253)),
+            time_label(b"%Y-%m", &tm, LabelLimit::Pieces(253)),
             b"2001-09"
         );
     }
@@ -1167,7 +1207,10 @@ mod tests {
     #[test]
     fn json_strings_escape_only_quotes_backslashes_and_controls() {
         let mut out = Vec::new();
-        push_json_string(&mut out, "\"\\\n\r\t\u{8}\u{c}\u{1}\u{1f} /\u{7f}é<&>'");
+        push_json_string(
+            &mut out,
+            "\"\\\n\r\t\u{8}\u{c}\u{1}\u{1f} /\u{7f}é<&>'".as_bytes(),
+        );
         assert_eq!(
             text(out),
             "\\\"\\\\\\n\\r\\t\\b\\f\\u0001\\u001f /\u{7f}é<&>'"
@@ -1191,27 +1234,30 @@ mod tests {
             "VRULE:1000000060#00ff00:VR",
             "LINE1:5#ff0000:constant",
         ]
-        .map(String::from);
+        .map(ArgText::from);
         graph
             .parse_elements(&elements, &|_, _, start, end| Ok((start, end)))
             .unwrap();
         let data = Export {
             legends: vec![
-                String::from("  xp"),
-                String::from("  \tL1"),
-                String::from("   AR"),
-                String::from("  ST"),
-                String::new(),
+                ArgText::from("  xp"),
+                ArgText::from("  \tL1"),
+                ArgText::from("   AR"),
+                ArgText::from("  ST"),
+                ArgText::default(),
             ],
             ..Export::default()
         };
         let mut document = ExportDocument::new(&data);
-        assert_eq!(document.columns, ["xp", "L1", "AR", "ST", ""]);
+        assert_eq!(
+            document.columns,
+            ["xp", "L1", "AR", "ST", ""].map(ArgText::from)
+        );
         document.annotate(&mut graph, 1000).unwrap();
         let entries: Vec<(EntryKind, &str)> = document
             .entries
             .iter()
-            .map(|entry| (entry.kind, entry.text.as_str()))
+            .map(|entry| (entry.kind, entry.text.parse_str()))
             .collect();
         assert_eq!(
             entries,

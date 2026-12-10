@@ -230,6 +230,16 @@ pub fn format_duration(
     millis: f64,
     decimal_point: &str,
 ) -> Result<Vec<u8>, DurationError> {
+    format_duration_bytes(format.as_bytes(), millis, decimal_point)
+}
+
+/// [`format_duration`] for a format that is bytes: the bytes that are not
+/// part of a conversion are copied as they are.
+pub fn format_duration_bytes(
+    format: &[u8],
+    millis: f64,
+    decimal_point: &str,
+) -> Result<Vec<u8>, DurationError> {
     if !millis.is_finite() {
         let spec = NumberSpec {
             precision: Some(0),
@@ -240,7 +250,7 @@ pub fn format_duration(
         return Ok(out);
     }
     let format = if format.is_empty() {
-        DEFAULT_DURATION_FORMAT
+        DEFAULT_DURATION_FORMAT.as_bytes()
     } else {
         format
     };
@@ -254,13 +264,14 @@ pub fn format_duration(
     if millis < 0.0 {
         text.push_str("-");
     }
-    let bytes = format.as_bytes();
+    let bytes = format;
     let mut at = 0;
     while at < bytes.len() {
-        let next = format[at..]
-            .find('%')
+        let next = bytes[at..]
+            .iter()
+            .position(|byte| *byte == b'%')
             .map_or(bytes.len(), |offset| at + offset);
-        text.push_str(&format[at..next]);
+        text.push_bytes(&bytes[at..next]);
         if next == bytes.len() {
             break;
         }

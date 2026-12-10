@@ -30,7 +30,11 @@ fn replacement(conversion: u8) -> &'static [u8] {
 /// The text printed for `format` when the time is unknown. Works on bytes:
 /// a conversion letter can be the first byte of a multibyte character.
 pub fn missing_time_text(format: &str) -> Vec<u8> {
-    let bytes = format.as_bytes();
+    missing_time_bytes(format.as_bytes())
+}
+
+/// [`missing_time_text`] for a format that is bytes.
+pub fn missing_time_bytes(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
     while at < bytes.len() {

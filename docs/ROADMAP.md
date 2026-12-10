@@ -116,7 +116,7 @@ Estimated at `de820e9`: 13 to 17 engineer-weeks, of which locking, sync policy a
 1. Local-fallback output after "Unable to connect to rrdcached" for the commands above (decided; RD-010).
 2. The pipe-mode chroot argument (not checked).
 3. Option completeness outside graph (RD-002, RD-004) and an error text corpus beyond the tested set (RD-010).
-4. Non-UTF-8 bytes in `graph`, `graphv` and `xport` arguments (RD-028).
+4. Non-UTF-8 bytes in short options, time messages, pipe mode, rrdcached commands other than `FETCH` and `create` file names (RD-028; the rest of it is done).
 5. `rrdcgi` only if a consumer needs it.
 7. TLS does not exist in RRDtool 1.11.0 and should not be added under the compatibility names.
 

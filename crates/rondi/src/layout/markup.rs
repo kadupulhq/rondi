@@ -10,9 +10,10 @@ mod parses;
 
 use std::collections::HashMap;
 
-pub use parses::{Held, parses};
+pub use parses::{Held, parses, parses_arg};
 
 use super::colors;
+use crate::ArgText;
 use crate::font::{Description, Face, PIXELS_PER_POINT, Script, Slant, select};
 
 /// Markup units in one point of size or one pixel of rise.
@@ -210,13 +211,16 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
                 pen = if tab > 0.0 {
                     ((pen.max(skip) / tab).floor() + 1.0) * tab
                 } else {
-                    pen + face.advances("\t", size).iter().sum::<f64>()
+                    pen + face.advances_text("\t", size).iter().sum::<f64>()
                 };
             }
             if part.is_empty() {
                 continue;
             }
-            let width: f64 = face.advances(part, size).iter().sum();
+            let width: f64 = face
+                .advances_text(&ArgText::drawn_pieces(part), size)
+                .iter()
+                .sum();
             runs.push(Run {
                 text: part.to_owned(),
                 face: face.clone(),
@@ -836,7 +840,11 @@ mod tests {
         let face = Face::builtin();
         for text in ["", "abc", "a\tb", "\t\tx", "  two  words"] {
             let line = base_line(text);
-            assert_eq!(line.width, face.width(text, 8.0, 40.0, 16.0), "{text:?}");
+            assert_eq!(
+                line.width,
+                face.width_text(text, 8.0, 40.0, 16.0),
+                "{text:?}"
+            );
             assert_eq!((line.ascent, line.height), (11.0, 14.0), "{text:?}");
         }
     }
@@ -1263,7 +1271,7 @@ mod tests {
             };
             assert_eq!(
                 line(text, &base, 0.0, 16.0).width,
-                face.width(text, 8.0, 0.0, 16.0),
+                face.width_text(text, 8.0, 0.0, 16.0),
                 "{text:?}"
             );
         }

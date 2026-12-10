@@ -9,9 +9,23 @@ use super::graph_svg::{
     Cap, Font, Glyph, Item, Join, Orientation, Path, Pen, Rgba, Scene, Segment, box_path, segment,
     snap,
 };
+use rondi::ArgText;
 use rondi::font::Face;
 use rondi::graph::{Graph, Kind};
 use rondi::layout::{Faces, Frame, Sizes, ValueRange};
+
+/// The width of `text`, a piece of argument text, as the drawing measures
+/// it.
+fn text_width(
+    face: impl std::borrow::Borrow<Face>,
+    text: &str,
+    size: f64,
+    tab: f64,
+    skip: f64,
+) -> f64 {
+    face.borrow()
+        .width_text(&ArgText::drawn_pieces(text), size, tab, skip)
+}
 
 /// The colours of the graph parts (SV-11): RRDtool's defaults, then
 /// `--color`.
@@ -504,7 +518,8 @@ impl Builder<'_> {
         // (SV-40, SV-134), measured as the layout measures them. A
         // character the shaper merged into the glyph before it, or made
         // invisible, gets no glyph of its own.
-        let shaped = face.shape(text, size);
+        let text = ArgText::drawn_pieces(text);
+        let shaped = face.shape_text(&text, size);
         let mut step = 0.0;
         let mut glyphs = Vec::new();
         for (ch, shaped) in text.chars().zip(shaped) {
@@ -878,7 +893,7 @@ impl Builder<'_> {
             end: plot.end,
             width: plot.width,
             spec: options.x_grid.as_ref(),
-            week_format: options.week_format.as_deref(),
+            week_format: options.week_format.as_ref().map(ArgText::parse_str),
             utc: options.utc,
         });
         let (top, bottom) = (plot.top, plot.bottom);
@@ -926,7 +941,7 @@ impl Builder<'_> {
             self.runs(&line, start, Orientation::Upright, self.palette.font);
             return;
         }
-        let width = face.width(text, size, 0.0, 0.0);
+        let width = text_width(&face, text, size, 0.0, 0.0);
         // Compatibility: labels are centred on their time, starting at
         // a whole pixel.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-104.
@@ -1097,7 +1112,7 @@ impl Builder<'_> {
             return;
         }
         let baseline = y - (face.line_height(size) / 2.0).floor() + face.ascent(size);
-        let x = x_for(face.width(text, size, 0.0, 0.0));
+        let x = x_for(text_width(&face, text, size, 0.0, 0.0));
         self.text(text, &face, size, (x, baseline), Orientation::Upright, font);
     }
 
@@ -1113,10 +1128,10 @@ impl Builder<'_> {
             0.0
         };
         let middle = ((self.plot.top + self.plot.bottom) / 2.0).floor() + shift;
-        if let Some(text) = options.vertical_label.as_deref() {
+        if let Some(text) = options.vertical_label.as_ref().map(ArgText::parse_str) {
             self.turned_label(text, (10.0, middle), options.vertical_label_angle);
         }
-        if let Some(text) = options.right_axis_label.as_deref() {
+        if let Some(text) = options.right_axis_label.as_ref().map(ArgText::parse_str) {
             // Compatibility: the right label is centred 10 pixels right of
             // the right axis room, and turned by its own angle.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-111.
@@ -1145,7 +1160,7 @@ impl Builder<'_> {
         let (width, height, ascent) = match &line {
             Some(line) => (line.width, line.height, line.ascent),
             None => (
-                face.width(text, size, 0.0, 0.0),
+                text_width(&face, text, size, 0.0, 0.0),
                 face.ascent(size) + face.descent(size),
                 face.ascent(size),
             ),
@@ -1169,7 +1184,13 @@ impl Builder<'_> {
 
     /// SV-25.
     fn title(&mut self, width: f64) {
-        let Some(text) = self.options.title.clone().filter(|text| !text.is_empty()) else {
+        let Some(text) = self
+            .options
+            .title
+            .as_ref()
+            .map(|text| text.parse_str().to_owned())
+            .filter(|text| !text.is_empty())
+        else {
             // Compatibility: an empty title is laid out too, and shows
             // nothing.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-138.
@@ -1194,7 +1215,7 @@ impl Builder<'_> {
             self.runs(&line, start, Orientation::Upright, self.palette.font);
             return;
         }
-        let text_width = face.width(&text, size, 0.0, 0.0);
+        let text_width = text_width(&face, &text, size, 0.0, 0.0);
         let x = middle - (text_width / 2.0).floor();
         let y = top + face.ascent(size);
         self.text(
@@ -1233,7 +1254,8 @@ impl Builder<'_> {
         if let Some(text) = self
             .options
             .watermark
-            .clone()
+            .as_ref()
+            .map(|text| text.parse_str().to_owned())
             .filter(|text| !text.is_empty())
         {
             let font = self.faces.watermark_font.clone();
@@ -1246,7 +1268,7 @@ impl Builder<'_> {
                 );
                 self.runs(&line, start, Orientation::Upright, color);
             } else {
-                let text_width = face.width(&text, size, 0.0, 0.0);
+                let text_width = text_width(&face, &text, size, 0.0, 0.0);
                 let x = middle - (text_width / 2.0).floor();
                 let y = bottom - face.descent(size);
                 self.text(&text, &face, size, (x, y), Orientation::Upright, color);
@@ -1369,7 +1391,11 @@ impl Builder<'_> {
         // every advance in the monospaced default face).
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-26
         // (33 macOS faces at 8 points).
-        let advance = face.advances("o", size).first().copied().unwrap_or(0.0);
+        let advance = face
+            .advances_text("o", size)
+            .first()
+            .copied()
+            .unwrap_or(0.0);
         let font = self.faces.legend_font.clone();
         let stops = (self.tab, (2.0 * size).floor());
         for item in placed {
@@ -1392,7 +1418,7 @@ impl Builder<'_> {
                 let mut start = 0;
                 for part in shown.split('\t') {
                     let pen = item.left
-                        + face.width(&shown[..start], size, self.tab, (2.0 * size).floor());
+                        + text_width(&face, &shown[..start], size, self.tab, (2.0 * size).floor());
                     if !part.is_empty() {
                         self.text(
                             part,

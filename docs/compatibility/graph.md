@@ -2098,8 +2098,7 @@ as `ds=`, is cut to its first 19 bytes and compared with the fetched names
 (`fetch.md` FE-12), so `DEF:x=f.rrd:abcdefghijklmnopqrsXYZ:AVERAGE` reads
 a source named `abcdefghijklmnopqrs`. A name that matches none fails with
 `ERROR: No DS called '<first 19 bytes>' in '<file>'`. A cut inside a UTF-8
-character prints U+FFFD in Rondi where RRDtool prints the raw byte
-(`COMPATIBILITY_DEFECTS.md` RD-028).
+character leaves the bytes before it (GR-126).
 
 **GR-115** (bb; compat). The FETCH reply of GR-37 as the client reads
 it. Each line is read as bytes up to its line end or its first NUL
@@ -2165,6 +2164,99 @@ tests in `crates/rondi-cli/src/graph_daemon.rs`,
 `crates/rondi-cli/tests/rrdcached_fallback.rs`, `unaligned_daemon_rows`
 in `crates/rondi/src/graph/data.rs`, `series_values_by_time` in
 `crates/rondi/src/graph/mod.rs`).
+
+**GR-126** (bb; compat). Argument bytes. The words of `graph`, `graphv`
+and `xport` are byte strings: nothing converts them to text where they are
+compared, opened as files or quoted in a message.
+
+- A DEF's data source name (GR-113) is compared by its bytes with the first
+  19 bytes of each name in the file, and the file may hold 20 bytes with no
+  NUL. A DEF naming `\xfe\xff` does not read a source stored as `\xff\xfe`; a
+  name of two U+FFFD characters does not read it either; a source stored as
+  20 bytes of `\xff` is read by 20 or by 19 bytes of `\xff`. The message of a
+  name that matches none quotes the first 19 bytes, which may end inside a
+  character: `abcdefghijklmnopqr` followed by `\xc3\xa9` quotes
+  `abcdefghijklmnopqr\xc3`.
+- The file of a DEF and the output file are opened by their bytes, so a name
+  with an invalid byte and the same name with U+FFFD are two files.
+  `ERROR: opening '<name>': <system error>` quotes the whole name as given
+  (a name of 300 `\xff` is quoted in full). The `%s` of `--imginfo` is the
+  output name's bytes. A host whose file system refuses such names (APFS
+  accepts only UTF-8) fails to open or to write them like any other name.
+- A message about a DEF's file that is not an `opening` failure
+  (`mmaping file '<name>': Invalid argument` for an empty file, `'<name>' is
+  not an RRD file`) names the file by its bytes too: a file named `f` and
+  U+10FFFF, a file named `f` and the byte `\xff`, and one named `f` and
+  U+FFFD are three names.
+- A message that quotes an argument quotes its bytes: an unknown vname, an
+  element, a function, a CF, a `step=` or `reduce=` value, a number, a
+  `--legend-position`, `--font-render-mode`, `-a`, `--units`,
+  `--slope-mode`, `-u` and `--tabwidth` value, and the other texts the
+  neighbouring rules list. The cut of a message to 4095 bytes (CLI-35) counts
+  bytes.
+- A long option name that no table holds is quoted in a message cut to 47
+  bytes, which may end inside a character, so the closing quote is kept only
+  when the cut leaves room for it. The cut counts the bytes of the name, not
+  characters.
+- The address of `--daemon` and of a DEF's `daemon=` is quoted as given
+  (`malformed address: [\xff`, `garbage after address: \xff`), and the file
+  name a DEF asks the daemon for goes out as its bytes in the `FETCH` line.
+- A character is text even when it is U+10FF80 to U+10FFFF, the range an
+  implementation may be tempted to borrow for bytes: such a character in a
+  legend, a vname, a data source name, a PRINT format, a title or an option
+  name behaves as any other, and two of them count as two characters.
+- Not covered: the high bytes `graph` and `graphv` accept as short option
+  letters, and the byte an unknown short option reports (Rondi reports the
+  first byte of the character it was given, `\xf4` for any invalid byte); the
+  first-byte doubling of `unparsable time` messages; pipe mode, where words
+  are read as text; rrdcached commands other than `FETCH`; the file name
+  `create` writes; the messages about the contents of a file named with such
+  bytes (`'<name>' is not an RRD file`); the 255-byte limit on a vname; and
+  the `debug=` block of `graph`. The last two are separate gaps that this
+  entry did not cause.
+
+**GR-127** (bb; compat). Output text. The `legend[n]` lines of `graphv`,
+PRINT lines, the `image_info` line, and the legend, `print`, `gprint` and
+rule entries of the XML and JSON of `xport` are written as the bytes they
+were given: nothing is replaced, escaped or transcoded. JSON escapes only
+as GR-107 says, XML nothing, and a byte of 0x80 or more is written as it is
+in both. Valid UTF-8 is unchanged.
+
+- A legend's text is cut to 200 bytes, and then the two spaces of the colour
+  box go before it, so the legend of a drawing element holds up to 202
+  bytes. The cut can end inside a character: `a` followed by 101 `\xc3\xa9`
+  ends in `\xc3`. A character in the range of U+10FF80 to U+10FFFF counts
+  as the four bytes it has, so the cut can end inside it too.
+- A numeric GPRINT keeps the first 197 bytes of its text (`format-strings.md`), which can
+  also end inside a character.
+- The literal text of a `strftime`, `valstrftime`, `duration` or
+  `valduration` format is written as given, including bytes that are not
+  UTF-8; the conversions fill in only their own fields.
+
+**GR-128** (bb; compat). Format strings. A PRINT or GPRINT value format, a
+`--left-axis-format`, a `--right-axis-format` and an `--imginfo` format that
+holds a byte that is not part of a UTF-8 character does not match the
+pattern of its rule, whatever else it holds:
+`ERROR: invalid format string '<format as given>' (should match '<pattern>')`.
+The error comes where a format with another fault would: a PRINT or GPRINT
+when the item is formatted, an axis format with the options, and an
+`--imginfo` format after the image is written. `xport` reports
+`bad format for PRINT in "<format as given>'` for such a PRINT or GPRINT.
+Non-ASCII text that is valid UTF-8 is accepted, including U+10FF80 to
+U+10FFFF. A format the 200-byte cut ends inside a character is refused like
+any other with an invalid byte.
+
+**GR-129** (bb; compat). Drawn text. Titles, labels, the watermark, legends
+and the labels of `--x-grid` never fail on a byte that is not part of a UTF-8
+character: each such byte is drawn as one U+FFFD, so a truncated sequence of
+n bytes draws n of them (`\xe2\x82` draws two, `\xf0\x9f\x98` three, an
+encoded surrogate three). The layout measures the replaced text. A character
+in U+10FF80 to U+10FFFF is one glyph, as any other; RRDtool draws such a
+character as a box of its code point, which Rondi does not (RD-029). Under
+`--pango-markup` text with such a byte is a markup error and is drawn as
+SV-138 describes. RRDtool also writes one warning per drawn text on standard
+error; Rondi does not. The valid encodings of U+FFFE and U+FFFF are drawn as
+themselves by RRDtool and as U+FFFD by Rondi (open).
 
 ## 13. Limits
 

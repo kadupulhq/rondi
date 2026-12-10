@@ -5,6 +5,7 @@ use super::{
     Cf, DaemonHook, DaemonRead, DaemonRequest, DefSpec, Element, Graph, Kind, Offset, Series,
     VdefValue,
 };
+use crate::ArgText;
 use crate::StoreError;
 use crate::rpn::{Evaluator, Row, Source};
 use crate::rrd_binary::rrd_nan;
@@ -23,7 +24,7 @@ pub struct Export {
     pub start: i64,
     pub end: i64,
     pub step: u64,
-    pub legends: Vec<String>,
+    pub legends: Vec<ArgText>,
     /// The number of rows.
     pub rows: usize,
     /// The element each column reads.
@@ -113,13 +114,13 @@ enum ReadError {
 /// its file (GR-98).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ReuseKey {
-    file: String,
+    file: ArgText,
     cf: Cf,
     reduce: Cf,
     start: u32,
     end: u32,
     step: u64,
-    daemon: Option<String>,
+    daemon: Option<ArgText>,
 }
 
 impl ReuseKey {
@@ -130,7 +131,7 @@ impl ReuseKey {
     // later one looks with the step it asks for.
     // Provenance: black-box compatibility test (graph_engine_parity fetch
     // reuse, probes of each part of the key).
-    fn new(def: &DefSpec, step: u64, daemon: Option<&String>) -> Self {
+    fn new(def: &DefSpec, step: u64, daemon: Option<&ArgText>) -> Self {
         Self {
             file: def.file.clone(),
             cf: def.cf,
@@ -165,7 +166,7 @@ enum Origin {
 struct Rows {
     start: i64,
     step: u64,
-    columns: Vec<(String, Option<Vec<f64>>)>,
+    columns: Vec<(ArgText, Option<Vec<f64>>)>,
 }
 
 impl Rows {
@@ -226,7 +227,7 @@ pub(super) fn fetch(graph: &mut Graph, daemon: DaemonHook<'_>) -> Result<(), Sto
                 (spec, outcome, None)
             }
             None => match &address {
-                Some(address) if !def.file.starts_with(CALLBACK_PREFIX) => {
+                Some(address) if !def.file.parse_str().starts_with(CALLBACK_PREFIX) => {
                     // The data sources of the later DEFs that may reuse this
                     // fetch are kept from the same reply.
                     let mut names = vec![def.ds.clone()];
@@ -238,7 +239,7 @@ pub(super) fn fetch(graph: &mut Graph, daemon: DaemonHook<'_>) -> Result<(), Sto
                             names.push(later.ds.clone());
                         }
                     }
-                    let wanted_ds: Vec<&str> = names.iter().map(String::as_str).collect();
+                    let wanted_ds: Vec<&ArgText> = names.iter().collect();
                     let request = DaemonRequest {
                         address,
                         file: &def.file,
@@ -270,7 +271,7 @@ pub(super) fn fetch(graph: &mut Graph, daemon: DaemonHook<'_>) -> Result<(), Sto
                             (def.clone(), outcome, Some(Origin::Daemon(Ok(rows))))
                         }
                         Ok(DaemonRead::Unreachable(message)) => {
-                            graph.pending_error = Some(message.into_bytes());
+                            graph.pending_error = Some(message);
                             let outcome = read(&def, &mut graph.pending_error);
                             (def.clone(), outcome, Some(Origin::File))
                         }
@@ -332,7 +333,7 @@ fn missing_allowed(graph: &Graph, error: &StoreError) -> bool {
 // it again; a later DEF whose file cannot be read under -Z clears it.
 // Provenance: black-box; docs/compatibility/graph.md GR-123.
 fn read(def: &DefSpec, pending: &mut Option<Vec<u8>>) -> Result<Series, ReadError> {
-    if def.file.starts_with(CALLBACK_PREFIX) {
+    if def.file.parse_str().starts_with(CALLBACK_PREFIX) {
         // Compatibility: such names are never opened or sent to a daemon.
         // Provenance: black-box compatibility test (graph_data_differential
         // print formatters, probes with --daemon).
@@ -344,12 +345,12 @@ fn read(def: &DefSpec, pending: &mut Option<Vec<u8>>) -> Result<Series, ReadErro
     }
     // A zero image step (a window shorter than the width) asks for 1 s.
     let fetched = fetch_rrd_column(
-        std::path::Path::new(&def.file),
+        &def.file,
         def.cf.name(),
         def.start,
         def.end,
         def.fetch_step.max(1),
-        &def.ds,
+        &def.ds.to_bytes(),
     )
     .map_err(ReadError::File)?;
     if let Some(message) = fetched.consolidation_name_error {
@@ -358,7 +359,8 @@ fn read(def: &DefSpec, pending: &mut Option<Vec<u8>>) -> Result<Series, ReadErro
     let values = fetched.values.ok_or_else(|| {
         ReadError::DataSource(StoreError::Rrd(format!(
             "No DS called '{}' in '{}'",
-            def.ds, def.file
+            def.ds.parse_str(),
+            def.file.parse_str()
         )))
     })?;
     Ok(Series {
@@ -379,7 +381,8 @@ fn fetched(
     let mut values = values.ok_or_else(|| {
         ReadError::DataSource(StoreError::Rrd(format!(
             "No DS called '{}' in '{}'",
-            def.ds, def.file
+            def.ds.parse_str(),
+            def.file.parse_str()
         )))
     })?;
     // Every unknown value reads as the one NaN the graph code uses.
@@ -769,14 +772,14 @@ mod tests {
     const T: i64 = 1_000_000_200;
 
     fn times(
-        start: Option<&str>,
-        end: Option<&str>,
+        start: Option<&ArgText>,
+        end: Option<&ArgText>,
         image_start: i64,
         image_end: i64,
-    ) -> Result<(i64, i64), String> {
-        let parse = |text: Option<&str>, default| {
+    ) -> Result<(i64, i64), ArgText> {
+        let parse = |text: Option<&ArgText>, default| {
             text.map_or(Ok(default), |text| {
-                text.parse().map_err(|_| text.to_owned())
+                text.parse_str().parse().map_err(|_| text.clone())
             })
         };
         Ok((parse(start, image_start)?, parse(end, image_end)?))
@@ -784,7 +787,10 @@ mod tests {
 
     fn graph(elements: &[&str]) -> Graph {
         let mut graph = Graph::new(T, T + 1200, 300);
-        let args: Vec<String> = elements.iter().map(|text| (*text).to_owned()).collect();
+        let args: Vec<ArgText> = elements
+            .iter()
+            .map(|text| ArgText::from_text(text))
+            .collect();
         graph.parse_elements(&args, &times).unwrap();
         graph
     }
@@ -856,12 +862,12 @@ mod tests {
     #[test]
     fn each_def_starts_after_1980() {
         let mut graph = Graph::new(T, T + 1200, 300);
-        let early = ["DEF:a=f.rrd:x:AVERAGE:start=315359999".to_owned()];
+        let early = [ArgText::from_text("DEF:a=f.rrd:x:AVERAGE:start=315359999")];
         assert_eq!(
             graph.parse_elements(&early, &times).unwrap_err().0,
             "the first entry to fetch should be after 1980 (315359999)"
         );
-        let earliest = ["DEF:a=f.rrd:x:AVERAGE:start=315360000".to_owned()];
+        let earliest = [ArgText::from_text("DEF:a=f.rrd:x:AVERAGE:start=315360000")];
         assert!(graph.parse_elements(&earliest, &times).is_ok());
     }
 
@@ -916,7 +922,7 @@ mod tests {
         graph.daemon = Some("unix:/nowhere".into());
         let mut calls = Vec::new();
         let mut hook = |request: &DaemonRequest<'_>| {
-            calls.push((request.address.to_owned(), request.file.to_owned()));
+            calls.push((request.address.clone(), request.file.clone()));
             Err(StoreError::Rrd("fetch refused".into()))
         };
         assert_eq!(
@@ -941,14 +947,19 @@ mod tests {
         let mut hook = |request: &DaemonRequest<'_>| {
             requests.push(format!(
                 "{} {} {} {} {} {}",
-                request.address,
-                request.file,
+                request.address.parse_str(),
+                request.file.parse_str(),
                 request.cf,
                 request.start,
                 request.end,
-                request.ds.join(",")
+                request
+                    .ds
+                    .iter()
+                    .map(|name| name.parse_str())
+                    .collect::<Vec<_>>()
+                    .join(",")
             ));
-            match request.file {
+            match request.file.parse_str() {
                 "gone.rrd" => Err(StoreError::Rrd("rrdcached@unix:/d: gone".into())),
                 _ => Ok(DaemonRead::Fetched {
                     start: T - 60,
@@ -1041,7 +1052,7 @@ mod tests {
         let mut graph = graph(&[&format!("DEF:a={file}:x:AVERAGE")]);
         graph.daemon = Some("unix:/nowhere".into());
         let mut hook =
-            |_: &DaemonRequest<'_>| Ok(DaemonRead::Unreachable("Unable to connect".into()));
+            |_: &DaemonRequest<'_>| Ok(DaemonRead::Unreachable(b"Unable to connect".to_vec()));
         graph.fetch(&mut hook).unwrap();
         assert!(!graph.elements[0].series.values.is_empty());
         assert_eq!(

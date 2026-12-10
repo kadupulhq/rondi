@@ -8,9 +8,10 @@
 
 use std::ffi::{CStr, CString};
 
+use rondi::ArgText;
 use rondi::format_value::{
-    DurationError, NumberSpec, PrintFormat, Printer, UnitScale, format_duration, host_number,
-    missing_time_text, printf_number,
+    DurationError, InvalidPrintFormat, NumberSpec, PrintFormat, Printer, UnitScale,
+    format_duration_bytes, host_number, missing_time_bytes, printf_number,
 };
 use rondi::graph::{Graph, Kind, ValueFormatter};
 
@@ -99,7 +100,7 @@ pub(crate) fn format_print_items(
                 else {
                     return Ok(PrintOutcome::Abandoned);
                 };
-                let text = String::from_utf8_lossy(&text).into_owned();
+                let text = ArgText::from_bytes(&text);
                 if kind == Kind::Print {
                     report.print(text);
                 } else {
@@ -139,11 +140,15 @@ fn print_item_text(
     let kind = im.elements[index].kind;
     let value = im.print_value(index);
     let element = &im.elements[index];
+    // Compatibility: the format is used as the bytes it holds, in every
+    // kind of item, and the text keeps them.
+    // Provenance: black-box; docs/compatibility/graph.md GR-127.
+    let format_bytes = element.format.to_bytes();
     if element.strftime {
         return Ok(Some(if missing_time {
-            missing_time_text(&element.format)
+            missing_time_bytes(&format_bytes)
         } else {
-            strftime_bytes(&element.format, shown_time, STRFTIME_CAPACITY)
+            strftime_bytes(&format_bytes, shown_time, STRFTIME_CAPACITY)
         }));
     }
     let text = match element.formatter {
@@ -153,18 +158,20 @@ fn print_item_text(
             } else {
                 MOST_GPRINT_DIGITS
             };
-            timestamp_text(&element.format, value, decimal_point, limit)
+            timestamp_text(&format_bytes, value, decimal_point, limit)
         }
-        ValueFormatter::Duration => match format_duration(&element.format, value, decimal_point) {
-            Ok(text) => text,
-            Err(DurationError::TooLong) => return Ok(None),
-            Err(error) => return Err(error.to_string().into()),
-        },
+        ValueFormatter::Duration => {
+            match format_duration_bytes(&format_bytes, value, decimal_point) {
+                Ok(text) => text,
+                Err(DurationError::TooLong) => return Ok(None),
+                Err(error) => return Err(error.to_string().into()),
+            }
+        }
         ValueFormatter::Numeric => {
-            let format = PrintFormat::parse(&element.format)?;
+            let format = checked_print_format(&element.format)?;
             let printer = Printer::Host { decimal_point };
             let field = format.render(value, scale, printer).field;
-            im.elements[index].format = format.field().to_owned();
+            im.elements[index].format = ArgText::from_text(format.field());
             numeric_text(kind, &field, format.field())?
         }
     };
@@ -180,9 +187,9 @@ fn numeric_text(
     let mut text = Vec::new();
     if kind == Kind::Print {
         if field.len() > MOST_PRINT_BYTES {
-            return Err(format!(
+            return Err(carried(&format!(
                 "PRINT format '{format}' produces more than {MOST_PRINT_BYTES} bytes"
-            )
+            ))
             .into());
         }
         field.write_prefix(&mut text, MOST_PRINT_BYTES);
@@ -197,28 +204,54 @@ fn numeric_text(
 /// so a later graph pass over the same item scales afresh.
 pub(crate) fn xport_print_text(
     value: f64,
-    format: &mut String,
+    format: &mut ArgText,
     scale: &mut UnitScale,
-) -> Result<String, Box<dyn std::error::Error>> {
-    let parsed = PrintFormat::parse(format)?;
-    *format = parsed.field().to_owned();
+) -> Result<ArgText, Box<dyn std::error::Error>> {
+    let parsed = checked_print_format(format)?;
+    *format = ArgText::from_text(parsed.field());
     let text = parsed.render(value, scale, Printer::Scaled);
     if text.field.len() > MOST_PRINT_BYTES {
-        return Err(
-            format!("PRINT format '{format}' produces more than {MOST_PRINT_BYTES} bytes").into(),
-        );
+        return Err(carried(&format!(
+            "PRINT format '{}' produces more than {MOST_PRINT_BYTES} bytes",
+            parsed.field()
+        ))
+        .into());
     }
     let mut bytes = Vec::new();
     text.field.write_prefix(&mut bytes, MOST_PRINT_BYTES);
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(ArgText::from_bytes(&bytes))
+}
+
+/// A message made of genuine text, as the argument text a command that
+/// reads bytes fails with: such a message is turned back into the bytes it
+/// carries, so a character that is a spelling of a byte is spelled again.
+pub(crate) fn carried(message: &str) -> String {
+    ArgText::from_text(message).parse_str().to_owned()
+}
+
+/// Checks a PRINT or GPRINT value format, which also has to be UTF-8.
+// Compatibility: a format with a byte that is not part of a UTF-8
+// character does not match the format pattern, whatever else it holds, and
+// the error quotes it as it was given.
+// Provenance: black-box; docs/compatibility/graph.md GR-128.
+pub(crate) fn checked_print_format(
+    format: &ArgText,
+) -> Result<PrintFormat, Box<dyn std::error::Error>> {
+    if let Some(text) = format.as_utf8() {
+        return PrintFormat::parse(&text).map_err(|error| carried(&error.to_string()).into());
+    }
+    Err(InvalidPrintFormat {
+        field: format.parse_str().replacen("%S", "%s", 1),
+    }
+    .into())
 }
 
 /// `:valstrftime`: the value is a UTC time in seconds, truncated towards
 /// zero (FS-31, FS-32). A value printed as digits keeps at most `limit`
 /// bytes.
-fn timestamp_text(format: &str, value: f64, decimal_point: &str, limit: u64) -> Vec<u8> {
+fn timestamp_text(format: &[u8], value: f64, decimal_point: &str, limit: u64) -> Vec<u8> {
     let format = if format.is_empty() {
-        DEFAULT_TIMESTAMP_FORMAT
+        DEFAULT_TIMESTAMP_FORMAT.as_bytes()
     } else {
         format
     };
@@ -285,14 +318,19 @@ pub(crate) fn utc_tm(time: i64) -> libc::tm {
 /// what it wrote in the buffer. RRDtool prints that partial text, so this
 /// returns it too: the first `capacity` bytes on macOS, the complete
 /// conversions that fit in `capacity - 1` bytes on glibc (FS-34).
-pub(crate) fn strftime_bytes(format: &str, tm: &libc::tm, capacity: usize) -> Vec<u8> {
-    if capacity == 0 || format.as_bytes().contains(&0) {
+pub(crate) fn strftime_bytes(format: &[u8], tm: &libc::tm, capacity: usize) -> Vec<u8> {
+    if capacity == 0 || format.contains(&0) {
         return Vec::new();
     }
     let time_locale = super::i18n::time_locale();
     if time_locale != rondi::TimeLocale::En && os_lc_time_is_posix() {
         let dt = tm_to_datetime_parts(tm);
-        return rondi::locale::format_strftime_bytes(format, &dt, time_locale, capacity);
+        return rondi::locale::format_strftime_bytes(
+            &String::from_utf8_lossy(format),
+            &dt,
+            time_locale,
+            capacity,
+        );
     }
     let Ok(format) = CString::new(format) else {
         return Vec::new();
@@ -362,9 +400,10 @@ fn tm_to_datetime_parts(tm: &libc::tm) -> rondi::locale::DateTimeParts {
     }
 }
 
-/// [`strftime_bytes`] as text, with invalid UTF-8 replaced.
-pub(crate) fn strftime_text(format: &str, tm: &libc::tm, capacity: usize) -> String {
-    String::from_utf8_lossy(&strftime_bytes(format, tm, capacity)).into_owned()
+/// [`strftime_bytes`] as argument text, which keeps bytes that are not
+/// UTF-8.
+pub(crate) fn strftime_text(format: &ArgText, tm: &libc::tm, capacity: usize) -> ArgText {
+    ArgText::from_bytes(&strftime_bytes(&format.to_bytes(), tm, capacity))
 }
 
 /// The decimal point of the current numeric locale.
@@ -397,33 +436,33 @@ mod tests {
     #[test]
     fn strftime_keeps_partial_text_when_full() {
         let tm = utc_tm(1_000_000_000);
-        assert_eq!(strftime_bytes("%Y-%m-%d", &tm, 200), b"2001-09-09");
-        assert_eq!(strftime_bytes("", &tm, 200), b"");
+        assert_eq!(strftime_bytes(b"%Y-%m-%d", &tm, 200), b"2001-09-09");
+        assert_eq!(strftime_bytes(b"", &tm, 200), b"");
         let long = "%Y".repeat(60);
-        let text = strftime_bytes(&long, &tm, 200);
+        let text = strftime_bytes(long.as_bytes(), &tm, 200);
         if cfg!(target_os = "macos") {
             assert_eq!(text.len(), 200);
         } else {
             assert_eq!(text.len(), 196);
         }
         assert!(text.iter().all(|byte| b"2001".contains(byte)));
-        assert_eq!(strftime_bytes("a\0b", &tm, 200), b"");
+        assert_eq!(strftime_bytes(b"a\0b", &tm, 200), b"");
     }
 
     #[test]
     fn timestamps_truncate_towards_zero() {
-        assert_eq!(timestamp_text("%H:%M:%S", 1.9, ".", 64), b"00:00:01");
-        assert_eq!(timestamp_text("", 0.0, ".", 64), b"1970-01-01 00:00:00");
-        assert_eq!(timestamp_text("%Y", -1.0, ".", 64), b"1969");
+        assert_eq!(timestamp_text(b"%H:%M:%S", 1.9, ".", 64), b"00:00:01");
+        assert_eq!(timestamp_text(b"", 0.0, ".", 64), b"1970-01-01 00:00:00");
+        assert_eq!(timestamp_text(b"%Y", -1.0, ".", 64), b"1969");
         assert_eq!(
-            timestamp_text("x%Y", 1e20, ".", 64),
+            timestamp_text(b"x%Y", 1e20, ".", 64),
             b"100000000000000000000"
         );
         assert_eq!(
-            timestamp_text("%Y", -1e20, ".", 64),
+            timestamp_text(b"%Y", -1e20, ".", 64),
             b"-100000000000000000000"
         );
-        assert_eq!(timestamp_text("%Y", f64::INFINITY, ".", 64), b"inf");
-        assert_eq!(timestamp_text("%Y", 1e300, ".", 199).len(), 199);
+        assert_eq!(timestamp_text(b"%Y", f64::INFINITY, ".", 64), b"inf");
+        assert_eq!(timestamp_text(b"%Y", 1e300, ".", 199).len(), 199);
     }
 }

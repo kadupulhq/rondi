@@ -137,7 +137,7 @@ impl<R: BufRead> Reply<'_, R> {
 // tabs that follow the number. A line without a number fails with the
 // client's internal error.
 // Provenance: black-box; docs/compatibility/graph.md GR-115.
-fn status_count(line: &[u8], address: &str) -> Result<i64, Box<dyn Error>> {
+fn status_count(line: &[u8], address: &[u8]) -> Result<i64, Box<dyn Error>> {
     let Some((status, end)) = leading_integer(line) else {
         return Err("request: internal error while talking to rrdcached".into());
     };
@@ -150,7 +150,7 @@ fn status_count(line: &[u8], address: &str) -> Result<i64, Box<dyn Error>> {
             .position(|byte| !matches!(byte, b' ' | b'\t'))
             .unwrap_or(message.len())..];
         return Err(Box::new(Refusal(
-            [format!("rrdcached@{address}: ").as_bytes(), message].concat(),
+            [b"rrdcached@".as_slice(), address, b": ", message].concat(),
         )));
     }
     Ok(status)
@@ -161,8 +161,8 @@ fn status_count(line: &[u8], address: &str) -> Result<i64, Box<dyn Error>> {
 /// actually sent, whatever the headers announce.
 pub(crate) fn read_fetch_reply<R: BufRead>(
     reader: &mut R,
-    address: &str,
-    ds: &[&str],
+    address: &[u8],
+    ds: &[&[u8]],
 ) -> Result<DaemonRead, Box<dyn Error>> {
     let mut status = Vec::new();
     if read_bounded_bytes(reader, &mut status, MAX_LINE_BYTES)? == 0 {
@@ -208,11 +208,7 @@ pub(crate) fn read_fetch_reply<R: BufRead>(
     // Provenance: black-box; docs/compatibility/graph.md GR-115.
     let wanted: Vec<Option<usize>> = ds
         .iter()
-        .map(|ds| {
-            names[..count]
-                .iter()
-                .rposition(|name| *name == ds.as_bytes())
-        })
+        .map(|ds| names[..count].iter().rposition(|name| name == ds))
         .collect();
     // Compatibility: a step that is negative or wider than the window
     // gives no rows, which is refused after the names are read and before
@@ -281,7 +277,8 @@ mod tests {
     use super::*;
 
     fn read(reply: &str, ds: &str) -> Result<DaemonRead, String> {
-        read_fetch_reply(&mut reply.as_bytes(), "unix:s", &[ds]).map_err(|error| error.to_string())
+        read_fetch_reply(&mut reply.as_bytes(), b"unix:s", &[ds.as_bytes()])
+            .map_err(|error| error.to_string())
     }
 
     fn column(reply: &str, ds: &str) -> Vec<f64> {
@@ -300,7 +297,7 @@ mod tests {
         assert_eq!(values[0], 10.0);
         assert!(values[1].is_nan());
         assert_eq!(values[2], f64::NEG_INFINITY);
-        let both = read_fetch_reply(&mut reply.as_bytes(), "unix:s", &["z", "x", "y"]);
+        let both = read_fetch_reply(&mut reply.as_bytes(), b"unix:s", &[b"z", b"x", b"y"]);
         let Ok(DaemonRead::Fetched {
             start,
             step,
@@ -316,7 +313,7 @@ mod tests {
 
     /// The bytes of the error that the reply `reply` gives.
     fn error_bytes(reply: &[u8]) -> Vec<u8> {
-        let error = read_fetch_reply(&mut &reply[..], "unix:s", &["y"]).unwrap_err();
+        let error = read_fetch_reply(&mut &reply[..], b"unix:s", &[b"y"]).unwrap_err();
         if let Some(refusal) = error.downcast_ref::<Refusal>() {
             refusal.0.clone()
         } else if let Some(raw) = error.downcast_ref::<RawMessage>() {

@@ -4,6 +4,7 @@ use super::fields::{Choice, Fields, Pair};
 use super::{
     Cf, DefSpec, Element, Graph, Kind, Offset, TextAlign, TimeResolver, ValueFormatter, VdefSpec,
 };
+use crate::ArgText;
 use crate::rpn::{Expression, RpnError};
 use crate::rrd_binary::rrd_nan;
 use crate::vdef::VdefFunction;
@@ -87,7 +88,7 @@ pub(super) fn parse(graph: &mut Graph, text: &str, times: TimeResolver<'_>) -> R
     }?;
     fields.finish()?;
     let mut element = element;
-    graph.debug.push_str(&std::mem::take(&mut element.debug));
+    graph.debug = graph.debug.joined(&std::mem::take(&mut element.debug));
     graph.elements.push(element);
     Ok(())
 }
@@ -191,7 +192,13 @@ fn def(graph: &Graph, fields: &mut Fields<'_>, times: TimeResolver<'_>, debug: i
     };
     let start = fields.named("start");
     let end = fields.named("end");
-    let (start, end) = times(start.as_deref(), end.as_deref(), graph.start, graph.end)?;
+    let (start, end) = times(
+        start.map(ArgText::from_pieces).as_ref(),
+        end.map(ArgText::from_pieces).as_ref(),
+        graph.start,
+        graph.end,
+    )
+    .map_err(|message| message.parse_str().to_owned())?;
     // Compatibility: each DEF's own start has the image start's lower
     // bound.
     // Provenance: black-box compatibility test (probes of `start=` below
@@ -221,16 +228,16 @@ fn def(graph: &Graph, fields: &mut Fields<'_>, times: TimeResolver<'_>, debug: i
     // with the fetched names, which a fetch also cuts there (graph.md
     // GR-113, fetch.md FE-12).
     // Provenance: black-box; graph.md GR-113.
-    let ds = crate::rrd_fetch::fetched_name(ds.as_bytes());
+    let ds = ArgText::from_pieces(ds).cut(crate::rrd_fetch::FETCHED_NAME_LEN);
     let cf_text = fields
         .value_or_next("cf")
         .ok_or_else(|| format!("No argument for definition of CF in {element_text}"))?;
     let cf = Cf::parse(&cf_text).ok_or_else(|| format!("bad CF: {cf_text}"))?;
     let daemon = daemon.filter(|address| !address.is_empty());
     let mut target = Element {
-        name: Some(name),
+        name: Some(ArgText::from_pieces(name)),
         def: Some(DefSpec {
-            file,
+            file: ArgText::from_pieces(file),
             ds,
             cf,
             reduce: reduce.unwrap_or(cf),
@@ -241,12 +248,12 @@ fn def(graph: &Graph, fields: &mut Fields<'_>, times: TimeResolver<'_>, debug: i
             // GR-47: a `step=` finer than the image step chooses the archive
             // but does not refine the result.
             step: fetch_step.max(graph.step),
-            daemon,
+            daemon: daemon.map(ArgText::from_pieces),
         }),
         ..element(Kind::Def)
     };
     if debug != 0 {
-        target.debug = def_debug_block(element_text, &target, reduce);
+        target.debug = ArgText::from_pieces(def_debug_block(element_text, &target, reduce));
     }
     Ok(target)
 }
@@ -260,15 +267,15 @@ fn def_debug_block(element_text: &str, target: &Element, reduce: Option<Cf>) -> 
     format!(
         "{rule}\nDEF   : {element_text}\nVNAME : {}\nRRD   : {}\nDS    : {}\nCF    : {}\n\
          START : ({})\nSTEP  : ({})\nEND   : ({})\nREDUCE: ({})\nDAEMON: {}\n{rule}\n",
-        target.name.as_deref().unwrap_or_default(),
-        def.file,
-        def.ds,
+        target.name.as_ref().map_or("", ArgText::parse_str),
+        def.file.parse_str(),
+        def.ds.parse_str(),
         cf_code(def.cf),
         def.start,
         def.fetch_step,
         def.end,
         reduce.map_or(0, cf_code),
-        def.daemon.as_deref().unwrap_or_default(),
+        def.daemon.as_ref().map_or("", ArgText::parse_str),
     )
 }
 
@@ -301,7 +308,7 @@ fn cdef(graph: &Graph, fields: &mut Fields<'_>) -> Parsed {
         return Err(RpnError::NoVariables.to_string());
     }
     Ok(Element {
-        name: Some(name),
+        name: Some(ArgText::from_pieces(name)),
         cdef: Some(expression),
         ..element(Kind::Cdef)
     })
@@ -330,7 +337,7 @@ fn vdef(graph: &Graph, fields: &mut Fields<'_>) -> Parsed {
     }
     let spec = vdef_function(function, &name)?;
     Ok(Element {
-        name: Some(name),
+        name: Some(ArgText::from_pieces(name)),
         source: Some(source),
         vdef_spec: Some(spec),
         ..element(Kind::Vdef)
@@ -561,7 +568,7 @@ fn xport(graph: &Graph, fields: &mut Fields<'_>, text: &str) -> Parsed {
     };
     Ok(Element {
         source,
-        legend: cut(legend),
+        legend: ArgText::from_pieces(cut(legend)),
         ..element(Kind::Xport)
     })
 }
@@ -628,7 +635,7 @@ fn print(graph: &Graph, fields: &mut Fields<'_>, kind: Kind) -> Parsed {
         .ok_or("No positional CF/FORMAT")?;
     Ok(Element {
         source: Some(source),
-        format: cut(format),
+        format: ArgText::from_pieces(cut(format)),
         strftime,
         formatter,
         cf,
@@ -644,7 +651,7 @@ fn comment(fields: &mut Fields<'_>) -> Parsed {
         .or_else(|| fields.next())
         .ok_or("No positional CF/FORMAT")?;
     Ok(Element {
-        legend: cut(text),
+        legend: ArgText::from_pieces(cut(text)),
         ..element(Kind::Comment)
     })
 }
@@ -744,23 +751,26 @@ fn parse_color(hex: &str) -> Option<[u8; 4]> {
     }
 }
 
-/// Text as stored: cut to [`MOST_TEXT_BYTES`] at a character boundary.
-fn cut(mut text: String) -> String {
-    if text.len() > MOST_TEXT_BYTES {
-        let mut end = MOST_TEXT_BYTES;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-    }
-    text
+/// Text as stored: cut to [`MOST_TEXT_BYTES`] bytes, inside a character
+/// where the cut falls there.
+// Compatibility: a legend longer than 200 bytes is cut at the 200th byte,
+// even inside a character; the rest of the character is not kept.
+// Provenance: black-box; docs/compatibility/graph.md GR-127.
+fn cut(text: String) -> String {
+    ArgText::from_pieces(text)
+        .cut(MOST_TEXT_BYTES)
+        .parse_str()
+        .to_owned()
 }
 
 /// The legend a drawing element shows: two spaces for the colour box and
 /// the text; nothing for an empty text or an invalid colour (GR-50, GR-66).
 fn drawing_legend(text: Option<String>, colors_valid: bool) -> String {
     match text {
-        Some(text) if colors_valid && !text.is_empty() => cut(format!("  {text}")),
+        // Compatibility: the text is cut to 200 bytes, then the two spaces
+        // of the colour box go before it.
+        // Provenance: black-box; docs/compatibility/graph.md GR-127.
+        Some(text) if colors_valid && !text.is_empty() => format!("  {}", cut(text)),
         _ => String::new(),
     }
 }
@@ -828,7 +838,7 @@ fn colored(target: &mut Element, colors: Colors, legend: Option<String>) {
         target.color = Some(first);
         target.color2 = second;
     }
-    target.legend = drawing_legend(legend, colors.is_ok());
+    target.legend = ArgText::from_pieces(drawing_legend(legend, colors.is_ok()));
 }
 
 /// The deprecated `STACK:<vname>[#color][:legend]` (GR-51).
@@ -916,7 +926,8 @@ mod tests {
 
     fn parse_all(args: &[&str]) -> Result<Graph, String> {
         let mut graph = Graph::new(1_000_000_000, 1_000_001_000, 10);
-        let times = |_: Option<&str>, _: Option<&str>, start: i64, end: i64| Ok((start, end));
+        let times =
+            |_: Option<&ArgText>, _: Option<&ArgText>, start: i64, end: i64| Ok((start, end));
         for arg in args {
             parse(&mut graph, arg, &times)?;
         }
@@ -975,8 +986,16 @@ mod tests {
         );
         let second = graph.elements[1].def.as_ref().unwrap();
         assert_eq!(second.reduce_given, Some(Cf::Failures));
-        assert!(graph.debug.contains("CF    : 5\n"), "{}", graph.debug);
-        assert!(graph.debug.contains("REDUCE: (8)\n"), "{}", graph.debug);
+        assert!(
+            graph.debug.parse_str().contains("CF    : 5\n"),
+            "{}",
+            graph.debug
+        );
+        assert!(
+            graph.debug.parse_str().contains("REDUCE: (8)\n"),
+            "{}",
+            graph.debug
+        );
         assert_eq!(error(&["DEF:x=f:x:seasonal"]), "bad CF: seasonal");
         assert_eq!(error(&["DEF:x=f:x:SEASONAL "]), "bad CF: SEASONAL ");
         assert_eq!(
@@ -1051,8 +1070,8 @@ mod tests {
         assert_eq!(area.color, Some([255, 0, 0, 255]));
         assert_eq!(area.gradient_height, 10.0);
         assert_eq!((stack.kind, stack.stack), (Kind::Area, true));
-        assert_eq!((tick.value, tick.legend.as_str()), (0.5, "  t"));
-        assert_eq!((constant.value, constant.legend.as_str()), (3.0, ""));
+        assert_eq!((tick.value, tick.legend.parse_str()), (0.5, "  t"));
+        assert_eq!((constant.value, constant.legend.parse_str()), (3.0, ""));
         assert_eq!(error(&["LINE1x#f00"]), "Bad line width: 1x#f00");
         assert_eq!(error(&["LINE1"]), "No positional VNAME");
         assert_eq!(error(&["LINE1:nope"]), "nope is not a vname nor a number");
@@ -1100,7 +1119,7 @@ mod tests {
         .unwrap();
         let elements = &graph.elements;
         assert_eq!(
-            (elements[2].source, elements[2].legend.as_str()),
+            (elements[2].source, elements[2].legend.parse_str()),
             (Some(1), "  a:b")
         );
         assert_eq!(elements[3].time, 1000);
@@ -1134,5 +1153,9 @@ mod tests {
             "'FOO' is not a valid function name in FOO:x"
         );
         assert_eq!(cut("é".repeat(150)).len(), 200);
+        assert_eq!(
+            ArgText::from_pieces(cut(format!("a{}", "é".repeat(150)))).byte_len(),
+            200
+        );
     }
 }

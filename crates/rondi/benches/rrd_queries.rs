@@ -61,8 +61,12 @@ impl Fixture {
     /// export steps, as `rrdtool xport` does after option parsing.
     fn calculate(&self, script: &[String]) -> (Graph, Export) {
         let mut image = Graph::new(self.start, self.end, 1);
-        let resolve = |_: Option<&str>, _: Option<&str>, start: i64, end: i64| Ok((start, end));
-        image.parse_elements(script, &resolve).unwrap();
+        let resolve = |_: Option<&rondi::ArgText>,
+                       _: Option<&rondi::ArgText>,
+                       start: i64,
+                       end: i64| { Ok((start, end)) };
+        let script: Vec<rondi::ArgText> = script.iter().map(|word| word.as_str().into()).collect();
+        image.parse_elements(&script, &resolve).unwrap();
         image
             .fetch(&mut |_| unreachable!("no DEF reads through a daemon"))
             .unwrap();
@@ -117,7 +121,12 @@ fn main() {
             let maximum = image
                 .elements
                 .iter()
-                .find(|element| element.name.as_deref() == Some("maximum"))
+                .find(|element| {
+                    element
+                        .name
+                        .as_ref()
+                        .is_some_and(|name| name.parse_str() == "maximum")
+                })
                 .unwrap();
             assert!(maximum.vdef.value.is_finite());
             harness.bench(&format!("graph_calc/{name}/{}", fixture.rows), || {

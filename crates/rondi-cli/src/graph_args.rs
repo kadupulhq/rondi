@@ -11,6 +11,7 @@ use std::error::Error;
 use super::cparse::{atoi, atol, rrd_strtodbl};
 use super::frontend::{OptionScanner, OptionSpec};
 use super::graph_grid::{Step, Unit, XSpec};
+use rondi::ArgText;
 use rondi::format_value::{DurationError, format_duration};
 use rondi::time::{TimeSpec, parse_time_spec, resolve_start_end};
 
@@ -317,8 +318,8 @@ impl AxisLabels {
 /// A parsed `graph` or `graphv` command line.
 #[derive(Clone, Debug)]
 pub(crate) struct GraphArgs {
-    pub(crate) output: String,
-    pub(crate) elements: Vec<String>,
+    pub(crate) output: ArgText,
+    pub(crate) elements: Vec<ArgText>,
     pub(crate) start: i64,
     pub(crate) end: i64,
     /// `--step` as `atoi` read it; 0 or less asks for nothing (GR-32).
@@ -326,22 +327,22 @@ pub(crate) struct GraphArgs {
     pub(crate) width: i64,
     pub(crate) height: i64,
     pub(crate) format: ImageFormat,
-    pub(crate) imginfo: Option<String>,
+    pub(crate) imginfo: Option<ArgText>,
     pub(crate) zoom: f64,
     pub(crate) lazy: bool,
     pub(crate) add_jsontime: bool,
-    pub(crate) daemon: Option<String>,
+    pub(crate) daemon: Option<ArgText>,
     pub(crate) utc: bool,
     pub(crate) base: u32,
     pub(crate) missing_as_nan: bool,
-    pub(crate) title: Option<String>,
-    pub(crate) vertical_label: Option<String>,
+    pub(crate) title: Option<ArgText>,
+    pub(crate) vertical_label: Option<ArgText>,
     pub(crate) vertical_label_angle: f64,
-    pub(crate) right_axis_label: Option<String>,
+    pub(crate) right_axis_label: Option<ArgText>,
     /// `--right-axis-label-angle`; it does not follow
     /// `--vertical-label-angle` (graph-svg.md SV-111).
     pub(crate) right_axis_label_angle: f64,
-    pub(crate) watermark: Option<String>,
+    pub(crate) watermark: Option<ArgText>,
     pub(crate) text_sizes: TextSizes,
     pub(crate) font_names: FontNames,
     pub(crate) colors: Vec<(ColorTag, [u8; 4])>,
@@ -366,11 +367,11 @@ pub(crate) struct GraphArgs {
     /// `--x-grid none` anywhere hides the x grid, whatever comes later.
     pub(crate) hide_x_grid: bool,
     /// The label format of the last full `--x-grid` spec (GR-86).
-    pub(crate) x_label_format: Option<String>,
+    pub(crate) x_label_format: Option<ArgText>,
     /// The last `--x-grid` spec (graph-svg.md SV-139).
     pub(crate) x_grid: Option<XSpec>,
     /// `--week-fmt` (graph-svg.md SV-101).
-    pub(crate) week_format: Option<String>,
+    pub(crate) week_format: Option<ArgText>,
     pub(crate) y_grid: Option<YGrid>,
     pub(crate) right_axis: Option<(f64, f64)>,
     /// `--right-axis-range min:max`; an empty or NaN side is unbounded.
@@ -402,7 +403,7 @@ pub(crate) enum YGrid {
 impl Default for GraphArgs {
     fn default() -> Self {
         Self {
-            output: String::new(),
+            output: ArgText::default(),
             elements: Vec::new(),
             start: 0,
             end: 0,
@@ -481,12 +482,12 @@ impl GraphArgs {
 /// A parsed `xport` command line.
 #[derive(Clone, Debug)]
 pub(crate) struct XportArgs {
-    pub(crate) elements: Vec<String>,
+    pub(crate) elements: Vec<ArgText>,
     pub(crate) start: i64,
     pub(crate) end: i64,
     pub(crate) step: i64,
     pub(crate) max_rows: i64,
-    pub(crate) daemon: Option<String>,
+    pub(crate) daemon: Option<ArgText>,
     pub(crate) json: bool,
     pub(crate) show_time: bool,
     pub(crate) enum_ds: bool,
@@ -607,8 +608,8 @@ pub(crate) fn parse_graph(args: &[String], now: i64) -> Result<GraphArgs, Failur
     }
     (parsed.start, parsed.end) = window.resolve()?;
     let mut words = scanner.into_operands().into_iter();
-    parsed.output = words.next().ok_or("missing filename")?;
-    parsed.elements = words.collect();
+    parsed.output = ArgText::from_pieces(words.next().ok_or("missing filename")?);
+    parsed.elements = words.map(ArgText::from_pieces).collect();
     Ok(parsed)
 }
 
@@ -621,8 +622,8 @@ fn apply_graph_option(
     match key {
         Opt::Start | Opt::End => window.set(key == Opt::Start, text)?,
         Opt::Step => parsed.step = i64::from(atoi(text)),
-        Opt::Title => parsed.title = Some(text.to_owned()),
-        Opt::VerticalLabel => parsed.vertical_label = Some(text.to_owned()),
+        Opt::Title => parsed.title = Some(ArgText::from_pieces(text.to_owned())),
+        Opt::VerticalLabel => parsed.vertical_label = Some(ArgText::from_pieces(text.to_owned())),
         Opt::VerticalLabelAngle => {
             parsed.vertical_label_angle = float_option("--vertical-label-angle", text)?;
         }
@@ -658,11 +659,11 @@ fn apply_graph_option(
         Opt::XGrid => match parse_x_grid(text)? {
             None => parsed.hide_x_grid = true,
             Some(spec) => {
-                parsed.x_label_format = Some(spec.format.clone());
+                parsed.x_label_format = Some(ArgText::from_pieces(spec.format.clone()));
                 parsed.x_grid = Some(spec);
             }
         },
-        Opt::WeekFormat => parsed.week_format = Some(text.to_owned()),
+        Opt::WeekFormat => parsed.week_format = Some(ArgText::from_pieces(text.to_owned())),
         Opt::YGrid => parsed.y_grid = Some(parse_y_grid(text)?),
         Opt::LeftFormatter => {
             parsed.left_labels.formatter =
@@ -684,7 +685,9 @@ fn apply_graph_option(
             parsed.si_units = true;
         }
         Opt::RightAxis => parsed.right_axis = Some(parse_right_axis(text)?),
-        Opt::RightAxisLabel => parsed.right_axis_label = Some(text.to_owned()),
+        Opt::RightAxisLabel => {
+            parsed.right_axis_label = Some(ArgText::from_pieces(text.to_owned()))
+        }
         Opt::RightAxisRange => parsed.right_axis_range = parse_right_axis_range(text)?,
         Opt::NoLegend => parsed.no_legend = true,
         Opt::ForceRulesLegend => parsed.force_rules_legend = true,
@@ -714,8 +717,8 @@ fn apply_graph_option(
             .ok_or_else(|| format!("unknown legend-position '{text}'"))?;
         }
         Opt::Lazy => parsed.lazy = true,
-        Opt::Daemon => parsed.daemon = Some(text.to_owned()),
-        Opt::ImgInfo => parsed.imginfo = Some(text.to_owned()),
+        Opt::Daemon => parsed.daemon = Some(ArgText::from_pieces(text.to_owned())),
+        Opt::ImgInfo => parsed.imginfo = Some(ArgText::from_pieces(text.to_owned())),
         Opt::Color => {
             let color = parse_color(text)?;
             parsed.colors.push(color);
@@ -757,7 +760,7 @@ fn apply_graph_option(
                 _ => return Err("the only sensible value for base apart from 1000 is 1024".into()),
             };
         }
-        Opt::Watermark => parsed.watermark = Some(text.to_owned()),
+        Opt::Watermark => parsed.watermark = Some(ArgText::from_pieces(text.to_owned())),
         Opt::MissingAsNan => parsed.missing_as_nan = true,
         Opt::AddJsonTime => parsed.add_jsontime = true,
         Opt::Utc => parsed.utc = true,
@@ -815,12 +818,16 @@ pub(crate) fn parse_xport(args: &[String], now: i64) -> Result<XportArgs, Failur
             Opt::Json => parsed.json = true,
             Opt::ShowTime => parsed.show_time = true,
             Opt::EnumDs => parsed.enum_ds = true,
-            Opt::Daemon => parsed.daemon = Some(text.to_owned()),
+            Opt::Daemon => parsed.daemon = Some(ArgText::from_pieces(text.to_owned())),
             other => unreachable!("graph option {other:?} in the xport table"),
         }
     }
     (parsed.start, parsed.end) = window.resolve()?;
-    parsed.elements = scanner.into_operands();
+    parsed.elements = scanner
+        .into_operands()
+        .into_iter()
+        .map(ArgText::from_pieces)
+        .collect();
     Ok(parsed)
 }
 
@@ -836,8 +843,14 @@ fn axis_formatter(text: &str) -> Option<AxisFormatter> {
 }
 
 /// FS-11: one floating-point conversion with an `l`, literal text and `%%`.
+// Compatibility: a format with a byte that is not part of a UTF-8
+// character does not match the pattern, and the error quotes it as given.
+// Provenance: black-box; docs/compatibility/graph.md GR-128.
 fn check_axis_format(format: &str) -> Result<(), Failure> {
-    if format.is_empty() || axis_format_shape(format.as_bytes()) {
+    if format.is_empty()
+        || (ArgText::from_pieces(format.to_owned()).as_utf8().is_some()
+            && axis_format_shape(format.as_bytes()))
+    {
         return Ok(());
     }
     Err(format!(
@@ -1284,10 +1297,10 @@ mod tests {
         assert_eq!((parsed.width, parsed.height), (300, 50));
         assert!(parsed.alt_autoscale && !parsed.alt_autoscale_min);
         assert_eq!(parsed.units_length, Some(4));
-        assert_eq!(parsed.x_label_format.as_deref(), Some("%H"));
+        assert_eq!(parsed.x_label_format, Some(ArgText::from("%H")));
         let sticky = graph(&["x", "-x", "MINUTE:1:MINUTE:5:MINUTE:5:0:%M", "-x", "none"]).unwrap();
         assert!(sticky.hide_x_grid);
-        assert_eq!(sticky.x_label_format.as_deref(), Some("%M"));
+        assert_eq!(sticky.x_label_format, Some(ArgText::from("%M")));
         assert_eq!(
             parsed.y_grid,
             Some(YGrid::Step {
@@ -1306,7 +1319,10 @@ mod tests {
         assert_eq!(parsed.legend_order, LegendOrder::BottomUpKeepComments);
         assert_eq!(parsed.format, ImageFormat::Data(DataFormat::Csv));
         assert_eq!(parsed.output, "out.png");
-        assert_eq!(parsed.elements, words(&["DEF:x=f.rrd:x:AVERAGE"]));
+        assert_eq!(
+            parsed.elements,
+            ["DEF:x=f.rrd:x:AVERAGE"].map(ArgText::from)
+        );
     }
 
     #[test]
@@ -1751,8 +1767,8 @@ mod tests {
         .unwrap();
         assert_eq!((parsed.max_rows, parsed.step), (50, 120));
         assert!(parsed.json && parsed.show_time && parsed.enum_ds);
-        assert_eq!(parsed.daemon.as_deref(), Some(""));
-        assert_eq!(parsed.elements, words(&["XPORT:x"]));
+        assert_eq!(parsed.daemon, Some(ArgText::default()));
+        assert_eq!(parsed.elements, [ArgText::from("XPORT:x")]);
         assert_eq!(parse(&["-m", "abc"]).unwrap_err(), "maxrows below 10 rows");
         assert_eq!(parse(&["-w", "5"]).unwrap_err(), "invalid option -- 'w'");
         assert_eq!(

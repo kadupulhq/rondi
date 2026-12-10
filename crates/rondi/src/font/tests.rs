@@ -109,9 +109,9 @@ fn a_valid_face_measures_and_draws() {
     assert!(!face.is_builtin());
     // 500 of 1000 units at 12 points (16.67 px per em) is 8 px; the
     // built-in face would give 10.
-    assert_eq!(face.advances("00 0", 12.0), vec![8.0; 4]);
+    assert_eq!(face.advances_text("00 0", 12.0), vec![8.0; 4]);
     assert_eq!(face.advance(12.0), 8.0);
-    assert_eq!(face.width("0\t0", 12.0, 32.0, 0.0), 40.0);
+    assert_eq!(face.width_text("0\t0", 12.0, 32.0, 0.0), 40.0);
     // 800 and 200 units are 13.3 and 3.3 px, each rounded up.
     assert_eq!(face.ascent(12.0), 14.0);
     assert_eq!(face.descent(12.0), 4.0);
@@ -140,7 +140,7 @@ fn the_builtin_face_has_the_published_metrics() {
         assert_eq!(face.advance(size), step, "advance at {size}");
         assert_eq!(face.line_height(size), height, "height at {size}");
     }
-    assert_eq!(face.advances("café", 8.0), vec![7.0; 4]);
+    assert_eq!(face.advances_text("café", 8.0), vec![7.0; 4]);
     assert_eq!(face.outline('A', 8.0), None);
 }
 
@@ -268,7 +268,10 @@ fn the_default_face_keeps_the_published_metrics() {
         size += 0.25;
     }
     let text = "Hlxgo café 0123\t<&>";
-    assert_eq!(face.advances(text, 8.0), builtin.advances(text, 8.0));
+    assert_eq!(
+        face.advances_text(text, 8.0),
+        builtin.advances_text(text, 8.0)
+    );
 }
 
 #[test]
@@ -299,7 +302,7 @@ fn truncated_and_garbage_fonts_fail_without_panicking() {
     for len in 0..font.len() {
         if let Ok(face) = Face::from_bytes(font[..len].to_vec(), 0) {
             // Whatever parsed must still measure and draw within limits.
-            let _ = face.advances("00", 8.0);
+            let _ = face.advances_text("00", 8.0);
             let _ = face.outline('0', 8.0);
         }
     }
@@ -319,7 +322,7 @@ fn corrupt_tables_fail_or_degrade_without_panicking() {
     font[glyf + 8..glyf + 12].copy_from_slice(&(u32::MAX - 4).to_be_bytes());
     if let Ok(face) = Face::from_bytes(font, 0) {
         assert_eq!(face.outline('0', 8.0).unwrap_or_default().len(), 0);
-        assert_eq!(face.advances("0", 12.0).len(), 1);
+        assert_eq!(face.advances_text("0", 12.0).len(), 1);
     }
 }
 
@@ -374,7 +377,7 @@ fn long_text_is_not_shaped() {
     let long = "0".repeat(MAX_SHAPED_CHARS + 1);
     // Measured with the built-in face: 10 px at 12 points, not the
     // face's 8.
-    let advances = face.advances(&long, 12.0);
+    let advances = face.advances_text(&long, 12.0);
     assert_eq!(advances.len(), MAX_SHAPED_CHARS + 1);
     assert!(
         advances
@@ -383,7 +386,7 @@ fn long_text_is_not_shaped() {
     );
     let short = "0".repeat(MAX_SHAPED_CHARS);
     assert!(
-        face.advances(&short, 12.0)
+        face.advances_text(&short, 12.0)
             .iter()
             .all(|&advance| advance == 8.0)
     );
@@ -498,7 +501,7 @@ fn line_metrics_must_be_sensible() {
 #[test]
 fn invisible_and_merged_characters_are_not_drawn() {
     let face = Face::from_bytes(sample_font(), 0).unwrap();
-    let shaped = face.shape("0\u{200b}0\u{301} 0", 12.0);
+    let shaped = face.shape_text("0\u{200b}0\u{301} 0", 12.0);
     let drawn: Vec<bool> = shaped.iter().map(|shaped| shaped.drawn).collect();
     let advances: Vec<f64> = shaped.iter().map(|shaped| shaped.advance).collect();
     assert_eq!(drawn, [true, false, true, false, true, true], "{shaped:?}");
@@ -518,7 +521,7 @@ fn invisible_and_merged_characters_are_not_drawn() {
     assert_eq!(face.glyph_outline(1, 12.0), face.outline('0', 12.0));
     // A base with two marks the face lacks keeps all three glyphs in the
     // base's cluster; the marks get none of their own.
-    let marked = face.shape("0\u{301}\u{302}", 12.0);
+    let marked = face.shape_text("0\u{301}\u{302}", 12.0);
     assert_eq!(marked[0].glyphs.len(), 3, "{marked:?}");
     assert!(marked[1].glyphs.is_empty() && marked[2].glyphs.is_empty());
     assert_eq!(
@@ -530,11 +533,11 @@ fn invisible_and_merged_characters_are_not_drawn() {
         }
     );
     // The built-in face places no glyphs of its own.
-    assert!(Face::builtin().shape("0", 12.0)[0].glyphs.is_empty());
+    assert!(Face::builtin().shape_text("0", 12.0)[0].glyphs.is_empty());
     // The built-in face draws every character.
     assert!(
         Face::builtin()
-            .shape("0\u{200b}", 12.0)
+            .shape_text("0\u{200b}", 12.0)
             .iter()
             .all(|shaped| shaped.drawn)
     );
