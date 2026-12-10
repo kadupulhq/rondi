@@ -1081,7 +1081,11 @@ A time the C library cannot make is left out and the step goes on: in
 `Pacific/Apia`, which had no 30 December 2011, day lines counted from
 the 29th miss only that day (macOS; glibc makes a time for every field
 value). A run of such times ends an hour step at the fourth and a minute
-step at the 122nd, and no later line or label of that step is drawn;
+step at the 122nd, and no later line or label of that step is drawn,
+nor any minor line after the last time of a major step that ended so
+(`MINUTE:30:HOUR:1` draws no minor line after 23:00 on the 29th, and
+`MINUTE:1:YEAR:2147483647`, whose first major time is in a year that
+cannot be made, none at all);
 shorter runs are passed over (`HOUR:6` from 21:59:59 on the 29th draws
 nothing after the gap, `HOUR:7` and `MINUTE:12` go on, `MINUTE:11`
 ends; the same in `Pacific/Kiritimati`, which had no 31 December 1994).

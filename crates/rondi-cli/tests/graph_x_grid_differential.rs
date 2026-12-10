@@ -209,6 +209,12 @@ fn automatic_rows_follow_the_clock_changes_of_a_zone() {
             "MINUTE:12:YEAR:100:YEAR:100:0:x",
         ),
         ("Pacific/Apia", across, "YEAR:100:YEAR:100:HOUR:6:0:%H"),
+        // A major step that ends so ends the minor lines after it.
+        ("Pacific/Apia", across, "MINUTE:30:HOUR:1:YEAR:100:0:x"),
+        ("Pacific/Apia", across, "MINUTE:30:HOUR:8:YEAR:100:0:x"),
+        ("Pacific/Apia", across, "MINUTE:20:HOUR:1:HOUR:8:0:%H"),
+        ("Pacific/Apia", across, "MINUTE:10:MINUTE:30:YEAR:100:0:x"),
+        ("Pacific/Apia", across, "HOUR:1:MINUTE:30:HOUR:1:0:%H"),
         (
             "Pacific/Kiritimati",
             (788_860_799, 789_060_799),
@@ -216,6 +222,17 @@ fn automatic_rows_follow_the_clock_changes_of_a_zone() {
         ),
     ] {
         assert_same_graph(&sides, zone, range, 1200, &["--x-grid", spec]);
+    }
+    // The automatic grid across the skipped days.
+    for (zone, range) in [
+        ("Pacific/Kwajalein", (745_900_918, 746_014_101)),
+        ("Pacific/Apia", (1_325_166_092, 1_325_238_092)),
+        ("Pacific/Kiritimati", (788_848_274, 788_945_474)),
+        ("Pacific/Kiritimati", (788_859_097, 788_952_697)),
+        ("Pacific/Apia", (1_325_229_560, 1_325_452_677)),
+        ("Pacific/Apia", (1_325_217_501, 1_325_509_411)),
+    ] {
+        assert_same_graph(&sides, zone, range, 1200, &[]);
     }
     // `--utc` counts in UTC whatever the zone.
     for span in [100_000, 2_000_000, 24_000_000] {
@@ -322,6 +339,9 @@ fn x_grid_specs_match() {
         ("UTC", 180, 300, "SECOND:2147483647:MINUTE:1:MINUTE:1:0:%M"),
         ("UTC", 180, 300, "YEAR:2147483647:MINUTE:1:MINUTE:1:0:%M"),
         ("UTC", 180, 300, "MINUTE:1:MINUTE:1:MONTH:2147483647:0:%M"),
+        // A major step whose first time cannot be made: no minor lines.
+        ("UTC", 180, 300, "MINUTE:1:YEAR:2147483647:MINUTE:1:0:%M"),
+        ("UTC", 180, 300, "MINUTE:1:YEAR:500:MINUTE:1:0:%M"),
         // Many lines on one pixel column.
         ("UTC", 86_400, 300, "SECOND:1:MINUTE:1:HOUR:1:0:%H"),
         // Label texts: empty, a percent sign, the zone.

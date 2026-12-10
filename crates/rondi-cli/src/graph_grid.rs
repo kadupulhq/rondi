@@ -210,6 +210,14 @@ struct Calendar {
     utc: bool,
 }
 
+/// The times of a step between two times.
+struct Walk {
+    times: Vec<i64>,
+    /// The last time made, when the step ended on times that the C library
+    /// could not make.
+    cut: Option<i64>,
+}
+
 impl Calendar {
     /// The calendar fields of `time`, or `None` for a time the C library
     /// cannot convert.
@@ -257,14 +265,20 @@ impl Calendar {
     // months and years keep the offset from UTC they began with and fall
     // an hour before or after midnight.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-101.
-    fn times(self, (unit, count): Step, from: i64, to: i64, closed: bool) -> Vec<i64> {
+    fn times(self, step: Step, from: i64, to: i64, closed: bool) -> Vec<i64> {
+        self.walk(step, from, to, closed).times
+    }
+
+    /// The times of `step` as [`Self::times`] gives them, and how the step
+    /// ended.
+    fn walk(self, (unit, count): Step, from: i64, to: i64, closed: bool) -> Walk {
         let mut times = Vec::new();
         // A count below 1 is never finished by RRDtool (SV-139).
         if count < 1 {
-            return times;
+            return Walk { times, cut: None };
         }
         let Some(mut tm) = self.fields(from) else {
-            return times;
+            return Walk { times, cut: None };
         };
         if unit != Unit::Second {
             tm.tm_sec = 0;
@@ -303,10 +317,18 @@ impl Calendar {
             failures = if failed { failures + 1 } else { 0 };
             // A time before the one before it is a field that wrapped
             // around.
-            if failures >= failed_times_that_end(unit)
-                || (!failed && (time <= before || time > to || (time == to && !closed)))
-            {
-                return times;
+            // Compatibility: a step whose first time cannot be made ends at
+            // once (`YEAR:1700` from 2001).
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-139.
+            let no_first = failed && before == i64::MIN;
+            if no_first || failures >= failed_times_that_end(unit) {
+                return Walk {
+                    times,
+                    cut: Some(before),
+                };
+            }
+            if !failed && (time <= before || time > to || (time == to && !closed)) {
+                return Walk { times, cut: None };
             }
             if !failed {
                 if time >= from {
@@ -391,10 +413,14 @@ pub(crate) fn x_grid(axis: &XAxis<'_>) -> XGrid {
     // Compatibility: a line at the end time is not drawn, and a minor line
     // at the time of a major line is left out.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-101.
-    let major = calendar.times(spec.major, start, end, false);
+    // Compatibility: where the major step ended on times that the C library
+    // could not make, no minor line after its last time is drawn.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-139.
+    let Walk { times: major, cut } = calendar.walk(spec.major, start, end, false);
     let minor = calendar
         .times(spec.minor, start, end, false)
         .into_iter()
+        .take_while(|&time| cut.is_none_or(|last| time <= last))
         .filter(|time| major.binary_search(time).is_err())
         .collect();
     // Compatibility: a label is centred half its precision after its time,
