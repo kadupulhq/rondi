@@ -177,6 +177,14 @@ mise exec -- bash scripts/smoke-kadupul-poller.sh
 
 Set `KADUPUL_ROOT`, `RRDTOOL_BIN`, or `RONDI_BIN` to override the checkout or executable paths. This exercises Kadupul's real `rrd_init()` process/session helper and update-template command stream; it does not run the database-backed poller loop.
 
+To run Kadupul's Docker behaviour suite, which includes the database-backed poller, once with the RRDtool of Kadupul's test image and once with Rondi in its place, and compare what the two runs observed:
+
+```sh
+RONDI_LINUX_BIN=/path/to/linux/rondi bash scripts/smoke-kadupul-behavior.sh
+```
+
+`RONDI_LINUX_BIN` is a `rondi` executable built for the Docker host's Linux platform. Set `KADUPUL_ROOT` and `KADUPUL_REF` to choose the Kadupul repository and commit, and `PYTHON` for the interpreter that runs Kadupul's harness. The script works in a scratch clone, where it makes the harness's `docker compose exec` sessions use umask 022 and points the test image's `rrdtool` shim at Rondi for the second run. It needs Docker with Compose, takes two full runs of the suite, and exits 0 when every scenario is the same in both.
+
 ## Releases
 
 Version tags (`vMAJOR.MINOR.PATCH`, with optional SemVer prerelease or build metadata) use GitHub-generated release notes, grouped by the pull request labels in [.github/release.yml](.github/release.yml). Label pull requests with `enhancement`, `bug`, or `documentation` so they appear under the matching section; unlabeled changes appear under “Other Changes.” The maintainer checklist, including publishing to crates.io, is in [docs/RELEASING.md](docs/RELEASING.md).
