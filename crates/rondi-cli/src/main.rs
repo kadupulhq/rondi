@@ -656,10 +656,10 @@ fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(address) = daemon_address(daemon) {
         let escaped = escape_rrdcached_field(&filename.to_string_lossy());
         let command = format!("FETCH {escaped} {cf} {start} {end}");
-        match daemon_reply(send_rrdcached_multiline_command(&address, &command))? {
+        match daemon_reply(send_rrdcached_multiline_bytes(&address, &command))? {
             DaemonReply::Answered(reply) => {
-                let result = parse_rrdcached_fetch(&reply)?;
-                return write_fetch_rows(&result.data_sources, result.rows);
+                let fetched = parse_rrdcached_fetch(&reply)?;
+                return write_fetch_rows(&fetched.names, fetched.rows);
             }
             DaemonReply::Unreachable(message) => unreachable = Some(message),
         }
@@ -685,7 +685,7 @@ fn fetch_local(
     // match and keeps going past a name it rejects, so the data prints
     // and rrdtool still exits with that error.
     let name_error = fetch.consolidation_name_error.clone();
-    write_fetch_rows(&fetch.data_sources, fetch.rows())?;
+    write_fetch_rows(&fetch.raw_data_sources, fetch.rows())?;
     match name_error {
         Some(message) => Err(RawMessage(message).into()),
         None => Ok(()),
@@ -693,17 +693,19 @@ fn fetch_local(
 }
 
 fn write_fetch_rows(
-    data_sources: &[String],
+    data_sources: &[Vec<u8>],
     rows: impl IntoIterator<Item = rondi::RrdFetchRow>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // stdout is line buffered; one write per row dominates large fetches.
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     write!(out, "           ")?;
-    // Compatibility: names are right-aligned in 20 bytes, not characters
-    // (cli.md CLI-66). Provenance: black-box compatibility test.
+    // Compatibility: names are right-aligned in 20 bytes, not characters,
+    // and printed as stored, whether or not they are UTF-8 (cli.md CLI-66).
+    // Provenance: black-box compatibility test.
     for data_source in data_sources {
         let pad = 20usize.saturating_sub(data_source.len());
-        write!(out, "{:pad$}{data_source}", "")?;
+        write!(out, "{:pad$}", "")?;
+        out.write_all(data_source)?;
     }
     writeln!(out, "\n")?;
     // RRDtool prints fetch rows with printf, so LC_NUMERIC picks the
@@ -769,21 +771,33 @@ fn ensure_rrd_file_exists(filename: &std::path::Path) -> Result<(), Box<dyn std:
     Ok(())
 }
 
-fn parse_rrdcached_fetch(
-    response: &str,
-) -> Result<rondi::RrdFetchResult, Box<dyn std::error::Error>> {
-    let mut lines = response.lines();
-    let version = lines
-        .next()
-        .ok_or("FETCH response is missing FlushVersion")?;
+/// A daemon's `FETCH` reply.
+struct DaemonFetch {
+    /// The data source names, as the daemon sent them.
+    names: Vec<Vec<u8>>,
+    rows: Vec<rondi::RrdFetchRow>,
+}
+
+/// Reads a daemon's `FETCH` reply from its lines after the status line.
+fn parse_rrdcached_fetch(response: &[u8]) -> Result<DaemonFetch, Box<dyn std::error::Error>> {
+    fn text(line: &[u8]) -> Result<&str, std::str::Utf8Error> {
+        let line = line.strip_suffix(b"\n").unwrap_or(line);
+        std::str::from_utf8(line.strip_suffix(b"\r").unwrap_or(line))
+    }
+    let mut lines = response.split_inclusive(|byte| *byte == b'\n');
+    let version = text(
+        lines
+            .next()
+            .ok_or("FETCH response is missing FlushVersion")?,
+    )?;
     if version != "FlushVersion: 1" {
         return Err(format!("unsupported rrdcached FETCH response: {version}").into());
     }
-    let parse_field = |line: Option<&str>, key: &str| -> Result<i64, Box<dyn std::error::Error>> {
-        let (actual, value) = line
-            .ok_or_else(|| format!("FETCH response is missing {key}"))?
-            .split_once(": ")
-            .ok_or_else(|| format!("invalid FETCH {key} field"))?;
+    let parse_field = |line: Option<&[u8]>, key: &str| -> Result<i64, Box<dyn std::error::Error>> {
+        let (actual, value) =
+            text(line.ok_or_else(|| format!("FETCH response is missing {key}"))?)?
+                .split_once(": ")
+                .ok_or_else(|| format!("invalid FETCH {key} field"))?;
         if actual != key {
             return Err(format!("expected FETCH {key}, got {actual}").into());
         }
@@ -793,19 +807,25 @@ fn parse_rrdcached_fetch(
     let end = parse_field(lines.next(), "End")?;
     let step = u64::try_from(parse_field(lines.next(), "Step")?)?;
     let ds_count = usize::try_from(parse_field(lines.next(), "DSCount")?)?;
+    // Compatibility: the names are printed as the daemon sent them, so
+    // they are kept as bytes (cli.md CLI-66), and only spaces, tabs and
+    // carriage returns separate them (graph.md GR-115).
+    // Provenance: black-box compatibility test.
     let names = lines
         .next()
-        .and_then(|line| line.strip_prefix("DSName: "))
+        .map(|line| line.strip_suffix(b"\n").unwrap_or(line))
+        .and_then(|line| line.strip_prefix(b"DSName: "))
         .ok_or("FETCH response is missing DSName")?
-        .split_whitespace()
-        .map(str::to_owned)
+        .split(|byte| b" \t\r".contains(byte))
+        .filter(|name| !name.is_empty())
+        .map(<[u8]>::to_vec)
         .collect::<Vec<_>>();
     if names.len() != ds_count || step == 0 || start >= end {
         return Err("invalid rrdcached FETCH metadata".into());
     }
     let mut rows = Vec::new();
     for line in lines {
-        let (timestamp, values) = line
+        let (timestamp, values) = text(line)?
             .split_once(':')
             .ok_or("invalid rrdcached FETCH data row")?;
         let values = values
@@ -827,22 +847,14 @@ fn parse_rrdcached_fetch(
             values,
         });
     }
-    Ok(rondi::RrdFetchResult {
-        start,
-        end,
-        step,
-        data_sources: names,
-        rows,
-    })
+    Ok(DaemonFetch { names, rows })
 }
 
 #[test]
 fn daemon_fetch_uses_rrd_numeric_conversion() {
-    let result = parse_rrdcached_fetch(
-        "FlushVersion: 1\nStart: 1000000000\nEnd: 1000000010\nStep: 10\nDSCount: 4\nDSName: a b c d\n1000000010: nan -nan inf -inf\n",
-    )
-    .unwrap();
-    let values = &result.rows[0].values;
+    let reply = "FlushVersion: 1\nStart: 1000000000\nEnd: 1000000010\nStep: 10\nDSCount: 4\nDSName: a b c d\n1000000010: nan -nan inf -inf\n";
+    let fetched = parse_rrdcached_fetch(reply.as_bytes()).unwrap();
+    let values = &fetched.rows[0].values;
     assert!(values[0].unwrap().is_nan());
     assert_eq!(
         values[0].unwrap().is_sign_negative(),
@@ -855,6 +867,17 @@ fn daemon_fetch_uses_rrd_numeric_conversion() {
     );
     assert_eq!(values[2], Some(f64::INFINITY));
     assert_eq!(values[3], Some(f64::NEG_INFINITY));
+}
+
+#[test]
+fn daemon_fetch_keeps_name_bytes() {
+    let reply = b"FlushVersion: 1\nStart: 0\nEnd: 10\nStep: 10\nDSCount: 2\nDSName: \xff\xfe\ta\xc2\xa0\x0b\xc3\r\n10: 1 2\n";
+    let fetched = parse_rrdcached_fetch(reply).unwrap();
+    assert_eq!(
+        fetched.names,
+        [b"\xff\xfe".to_vec(), b"a\xc2\xa0\x0b\xc3".to_vec()]
+    );
+    assert_eq!(fetched.rows[0].values, [Some(1.0), Some(2.0)]);
 }
 
 fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::error::Error>> {
@@ -5044,11 +5067,23 @@ fn translate_rrdcached_file_command(
     ))
 }
 
-#[cfg(unix)]
+/// The lines of a daemon's multi-line reply as text.
 fn send_rrdcached_multiline_command(
     address: &str,
     command: &str,
 ) -> Result<String, Box<dyn std::error::Error>> {
+    let body = send_rrdcached_multiline_bytes(address, command)?;
+    Ok(String::from_utf8(body)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?)
+}
+
+/// The lines of a daemon's multi-line reply after its status line, as the
+/// daemon sent them.
+#[cfg(unix)]
+fn send_rrdcached_multiline_bytes(
+    address: &str,
+    command: &str,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut stream = connect_rrdcached(address)?;
     let command = translate_rrdcached_file_command(address, command)?;
     writeln!(stream, "{command}")?;
@@ -5067,17 +5102,17 @@ fn send_rrdcached_multiline_command(
     if count > MAX_RESPONSE_BYTES {
         return Err("rrdcached response exceeds 64 MiB limit".into());
     }
-    let mut body = String::new();
+    let mut body = Vec::new();
+    let mut line = Vec::new();
     for _ in 0..count {
-        let mut line = String::new();
         let remaining = MAX_RESPONSE_BYTES.saturating_sub(body.len());
         if remaining == 0 {
             return Err("rrdcached response exceeds 64 MiB limit".into());
         }
-        if read_bounded_line(&mut reader, &mut line, remaining.min(1024 * 1024))? == 0 {
+        if read_bounded_bytes(&mut reader, &mut line, remaining.min(1024 * 1024))? == 0 {
             return Err("incomplete rrdcached LIST response".into());
         }
-        body.push_str(&line);
+        body.extend_from_slice(&line);
     }
     Ok(body)
 }
@@ -5354,10 +5389,10 @@ fn connect_rrdcached_network(
 }
 
 #[cfg(not(unix))]
-fn send_rrdcached_multiline_command(
+fn send_rrdcached_multiline_bytes(
     _address: &str,
     _command: &str,
-) -> Result<String, Box<dyn std::error::Error>> {
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     Err("rrdcached Unix socket commands are unavailable on this platform".into())
 }
 

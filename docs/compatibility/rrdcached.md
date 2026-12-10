@@ -547,7 +547,10 @@ more names than data sources gives `-1 too many fields given -
 duplicates!`; an empty field (two spaces) is skipped; an unknown name gives
 `-1 field <name> not found in <path>` (only the prefix up to `in ` is
 stable in the reference; see the defect note in
-`crates/rondi-cli/tests/rrdcached_protocol_parity.rs`).
+`crates/rondi-cli/tests/rrdcached_protocol_parity.rs`). Names are the
+fetched names of `fetch.md` FE-12 and are sent and compared as bytes: the
+`DSName:` line carries a name that is not UTF-8 unchanged, and a column
+selects it only by the same bytes.
 
 **RC-73** (black-box; must). `FETCH` flushes the entry first, so after it
 `PENDING` shows nothing (`fetch-005`).
@@ -557,7 +560,8 @@ same errors. Its reply is the status line `<n> Success`, the header lines up
 to `DSCount`, then for each selected data source a line
 `DSName-<name>: BinaryData <rows> 8 <ENDIAN>` (`LITTLE` on the tested
 targets) followed by *rows* native 8-byte IEEE-754 doubles and an LF. *n*
-counts the text lines only (header lines plus one per data source).
+counts the text lines only (header lines plus one per data source). The
+name's bytes are sent unchanged, as in RC-72.
 
 **RC-75** (black-box; must). The `Start:` and `End:` header lines and the
 row times of `FETCH` print a time as an unsigned 64-bit decimal number: a

@@ -2098,7 +2098,7 @@ as `ds=`, is cut to its first 19 bytes and compared with the fetched names
 a source named `abcdefghijklmnopqrs`. A name that matches none fails with
 `ERROR: No DS called '<first 19 bytes>' in '<file>'`. A cut inside a UTF-8
 character prints U+FFFD in Rondi where RRDtool prints the raw byte
-(`COMPATIBILITY_DEFECTS.md` RD-022).
+(`COMPATIBILITY_DEFECTS.md` RD-028).
 
 **GR-115** (bb; compat). The FETCH reply of GR-37 as the client reads
 it. Each line is read as bytes up to its line end or its first NUL

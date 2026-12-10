@@ -74,6 +74,29 @@ fn info_and_lastupdate_print_raw_name_bytes() {
     sides.assert_same_bytes(&["lastupdate", "t.rrd"]);
 }
 
+// The fetch header prints each name's first 19 bytes with %s too: bytes
+// that are not UTF-8, and the first byte of a character the cut splits,
+// reach stdout unchanged (cli.md CLI-66, fetch.md FE-12).
+#[test]
+fn fetch_prints_raw_name_bytes() {
+    let fetch = [
+        "fetch",
+        "t.rrd",
+        "AVERAGE",
+        "-s",
+        "1000000000",
+        "-e",
+        "1000001200",
+    ];
+    for name in [&b"\xff\xfe\0"[..], b"aaaaaaaaaaaaaaaaaa\xc3\xa9"] {
+        let Some(sides) = fixture() else {
+            return;
+        };
+        patch(&sides, STAT_HEAD, name);
+        sides.assert_same_bytes(&fetch);
+    }
+}
+
 fn rra_def(index: usize) -> usize {
     STAT_HEAD + DS_DEF + index * RRA_DEF
 }

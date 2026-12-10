@@ -142,8 +142,11 @@ pub(crate) fn fetch(shared: &Shared, fields: &[Vec<u8>], binary: bool) -> Answer
             format!("RRD fetch output exceeds the {ROWS_MAX} row safety limit").as_bytes(),
         );
     }
-    let columns = match select_columns(&rows.data_sources, &fields[5.min(fields.len())..], &joined)
-    {
+    let columns = match select_columns(
+        &rows.raw_data_sources,
+        &fields[5.min(fields.len())..],
+        &joined,
+    ) {
         Ok(columns) => columns,
         Err(text) => return failed(text),
     };
@@ -171,7 +174,7 @@ fn cannot_parse(which: &[u8], text: &[u8]) -> Vec<u8> {
 // else; an empty name is skipped; no name selects every data source.
 // Provenance: black-box compatibility test.
 fn select_columns(
-    sources: &[String],
+    sources: &[Vec<u8>],
     names: &[Vec<u8>],
     joined: &[u8],
 ) -> Result<Vec<usize>, Vec<u8>> {
@@ -180,10 +183,7 @@ fn select_columns(
     }
     let mut columns = Vec::new();
     for name in names.iter().filter(|name| !name.is_empty()) {
-        let Some(index) = sources
-            .iter()
-            .position(|source| source.as_bytes() == name.as_slice())
-        else {
+        let Some(index) = sources.iter().position(|source| source == name) else {
             return Err([b"field ".as_slice(), name, b" not found in ", joined].concat());
         };
         if columns.contains(&index) {
@@ -204,17 +204,20 @@ impl FetchReply {
         let header = self.header();
         let mut parts: Box<dyn Iterator<Item = Vec<u8>> + Send + '_> = if self.binary {
             Box::new(self.columns.iter().flat_map(move |&column| {
-                let name = &self.rows.data_sources[column];
-                let head = format!(
-                    "DSName-{name}: BinaryData {} 8 {}\n",
-                    self.rows.len(),
-                    if cfg!(target_endian = "little") {
-                        "LITTLE"
-                    } else {
-                        "BIG"
-                    }
-                )
-                .into_bytes();
+                let mut head = b"DSName-".to_vec();
+                head.extend_from_slice(&self.rows.raw_data_sources[column]);
+                head.extend_from_slice(
+                    format!(
+                        ": BinaryData {} 8 {}\n",
+                        self.rows.len(),
+                        if cfg!(target_endian = "little") {
+                            "LITTLE"
+                        } else {
+                            "BIG"
+                        }
+                    )
+                    .as_bytes(),
+                );
                 let values = self.rows.rows().map(move |row| {
                     row.values[column]
                         .unwrap_or_else(unknown)
@@ -262,16 +265,22 @@ impl FetchReply {
             unsigned_time(rows.end),
             rows.step,
             self.columns.len()
-        );
+        )
+        .into_bytes();
         if !self.binary {
+            // Compatibility: names are sent as the file stores them, bytes
+            // that are not UTF-8 included (RC-72).
+            // Provenance: black-box compatibility test.
             let names = self
                 .columns
                 .iter()
-                .map(|&column| rows.data_sources[column].as_str())
+                .map(|&column| rows.raw_data_sources[column].as_slice())
                 .collect::<Vec<_>>();
-            header.push_str(&format!("DSName: {}\n", names.join(" ")));
+            header.extend_from_slice(b"DSName: ");
+            header.extend_from_slice(&names.join(&b' '));
+            header.push(b'\n');
         }
-        header.into_bytes()
+        header
     }
 }
 
@@ -332,7 +341,7 @@ mod tests {
 
     #[test]
     fn columns_select_and_refuse() {
-        let sources = ["x".to_owned(), "y".to_owned()];
+        let sources = [b"x".to_vec(), b"y".to_vec()];
         let names = |list: &[&str]| {
             list.iter()
                 .map(|name| name.as_bytes().to_vec())
@@ -362,6 +371,15 @@ mod tests {
         assert_eq!(
             select_columns(&sources, &names(&["z"]), b"/b/a.rrd").unwrap_err(),
             b"field z not found in /b/a.rrd"
+        );
+        let raw = [b"\xff\xfe".to_vec()];
+        assert_eq!(
+            select_columns(&raw, &[b"\xff\xfe".to_vec()], b"f").unwrap(),
+            [0]
+        );
+        assert_eq!(
+            select_columns(&raw, &[b"\xfe\xff".to_vec()], b"f").unwrap_err(),
+            b"field \xfe\xff not found in f"
         );
     }
 }
