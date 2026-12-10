@@ -78,11 +78,6 @@ const PENDING: &[(&str, &[&str], &str)] = &[
         "SV-80: host font metrics of zoomed text; Rondi follows the macOS ones",
     ),
     (
-        "svg-alty-137",
-        ALL,
-        "SV-30: steps of the line closer than 1/256 px are joined by RRDtool; the rule is not specified",
-    ),
-    (
         "svg-log-175",
         ALL,
         "SV-120: which decades carry the major lines of row F for lower ends from about 1e33 is not specified",

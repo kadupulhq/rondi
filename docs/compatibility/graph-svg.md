@@ -408,8 +408,34 @@ Cairo `OOPS` error (unsettled 6).
 **SV-32** (bb; compat). `--slope-mode` moves the start of every step one
 pixel right, so the riser becomes a slope: `M 55 94.433594 L 64 94.433594
 L 65 90.175781 …` instead of `M 54 … L 64 … L 64 …`. `AREA` polygons
-follow the same points, and gradient areas are cut from those polygons
-as SV-125 says.
+follow the same points.
+
+Under `--slope-mode` the values also have a column in front of the
+graph, whose time is the graph's start (the column −1 of SV-100). A run
+that holds it starts on the left edge *L* with that column's value and
+slopes to the first column's value at *L* + 1: `M 51 51.40625 L 52 47.875
+L 53 47.875 L 54 44.21875 …` on a graph whose left edge is 51. When that
+column's value is unknown, a run from the first column starts at *L* + 1
+as any other run does. A wide line that starts on the edge is clipped as
+SV-13 says.
+
+The points of a line or polygon are not all written, with or without
+`--slope-mode`. A point that
+repeats the point before it is left out, and so is a point that lies on
+the straight line from the point before it to the point after it, both
+tested on the coordinates as written (SV-12). So where the value changes
+in every column the slopes follow each other directly (`L 52 61.234375
+L 53 59.132812 L 54 59.429688`), and three columns that rise by the same
+amount write only their ends. A line that comes to one point is not
+written, a polygon does not end on its first point or on the straight
+line back to it, and a polygon of fewer than three points is not
+written. Without `--slope-mode` this shows only where two heights that
+differ are written alike (`svg-alty-137`, a line over a very large
+range).
+
+Gradient areas (SV-125) are cut from the polygon without the column in
+front of the graph and with every point; what RRDtool writes for them
+when that column is known is unsettled 23.
 
 **SV-33** (bb; compat). `AREA`. One filled path per run of known values,
 enclosing the steps of SV-30 and the base line. For positive values over
@@ -463,7 +489,9 @@ is at offset 1, the second at offset 0, each with its own alpha.
 `butt` caps per pixel column with a known non-zero value (a column whose
 value is unknown or 0 has none, and *f* = 0 draws no tick at all), each clipped by SV-13 (in every probe ticks in different columns had different clip rectangles, so each got its own group): for *f* > 0 from (x, *B*+1) up to (x, *B* − *f*·*h*),
 for *f* < 0 from (x, *T*−1) down to (x, *T* + |*f*|·*h*), *h* being the
-graph height (`TICK:x#0000ff80:0.3` on an 80 px graph: `M 55 96 L 55 71`).
+graph height (`TICK:x#0000ff80:0.3` on an 80 px graph: `M 55 96 L 55 71`). The
+column in front of the graph (SV-32) has a tick too, at x = *L*, with or
+without `--slope-mode`.
 
 **SV-36** (bb; compat). `HRULE` is a 1-wide `butt`/`miter` stroke
 `M L y L R y`, `VRULE` a stroke `M x B L x T`, in the element's color and
@@ -2224,8 +2252,7 @@ of 10 also with `--base 1024`, where RRDtool steps by 512 over 0..3000.
 `timestamp` and `duration` left formatters are not. Not
 implemented yet (those the vectors exercise are pending in the replay test
 with their reason): the
-per-host metrics of zoomed text (SV-80), and the joining of line steps closer than 1/256 px that
-RRDtool shows over large ranges (`svg-alty-137`, not specified). An `--x-grid` step with a count of 0 or
+per-host metrics of zoomed text (SV-80). An `--x-grid` step with a count of 0 or
 less draws nothing, where RRDtool does not finish (SV-139). A `--y-grid` of more than 65535 lines is not drawn.
 
 Markup (SV-133, SV-136) is drawn in legend text, titles, vertical
@@ -2359,6 +2386,17 @@ draws every text in the built-in face.
     left axis) with a format used as a `strftime` pattern, were not
     settled; the format `'<b>%.1lf</b>'` with `timestamp` draws bold
     `.1lf`.
+23. **Gradient areas under `--slope-mode` from the graph's start**
+    (SV-32, SV-125): when the column in front of the graph is known,
+    RRDtool's first quads differ from Rondi's by a pixel in x and in the
+    height they hang from (`AREA:x#f00#00f --slope-mode`: `M 52 70.214844
+    L 52 91.574219 L 53 …` against Rondi's `M 51 70.214844 L 51 81.054688
+    L 52 …`), and a level stretch starts at 52 where Rondi's starts at
+    53. Which points the quads are cut from there was not settled.
+24. **The value range at the graph's end**: on a graph whose rows span
+    two or more pixels (`--start 1000000082 --end 1000000202 -w 60` over
+    60 s rows) RRDtool's automatic y range took in a value that Rondi's
+    left out, so every y differed. Seen once; not examined.
 
 ## Feasibility of a pure Rust implementation
 
