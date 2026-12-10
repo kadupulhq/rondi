@@ -1099,8 +1099,8 @@ smallest 64-bit number, never finish in RRDtool with SVG output. Rondi
 draws no lines or labels for such a step and finishes. A count so large
 that the field leaves the range of the C library ends the step at once
 on both (`YEAR:2147483647`, `MONTH:2147483647`), except that
-`WEEK:2147483647` does not finish in RRDtool on Linux; Rondi ends that
-step too.
+`WEEK:2147483647` does not finish in RRDtool on Linux, nor
+`DAY:2147483647` on macOS; Rondi ends those steps too.
 
 *Platform.* The times are those of the host's C library (`mktime`,
 `localtime`, `timegm`), so the zone rules and the treatment of a wall
