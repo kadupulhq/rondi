@@ -13,7 +13,7 @@ pub struct Field {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Part {
-    Text(String),
+    Text(Vec<u8>),
     Run(u8, u64),
 }
 
@@ -32,13 +32,18 @@ impl Field {
     }
 
     pub fn push_str(&mut self, text: &str) {
+        self.push_bytes(text.as_bytes());
+    }
+
+    /// Appends bytes, which need not be UTF-8.
+    pub fn push_bytes(&mut self, text: &[u8]) {
         if text.is_empty() {
             return;
         }
         self.len = self.len.saturating_add(text.len() as u64);
         match self.parts.last_mut() {
-            Some(Part::Text(last)) => last.push_str(text),
-            _ => self.parts.push(Part::Text(text.to_owned())),
+            Some(Part::Text(last)) => last.extend_from_slice(text),
+            _ => self.parts.push(Part::Text(text.to_vec())),
         }
     }
 
@@ -58,7 +63,7 @@ impl Field {
     pub fn append(&mut self, other: Field) {
         for part in other.parts {
             match part {
-                Part::Text(text) => self.push_str(&text),
+                Part::Text(text) => self.push_bytes(&text),
                 Part::Run(byte, count) => self.push_run(byte, count),
             }
         }
@@ -93,7 +98,7 @@ impl Field {
             match part {
                 Part::Text(text) => {
                     let take = text.len().min(usize::try_from(room).unwrap_or(usize::MAX));
-                    out.extend_from_slice(&text.as_bytes()[..take]);
+                    out.extend_from_slice(&text[..take]);
                     room -= take as u64;
                 }
                 Part::Run(byte, count) => {
@@ -115,8 +120,7 @@ impl Field {
         }
         let mut bytes = Vec::with_capacity(usize::try_from(self.len).ok()?);
         self.write_prefix(&mut bytes, limit);
-        // Every part is either a String or an ASCII run, so the whole
-        // text is valid UTF-8.
+        // The text is UTF-8 unless bytes that are not were pushed.
         String::from_utf8(bytes).ok()
     }
 }

@@ -10,7 +10,7 @@
 use crate::format::{RrdFetchResult, RrdFetchRow};
 use crate::rrd_binary::{
     RrdArchiveInfo, RrdFileLock, RrdInfo, VALUE_LEN, cf_conv_error, divides_by_zero, inspect_path,
-    open_rrd_read, read_info, require_rows_in_file,
+    open_rrd_read, read_info, require_rows_in_file, rrd_strerror,
 };
 use crate::storage::StoreError;
 use std::cmp::Reverse;
@@ -482,26 +482,62 @@ pub(crate) struct RrdFetchColumn {
     pub(crate) consolidation_name_error: Option<Vec<u8>>,
 }
 
-/// Fetches the rows of data source `data_source` from the `.rrd` file at
-/// `path`. Only that source's values are kept: eight bytes per row, read
-/// from the file in blocks.
+/// `error` with its text as the carrier of argument text that the graph
+/// commands expect, which is what keeps the bytes of the file name.
+///
+/// The storage layer writes the file's name into its messages as the lossy
+/// text of the path, which cannot tell a file named with the invalid byte
+/// `\xff` from one named U+FFFD, and whose genuine characters in
+/// U+10FF80 to U+10FFFF would be read as bytes. So the name is replaced by
+/// the spelling of the path's own bytes, and every other character of the
+/// message, which is genuine text, is escaped.
+// Compatibility: a message about a file names it by its bytes.
+// Provenance: black-box; docs/compatibility/graph.md GR-126.
+fn spelled(error: StoreError, path: &Path) -> StoreError {
+    let respell = |message: String| {
+        let shown = path.display().to_string();
+        if shown.is_empty() {
+            return crate::ArgText::from_text(&message).parse_str().to_owned();
+        }
+        let name = crate::ArgText::from_os(path.as_os_str());
+        let mut spelling = String::new();
+        for (index, piece) in message.split(shown.as_str()).enumerate() {
+            if index > 0 {
+                spelling.push_str(name.parse_str());
+            }
+            spelling.push_str(crate::ArgText::from_text(piece).parse_str());
+        }
+        spelling
+    };
+    match error {
+        StoreError::Rrd(message) => StoreError::Rrd(respell(message)),
+        StoreError::RrdFile(message) => StoreError::RrdFile(respell(message)),
+        other => other,
+    }
+}
+
+/// Fetches the rows of data source `data_source` from the `.rrd` file
+/// `file_name`. Only that source's values are kept: eight bytes per row,
+/// read from the file in blocks. The file is opened by the bytes of its
+/// name, and the data source is compared as bytes.
 pub(crate) fn fetch_rrd_column(
-    path: &Path,
+    file_name: &crate::ArgText,
     consolidation: &str,
     start: i64,
     end: i64,
     resolution: u64,
-    data_source: &str,
+    data_source: &[u8],
 ) -> Result<RrdFetchColumn, StoreError> {
-    let mut located = Located::new(
-        open_rrd_read(path)?,
-        path,
-        consolidation,
-        start,
-        end,
-        resolution,
-        None,
-    )?;
+    let path = file_name.to_path();
+    let file = File::open(&path).map_err(|error| {
+        StoreError::RrdFile(format!(
+            "opening '{}': {}",
+            file_name.parse_str(),
+            rrd_strerror(&error)
+        ))
+    })?;
+    let mut located = Located::new(file, &path, consolidation, start, end, resolution, None)
+        .map_err(|error| spelled(error, &path))?;
     let stamps = located.stamps;
     let step = located.span.step.unsigned_abs();
     let consolidation_name_error = located.consolidation_name_error();
@@ -511,12 +547,13 @@ pub(crate) fn fetch_rrd_column(
         values,
         consolidation_name_error,
     };
-    // The DEF's name reaches here as text (COMPATIBILITY_DEFECTS.md
-    // RD-028), so the fetched names are compared as text too.
+    // Compatibility: names are compared as bytes, the file's first 19 bytes
+    // against the request's.
+    // Provenance: black-box; docs/compatibility/graph.md GR-126.
     let Some(column) = located
         .data_sources()
         .iter()
-        .position(|name| lossy(name) == data_source)
+        .position(|name| name.as_slice() == data_source)
     else {
         return Ok(result(None));
     };
@@ -530,7 +567,9 @@ pub(crate) fn fetch_rrd_column(
         .try_reserve_exact(stamps.count)
         .map_err(|_| StoreError::Rrd("malloc fetch data area".into()))?;
     values.resize(held.start, crate::rrd_binary::rrd_nan());
-    located.read_held(Some(column), &mut values)?;
+    located
+        .read_held(Some(column), &mut values)
+        .map_err(|error| spelled(error, &path))?;
     for value in &mut values[held.start..] {
         // Every unknown value reads as the one NaN the graph code uses.
         if value.is_nan() {
@@ -671,11 +710,6 @@ fn fetched_name_bytes(raw: &[u8]) -> &[u8] {
     &raw[..raw.len().min(FETCHED_NAME_LEN)]
 }
 
-/// [`fetched_name_bytes`] as text, for names that arrive as text.
-pub(crate) fn fetched_name(raw: &[u8]) -> String {
-    lossy(fetched_name_bytes(raw))
-}
-
 fn lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -687,13 +721,13 @@ mod tests {
     #[test]
     fn fetched_names_keep_their_first_19_bytes() {
         assert_eq!(
-            fetched_name(b"abcdefghijklmnopqrstGAUGE"),
-            "abcdefghijklmnopqrs"
+            fetched_name_bytes(b"abcdefghijklmnopqrstGAUGE"),
+            b"abcdefghijklmnopqrs"
         );
-        assert_eq!(fetched_name(b"short"), "short");
+        assert_eq!(fetched_name_bytes(b"short"), b"short");
         assert_eq!(
-            fetched_name("\u{e9}".repeat(10).as_bytes()),
-            format!("{}\u{fffd}", "\u{e9}".repeat(9))
+            fetched_name_bytes("\u{e9}".repeat(10).as_bytes()),
+            &"\u{e9}".repeat(10).as_bytes()[..19]
         );
     }
 

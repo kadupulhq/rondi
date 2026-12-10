@@ -34,6 +34,7 @@ mod spec;
 
 pub use spec::{Description, MAX_FAMILIES, Slant};
 
+use crate::ArgText;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
@@ -597,13 +598,31 @@ impl Face {
         })
     }
 
+    /// [`shape_text`](Self::shape_text) of the text an argument draws as:
+    /// each byte that is not part of a valid character is one replacement
+    /// character.
+    pub fn shape(&self, text: &ArgText, size: f64) -> Vec<Shaped> {
+        self.shape_text(&text.drawn(), size)
+    }
+
+    /// [`advances_text`](Self::advances_text) of the text an argument draws
+    /// as.
+    pub fn advances(&self, text: &ArgText, size: f64) -> Vec<f64> {
+        self.advances_text(&text.drawn(), size)
+    }
+
+    /// [`width_text`](Self::width_text) of the text an argument draws as.
+    pub fn width(&self, text: &ArgText, size: f64, tab: f64, skip: f64) -> f64 {
+        self.width_text(&text.drawn(), size, tab, skip)
+    }
+
     /// Each character of `text` shaped at `size` points. Pair kerning
     /// applies, and each glyph's advance is rounded to whole pixels before
     /// they are summed per character (SV-134); a character merged into an
     /// earlier character's glyph advances 0. Text longer than
     /// [`MAX_SHAPED_CHARS`], and every text of the built-in face, is
     /// measured with the built-in face's advance for every character.
-    pub fn shape(&self, text: &str, size: f64) -> Vec<Shaped> {
+    pub fn shape_text(&self, text: &str, size: f64) -> Vec<Shaped> {
         let scale = self
             .live()
             .map(|loaded| size * PIXELS_PER_POINT / loaded.units_per_em);
@@ -613,7 +632,7 @@ impl Face {
         {
             let Some(units) = guarded_by(loaded, || loaded.shape(text)) else {
                 loaded.fail();
-                return self.shape(text, size);
+                return self.shape_text(text, size);
             };
             let pixels = |units: i32| whole_pixels(f64::from(units) * scale);
             return units
@@ -652,8 +671,8 @@ impl Face {
 
     /// The advance of each character of `text` at `size` points, in whole
     /// pixels, as [`shape`](Self::shape) measures them.
-    pub fn advances(&self, text: &str, size: f64) -> Vec<f64> {
-        self.shape(text, size)
+    pub fn advances_text(&self, text: &str, size: f64) -> Vec<f64> {
+        self.shape_text(text, size)
             .into_iter()
             .map(|shaped| shaped.advance)
             .collect()
@@ -664,15 +683,18 @@ impl Face {
     /// has it (GR-60); a proportional face gives the cell RRDtool
     /// measures with (GR-61).
     pub fn advance(&self, size: f64) -> f64 {
-        self.advances("0", size).first().copied().unwrap_or(0.0)
+        self.advances_text("0", size)
+            .first()
+            .copied()
+            .unwrap_or(0.0)
     }
 
     /// Width of `text` at `size` points. A tab advances to the next
     /// multiple of `tab` pixels from the start of the text that lies beyond
     /// `skip` (GR-64).
-    pub fn width(&self, text: &str, size: f64, tab: f64, skip: f64) -> f64 {
+    pub fn width_text(&self, text: &str, size: f64, tab: f64, skip: f64) -> f64 {
         let mut pen = 0.0_f64;
-        for (ch, advance) in text.chars().zip(self.advances(text, size)) {
+        for (ch, advance) in text.chars().zip(self.advances_text(text, size)) {
             if ch == '\t' && tab > 0.0 {
                 pen = ((pen.max(skip) / tab).floor() + 1.0) * tab;
             } else {

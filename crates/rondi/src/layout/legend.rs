@@ -1,6 +1,7 @@
 //! Legend items, lines and their positions (GR-64 to GR-66).
 
 use super::markup;
+use crate::ArgText;
 use crate::font::{Description, Face};
 use crate::rrd_binary::rrd_mul_add;
 
@@ -145,7 +146,12 @@ impl Metrics {
                 (line.width, line.height)
             }
             None => (
-                self.face.width(text, self.size, self.tab, self.gap()),
+                self.face.width_text(
+                    &ArgText::drawn_pieces(text),
+                    self.size,
+                    self.tab,
+                    self.gap(),
+                ),
                 self.face.line_height(self.size),
             ),
         }

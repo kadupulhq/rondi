@@ -9,9 +9,18 @@
 // data and exportdoc groups of
 // crates/rondi-cli/tests/data/graph_spec_vectors.json.
 
+use rondi::ArgText;
 use std::io::{self, Write};
 
 use super::print_format::printf_double;
+
+/// Writes `text` as the bytes it carries.
+// Compatibility: legends, PRINT texts and the image info keep bytes that
+// are not UTF-8.
+// Provenance: black-box; docs/compatibility/graph.md GR-127.
+fn write_text(out: &mut impl Write, text: &ArgText) -> io::Result<()> {
+    out.write_all(&text.to_bytes())
+}
 
 /// The value of one key.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,10 +29,11 @@ enum KeyValue {
     Integer(i64),
     /// Printed as `%.10e`.
     Number(f64),
-    /// Printed between double quotes, unescaped (GR-107).
-    Text(String),
+    /// Printed between double quotes, unescaped (GR-107). Argument text
+    /// (`rondi::arg_bytes`).
+    Text(ArgText),
     /// A PRINT line: a quoted text under the next `print[n]` key.
-    Print(String),
+    Print(ArgText),
     /// `BLOB_SIZE:<length>`, a line feed and the bytes themselves.
     Blob(Vec<u8>),
 }
@@ -57,12 +67,12 @@ impl GraphReport {
         self.add(name, KeyValue::Number(value));
     }
 
-    pub(crate) fn text(&mut self, name: impl Into<String>, value: String) {
+    pub(crate) fn text(&mut self, name: impl Into<String>, value: ArgText) {
         self.add(name, KeyValue::Text(value));
     }
 
     /// Adds the next `print[n]` key.
-    pub(crate) fn print(&mut self, text: String) {
+    pub(crate) fn print(&mut self, text: ArgText) {
         let name = format!("print[{}]", self.prints);
         self.prints += 1;
         self.add(name, KeyValue::Print(text));
@@ -70,7 +80,7 @@ impl GraphReport {
 
     /// Adds `texts` as `print[n]` keys numbered from 0 again, after the
     /// ones already there (GR-87).
-    pub(crate) fn repeat_prints(&mut self, texts: Vec<String>) {
+    pub(crate) fn repeat_prints(&mut self, texts: Vec<ArgText>) {
         self.prints = 0;
         for text in texts {
             self.print(text);
@@ -99,7 +109,11 @@ impl GraphReport {
                 // Provenance: black-box compatibility test (layout-038).
                 KeyValue::Integer(value) => writeln!(out, "{}", *value as u64)?,
                 KeyValue::Number(value) => writeln!(out, "{}", printf_double("%.10e", *value))?,
-                KeyValue::Text(text) | KeyValue::Print(text) => writeln!(out, "\"{text}\"")?,
+                KeyValue::Text(text) | KeyValue::Print(text) => {
+                    out.write_all(b"\"")?;
+                    write_text(out, text)?;
+                    out.write_all(b"\"\n")?;
+                }
                 KeyValue::Blob(bytes) => {
                     writeln!(out, "BLOB_SIZE:{}", bytes.len())?;
                     out.write_all(bytes)?;
@@ -139,11 +153,13 @@ impl GraphReport {
             writeln!(out, "{}x{}", side("image_width"), side("image_height"))?;
         }
         if let Some(KeyValue::Text(info)) = self.find("image_info") {
-            writeln!(out, "{info}")?;
+            write_text(out, info)?;
+            out.write_all(b"\n")?;
         }
         for key in &self.keys {
             if let KeyValue::Print(text) = &key.value {
-                writeln!(out, "{text}")?;
+                write_text(out, text)?;
+                out.write_all(b"\n")?;
             }
         }
         Ok(())
@@ -153,6 +169,7 @@ impl GraphReport {
 #[cfg(test)]
 mod tests {
     use super::GraphReport;
+    use rondi::ArgText;
 
     fn keys(report: &GraphReport) -> String {
         let mut out = Vec::new();
@@ -171,13 +188,13 @@ mod tests {
     #[test]
     fn graphv_keys_keep_their_order_and_text() {
         let mut report = GraphReport::default();
-        report.print(String::from("q\"b  2"));
+        report.print(ArgText::from("q\"b  2"));
         report.integer("image_width", 481);
         report.integer("graph_left", -15);
         report.number("value_min", 1.2);
-        report.text("legend[0]", String::from("  L\"x"));
-        report.text("legend[1]", String::from("z\\ w\tt"));
-        report.print(String::from("again"));
+        report.text("legend[0]", ArgText::from("  L\"x"));
+        report.text("legend[1]", ArgText::from("z\\ w\tt"));
+        report.print(ArgText::from("again"));
         report.blob("image", b"PNG".to_vec());
         report.integer("graph_step", 60);
         assert_eq!(
@@ -199,10 +216,10 @@ mod tests {
     #[test]
     fn graph_prints_size_imginfo_and_prints() {
         let mut report = GraphReport::default();
-        report.print(String::from("19.333333"));
+        report.print(ArgText::from("19.333333"));
         report.integer("image_width", 481);
         report.integer("image_height", 155);
-        report.text("image_info", String::from("out.png 481 155"));
+        report.text("image_info", ArgText::from("out.png 481 155"));
         assert_eq!(
             summary(&report, false, true),
             "481x155\nout.png 481 155\n19.333333\n"
@@ -216,10 +233,10 @@ mod tests {
     #[test]
     fn repeated_prints_are_numbered_again_and_printed_twice() {
         let mut report = GraphReport::default();
-        report.print(String::from("a"));
-        report.print(String::from("b"));
+        report.print(ArgText::from("a"));
+        report.print(ArgText::from("b"));
         report.integer("graph_step", 60);
-        report.repeat_prints(vec![String::from("a"), String::from("b")]);
+        report.repeat_prints(vec![ArgText::from("a"), ArgText::from("b")]);
         assert_eq!(
             keys(&report),
             "print[0] = \"a\"\nprint[1] = \"b\"\ngraph_step = 60\n\
@@ -232,7 +249,7 @@ mod tests {
     fn graph_without_layout_reports_zero_size() {
         let mut report = GraphReport::default();
         report.integer("graph_start", 999_999_960);
-        report.print(String::from("p"));
+        report.print(ArgText::from("p"));
         assert_eq!(summary(&report, false, true), "0x0\np\n");
     }
 
@@ -240,7 +257,7 @@ mod tests {
     fn data_kept_in_memory_comes_first() {
         let mut report = GraphReport::default();
         report.blob("image", b"\"time\"\r\n".to_vec());
-        report.print(String::from("p"));
+        report.print(ArgText::from("p"));
         report.blob("datapoints", b"{}".to_vec());
         assert_eq!(summary(&report, false, true), "\"time\"\r\n0x0\np\n");
         assert_eq!(summary(&report, true, true), "\"time\"\r\n");

@@ -42,6 +42,7 @@ use graph_report::GraphReport;
 use print_format::{PrintOutcome, printf_double as c_printf_double};
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use rondi::ArgText;
 use rondi::time::{
     UpdateTimestamp, parse_time_spec, parse_update_timestamp, resolve_start_end, resolve_window,
 };
@@ -254,12 +255,10 @@ async fn async_main(
     let invoked_as = invoked_name();
     if invoked_as == "rrdtool" {
         initialize_rrdtool_locale();
-        // RRDtool passes argv bytes through; Rust strings cannot hold
-        // invalid UTF-8, so such bytes become U+FFFD instead of panicking.
-        let args = std::env::args_os()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        let status = frontend::run_rrdtool(&args);
+        // RRDtool passes argv bytes through. `graph`, `graphv` and `xport`
+        // keep them (`rondi::ArgText`); the other commands read them as
+        // U+FFFD instead of panicking.
+        let status = frontend::run_rrdtool(&std::env::args_os().collect::<Vec<_>>());
         let _ = std::io::stdout().flush();
         std::process::exit(status);
     }
@@ -880,7 +879,15 @@ fn daemon_fetch_keeps_name_bytes() {
     assert_eq!(fetched.rows[0].values, [Some(1.0), Some(2.0)]);
 }
 
-fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::error::Error>> {
+/// The words of a `graph` or `xport` command line as the option parser
+/// reads them: argument text, which it only cuts at ASCII delimiters.
+fn parse_words(args: &[ArgText]) -> Vec<String> {
+    args.iter()
+        .map(|word| word.parse_str().to_owned())
+        .collect()
+}
+
+fn rrdtool_graph(args: &[ArgText], verbose: bool) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help(if verbose { "graphv" } else { "graph" });
         return Ok(());
@@ -888,8 +895,8 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs() as i64;
-    let options = graph_args::parse_graph(args, now)?;
-    let filename = options.output.as_str();
+    let options = graph_args::parse_graph(&parse_words(args), now)?;
+    let filename = &options.output;
     if let graph_args::ImageFormat::Vector(name) = options.format
         && name != "SVG"
     {
@@ -904,12 +911,12 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
         elements: &options.elements,
     })?;
     configure_graph_image(&mut im, &options);
-    let time_format = options.x_label_format.as_deref();
+    let time_format = options.x_label_format.as_ref();
     // graphv prints the drawn graph's keys, then the image keys and the
     // image itself.
     let mut output = GraphOutput {
         filename,
-        to_memory: filename == "-",
+        to_memory: filename.parse_str() == "-",
         report: GraphReport::default(),
         image: None,
         draws: false,
@@ -959,7 +966,7 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
         // when deciding whether to print the canvas size.
         let imginfo_flag = args[2..]
             .iter()
-            .any(|argument| argument == "--imginfo" || argument == "-f");
+            .any(|argument| matches!(argument.parse_str(), "--imginfo" | "-f"));
         report.write_summary(&mut stdout, to_memory, !imginfo_flag)?;
     }
     if let Some(message) = save_error.or(export_error) {
@@ -976,7 +983,7 @@ fn rrdtool_graph(args: &[String], verbose: bool) -> Result<(), Box<dyn std::erro
 
 /// What `rrdtool graph` has produced so far, reported once the image is done.
 struct GraphOutput<'a> {
-    filename: &'a str,
+    filename: &'a ArgText,
     to_memory: bool,
     report: GraphReport,
     image: Option<Vec<u8>>,
@@ -985,6 +992,13 @@ struct GraphOutput<'a> {
     save_error: Option<String>,
     duration_error: bool,
     image_size: (i64, i64),
+}
+
+impl GraphOutput<'_> {
+    /// The output file.
+    fn path(&self) -> PathBuf {
+        self.filename.to_path()
+    }
 }
 
 /// Writes a `--imgformat` data export. A break means `rrdtool graph`
@@ -996,12 +1010,12 @@ fn graph_data_output(
     output: &mut GraphOutput,
 ) -> Result<std::ops::ControlFlow<()>, Box<dyn std::error::Error>> {
     let to_memory = output.to_memory;
-    let style = ExportStyle::graph(data_format, options.x_label_format.as_deref());
+    let style = ExportStyle::graph(data_format, options.x_label_format.as_ref());
     // GR-86: the named file is created or truncated once the command line
     // is accepted and before any data are read, so an error from here on,
     // including an export with nothing to write, leaves it empty.
     if !to_memory {
-        let _ = write_output_file(output.filename, &[]);
+        let _ = write_output_file(output.path(), &[]);
     }
     prepare_data(im, DaemonFetches::default())?;
     let data = im.export(true)?;
@@ -1100,10 +1114,9 @@ fn graph_image_output(
     // that is, so the scene is built for every image format then.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-138.
     let unparsed = options.pango_markup
-        && frame
-            .legend
-            .iter()
-            .any(|item| !rondi::layout::markup::parses(&item.text));
+        && frame.legend.iter().any(|item| {
+            !rondi::layout::markup::parses_arg(&rondi::ArgText::from_pieces(item.text.clone()))
+        });
     let scene = (svg || unparsed).then(|| graph_scene::build(im, options, &layout, &frame, &range));
     let boxes = scene.as_ref().map(|scene| scene.legend_boxes.as_slice());
     let legends = graph_legends(&frame, boxes, &mut output.report);
@@ -1132,15 +1145,21 @@ fn graph_legends(
         let (width, height) = drawn
             .and_then(|drawn| drawn.get(count).copied())
             .unwrap_or((item.width, item.height));
-        report.text(format!("legend[{count}]"), item.text.clone());
+        report.text(
+            format!("legend[{count}]"),
+            ArgText::from_pieces(item.text.clone()),
+        );
         report.text(
             format!("coords[{count}]"),
-            format!(
-                "{},{},{},{}",
-                c_printf_double("%.0f", item.left),
-                c_printf_double("%.0f", item.bottom - height),
-                c_printf_double("%.0f", item.left + width),
-                c_printf_double("%.0f", item.bottom)
+            ArgText::from(
+                format!(
+                    "{},{},{},{}",
+                    c_printf_double("%.0f", item.left),
+                    c_printf_double("%.0f", item.bottom - height),
+                    c_printf_double("%.0f", item.left + width),
+                    c_printf_double("%.0f", item.bottom)
+                )
+                .as_str(),
             ),
         );
         legends.push(GraphLegend {
@@ -1170,7 +1189,11 @@ fn paint_graph_png(
     // while RRDtool's graphv still reports image_info.
     let save_failed = format!(
         "Could not save png to '{}'",
-        if to_memory { "memory" } else { filename }
+        if to_memory {
+            "memory"
+        } else {
+            filename.parse_str()
+        }
     );
     let surface = |size: i64| c_double_to_int(size as f64 * zoom);
     let (surface_width, surface_height) = (surface(frame.image_width), surface(frame.image_height));
@@ -1186,7 +1209,7 @@ fn paint_graph_png(
             eprintln!("OOPS: Cairo has issues it can't even die: invalid matrix (not invertible)");
         }
         if !to_memory {
-            let _ = write_output_file(filename, &[]);
+            let _ = write_output_file(filename.to_path(), &[]);
         }
         output.save_error = Some(save_failed);
     } else {
@@ -1209,8 +1232,8 @@ fn paint_graph_png(
         let png_options = GraphPngOptions {
             canvas,
             legends,
-            title: options.title.as_deref(),
-            vertical_label: options.vertical_label.as_deref(),
+            title: options.title.as_ref().map(ArgText::parse_str),
+            vertical_label: options.vertical_label.as_ref().map(ArgText::parse_str),
             vertical_label_angle: options.vertical_label_angle,
             only_graph: options.only_graph,
             colors: graph_colors(&options.colors),
@@ -1228,7 +1251,7 @@ fn paint_graph_png(
 fn save_graph_svg(document: Vec<u8>, output: &mut GraphOutput) {
     if output.to_memory {
         output.image = Some(document);
-    } else if write_output_file(output.filename, &document).is_err() {
+    } else if write_output_file(output.path(), &document).is_err() {
         // Compatibility: the size line is printed and the exit status is 0.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-72.
         eprintln!("OOPS: Cairo has issues it can't even die: error while writing to output stream");
@@ -1245,7 +1268,7 @@ fn save_graph_png(
     } else {
         // RRDtool's graphv keeps building the result after a failed
         // save and rrdtool reports the error once it has printed it.
-        if write_output_file(output.filename, &png).is_err() {
+        if write_output_file(output.path(), &png).is_err() {
             output.save_error = Some(save_failed);
         }
     }
@@ -1258,28 +1281,26 @@ fn push_graph_image_info(
     options: &graph_args::GraphArgs,
     output: &mut GraphOutput,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(format) = options
-        .imginfo
-        .as_deref()
-        .filter(|format| !format.is_empty())
-    else {
+    let Some(format) = options.imginfo.as_ref().filter(|format| !format.is_empty()) else {
         return Ok(());
     };
     let filename = output.filename;
     let basename = if output.to_memory {
-        "memory"
+        ArgText::from("memory")
     } else {
-        Path::new(filename)
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .unwrap_or(filename)
+        // Compatibility: the name shown is the file's last path component,
+        // as its bytes.
+        // Provenance: black-box; docs/compatibility/graph.md GR-127.
+        let path = filename.to_path();
+        path.file_name()
+            .map_or_else(|| filename.clone(), ArgText::from_os)
     };
     let scaled = |size: i64| c_double_to_long(options.zoom * size as f64);
     output.report.text(
         "image_info",
         format_imginfo(
             format,
-            basename,
+            &basename,
             scaled(output.image_size.0),
             scaled(output.image_size.1),
         )?,
@@ -1292,12 +1313,12 @@ fn push_graph_image_info(
 fn export_jsontime(
     im: &mut rondi::graph::Graph,
     report: &mut GraphReport,
-    filename: &str,
+    filename: &ArgText,
     si_base: u32,
-    time_format: Option<&str>,
+    time_format: Option<&ArgText>,
     draws: bool,
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    let to_memory = filename == "-";
+    let to_memory = filename.parse_str() == "-";
     let data = match im.export(true) {
         Ok(data) => data,
         Err(error) => {
@@ -1305,7 +1326,7 @@ fn export_jsontime(
             // the export finds nothing to write.
             // Provenance: black-box compatibility test (jsontime-009).
             if !to_memory {
-                let _ = write_output_file(filename, &[]);
+                let _ = write_output_file(filename.to_path(), &[]);
             }
             report.blob("datapoints", Vec::new());
             return Ok(Some(error.to_string()));
@@ -1335,7 +1356,7 @@ fn export_jsontime(
 /// bytes kept in memory and whether they stand for the output. A failed
 /// write leaves the file as far as it got and the command goes on.
 fn write_export_output(
-    filename: &str,
+    filename: &ArgText,
     to_memory: bool,
     write: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
 ) -> (Vec<u8>, bool) {
@@ -1344,7 +1365,7 @@ fn write_export_output(
         let _ = write(&mut bytes);
         return (bytes, true);
     }
-    match open_truncated_output(filename) {
+    match open_truncated_output(filename.to_path()) {
         Ok(file) => {
             let mut file = std::io::BufWriter::new(file);
             let _ = write(&mut file).and_then(|()| file.flush());
@@ -1363,13 +1384,14 @@ fn write_export_output(
 /// a readable PNG header; otherwise the libpng text is printed and the
 /// graph is drawn again.
 fn lazy_output_is_current(
-    filename: &str,
+    filename: &ArgText,
     range: i64,
     width: i64,
     now: i64,
     check_png: bool,
 ) -> bool {
-    let Ok(metadata) = std::fs::metadata(filename) else {
+    let path = filename.to_path();
+    let Ok(metadata) = std::fs::metadata(&path) else {
         return false;
     };
     let Ok(modified) = metadata.modified() else {
@@ -1388,7 +1410,7 @@ fn lazy_output_is_current(
     if !check_png {
         return true;
     }
-    match png_header_status(filename) {
+    match png_header_status(&path) {
         Ok(()) => true,
         Err(message) => {
             eprintln!("libpng error: {message}");
@@ -1400,13 +1422,13 @@ fn lazy_output_is_current(
 /// Reads the PNG signature and the chunks before the first `IDAT`, as far
 /// as a reader needs them to learn the image size. The error is the
 /// libpng text RRDtool prints.
-fn png_header_status(filename: &str) -> Result<(), &'static str> {
+fn png_header_status(path: &Path) -> Result<(), &'static str> {
     use std::io::Read as _;
     const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
     // No header a graph writes comes near this; a larger one is treated
     // as unreadable rather than read without bound.
     const MOST_HEADER_BYTES: u64 = 1 << 20;
-    let mut file = std::fs::File::open(filename).map_err(|_| "Read Error")?;
+    let mut file = std::fs::File::open(path).map_err(|_| "Read Error")?;
     let mut read_exact = |buffer: &mut [u8]| file.read_exact(buffer).map_err(|_| "Read Error");
     let mut signature = [0_u8; 8];
     read_exact(&mut signature)?;
@@ -1520,7 +1542,10 @@ fn layout_options(options: &graph_args::GraphArgs) -> rondi::layout::Options {
             LegendOrder::BottomUp => Order::BottomUp,
             LegendOrder::BottomUpKeepComments => Order::BottomUpKeepComments,
         },
-        title: options.title.clone(),
+        title: options
+            .title
+            .as_ref()
+            .map(|title| title.parse_str().to_owned()),
         // An empty text takes no room (vertical-label-001, watermark-001).
         vertical_label: options
             .vertical_label
@@ -1635,7 +1660,7 @@ fn legend_entries(
         };
         entries.push(Entry {
             element: index,
-            text: element.legend.clone(),
+            text: element.legend.parse_str().to_owned(),
             comment,
             align,
         });
@@ -1733,8 +1758,8 @@ struct GraphImageRequest<'a> {
     end: i64,
     step: i64,
     xsize: i64,
-    daemon: Option<String>,
-    elements: &'a [String],
+    daemon: Option<ArgText>,
+    elements: &'a [ArgText],
 }
 
 /// The image step and the graph element parser, after the option parser checked
@@ -1748,21 +1773,30 @@ fn prepare_graph_image(
     let (start, end) = (request.start, request.end);
     let step = request.step.max((end - start) / request.xsize.max(1));
     let mut im = rondi::graph::Graph::new(start, end, step.max(0) as u64);
-    im.daemon = request
-        .daemon
-        .or_else(|| std::env::var("RRDCACHED_ADDRESS").ok());
+    im.daemon = request.daemon.or_else(|| {
+        std::env::var("RRDCACHED_ADDRESS")
+            .ok()
+            .map(|address| ArgText::from_text(&address))
+    });
     // Each DEF window starts as the image window in absolute times; only a
     // given `start=`/`end=` is parsed (GR-43).
-    let resolve = |start_spec: Option<&str>, end_spec: Option<&str>, start: i64, end: i64| {
-        resolve_window(start_spec, end_spec, (start, end), now)
-    };
+    let resolve =
+        |start_spec: Option<&ArgText>, end_spec: Option<&ArgText>, start: i64, end: i64| {
+            resolve_window(
+                start_spec.map(ArgText::parse_str),
+                end_spec.map(ArgText::parse_str),
+                (start, end),
+                now,
+            )
+            .map_err(ArgText::from_pieces)
+        };
     let parsed = im.parse_elements(request.elements, &resolve);
     // GR-96: what `debug=` asked for is written as each element is read,
     // so it precedes an error in a later element.
-    eprint!("{}", std::mem::take(&mut im.debug));
+    let _ = std::io::stderr().write_all(&std::mem::take(&mut im.debug).to_bytes());
     match parsed {
         Ok(()) => Ok(im),
-        Err(error) => Err(error.to_string().into()),
+        Err(error) => Err(error.0.parse_str().to_owned().into()),
     }
 }
 
@@ -1791,7 +1825,7 @@ fn prepare_data(
 #[derive(Default)]
 struct DaemonFetches {
     #[cfg(unix)]
-    open: Option<(String, std::io::BufReader<Box<dyn RrdcachedStream>>)>,
+    open: Option<(rondi::ArgText, std::io::BufReader<Box<dyn RrdcachedStream>>)>,
     /// The error of the last FETCH as text and as the bytes it holds.
     raw_error: Option<(String, Vec<u8>)>,
 }
@@ -1808,17 +1842,20 @@ impl DaemonFetches {
             Some((open, connection)) if open == address => connection,
             _ => {
                 self.open = None;
-                match connect_rrdcached(address) {
+                match connect_rrdcached_bytes(&address.to_bytes()) {
                     Ok(stream) => {
                         let (_, connection) = self
                             .open
-                            .insert((address.to_owned(), std::io::BufReader::new(stream)));
+                            .insert((address.clone(), std::io::BufReader::new(stream)));
                         connection
                     }
                     // A daemon that cannot be reached counts as no daemon:
                     // the local file is read and the error is kept (GR-26).
                     Err(error) if error.is::<RrdcachedConnectError>() => {
-                        return Ok(rondi::graph::DaemonRead::Unreachable(error.to_string()));
+                        let message = error
+                            .downcast_ref::<RrdcachedConnectError>()
+                            .map_or_else(Vec::new, |connect| connect.0.clone());
+                        return Ok(rondi::graph::DaemonRead::Unreachable(message));
                     }
                     Err(error) => return Err(rondi::StoreError::Rrd(error.to_string())),
                 }
@@ -1826,20 +1863,24 @@ impl DaemonFetches {
         };
         let mut sent = false;
         let result = (|| {
-            let path = rrdcached_client_path(address, request.file)?;
-            if path.contains(['\n', '\r', '\0']) {
+            // Compatibility: the file name goes to the daemon as the bytes
+            // that were given.
+            // Provenance: black-box; docs/compatibility/graph.md GR-126.
+            let path = rrdcached_client_path_bytes(&address.to_bytes(), &request.file.to_bytes())?;
+            if path.iter().any(|byte| matches!(byte, b'\n' | b'\r' | 0)) {
                 return Err("invalid rrdcached socket or filename".into());
             }
             sent = true;
-            let line = format!(
-                "FETCH {} {} {} {}\n",
-                escape_rrdcached_field(&path),
-                request.cf,
-                request.start,
-                request.end
-            );
-            connection.get_mut().write_all(line.as_bytes())?;
-            graph_daemon::read_fetch_reply(connection, address, request.ds)
+            let line = [
+                b"FETCH ".as_slice(),
+                &escape_rrdcached_bytes(&path),
+                format!(" {} {} {}\n", request.cf, request.start, request.end).as_bytes(),
+            ]
+            .concat();
+            connection.get_mut().write_all(&line)?;
+            let wanted: Vec<_> = request.ds.iter().map(|name| name.to_bytes()).collect();
+            let wanted: Vec<&[u8]> = wanted.iter().map(|name| &**name).collect();
+            graph_daemon::read_fetch_reply(connection, &address.to_bytes(), &wanted)
         })();
         result.map_err(|error| {
             // After anything but a refusal the reply may be partly unread,
@@ -1897,7 +1938,7 @@ fn errno_of(error: &std::io::Error) -> libc::c_int {
 
 /// Writes `bytes` to the output file at `path` (cli.md CLI-80), emptied
 /// first.
-fn write_output_file(path: &str, bytes: &[u8]) -> Result<(), OutputError> {
+fn write_output_file(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), OutputError> {
     open_truncated_output(path)?
         .write_all(bytes)
         .map_err(|error| OutputError::Write(errno_of(&error)))
@@ -1905,13 +1946,13 @@ fn write_output_file(path: &str, bytes: &[u8]) -> Result<(), OutputError> {
 
 /// Opens an output file as [`write_output_file`] does, emptied and ready
 /// for writing.
-fn open_truncated_output(path: &str) -> Result<std::fs::File, OutputError> {
+fn open_truncated_output(path: impl AsRef<Path>) -> Result<std::fs::File, OutputError> {
     truncate_output(open_output(path)?)
 }
 
 /// Opens an output file as [`write_output_file`] does, without emptying it.
-fn open_output(path: &str) -> Result<std::fs::File, OutputError> {
-    rondi::open_output_file(std::path::Path::new(path), false)
+fn open_output(path: impl AsRef<Path>) -> Result<std::fs::File, OutputError> {
+    rondi::open_output_file(path.as_ref(), false)
         .map_err(|error| OutputError::Open(errno_of(&error)))
 }
 
@@ -1946,7 +1987,7 @@ impl<W: Write> Write for TrackedWriter<W> {
     }
 }
 
-fn rrdtool_xport(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+fn rrdtool_xport(args: &[ArgText]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help("xport");
         return Ok(());
@@ -1962,13 +2003,13 @@ fn rrdtool_xport(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 /// error RRDtool reports after writing the head of the document when
 /// formatting a PRINT failed part way, or the error the DEFs left set.
 fn write_xport(
-    args: &[String],
+    args: &[ArgText],
     sink: &mut dyn Write,
 ) -> Result<Option<Vec<u8>>, Box<dyn std::error::Error>> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs() as i64;
-    let xport = graph_args::parse_xport(args, now)?;
+    let xport = graph_args::parse_xport(&parse_words(args), now)?;
     let (json, show_time, enum_ds) = (xport.json, xport.show_time, xport.enum_ds);
     let mut im = prepare_graph_image(GraphImageRequest {
         start: xport.start,
@@ -1985,9 +2026,16 @@ fn write_xport(
     // and gives up when that fails. The DEFs then use that connection.
     let mut daemons = DaemonFetches::default();
     #[cfg(unix)]
-    if let Some(address) = im.daemon.as_deref().filter(|address| !address.is_empty()) {
-        let stream = connect_rrdcached(address)?;
-        daemons.open = Some((address.to_owned(), std::io::BufReader::new(stream)));
+    if let Some(address) = im.daemon.as_ref().filter(|address| !address.is_empty()) {
+        // Compatibility: the message quotes the address as it was given.
+        // Provenance: black-box; docs/compatibility/graph.md GR-127.
+        let stream = connect_rrdcached_bytes(&address.to_bytes()).map_err(|error| {
+            match error.downcast_ref::<RrdcachedConnectError>() {
+                Some(connect) => RawMessage(connect.0.clone()).into(),
+                None => error,
+            }
+        })?;
+        daemons.open = Some((address.clone(), std::io::BufReader::new(stream)));
     }
     prepare_data(&mut im, daemons)?;
     let data = im.export(false)?;
@@ -1996,7 +2044,7 @@ fn write_xport(
     prepared.write(&im, &style, sink)?;
     Ok(prepared
         .error
-        .map(String::into_bytes)
+        .map(|message| ArgText::from_pieces(message).to_bytes().into_owned())
         .or_else(|| im.pending_error.clone()))
 }
 
@@ -2864,45 +2912,53 @@ fn composite_rgb(foreground: [u8; 4], background: [u8; 3]) -> [u8; 3] {
 }
 
 fn format_imginfo(
-    format: &str,
-    filename: &str,
+    format: &ArgText,
+    filename: &ArgText,
     width: i64,
     height: i64,
-) -> Result<String, Box<dyn std::error::Error>> {
+) -> Result<ArgText, Box<dyn std::error::Error>> {
     // bad_format_imginfo.
+    // Compatibility: a format with a byte that is not part of a UTF-8
+    // character does not match the pattern.
+    // Provenance: black-box; docs/compatibility/graph.md GR-128.
     let bad_format = || -> Box<dyn std::error::Error> {
         format!(
-            "invalid format string '{format}' (should match '^(?:[^%]+|%%)*%s(?:[^%]+|%%)*%lu(?:[^%]+|%%)*%lu(?:[^%]+|%%)*$')"
+            "invalid format string '{}' (should match '^(?:[^%]+|%%)*%s(?:[^%]+|%%)*%lu(?:[^%]+|%%)*%lu(?:[^%]+|%%)*$')",
+            format.parse_str()
         )
         .into()
     };
-    let mut output = String::new();
-    let mut chars = format.chars().peekable();
+    let Some(text) = format.as_utf8() else {
+        return Err(bad_format());
+    };
+    // The text is the format's characters, with the file name's own bytes.
+    let mut output: Vec<u8> = Vec::new();
+    let mut chars = text.chars().peekable();
     let mut argument = 0;
     while let Some(character) = chars.next() {
         if character != '%' {
-            output.push(character);
+            output.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
             continue;
         }
         let conversion = chars.next().ok_or_else(bad_format)?;
         if conversion == '%' {
-            output.push('%');
+            output.push(b'%');
             continue;
         }
         let value = match (argument, conversion) {
-            (0, 's') => filename.to_owned(),
+            (0, 's') => filename.to_bytes().into_owned(),
             // The (long) sizes print through %lu.
-            (1, 'l') if chars.next() == Some('u') => (width as u64).to_string(),
-            (2, 'l') if chars.next() == Some('u') => (height as u64).to_string(),
+            (1, 'l') if chars.next() == Some('u') => (width as u64).to_string().into_bytes(),
+            (2, 'l') if chars.next() == Some('u') => (height as u64).to_string().into_bytes(),
             _ => return Err(bad_format()),
         };
-        output.push_str(&value);
+        output.extend_from_slice(&value);
         argument += 1;
     }
     if argument != 3 {
         return Err(bad_format());
     }
-    Ok(output)
+    Ok(ArgText::from_bytes(&output))
 }
 
 fn tick_mark_range(top: u32, bottom: u32, height: u32, fraction: f64) -> (u32, u32) {
@@ -4968,7 +5024,20 @@ fn rrdtool_list(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn escape_rrdcached_field(value: &str) -> String {
-    value.replace('\\', "\\\\").replace(' ', "\\ ")
+    String::from_utf8_lossy(&escape_rrdcached_bytes(value.as_bytes())).into_owned()
+}
+
+/// A file name as the daemon protocol writes it: backslashes and spaces
+/// escaped.
+fn escape_rrdcached_bytes(value: &[u8]) -> Vec<u8> {
+    let mut escaped = Vec::with_capacity(value.len());
+    for &byte in value {
+        if matches!(byte, b'\\' | b' ') {
+            escaped.push(b'\\');
+        }
+        escaped.push(byte);
+    }
+    escaped
 }
 
 /// Path selection can yield no path without setting an error (empty local
@@ -5005,41 +5074,58 @@ fn rrdcached_client_path(
     address: &str,
     filename: &str,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    if address.starts_with('/') || address.starts_with("unix:") {
+    rrdcached_client_path_bytes(address.as_bytes(), filename.as_bytes())
+        .map(|path| String::from_utf8_lossy(&path).into_owned())
+}
+
+/// [`rrdcached_client_path`] for an address and a file name that are bytes,
+/// which `graph` and `xport` send as given.
+fn rrdcached_client_path_bytes(
+    address: &[u8],
+    filename: &[u8],
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    if address.starts_with(b"/") || address.starts_with(b"unix:") {
         if filename.is_empty() {
             return Err(RrdcachedPathUnavailable.into());
         }
-        if let Ok(path) = std::fs::canonicalize(filename) {
-            return Ok(path.to_string_lossy().into_owned());
+        let path_of = |bytes: &[u8]| rondi::ArgText::from_bytes(bytes).to_path();
+        if let Ok(path) = std::fs::canonicalize(path_of(filename)) {
+            return Ok(rondi::ArgText::from_os(path.as_os_str())
+                .to_bytes()
+                .into_owned());
         }
         // get_path also handles files that CREATE has not made yet. Keep
         // its last-slash rule, including its "." directory for /new.rrd.
-        let slash = filename.rfind('/');
+        let slash = filename.iter().rposition(|byte| *byte == b'/');
         let directory = match slash {
             Some(index) if index > 0 => &filename[..index],
-            _ => ".",
+            _ => b".",
         };
-        let directory = std::fs::canonicalize(directory).map_err(|error| {
+        let directory = std::fs::canonicalize(path_of(directory)).map_err(|error| {
             let text = error.to_string();
             let detail = text.split(" (os error ").next().unwrap_or(&text);
-            format!("realpath({filename}): {detail}")
+            RawMessage([b"realpath(".as_slice(), filename, b"): ", detail.as_bytes()].concat())
         })?;
         let suffix = slash.map_or_else(
-            || format!("/{filename}"),
-            |index| filename[index..].to_owned(),
+            || [b"/".as_slice(), filename].concat(),
+            |index| filename[index..].to_vec(),
         );
-        return Ok(format!("{}{suffix}", directory.display()));
+        let directory = rondi::ArgText::from_os(directory.as_os_str());
+        return Ok([&*directory.to_bytes(), &suffix].concat());
     }
-    if filename.starts_with('/') {
+    if filename.starts_with(b"/") {
         return match std::env::var("RRDCACHED_STRIPPATH") {
             Ok(prefix) => filename
-                .strip_prefix(&prefix)
-                .map(|path| path.trim_start_matches('/').to_owned())
+                .strip_prefix(prefix.as_bytes())
+                .map(|path| {
+                    let start = path.iter().position(|byte| *byte != b'/');
+                    path[start.unwrap_or(path.len())..].to_vec()
+                })
                 .ok_or_else(|| RrdcachedPathUnavailable.into()),
             Err(_) => Err("absolute path names not allowed when talking to a remote daemon".into()),
         };
     }
-    Ok(filename.to_owned())
+    Ok(filename.to_vec())
 }
 
 /// Rewrites the file field after connecting, preserving RRDtool's
@@ -5196,24 +5282,40 @@ impl<T: Read + Write> RrdcachedStream for T {}
 fn connect_rrdcached(
     address: &str,
 ) -> Result<Box<dyn RrdcachedStream>, Box<dyn std::error::Error>> {
+    connect_rrdcached_bytes(address.as_bytes())
+}
+
+/// [`connect_rrdcached`] for an address that is bytes, which `graph` and
+/// `xport` keep as given.
+#[cfg(unix)]
+fn connect_rrdcached_bytes(
+    address: &[u8],
+) -> Result<Box<dyn RrdcachedStream>, Box<dyn std::error::Error>> {
     open_rrdcached_stream(address).map_err(|error| {
-        let error_text = error.to_string();
-        let detail = error_text
-            .split(" (os error ")
-            .next()
-            .unwrap_or("Internal error");
-        RrdcachedConnectError(format!("Unable to connect to rrdcached: {detail}")).into()
+        let detail = match error.downcast_ref::<RawMessage>() {
+            Some(raw) => raw.0.clone(),
+            None => {
+                let text = error.to_string();
+                text.split(" (os error ")
+                    .next()
+                    .unwrap_or("Internal error")
+                    .as_bytes()
+                    .to_vec()
+            }
+        };
+        RrdcachedConnectError([b"Unable to connect to rrdcached: ".as_slice(), &detail].concat())
+            .into()
     })
 }
 
 /// A failed connection, kept distinct so `flushcached` can report it without
 /// the per-file wrapper, as RRDtool connects once before flushing any file.
 #[derive(Debug)]
-struct RrdcachedConnectError(String);
+struct RrdcachedConnectError(Vec<u8>);
 
 impl std::fmt::Display for RrdcachedConnectError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
+        formatter.write_str(&String::from_utf8_lossy(&self.0))
     }
 }
 
@@ -5267,12 +5369,12 @@ fn after_fallback(
 /// including a bare host, is a network address.
 #[cfg(unix)]
 fn open_rrdcached_stream(
-    address: &str,
+    address: &[u8],
 ) -> Result<Box<dyn RrdcachedStream>, Box<dyn std::error::Error>> {
-    if let Some(path) = address.strip_prefix("unix:") {
+    if let Some(path) = address.strip_prefix(b"unix:") {
         return Ok(Box::new(connect_rrdcached_unix(path)?));
     }
-    if address.starts_with('/') {
+    if address.starts_with(b"/") {
         return Ok(Box::new(connect_rrdcached_unix(address)?));
     }
     let (host, port) = split_rrdcached_network_address(address)?;
@@ -5283,7 +5385,7 @@ fn open_rrdcached_stream(
 /// whole structure goes to connect(2), so an empty or overlong path fails
 /// the way the kernel reports it rather than being rejected here.
 #[cfg(unix)]
-fn connect_rrdcached_unix(path: &str) -> std::io::Result<std::os::unix::net::UnixStream> {
+fn connect_rrdcached_unix(path: &[u8]) -> std::io::Result<std::os::unix::net::UnixStream> {
     use std::os::fd::FromRawFd;
 
     // SAFETY: the descriptor is owned by `stream` as soon as it exists, so
@@ -5299,7 +5401,11 @@ fn connect_rrdcached_unix(path: &str) -> std::io::Result<std::os::unix::net::Uni
         let mut address = std::mem::zeroed::<libc::sockaddr_un>();
         address.sun_family = libc::AF_UNIX as libc::sa_family_t;
         let capacity = address.sun_path.len() - 1;
-        for (slot, byte) in address.sun_path.iter_mut().zip(path.bytes().take(capacity)) {
+        for (slot, byte) in address
+            .sun_path
+            .iter_mut()
+            .zip(path.iter().copied().take(capacity))
+        {
             *slot = byte as libc::c_char;
         }
         let status = libc::connect(
@@ -5319,17 +5425,16 @@ fn connect_rrdcached_unix(path: &str) -> std::io::Result<std::os::unix::net::Uni
 /// 42217 when none is given.
 #[cfg(unix)]
 fn split_rrdcached_network_address(
-    address: &str,
+    address: &[u8],
 ) -> Result<(Vec<u8>, Vec<u8>), Box<dyn std::error::Error>> {
     // addr_copy is NI_MAXHOST bytes including its terminator.
     const NI_MAXHOST: usize = 1025;
     const RRDCACHED_DEFAULT_PORT: &[u8] = b"42217";
 
-    let bytes = address.as_bytes();
-    let bytes = &bytes[..bytes.len().min(NI_MAXHOST - 1)];
+    let bytes = &address[..address.len().min(NI_MAXHOST - 1)];
     let (host, port) = if let Some(rest) = bytes.strip_prefix(b"[") {
         let Some(close) = rest.iter().position(|byte| *byte == b']') else {
-            return Err(format!("malformed address: {address}").into());
+            return Err(RawMessage([b"malformed address: ".as_slice(), address].concat()).into());
         };
         let after = &rest[close + 1..];
         let port = match after.first() {
@@ -5337,7 +5442,7 @@ fn split_rrdcached_network_address(
             Some(b':') => Some(&after[1..]),
             Some(_) => {
                 return Err(
-                    format!("garbage after address: {}", String::from_utf8_lossy(after)).into(),
+                    RawMessage([b"garbage after address: ".as_slice(), after].concat()).into(),
                 );
             }
         };
@@ -5378,10 +5483,15 @@ fn connect_rrdcached_network(
         let status = libc::getaddrinfo(c_host.as_ptr(), c_port.as_ptr(), &hints, &mut list);
         if status != 0 {
             let reason = CStr::from_ptr(libc::gai_strerror(status)).to_string_lossy();
-            return Err(format!(
-                "failed to resolve address '{}' (port {}): {reason} ({status})",
-                String::from_utf8_lossy(host),
-                String::from_utf8_lossy(port)
+            return Err(RawMessage(
+                [
+                    b"failed to resolve address '".as_slice(),
+                    host,
+                    b"' (port ",
+                    port,
+                    format!("): {reason} ({status})").as_bytes(),
+                ]
+                .concat(),
             )
             .into());
         }
@@ -5568,6 +5678,7 @@ mod graph_stroke_tests {
         draw_line_with_width, draw_styled_line, draw_vertical_text, graph_render_input,
         interpolate_graph_color, render_graph_png, set_pixel, tick_mark_range,
     };
+    use rondi::ArgText;
 
     /// Parses one drawing element through the graph element parser after DEFs for
     /// every source name used here, and returns its renderer series with
@@ -5592,27 +5703,30 @@ mod graph_stroke_tests {
         let names = [
             "rate", "base", "x", "upper", "normal", "spike", "load", "events", "extra",
         ];
-        let mut script: Vec<String> = names
+        let mut script: Vec<ArgText> = names
             .iter()
-            .map(|name| format!("DEF:{name}=unused.rrd:x:AVERAGE"))
+            .map(|name| ArgText::from(format!("DEF:{name}=unused.rrd:x:AVERAGE").as_str()))
             .collect();
-        script.push(definition.to_owned());
+        script.push(ArgText::from(definition));
         let mut im = rondi::graph::Graph::new(1_000_000_000, 1_000_000_100, 10);
         im.parse_elements(&script, &|_, _, start, end| Ok((start, end)))?;
         let last = im.elements.last().expect("a drawing element");
         let source = last
             .source
             .and_then(|source| im.elements[source].name.clone())
+            .map(|name| name.parse_str().to_owned())
             .unwrap_or_default();
         // TICKs and skipscale elements do not take part in the value range.
         let skip_scale = last.skip_scale || last.kind == rondi::graph::Kind::Tick;
         let legend = last
             .legend
+            .parse_str()
             .strip_prefix("  ")
-            .unwrap_or(&last.legend)
+            .unwrap_or(last.legend.parse_str())
             .to_owned();
-        let (_, series) = graph_render_input(&im)
-            .map_err(|error| rondi::graph::ScriptError(error.to_string()))?;
+        let (_, series) = graph_render_input(&im).map_err(|error| {
+            rondi::graph::ScriptError(ArgText::from(error.to_string().as_str()))
+        })?;
         let mut series = series.into_iter().last().expect("a drawing element");
         series.variable = source;
         Ok(TestElement {
@@ -5627,11 +5741,12 @@ mod graph_stroke_tests {
         // 1800 s and 1801 s series share a 1 s grid; its rows are read from
         // the series as they are drawn, so a long window is not refused.
         let script = [
-            "DEF:a=a.rrd:x:AVERAGE".to_owned(),
-            "DEF:b=b.rrd:x:AVERAGE".to_owned(),
-            "LINE1:a#ff0000".to_owned(),
-            "LINE1:b#0000ff".to_owned(),
-        ];
+            "DEF:a=a.rrd:x:AVERAGE",
+            "DEF:b=b.rrd:x:AVERAGE",
+            "LINE1:a#ff0000",
+            "LINE1:b#0000ff",
+        ]
+        .map(ArgText::from);
         let window = |seconds: i64| {
             let start = 1_000_000_800;
             let mut im = rondi::graph::Graph::new(start, start + seconds, 1);
@@ -6116,7 +6231,7 @@ mod rrdcached_response_tests {
     #[test]
     fn network_daemon_addresses_split_like_connect_network() {
         let split = |address: &str| {
-            super::split_rrdcached_network_address(address)
+            super::split_rrdcached_network_address(address.as_bytes())
                 .map(|(host, port)| {
                     (
                         String::from_utf8(host).unwrap(),

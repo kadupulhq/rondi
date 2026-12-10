@@ -24,5 +24,5 @@ fuzz_target!(|data: &[u8]| {
     // and then only looks names up, so what this reaches depends on the
     // host's fonts; the parser above does not.
     let face = rondi::font::select(&merged);
-    let _ = face.advances("Hlxgo", 8.0);
+    let _ = face.advances(&rondi::ArgText::from_text("Hlxgo"), 8.0);
 });

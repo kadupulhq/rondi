@@ -8,8 +8,9 @@
 
 use super::graph_args::AxisFormatter;
 use super::print_format::{local_tm, locale_decimal_point, strftime_text};
+use rondi::ArgText;
 use rondi::format_value::{
-    Field, Notation, NumberSpec, format_duration, host_number, printf_field,
+    Field, Notation, NumberSpec, format_duration_bytes, host_number, printf_field,
 };
 use rondi::layout::nearly_equal;
 use rondi::numeric_cast::c_int;
@@ -441,7 +442,13 @@ pub(crate) fn x_grid(axis: &XAxis<'_>) -> XGrid {
             // Compatibility: a label that does not fit is what the C
             // library leaves of it in the label's room.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-139.
-            let text = strftime_text(&spec.format, &tm, X_LABEL_ROOM);
+            let text = strftime_text(
+                &ArgText::from_pieces(spec.format.clone()),
+                &tm,
+                X_LABEL_ROOM,
+            )
+            .parse_str()
+            .to_owned();
             Some((centre as f64, text))
         })
         .collect();
@@ -1258,9 +1265,10 @@ impl RightAxis<'_> {
                 Some(label_text(&timestamp(format.unwrap_or(""), value)))
             }
             (AxisFormatter::Duration, format) => {
-                format_duration(format.unwrap_or(""), value, &locale_decimal_point())
+                let format = ArgText::from_pieces(format.unwrap_or("").to_owned());
+                format_duration_bytes(&format.to_bytes(), value, &locale_decimal_point())
                     .ok()
-                    .map(|bytes| label_text(&String::from_utf8_lossy(&bytes)))
+                    .map(|bytes| label_text(ArgText::from_bytes(&bytes).parse_str()))
             }
         }
     }
@@ -1292,10 +1300,12 @@ fn timestamp(format: &str, value: f64) -> String {
         return label_printf("%.0f", value);
     }
     strftime_text(
-        format,
+        &ArgText::from_pieces(format.to_owned()),
         &local_tm(seconds as i64),
         super::print_format::STRFTIME_CAPACITY,
     )
+    .parse_str()
+    .to_owned()
 }
 
 #[cfg(test)]

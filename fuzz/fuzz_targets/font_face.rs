@@ -31,9 +31,10 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     for text in TEXTS {
-        let shaped = face.shape(text, size);
+        let words = rondi::ArgText::from_text(text);
+        let shaped = face.shape(&words, size);
         assert_eq!(shaped.len(), text.chars().count());
-        let _ = face.width(text, size, 32.0, 16.0);
+        let _ = face.width(&words, size, 32.0, 16.0);
         for ch in text.chars() {
             let _ = face.outline(ch, size);
         }

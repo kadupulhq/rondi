@@ -29,10 +29,12 @@ mod scaled;
 mod si;
 mod spec;
 
-pub use duration::{DEFAULT_DURATION_FORMAT, DurationError, format_duration};
+pub use duration::{
+    DEFAULT_DURATION_FORMAT, DurationError, format_duration, format_duration_bytes,
+};
 pub use field::Field;
 pub use host::{HOST_NAN_SIGN, NanSign, host_number, printf_field, printf_number};
-pub use missing_time::missing_time_text;
+pub use missing_time::{missing_time_bytes, missing_time_text};
 pub use print::{InvalidPrintFormat, PRINT_FORMAT_PATTERN, PrintFormat, PrintText, Printer};
 pub use scaled::{data_value, push_data_value, scaled_number};
 pub use si::{UnitRequest, UnitScale, prefix};

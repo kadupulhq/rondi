@@ -79,6 +79,16 @@ pub(crate) enum OptionError {
 impl OptionError {
     /// The message as RRDtool prints it, already cut to its byte limit.
     pub(crate) fn message_bytes(&self) -> Vec<u8> {
+        self.message_bytes_decoded(|text| text)
+    }
+
+    /// [`Self::message_bytes`] for a name that is argument text: `decode`
+    /// turns the message into the bytes it carries before it is cut, as
+    /// the limit counts bytes.
+    // Compatibility: the cut falls at the 47th byte of the message, which
+    // may be inside a character of the name.
+    // Provenance: black-box; docs/compatibility/graph.md GR-127.
+    pub(crate) fn message_bytes_decoded(&self, decode: impl FnOnce(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
         let mut text = Vec::new();
         match self {
             Self::UnknownLong(name) => {
@@ -103,6 +113,7 @@ impl OptionError {
             }
         }
         text.push(b'\'');
+        let mut text = decode(text);
         text.truncate(OPTION_MESSAGE_LIMIT);
         text
     }

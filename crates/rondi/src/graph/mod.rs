@@ -11,6 +11,7 @@ mod data;
 mod elements;
 mod fields;
 
+use crate::ArgText;
 use crate::StoreError;
 use crate::rpn::Expression;
 use crate::rrd_binary::rrd_nan;
@@ -236,8 +237,9 @@ fn clamp_time(time: i128) -> i64 {
 /// What a DEF reads (GR-43).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DefSpec {
-    file: String,
-    ds: String,
+    file: ArgText,
+    /// The data source name, cut to the 19 bytes a fetch keeps.
+    ds: ArgText,
     cf: Cf,
     /// The reduction CF, the DEF's CF by default.
     reduce: Cf,
@@ -250,7 +252,7 @@ pub(crate) struct DefSpec {
     /// The step the result is reduced to: the larger of `step=` and the
     /// image step (GR-47).
     step: u64,
-    daemon: Option<String>,
+    daemon: Option<ArgText>,
 }
 
 /// What a VDEF computes (GR-46).
@@ -273,15 +275,15 @@ pub(crate) enum Offset {
 pub struct Element {
     pub kind: Kind,
     /// The variable name of a DEF, CDEF or VDEF.
-    pub name: Option<String>,
+    pub name: Option<ArgText>,
     /// The element whose data this element uses: the DEF, CDEF or VDEF named
     /// by a drawing, print, SHIFT or XPORT element, or the series of a VDEF.
     pub source: Option<usize>,
     /// Legend text; drawing elements carry two leading spaces for the
     /// colour box. GPRINT text is filled in when the value is formatted.
-    pub legend: String,
+    pub legend: ArgText,
     /// The PRINT or GPRINT format.
-    pub format: String,
+    pub format: ArgText,
     /// `:strftime` on a PRINT or GPRINT.
     pub strftime: bool,
     pub formatter: ValueFormatter,
@@ -314,27 +316,27 @@ pub struct Element {
     /// (GR-38).
     pub(crate) shifted: i64,
     /// The `debug=` block of a DEF, moved to [`Graph::debug`].
-    pub(crate) debug: String,
+    pub(crate) debug: ArgText,
 }
 
 /// Resolves the `start=` and `end=` of a DEF against the image window:
 /// `(start text, end text, image start, image end)`; the error is printed
 /// after `ERROR: `.
 pub type TimeResolver<'a> =
-    &'a dyn Fn(Option<&str>, Option<&str>, i64, i64) -> Result<(i64, i64), String>;
+    &'a dyn Fn(Option<&ArgText>, Option<&ArgText>, i64, i64) -> Result<(i64, i64), ArgText>;
 
 /// What a DEF asks its rrdcached for (GR-37).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DaemonRequest<'a> {
-    pub address: &'a str,
+    pub address: &'a ArgText,
     /// The file name as written in the DEF.
-    pub file: &'a str,
+    pub file: &'a ArgText,
     pub cf: &'a str,
     pub start: i64,
     pub end: i64,
     /// The data sources whose values are kept: the DEF's own first, then
     /// those of later DEFs that may reuse this fetch (GR-98).
-    pub ds: &'a [&'a str],
+    pub ds: &'a [&'a ArgText],
 }
 
 /// How a daemon request ended.
@@ -349,8 +351,9 @@ pub enum DaemonRead {
         columns: Vec<Option<Vec<f64>>>,
     },
     /// The daemon could not be reached: the file is read directly and the
-    /// message is kept as [`Graph::pending_error`] (GR-26).
-    Unreachable(String),
+    /// message, as the bytes it holds, is kept as [`Graph::pending_error`]
+    /// (GR-26).
+    Unreachable(Vec<u8>),
 }
 
 /// Called for each DEF that reads through a daemon. An error is the
@@ -359,11 +362,11 @@ pub type DaemonHook<'a> = &'a mut dyn FnMut(&DaemonRequest<'_>) -> Result<Daemon
 
 /// A script failure; the text is printed after `ERROR: `.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptError(pub String);
+pub struct ScriptError(pub ArgText);
 
 impl std::fmt::Display for ScriptError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        write!(f, "{}", self.0)
     }
 }
 
@@ -379,7 +382,7 @@ pub struct Graph {
     pub step: u64,
     pub elements: Vec<Element>,
     /// The image-wide `--daemon` or `RRDCACHED_ADDRESS`.
-    pub daemon: Option<String>,
+    pub daemon: Option<ArgText>,
     /// `-Z`: a missing file or data source gives unknown values (GR-43).
     pub allow_missing_ds: bool,
     /// An error RRDtool leaves set without failing, reported once the
@@ -389,7 +392,7 @@ pub struct Graph {
     pub pending_error: Option<Vec<u8>>,
     /// What `debug=` asked to write to standard error, in element order
     /// (GR-96).
-    pub debug: String,
+    pub debug: ArgText,
 }
 
 impl Graph {
@@ -406,18 +409,19 @@ impl Graph {
     fn variable(&self, name: &str) -> Option<usize> {
         self.elements.iter().position(|element| {
             matches!(element.kind, Kind::Def | Kind::Cdef | Kind::Vdef)
-                && element.name.as_deref() == Some(name)
+                && element.name.as_ref().map(ArgText::parse_str) == Some(name)
         })
     }
 
     /// Reads every element argument in order (GR-40 to GR-59).
     pub fn parse_elements(
         &mut self,
-        args: &[String],
+        args: &[ArgText],
         times: TimeResolver<'_>,
     ) -> Result<(), ScriptError> {
         for arg in args {
-            elements::parse(self, arg, times).map_err(ScriptError)?;
+            elements::parse(self, arg.parse_str(), times)
+                .map_err(|message| ScriptError(ArgText::from_pieces(message)))?;
         }
         Ok(())
     }

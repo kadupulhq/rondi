@@ -1,5 +1,7 @@
 //! Rondi's storage and time-series semantics.
 mod archive;
+pub mod arg_text;
+pub use arg_text::ArgText;
 pub mod compatibility;
 mod create_prefill;
 mod data_source;

@@ -32,7 +32,9 @@ mod pipe;
 
 pub(crate) use options::{OptionError, OptionScanner, OptionSpec};
 
+use rondi::ArgText;
 use std::error::Error;
+use std::ffi::OsString;
 use std::io::{self, Write};
 
 type CommandResult = Result<(), Box<dyn Error>>;
@@ -99,7 +101,7 @@ const VERSION_LINE: &str = "RRDtool 1.11.0  Copyright by Tobi Oetiker (1.011000)
 /// A command that runs from the command line and in pipe mode.
 struct Command {
     name: &'static str,
-    run: fn(&[String]) -> CommandResult,
+    run: Run,
     #[cfg(test)]
     help: &'static str,
     /// `first` and `last` print `-1` before their error.
@@ -109,6 +111,19 @@ struct Command {
     minus_one_on_error: bool,
 }
 
+/// How a command reads its arguments.
+// Compatibility: `graph`, `graphv` and `xport` keep the bytes of their
+// arguments in file names, output and messages; the other commands read
+// text.
+// Provenance: black-box; docs/compatibility/graph.md GR-126.
+#[derive(Clone, Copy)]
+enum Run {
+    Text(fn(&[String]) -> CommandResult),
+    /// The messages such a command fails with are made of argument text
+    /// and are turned back into the bytes they carry.
+    Bytes(fn(&[ArgText]) -> CommandResult),
+}
+
 const fn command(
     name: &'static str,
     run: fn(&[String]) -> CommandResult,
@@ -116,10 +131,22 @@ const fn command(
 ) -> Command {
     Command {
         name,
-        run,
+        run: Run::Text(run),
         #[cfg(test)]
         help,
         minus_one_on_error: false,
+    }
+}
+
+/// A command that reads its arguments as bytes.
+const fn byte_command(
+    name: &'static str,
+    run: fn(&[ArgText]) -> CommandResult,
+    help: &'static str,
+) -> Command {
+    Command {
+        run: Run::Bytes(run),
+        ..command(name, |_| Ok(()), help)
     }
 }
 
@@ -139,12 +166,12 @@ static COMMANDS: &[Command] = &[
         super::rrdtool_updatev,
         include_str!("../help/updatev.txt"),
     ),
-    command(
+    byte_command(
         "graph",
         |args| super::rrdtool_graph(args, false),
         include_str!("../help/graph.txt"),
     ),
-    command(
+    byte_command(
         "graphv",
         |args| super::rrdtool_graph(args, true),
         include_str!("../help/graphv.txt"),
@@ -205,7 +232,7 @@ static COMMANDS: &[Command] = &[
         super::rrdtool_resize,
         include_str!("../help/resize.txt"),
     ),
-    command(
+    byte_command(
         "xport",
         super::rrdtool_xport,
         include_str!("../help/xport.txt"),
@@ -251,13 +278,33 @@ fn help_page(topic: &str) -> Option<&'static str> {
 // -017).
 const ERROR_MESSAGE_LIMIT: usize = 4095;
 
-fn message_bytes_for(error: &(dyn Error + 'static), locale: rondi::Locale) -> Vec<u8> {
+/// The bytes of an error's message. When `carried` is set, the message is
+/// made of argument text and is turned into the bytes it carries before it
+/// is cut.
+fn message_bytes_for(
+    error: &(dyn Error + 'static),
+    locale: rondi::Locale,
+    carried: bool,
+) -> Vec<u8> {
+    let text = |bytes: Vec<u8>| {
+        if !carried {
+            return bytes;
+        }
+        match String::from_utf8(bytes) {
+            Ok(text) => ArgText::from_pieces(text).to_bytes().into_owned(),
+            Err(error) => error.into_bytes(),
+        }
+    };
     let mut bytes = if let Some(option) = error.downcast_ref::<OptionError>() {
-        option.message_bytes_for(locale)
+        if carried && locale == rondi::Locale::En {
+            option.message_bytes_decoded(text)
+        } else {
+            text(option.message_bytes_for(locale))
+        }
     } else if let Some(raw) = error.downcast_ref::<RawMessage>() {
         raw.0.clone()
     } else {
-        error.to_string().into_bytes()
+        text(error.to_string().into_bytes())
     };
     bytes.truncate(ERROR_MESSAGE_LIMIT);
     bytes
@@ -265,7 +312,7 @@ fn message_bytes_for(error: &(dyn Error + 'static), locale: rondi::Locale) -> Ve
 
 #[cfg(test)]
 fn message_bytes(error: &(dyn Error + 'static)) -> Vec<u8> {
-    message_bytes_for(error, rondi::Locale::En)
+    message_bytes_for(error, rondi::Locale::En, false)
 }
 
 fn error_line(message: &[u8]) -> Vec<u8> {
@@ -282,9 +329,26 @@ fn write_stderr(bytes: &[u8]) {
     let _ = io::stderr().lock().write_all(bytes);
 }
 
-/// Runs a command and returns its error message, if any.
-fn execute(command: &Command, args: &[String], locale: rondi::Locale) -> Result<(), Vec<u8>> {
-    let result = (command.run)(args);
+/// Runs a command and returns its error message, if any. `os` holds the
+/// words as the operating system gave them, which only a command line
+/// does; a command that reads bytes takes them from there, and otherwise
+/// from `args`, as genuine text.
+fn execute(
+    command: &Command,
+    args: &[String],
+    os: Option<&[OsString]>,
+    locale: rondi::Locale,
+) -> Result<(), Vec<u8>> {
+    let (result, carried) = match command.run {
+        Run::Text(run) => (run(args), false),
+        Run::Bytes(run) => {
+            let words: Vec<ArgText> = match os {
+                Some(os) => os.iter().map(|word| ArgText::from_os(word)).collect(),
+                None => args.iter().map(|word| ArgText::from_text(word)).collect(),
+            };
+            (run(&words), true)
+        }
+    };
     let _ = io::stdout().flush();
     let Err(error) = result else {
         return Ok(());
@@ -292,7 +356,7 @@ fn execute(command: &Command, args: &[String], locale: rondi::Locale) -> Result<
     if command.minus_one_on_error && !error.is::<AfterOutput>() {
         write_stdout(b"-1\n");
     }
-    let message = message_bytes_for(error.as_ref(), locale);
+    let message = message_bytes_for(error.as_ref(), locale, carried);
     // Compatibility: a failure that leaves no message is reported as a
     // success: no ERROR line, status 0, and `OK` in pipe mode.
     // Provenance: black-box compatibility test (rrdcached_client_paths.rs,
@@ -304,7 +368,11 @@ fn execute(command: &Command, args: &[String], locale: rondi::Locale) -> Result<
 }
 
 /// The `rrdtool` program. `argv` includes the program name.
-pub(crate) fn run_rrdtool(argv: &[String]) -> i32 {
+pub(crate) fn run_rrdtool(os_argv: &[OsString]) -> i32 {
+    let argv: Vec<String> = os_argv
+        .iter()
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
     let locale = super::i18n::messages_locale();
     let args = argv.get(1..).unwrap_or_default();
     let status = match args {
@@ -335,7 +403,7 @@ pub(crate) fn run_rrdtool(argv: &[String]) -> i32 {
             }
             "-" if rest.len() == 1 => run_pipe_mode(Some(&rest[0]), locale),
             name => match find_command(name.as_bytes()) {
-                Some(command) => match execute(command, args, locale) {
+                Some(command) => match execute(command, args, os_argv.get(1..), locale) {
                     Ok(()) => 0,
                     Err(message) => {
                         write_stderr(&error_line(&message));
@@ -374,7 +442,7 @@ fn run_pipe_mode(directory: Option<&String>, locale: rondi::Locale) -> i32 {
         locale,
         |name| find_command(name).is_some(),
         |args| match find_command(args[0].as_bytes()) {
-            Some(command) => execute(command, args, locale),
+            Some(command) => execute(command, args, None, locale),
             None => Err(super::i18n::catalog(locale)
                 .rrdtool_unknown_function_bare
                 .as_bytes()
@@ -440,7 +508,7 @@ pub(crate) fn run_alias(alias: Alias, argv: &[String]) -> i32 {
         Err(alias.no_arguments_for(program, locale))
     } else {
         match alias.command() {
-            Some(command) => execute(command, argv, locale),
+            Some(command) => execute(command, argv, None, locale),
             None => Err(super::i18n::catalog(locale)
                 .rrdtool_unknown_function_bare
                 .as_bytes()
@@ -518,6 +586,20 @@ mod tests {
             assert!(page.starts_with(banner!()), "{page}");
             assert!(page.ends_with(notice!()), "{page}");
         }
+    }
+
+    #[test]
+    fn messages_of_byte_commands_are_turned_back_into_bytes() {
+        let text = ArgText::from_bytes(b"No DS called '\xff'");
+        let error: Box<dyn Error> = text.parse_str().to_owned().into();
+        assert_eq!(
+            message_bytes_for(error.as_ref(), rondi::Locale::En, true),
+            b"No DS called '\xff'"
+        );
+        assert_eq!(
+            message_bytes_for(error.as_ref(), rondi::Locale::En, false),
+            text.parse_str().as_bytes()
+        );
     }
 
     #[test]

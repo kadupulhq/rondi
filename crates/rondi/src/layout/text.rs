@@ -7,6 +7,7 @@
 //! measuring is [`crate::font`]'s, which drawing uses too; without the
 //! face installed it falls back to the same published metrics.
 
+use crate::ArgText;
 use crate::font::default_face;
 
 /// Pixels one character advances at `size` points.
@@ -33,7 +34,7 @@ pub fn descent(size: f64) -> f64 {
 /// Width of `text` at `size` points. A tab advances to the next multiple of
 /// `tab` pixels from the start of the text that lies beyond `skip` (GR-64).
 pub fn width(text: &str, size: f64, tab: f64, skip: f64) -> f64 {
-    default_face().width(text, size, tab, skip)
+    default_face().width_text(&ArgText::drawn_pieces(text), size, tab, skip)
 }
 
 #[cfg(test)]

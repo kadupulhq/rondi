@@ -5,12 +5,22 @@
 //! leaves the layout as it was, so the text set before is measured and
 //! drawn again, in the font of the item that failed.
 
+use crate::ArgText;
 use crate::layout::colors;
 
 /// The tags markup knows. Only `span` takes attributes.
 const TAGS: &[&str] = &[
     "b", "big", "i", "markup", "s", "small", "span", "sub", "sup", "tt", "u",
 ];
+
+/// Whether the text of an argument parses as markup (SV-138): it is UTF-8
+/// and [`parses`].
+pub fn parses_arg(markup: &ArgText) -> bool {
+    // Compatibility: a byte that is not part of a UTF-8 character is a
+    // markup error.
+    // Provenance: black-box; docs/compatibility/graph.md GR-129.
+    markup.as_utf8().is_some_and(|text| parses(&text))
+}
 
 /// Whether `markup` parses (SV-138): every `&` starts an entity, every `<`
 /// starts a known tag, a comment, a processing instruction or a marked
@@ -49,7 +59,7 @@ impl Held {
 
     /// Hands `markup` to the layout and returns what it then shows.
     pub fn set(&mut self, markup: &str) -> &str {
-        if parses(markup) {
+        if parses_arg(&ArgText::from_pieces(markup.to_owned())) {
             markup.clone_into(&mut self.0);
         }
         &self.0

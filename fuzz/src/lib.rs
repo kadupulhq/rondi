@@ -86,10 +86,19 @@ pub mod cli {
         let _ = rondi::parse_rrd_number(spec);
     }
 
+    /// The words of a `graph` or `xport` command as the byte commands
+    /// take them: the command, an optional first word, then `args`.
+    fn arg_texts(command: &str, first: Option<&str>, args: &[String]) -> Vec<ArgText> {
+        std::iter::once(command)
+            .chain(first)
+            .chain(args.iter().map(String::as_str))
+            .map(ArgText::from_text)
+            .collect()
+    }
+
     /// `rrdtool xport` with caller-supplied arguments after `xport`.
     pub fn fuzz_xport(args: &[String]) -> Result<String, String> {
-        let mut argv = vec![String::from("xport")];
-        argv.extend_from_slice(args);
+        let argv = arg_texts("xport", None, args);
         let mut output = Vec::new();
         match write_xport(&argv, &mut output) {
             Ok(None) => Ok(String::from_utf8_lossy(&output).into_owned()),
@@ -101,8 +110,7 @@ pub mod cli {
     /// `rrdtool graph <out> ...`; output goes to a scratch file.
     pub fn fuzz_graph(args: &[String]) -> Result<(), String> {
         let out = crate::scratch().join("graph.out");
-        let mut argv = vec![String::from("graph"), out.display().to_string()];
-        argv.extend_from_slice(args);
+        let argv = arg_texts("graph", Some(&out.display().to_string()), args);
         rrdtool_graph(&argv, true).map_err(|e| e.to_string())
     }
 
