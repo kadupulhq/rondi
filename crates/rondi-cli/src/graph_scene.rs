@@ -915,13 +915,13 @@ impl Builder<'_> {
                 // pixel.
                 // Provenance: black-box; docs/compatibility/graph-svg.md SV-100.
                 let sampled = plot.start as f64 + (column + 1) as f64 * span / plot.width as f64;
-                let time = sampled.floor() as i64 + 1;
+                let second = sampled.floor() as i64;
                 match element
                     .source
                     .map(|source| (source, &self.im.elements[source]))
                 {
                     Some((_, source)) if source.kind == Kind::Vdef => source.vdef.value,
-                    Some((source, _)) => self.im.value_at(source, time),
+                    Some((source, _)) => self.im.value_at_column(source, second),
                     None => element.value,
                 }
             })

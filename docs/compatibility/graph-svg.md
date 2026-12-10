@@ -2632,16 +2632,23 @@ draws every text in the built-in face.
     data RRDtool joins the quads of heights that are written alike
     (4 gradients where Rondi writes 97), and under `--zoom` it writes
     unscaled gradient ends with a `gradientTransform`.
-24. **The value range at the graph's end**: on a graph whose rows span
-    two or more pixels (`--start 1000000082 --end 1000000202 -w 60` over
-    60 s rows) RRDtool's automatic y range took in a value that Rondi's
-    left out, so every y differed. The same was seen under
-    `--logarithmic` (`value_min` 5.786 against Rondi's 8.772 for a line
-    whose first value lies in front of the graph). Not examined.
+24. (Settled: the value range at the graph's end follows GR-74 in
+    `graph.md`; the last pixel column reads the row it starts in, so a
+    graph whose end lies within a row takes in that row too. The exact
+    `--logarithmic` figures first seen (`value_min` 5.786 against Rondi's
+    8.772) were not reproduced, but the same cause was seen under
+    `--logarithmic`: a separate measurement found `value_min` wrong in 12 of
+    270 logarithmic commands, for example 4.5 against 1.0, all right with
+    the rule.)
 25. **Seen beside the slope probes, not examined**: `--full-size-mode`
     with `-w 50` (RRDtool puts the graph at x = 0, Rondi keeps its left
-    margin), and `--rigid` with every value outside the range (RRDtool
-    writes no line, Rondi one outside the graph).
+    margin; `graphv` agrees, so this is the drawing of a one-pixel graph
+    area), and `--rigid` with every value outside the range (RRDtool
+    writes no line, Rondi one outside the graph). A probe of `-l 5000 -u
+    6000 --rigid` over data of 600 to 700 agrees on the lines, but on
+    macOS RRDtool also writes two empty `<image width="0">` elements with
+    `<mask>` partners that Rondi omits (identical on Linux). Neither is a
+    value range difference.
 26. **Boxes under `--zoom` and in turned labels** (SV-141): RRDtool's
     box keeps its unzoomed size while the text around it is zoomed (`--zoom
     2`, `COMMENT:日`: 16,84,50,98), and Rondi's layout is measured
