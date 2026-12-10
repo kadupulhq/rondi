@@ -15,8 +15,8 @@ pub use parses::{Held, parses, parses_arg};
 use super::colors;
 use crate::ArgText;
 use crate::font::{
-    Description, Face, Lean, PIXELS_PER_POINT, Reach, Script, Slant, Source, alone_reach,
-    follows_feed, italic_extra, paragraph_edges, reach, select, split_lines,
+    Description, Face, Layout, Lean, PIXELS_PER_POINT, Reach, Script, Shaped, Slant, Source,
+    alone_reach, follows_feed, italic_extra, paragraph_edges, reach, select, split_lines,
 };
 
 /// Markup units in one point of size or one pixel of rise.
@@ -62,6 +62,9 @@ pub struct Base<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Run {
     pub text: String,
+    /// The text shaped as the layout measured it, so that it is drawn with
+    /// the faces and advances it was measured with.
+    pub shaped: Vec<Shaped>,
     pub face: Face,
     /// Size in points.
     pub size: f64,
@@ -276,6 +279,11 @@ fn one_line(spans: Vec<Span>, base: &Base<'_>, tab: f64, skip: f64, first_line: 
     let mut scripts: HashMap<usize, (f64, f64)> = HashMap::new();
     // Whether the markup holds no character at all, not even a tab.
     let mut blank = true;
+    let layout = if spans.len() == 1 {
+        Layout::Parts
+    } else {
+        Layout::Spans
+    };
     for span in spans {
         blank &= span.text.is_empty();
         let previous = runs.last().map(|run| (run.face.clone(), run.size));
@@ -303,6 +311,12 @@ fn one_line(spans: Vec<Span>, base: &Base<'_>, tab: f64, skip: f64, first_line: 
         };
         // A line under or through the span runs on over its tabs.
         let (first, mut covered) = (runs.len(), pen);
+        // The parts between tabs are faced as one text, so that a space
+        // after a tab has the face of the character before it.
+        let drawn_parts: Vec<_> = span.text.split('\t').map(ArgText::drawn_pieces).collect();
+        let whole: Vec<char> = drawn_parts.join("\t").chars().collect();
+        let plan = face.plan_span(&whole, layout);
+        let mut start = 0;
         for (index, part) in span.text.split('\t').enumerate() {
             if index > 0 {
                 // Without tab stops a tab advances like any character, as
@@ -313,15 +327,16 @@ fn one_line(spans: Vec<Span>, base: &Base<'_>, tab: f64, skip: f64, first_line: 
                     pen + face.advances_text("\t", size).iter().sum::<f64>()
                 };
             }
+            let range = start..start + drawn_parts[index].chars().count();
+            start = range.end + 1;
             if part.is_empty() {
                 continue;
             }
             let lead = first_line && index == 0 && runs.is_empty() && pen == 0.0;
-            let drawn = ArgText::drawn_pieces(part);
             let shaped = if lead {
-                face.shape_lead(&drawn, size)
+                face.shape_lead_part(&plan, &whole, range, size)
             } else {
-                face.shape_text(&drawn, size)
+                face.shape_part(&plan, &whole, range, size)
             };
             let alone = alone_reach(&shaped, size);
             let wider: f64 = shaped
@@ -332,12 +347,14 @@ fn one_line(spans: Vec<Span>, base: &Base<'_>, tab: f64, skip: f64, first_line: 
                 })
                 .sum();
             let width: f64 = shaped.iter().map(|one| one.advance).sum::<f64>() + wider;
+            let reached = alone.unwrap_or_else(|| reach(&shaped, size));
             runs.push(Run {
                 text: part.to_owned(),
+                shaped,
                 face: face.clone(),
                 size,
                 rise,
-                reach: alone.unwrap_or_else(|| reach(&shaped, size)),
+                reach: reached,
                 boxes_only: alone.is_some(),
                 lead,
                 lean,

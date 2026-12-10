@@ -11,11 +11,17 @@
 //! Written from the black-box tables in SV-141; the numbers are measured,
 //! not derived.
 
+use super::itemize;
 use std::ops::Range;
 
 /// What can tell whether it has a glyph for a character.
 pub trait Covers {
     fn covers(&self, ch: char) -> bool;
+
+    /// Whether the face is bold (a weight of 550 or more).
+    fn heavy(&self) -> bool {
+        false
+    }
 }
 
 /// Where one character gets its glyph, and so its advance, from.
@@ -39,7 +45,7 @@ pub enum Class {
 // U+FFA0 are not in the set: the first has the width of the face that has
 // it, and the others are boxes.
 // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
-fn is_zero_width(ch: char) -> bool {
+pub(super) fn is_zero_width(ch: char) -> bool {
     matches!(
         u32::from(ch),
         0x0A | 0x0D | 0xAD | 0x61C | 0x17B4 | 0x180B..=0x180F | 0x200B..=0x200F
@@ -152,22 +158,179 @@ pub fn classify<C: Covers>(ch: char, next: Option<char>, own: &C, others: &[C]) 
     })
 }
 
-// Compatibility: when a text starts with a character that another face
-// has, the spaces before it, and those right after its run, are that
-// face's spaces: 4 px, not 7, at 8 points. A text that starts with an
-// ordinary character or an emoji keeps the spaces of its face. Why is
-// unsettled; the rule is the one that fits the probes.
+/// Whether the character at `at` is drawn as an emoji, which sets it apart
+/// from the text around it.
+fn is_apart(text: &[char], at: usize) -> bool {
+    is_emoji(text[at]) || text.get(at + 1) == Some(&'\u{FE0F}')
+}
+
+// Compatibility: a space takes the face of the characters beside it in its
+// run, not the text's. The run is the characters of one script and one
+// embedding level (a character without a script takes the one before it).
+// The spaces of one stretch (the characters between two others) are the
+// face of a neighbour of their run that another face has, unless a
+// neighbour of their run is in the text's own face: then they are its
+// spaces. A neighbour of another run, an emoji and a box count for nothing,
+// and a stretch with no neighbour in its run is in the text's face. A
+// combining mark is a neighbour like any character (`a` U+034F and two
+// spaces at the end of a text are narrow); it only looks passed over when
+// a character of another markup span follows the stretch, which the
+// reference sees and the span-at-a-time plan does not (unsettled 27). So the
+// spaces after a Hebrew word that a digit, a letter or the end follows are
+// 4 px at 8 points when the word and they run right to left (the digit and
+// the letter are a level up), and the spaces before a full stop, a
+// comma or another character of the text's face are 7.
 // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+fn spaces_face<C: Covers>(
+    text: &[char],
+    classes: &[Class],
+    runs: &[(u32, u8)],
+    stretch: &Range<usize>,
+    others: &[C],
+) -> Option<usize> {
+    let before = stretch.start.checked_sub(1);
+    // After a tab only the character before it counts.
+    let after = Some(stretch.end)
+        .filter(|&at| at < text.len())
+        .filter(|_| before.is_none() || !text[stretch.clone()].contains(&'\t'));
+    let beside = [before, after];
+    let mut face = None;
+    for at in beside.into_iter().flatten() {
+        if runs[at] != runs[stretch.start] {
+            continue;
+        }
+        match classes[at] {
+            Class::Own => return None,
+            Class::Other(number)
+                if face.is_none() && !is_apart(text, at) && others[number].covers(' ') =>
+            {
+                face = Some(number);
+            }
+            _ => {}
+        }
+    }
+    face
+}
+
+/// Whether `ch` is a space or a tab, which take the face of their neighbours.
+fn is_blank(ch: char) -> bool {
+    ch == ' ' || ch == '\t'
+}
+
+/// Gives the spaces of `text` the faces of their neighbours.
 fn narrow_spaces<C: Covers>(text: &[char], classes: &mut [Class], others: &[C]) {
+    let runs = itemize::runs(text);
+    let mut at = 0;
+    while at < text.len() {
+        if !is_blank(text[at]) {
+            at += 1;
+            continue;
+        }
+        let end = (at..text.len())
+            .take_while(|&next| is_blank(text[next]) && runs[next] == runs[at])
+            .count();
+        let stretch = at..at + end;
+        if let Some(number) = spaces_face(text, classes, &runs, &stretch, others) {
+            for space in stretch.clone().filter(|&at| text[at] == ' ') {
+                classes[space] = Class::Other(number);
+            }
+        }
+        at = stretch.end;
+    }
+}
+
+/// How a text is laid out, which decides what its plan can know of the text
+/// around the part being shaped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// Shaped as a whole.
+    Whole,
+    /// The whole paragraph, shaped one part between tabs at a time.
+    Parts,
+    /// One of several markup spans of a paragraph, shaped one part between
+    /// tabs at a time: the spans around it are not seen.
+    Spans,
+}
+
+/// The source of each character of `text`.
+pub fn plan<C: Covers>(text: &[char], own: &C, others: &[C], layout: Layout) -> Vec<Class> {
+    let mut classes: Vec<Class> = text
+        .iter()
+        .enumerate()
+        .map(|(at, &ch)| classify(ch, text.get(at + 1).copied(), own, others))
+        .collect();
+    if itemized_spaces(text, own, layout) {
+        narrow_spaces(text, &mut classes, others);
+    } else {
+        narrow_edge_spaces(text, &mut classes, others, layout);
+    }
+    classes
+}
+
+// Compatibility: the rule for the spaces beside a character of another face
+// was probed in regular faces, on a text of one piece, and without Arabic
+// letters, emoji modifiers or a tab after right-to-left text. Text split
+// into several markup spans, a bold face, text with an Arabic letter or an
+// emoji modifier, and text with a space and then a tab after
+// right-to-left text did not reproduce the reference's widths in every
+// probe (unsettled 27), so they keep the earlier rule, which narrows the
+// spaces that start the text and those after its first run of another
+// face.
+// Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+fn itemized_spaces<C: Covers>(text: &[char], own: &C, layout: Layout) -> bool {
+    layout != Layout::Spans
+        && !own.heavy()
+        && !text
+            .iter()
+            .any(|&ch| is_arabic(ch) || is_emoji_modifier(ch))
+        && !tab_after_right_to_left(text)
+}
+
+fn is_emoji_modifier(ch: char) -> bool {
+    matches!(u32::from(ch), 0x1F3FB..=0x1F3FF)
+}
+
+fn is_arabic(ch: char) -> bool {
+    matches!(u32::from(ch), 0x600..=0x6FF | 0x750..=0x77F | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+/// Whether a tab follows right-to-left text and a space before it, which
+/// changes where the tab lands.
+fn tab_after_right_to_left(text: &[char]) -> bool {
+    let Some(tab) = text.iter().rposition(|&ch| ch == '\t') else {
+        return false;
+    };
+    let levels = itemize::levels(text);
+    levels[..tab].iter().any(|level| level % 2 == 1) && text[..tab].contains(&' ')
+}
+
+/// The earlier rule, for each part between tabs when the text is drawn
+/// part by part (markup): the spaces that start it,
+/// and those after its first run of another face, are that face's.
+fn narrow_edge_spaces<C: Covers>(
+    text: &[char],
+    classes: &mut [Class],
+    others: &[C],
+    layout: Layout,
+) {
+    if layout == Layout::Whole {
+        narrow_edge_part(text, classes, others);
+        return;
+    }
+    let mut start = 0;
+    for part in text.split(|&ch| ch == '\t') {
+        let end = start + part.len();
+        narrow_edge_part(part, &mut classes[start..end], others);
+        start = end + 1;
+    }
+}
+
+fn narrow_edge_part<C: Covers>(text: &[char], classes: &mut [Class], others: &[C]) {
     let lead = text.iter().take_while(|&&ch| ch == ' ').count();
     let Some(&Class::Other(face)) = classes.get(lead) else {
         return;
     };
-    // An emoji, and a character the emoji selector sent to another face,
-    // are runs of their own.
-    let apart =
-        text.get(lead).copied().is_some_and(is_emoji) || text.get(lead + 1) == Some(&'\u{FE0F}');
-    if apart || !others[face].covers(' ') {
+    if is_apart(text, lead) || !others[face].covers(' ') {
         return;
     }
     let run = classes[lead..]
@@ -180,17 +343,6 @@ fn narrow_spaces<C: Covers>(text: &[char], classes: &mut [Class], others: &[C]) 
         .count();
     classes[..lead].fill(Class::Other(face));
     classes[lead + run..lead + run + after].fill(Class::Other(face));
-}
-
-/// The source of each character of `text`.
-pub fn plan<C: Covers>(text: &[char], own: &C, others: &[C]) -> Vec<Class> {
-    let mut classes: Vec<Class> = text
-        .iter()
-        .enumerate()
-        .map(|(at, &ch)| classify(ch, text.get(at + 1).copied(), own, others))
-        .collect();
-    narrow_spaces(text, &mut classes, others);
-    classes
 }
 
 // Compatibility: a space of the text's own face that stands right after a
@@ -547,7 +699,7 @@ mod tests {
 
     fn classes(text: &str, own: &Stub, others: &[Stub]) -> Vec<Class> {
         let chars: Vec<char> = text.chars().collect();
-        plan(&chars, own, others)
+        plan(&chars, own, others, Layout::Whole)
     }
 
     fn mono() -> Stub {
@@ -657,41 +809,218 @@ mod tests {
         );
     }
 
+    /// The classes of a text whose own face has "A1.," and the space and
+    /// the tab, and the other face Hebrew, Tifinagh and an emoji.
+    fn spaced(text: &str) -> Vec<Class> {
+        let own = Stub::of("A1., \t");
+        let others = [Stub::of(" \u{5d0}\u{2d30}\u{1f600}\u{34f}\u{5b0}")];
+        classes(text, &own, &others)
+    }
+
     #[test]
-    fn spaces_beside_a_leading_letter_of_another_face_are_its_spaces() {
-        let others = [Stub::of(" \u{5d0}\u{1f600}\u{34f}\u{2800}")];
-        let own = mono();
+    fn spaces_beside_a_run_of_another_face_are_its_spaces() {
         let alef = Class::Other(0);
-        let spaces = |text| classes(text, &own, &others);
-        assert_eq!(spaces("  \u{5d0}"), [alef, alef, alef]);
+        // At the start and the end, and between words.
+        assert_eq!(spaced("  \u{5d0}"), [alef; 3]);
+        assert_eq!(spaced("\u{5d0}  "), [alef; 3]);
+        assert_eq!(spaced("\u{5d0} \u{5d0} \u{5d0}"), [alef; 5]);
+        // A left-to-right letter of the other face has them as well.
+        assert_eq!(spaced("\u{2d30}  "), [alef; 3]);
+        assert_eq!(spaced("\u{2d30}  A"), [alef, alef, alef, Class::Own]);
+        // After an ordinary character the spaces before the run are its
+        // own; those after the run, when nothing of the text's face is
+        // beside them, are the run's.
+        assert_eq!(spaced("A \u{2d30} "), [Class::Own, Class::Own, alef, alef]);
+    }
+
+    #[test]
+    fn spaces_beside_a_character_of_the_text_s_face_in_their_run_are_its_own() {
+        let alef = Class::Other(0);
+        // A full stop of the text's face is in the run of a Hebrew word in
+        // a right-to-left text, and a digit in that of a Tifinagh word.
         assert_eq!(
-            spaces("\u{5d0}\u{5d0}  A"),
-            [alef; 4]
-                .iter()
-                .copied()
-                .chain([Class::Own])
-                .collect::<Vec<_>>()
+            spaced("\u{5d0}  ."),
+            [alef, Class::Own, Class::Own, Class::Own]
         );
-        assert_eq!(spaces("\u{34f}  A"), [alef, alef, alef, Class::Own]);
-        assert_eq!(spaces("\u{2800} A"), [alef, alef, Class::Own]);
-        // A digit the emoji selector sent to the other face is a run of
-        // its own, so its neighbours keep their spaces.
+        assert_eq!(
+            spaced("\u{5d0} . \u{5d0}"),
+            [alef, Class::Own, Class::Own, Class::Own, alef]
+        );
+        assert_eq!(
+            spaced("\u{2d30}  1"),
+            [alef, Class::Own, Class::Own, Class::Own]
+        );
+        // A digit after a Hebrew word in a left-to-right text is a level
+        // up, so the spaces stay with the word.
+        assert_eq!(
+            spaced("A \u{5d0}  1"),
+            [Class::Own, Class::Own, alef, alef, alef, Class::Own]
+        );
+        // A letter after it is a level down: the spaces are the text's.
+        assert_eq!(
+            spaced("A \u{5d0}  A"),
+            [
+                Class::Own,
+                Class::Own,
+                alef,
+                Class::Own,
+                Class::Own,
+                Class::Own
+            ]
+        );
+        // The same text read right to left puts the letter a level up.
+        assert_eq!(spaced("\u{5d0}  A"), [alef, alef, alef, Class::Own]);
+    }
+
+    #[test]
+    fn spaces_after_a_tab_follow_the_character_before_it() {
+        let alef = Class::Other(0);
+        assert_eq!(
+            spaced("\u{2d30}\t  A"),
+            [alef, Class::Own, alef, alef, Class::Own]
+        );
+        // Not when that is the text's, nor from another level.
+        assert_eq!(
+            spaced("A\t  \u{5d0}"),
+            [Class::Own, Class::Own, Class::Own, Class::Own, alef]
+        );
+        assert_eq!(
+            spaced("A \u{5d0}\t  1"),
+            [
+                Class::Own,
+                Class::Own,
+                alef,
+                Class::Own,
+                Class::Own,
+                Class::Own,
+                Class::Own
+            ]
+        );
+    }
+
+    #[test]
+    fn an_emoji_and_a_keycap_are_runs_of_their_own() {
+        let alef = Class::Other(0);
+        // A digit the emoji selector sent to the other face, and an emoji,
+        // are not neighbours of the spaces.
+        let own = Stub::of("A1 ");
         let keycap = classes("  1\u{fe0f}", &own, &[Stub::of(" 1")]);
         assert_eq!(keycap, [Class::Own, Class::Own, alef, Class::Zero]);
-        // Only the spaces next to the leading run.
         assert_eq!(
-            spaces("\u{5d0} A B"),
-            [alef, alef, Class::Own, Class::Own, Class::Own]
-        );
-        // Not after an ordinary character, nor beside an emoji.
-        assert_eq!(
-            spaces("A \u{5d0} A"),
-            [Class::Own, Class::Own, alef, Class::Own, Class::Own,]
-        );
-        assert_eq!(
-            spaces(" \u{1f600} A"),
+            spaced(" \u{1f600} A"),
             [Class::Own, alef, Class::Own, Class::Own]
         );
+        assert_eq!(spaced("\u{1f600}  "), [alef, Class::Own, Class::Own]);
+        assert_eq!(
+            spaced("\u{2d30} \u{1f600} "),
+            [alef, alef, alef, Class::Own]
+        );
+    }
+
+    #[test]
+    fn a_combining_mark_is_a_neighbour_in_the_script_before_it() {
+        let alef = Class::Other(0);
+        // U+034F inherits the script of the letter after it at the start
+        // of a text, so a letter of the text's face is in its run.
+        assert_eq!(
+            spaced("\u{34f}  A"),
+            [alef, Class::Own, Class::Own, Class::Own]
+        );
+        assert_eq!(spaced("\u{34f}  "), [alef; 3]);
+        // After a base it is in the base's run, and it is another face's
+        // character, so the spaces at the end of the text are narrow.
+        assert_eq!(spaced("A\u{34f}  "), [Class::Own, alef, alef, alef]);
+        // Not when a character of the text's face follows the spaces.
+        assert_eq!(
+            spaced("A\u{34f}  A"),
+            [Class::Own, alef, Class::Own, Class::Own, Class::Own]
+        );
+    }
+
+    #[test]
+    fn a_hebrew_point_is_a_neighbour_of_the_spaces_after_it() {
+        let alef = Class::Other(0);
+        // The point is Hebrew itself, so it is in the run of the spaces
+        // that follow it and not of the letter before.
+        assert_eq!(spaced("A\u{5b0}  "), [Class::Own, alef, alef, alef]);
+    }
+
+    #[test]
+    fn a_tab_after_right_to_left_text_keeps_the_earlier_rule_where_it_can_move_the_tab() {
+        let alef = Class::Other(0);
+        // Spaces only after the tab: they follow the letter before it.
+        assert_eq!(
+            spaced("\u{5d0}\t  A"),
+            [alef, Class::Own, alef, alef, Class::Own]
+        );
+        // A space before the tab as well, or a text laid out by parts
+        // (markup), which has not the text around it: the earlier rule
+        // narrows the space after the first run of the other face and
+        // leaves the rest.
+        assert_eq!(
+            spaced("\u{5d0} \u{5d0} \t  A"),
+            [
+                alef,
+                alef,
+                alef,
+                Class::Own,
+                Class::Own,
+                Class::Own,
+                Class::Own,
+                Class::Own
+            ]
+        );
+        let own = Stub::of("A1., \t");
+        let others = [Stub::of(" \u{5d0}\u{2d30}")];
+        let chars: Vec<char> = "\u{5d0}\t  A".chars().collect();
+        assert_eq!(
+            plan(&chars, &own, &others, Layout::Spans),
+            [alef, Class::Own, Class::Own, Class::Own, Class::Own]
+        );
+        // The whole paragraph laid out by parts sees the text around it.
+        assert_eq!(
+            plan(&chars, &own, &others, Layout::Parts),
+            [alef, Class::Own, alef, alef, Class::Own]
+        );
+    }
+
+    #[test]
+    fn arabic_letters_and_an_emoji_modifier_keep_the_earlier_rule() {
+        let alef = Class::Other(0);
+        let own = Stub::of("A1., \t\u{627}");
+        let others = [Stub::of(" \u{5d0}\u{1f3fd}")];
+        // Under the new rule the spaces after the Hebrew letter are its
+        // own; the earlier rule leaves a text that starts with the text's
+        // face alone.
+        let plain = classes("A \u{5d0}  1", &own, &others);
+        assert_eq!(plain[3], alef);
+        for added in ["\u{627}", "\u{1f3fd}"] {
+            let text = format!("A \u{5d0}  1{added}");
+            assert_eq!(classes(&text, &own, &others)[3], Class::Own, "{added:?}");
+        }
+    }
+
+    #[test]
+    fn a_bold_face_keeps_the_earlier_rule() {
+        struct Face(Stub, bool);
+        impl Covers for Face {
+            fn covers(&self, ch: char) -> bool {
+                self.0.covers(ch)
+            }
+            fn heavy(&self) -> bool {
+                self.1
+            }
+        }
+        let chars: Vec<char> = "A \u{5d0}  1".chars().collect();
+        for (heavy, third) in [(false, Class::Other(0)), (true, Class::Own)] {
+            let own = Face(Stub::of("A1., \t"), heavy);
+            let others = [Face(Stub::of(" \u{5d0}"), heavy)];
+            assert_eq!(
+                plan(&chars, &own, &others, Layout::Whole)[3],
+                third,
+                "{heavy}"
+            );
+        }
     }
 
     #[test]
@@ -856,7 +1185,7 @@ mod tests {
         let chars = |text: &str| -> Vec<char> { text.chars().collect() };
         let unseen = |text: &str| {
             let text = chars(text);
-            let classes = plan(&text, &own, &[]);
+            let classes = plan(&text, &own, &[], Layout::Whole);
             unseen_spaces(&text, &classes)
         };
         assert_eq!(unseen("  \u{65e5}A"), [true, true, false, false]);

@@ -902,3 +902,36 @@ fn fallback_faces_are_tried_upright_and_regular_first() {
         .collect();
     assert_eq!(names, [("b", 1), ("b", 0), ("a-bold", 0), ("c-italic", 0)]);
 }
+
+#[test]
+fn a_face_is_heavy_from_a_weight_of_550() {
+    use super::fallback::Covers;
+    let heavy = |weight| {
+        let bytes = face_bytes(&tables("Rondi Test", weight, false), 0);
+        Face::from_bytes(bytes, 0).unwrap().heavy()
+    };
+    assert!(!heavy(400));
+    assert!(!heavy(549));
+    assert!(heavy(550));
+    assert!(heavy(700));
+    assert!(!Face::builtin().heavy());
+}
+
+#[test]
+fn a_span_that_is_split_or_too_long_is_planned_part_by_part() {
+    let face = Face::builtin();
+    let short = vec!['a'; 8];
+    let long = vec!['a'; MAX_PLANNED_CHARS + 1];
+    assert!(matches!(
+        face.plan_span(&short, Layout::Parts),
+        SpanPlan::Whole(_)
+    ));
+    assert!(matches!(
+        face.plan_span(&short, Layout::Spans),
+        SpanPlan::PerPart
+    ));
+    assert!(matches!(
+        face.plan_span(&long, Layout::Parts),
+        SpanPlan::PerPart
+    ));
+}

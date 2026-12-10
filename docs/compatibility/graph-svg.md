@@ -2178,11 +2178,66 @@ box the placement was not reproduced (unsettled 28).
   face's, and the combining keycap U+20E3 is a box. U+FE0E asks for
   nothing. A flag, a family and a skin-toned hand are one box or glyph per
   code point.
-- *Spaces.* A text that starts with a character from another face, not an
-  emoji and not before U+FE0F, takes the spaces before it and those right
-  after its run from that face: 4 px, not 7, at 8 points. After an
-  ordinary character the spaces keep the text's face. Why is unsettled
-  (unsettled 27).
+- *Spaces.* A space takes the face of the characters beside it in its
+  run, not the text's. A *run* is the characters with one script and one
+  embedding level (the Unicode bidirectional algorithm, text-wide base
+  direction from the first strong character); a character with no script
+  of its own (digit, punctuation, space, symbol, most marks) takes the
+  script of the nearest one before it, or after it at the start. A
+  *stretch* is a maximal group of spaces and tabs of one run. Its spaces
+  are in the face of the neighbour of the run that another face has (4 px,
+  not 7, at 8 points for DejaVu Sans) unless a neighbour before or after
+  the stretch, in the same run, is in the text's own face: then they are
+  the text's. A neighbour in another run, an emoji of another face (a
+  character that is drawn as one, or is followed by U+FE0F), and a box count
+  for nothing, and
+  a stretch with no neighbour in its run is in the text's face. After a tab
+  only the character before the stretch counts, and the tab is at the level
+  of the text (the other characters of a stretch keep their own: a space before a
+  tab is not reset, as the algorithm's last rule would). The
+  consequences, at 8 points in DejaVu Sans Mono, where Hebrew, Tifinagh,
+  Braille and emoji come from DejaVu Sans and Arabic, Greek, digits and
+  punctuation from the text's face:
+
+  | text | narrow spaces | why |
+  |---|---|---|
+  | `א א א`, `אב  גד`, `אב ` | all | right-to-left text, Hebrew on both sides or the end |
+  | `אב 12`, `אב ab`, `אב 日` | the one | the digit and the letter are a level up |
+  | `אב  .`, `אב . גד`, `אב. ` | none | a full stop of the text's face is in the run |
+  | `ab אב 12` (the Kadupul legend) | the one after Hebrew | the digit is a level up |
+  | `ab אב ab`, `ab אב  .`, `ab אב ` | none | the spaces are level 0, the word level 1 |
+  | `ab אב  גד` | the two after Hebrew | Hebrew follows, same level |
+  | `ab אב اب`, `אב اب גד` | the one after Hebrew only | Arabic is a script of its own, so the one after it is Arabic's, in the text's face (found by hand; a text with an Arabic letter keeps the earlier rule below) |
+  | `ⴰ  `, `ⴰ ⴰ ⴰ`, `a ⴰ ` | those after Tifinagh | a left-to-right letter of another face behaves the same |
+  | `ⴰ  12`, `ⴰ  .` | none | a digit and a full stop of the text's face are in the run |
+  | `ⴰ  a` | the two | a Latin letter is a script of its own |
+  | `ⴰ  😀` and `😀  ` | the two, none | an emoji is a run of its own |
+  | `א\t  12`, `ⴰ\t  12` | the two after the tab | only the character before the tab |
+  | `U+034F  A` | none | at the start a mark takes the script of the letter after it |
+| `a U+034F  ` | the two | a mark is a neighbour in the run of its base, and Sans' |
+| `a U+034F  b` | none | the letter after the spaces is the text's face |
+
+  The rule is applied to text of one piece: plain text, and markup that is
+  a single span, with or without attributes (the Kadupul legends have
+  entities but no tag). Text
+  that markup splits into several spans keeps the earlier rule in every
+  span (the spaces that start the text, and those after its first run of
+  another face, are that face's; a text that starts with the text's own
+  face has none), because RRDtool itemizes the whole paragraph and a span
+  is planned without its neighbours; it is not matched by the new rule
+  (`ab <span>שלום</span>  12` in DejaVu Sans Mono 8: RRDtool's legend is 67
+  px wide, Rondi's 73). Four more kinds of text keep the earlier rule
+  because the new one was wrong for some of them: a bold face (weight 550
+  or more), a text with an Arabic letter, a text with an emoji modifier
+  (U+1F3FB to U+1F3FF), and a text with a tab after right-to-left text and
+  a space before the tab. Markup lays a span out one part between tabs at
+  a time, so there the earlier rule restarts at each part. The renderer
+  draws each run with the shaping its layout measured.
+
+  A stretch of spaces counts as one: `ab אב` + 6 spaces + `52` (the
+  `GPRINT` of `%8.0lf`) is 297 px with the six in DejaVu Sans, 4 px each.
+  The glyphs of right-to-left text are placed in visual order by RRDtool
+  (unsettled 27); the spaces' advances are as above.
 - *Box.* A box is drawn for one code point: four hexadecimal digits in
   upper case up to U+FFFF in two columns of two, six above in two rows of
   three. The advance is the outline's width plus the room at its sides.
@@ -2598,14 +2653,36 @@ draws every text in the built-in face.
     before disappears; it is not RRDtool's, whose box is not scaled,
     and was not modelled. The 48-case runner's `hex-box-zoom-2` still
     differs by 1 px (16,84,51,98).
-27. **Hebrew spaces, U+1680, the family emoji** (SV-141): the spaces
-    between three or more Hebrew runs are 4 px in RRDtool and were
-    matched only for the cases of the 48-case runner; why a text that
-    starts with Hebrew takes narrow spaces is unknown. U+1680 is 5 px at
-    8 points and 13 at 20 in RRDtool and Rondi gives the width of the
-    first face that has it. The width of the family sequence (man,
-    joiner, woman, joiner, girl) was not matched. Right-to-left text is
-    placed by RRDtool in visual order and by Rondi in logical order.
+27. **Right-to-left placement, spaces in some texts, U+1680, the family
+    emoji** (SV-141): U+1680 is 5 px at 8 points and 13 at 20 in RRDtool
+    and Rondi gives the width of the first face that has it. The width of
+    the family sequence (man, joiner, woman, joiner, girl) was not matched.
+    Right-to-left text is placed by RRDtool in visual order and by Rondi
+    in logical order, so a text with Hebrew has the same size and a
+    different SVG, and a legend that starts with right-to-left text and
+    holds digits or Arabic can differ by a pixel in its left edge.
+    The spaces rule (*Spaces*) uses runs found for one paragraph at a
+    time, without paired brackets, embeddings and isolates, and with the
+    bidirectional classes and scripts of the blocks the probes covered.
+    It is not applied to text that markup splits into several spans, a
+    bold face, text with an Arabic letter or an emoji modifier, or a tab
+    after right-to-left text with a space before it; those keep the
+    earlier rule and are not matched by the new one. Example, DejaVu Sans
+    Mono 8, `--pango-markup`: `ab <span>שלום</span>  12` is 67 px wide in
+    RRDtool and 73 in Rondi, while the same text without the tag matches.
+
+    One-off measurement on 2026-12-10 against RRDtool 1.11.0 in the oracle
+    image (DejaVu fonts, Linux aarch64); the generators were scripts that
+    are not in the repository, so these are not reproducible counts. Of
+    9230 random `COMMENT`, `LINE` and `GPRINT` legends, 7915 agreed
+    before the rule and 8889 after. Of 6000 from a second generator, 4157
+    agreed before and 4254 after, and 2 that agreed before differed by 2
+    and 3 px. An independent review's eight sets (29,172 legends)
+    found the rule fixing 87, 126, 114, 526, 90, 96, 41 and 38 legends
+    and regressing none, once multi-span markup kept the earlier rule
+    (its 44 reduced cases all match RRDtool again). About a quarter of the second
+    generator's legends differ from RRDtool with and without the rule
+    (right-to-left placement, joined Arabic, marks).
 28. **Boxes in titles, watermarks and axis labels** (SV-141): the SVG
     placement differs from RRDtool's by a few pixels or more: `-t 'A日A'`
     puts the outline's origin at (140, 11.7) in RRDtool and
