@@ -160,11 +160,13 @@ const MOST_TITLE_LINES: usize = 3;
 /// (GR-63).
 //
 // Compatibility: a break right after another break, or at the start, adds
-// no line; `\n`, `<br>` and `<br/>` break; at most three lines count.
+// no line; `\n` (as the two characters or as a line feed), `<br>` and
+// `<br/>` break, and a carriage return and the Unicode line and paragraph
+// separators do not; at most three lines count.
 // Provenance: black-box compatibility test (layout-015 to -017 and the
 // title probes recorded under GR-63).
 fn title_lines(title: &str) -> usize {
-    const BREAKS: [&str; 3] = ["\\n", "<br/>", "<br>"];
+    const BREAKS: [&str; 4] = ["\\n", "\n", "<br/>", "<br>"];
     let mut lines = 1;
     let mut text_since_break = false;
     let mut rest = title;
@@ -615,6 +617,10 @@ mod tests {
             ("\\na", 1),
             ("a\\n\\nb", 2),
             ("a<br>b", 2),
+            ("a\nb", 2),
+            ("a\n", 2),
+            ("a\n\nb", 2),
+            ("a\rb\u{2028}c\u{2029}d", 1),
             ("a<br/>b<br/>c<br/>d", 3),
             ("a<BR>b", 1),
         ] {

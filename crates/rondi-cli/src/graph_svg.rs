@@ -182,9 +182,13 @@ impl Font {
 }
 
 /// A glyph's origin on the baseline, in output coordinates.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Glyph {
     pub(crate) ch: char,
+    /// The face the glyph is drawn from when it is not the text's own: the
+    /// installed face a character the text's face lacks is taken from
+    /// (SV-141).
+    pub(crate) face: Option<Face>,
     /// The face's glyph for the character, when shaping gave one
     /// ([`rondi::font::Shaped::glyph`]); otherwise the glyph is the
     /// character's own.
@@ -216,6 +220,14 @@ pub(crate) enum Item {
         path: Path,
         pen: Pen,
         clip: bool,
+    },
+    /// The outline of the box standing for a character no face has
+    /// (SV-141): a black stroke `width` thick of `rect` (left, top, right,
+    /// bottom) from `origin`, in unzoomed pixels.
+    Boxed {
+        origin: (f64, f64),
+        rect: (f64, f64, f64, f64),
+        width: f64,
     },
     Text {
         font: Font,
@@ -431,12 +443,18 @@ struct Definitions {
 }
 
 impl Definitions {
-    fn glyph(&mut self, font: &Font, ch: char, id: Option<u32>) -> (usize, usize) {
+    /// The number of `font`, given the next one if it has none.
+    fn font(&mut self, font: &Font) -> usize {
         let next_font = self.fonts.len();
         let font_number = *self.font_numbers.entry(font.key()).or_insert(next_font);
         if font_number == next_font {
             self.fonts.push((font.clone(), Vec::new()));
         }
+        font_number
+    }
+
+    fn glyph(&mut self, font: &Font, ch: char, id: Option<u32>) -> (usize, usize) {
+        let font_number = self.font(font);
         let glyphs = &mut self.fonts[font_number].1;
         let next_glyph = glyphs.len();
         let glyph_number = *self
@@ -607,6 +625,14 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                 let clipping = decide(*clip, path, pen.width / 2.0, zoom, clip_rect, image);
                 body.element(&mut defs, &clipping, &line);
             }
+            Item::Boxed {
+                origin,
+                rect,
+                width,
+            } => {
+                body.unclip();
+                body.text.push_str(&box_line(*origin, *rect, *width));
+            }
             Item::Text {
                 font,
                 color,
@@ -636,7 +662,12 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                     }
                 };
                 for glyph in glyphs {
-                    let (font_number, glyph_number) = defs.glyph(font, glyph.ch, glyph.id);
+                    let other = glyph.face.as_ref().map(|face| Font {
+                        face: face.clone(),
+                        ..font.clone()
+                    });
+                    let (font_number, glyph_number) =
+                        defs.glyph(other.as_ref().unwrap_or(font), glyph.ch, glyph.id);
                     let _ = writeln!(
                         body.text,
                         "<use xlink:href=\"#glyph-{font_number}-{glyph_number}\" x=\"{}\" y=\"{}\"/>",
@@ -730,6 +761,22 @@ fn write_paint(
         };
         let _ = writeln!(body, "<path fill-rule=\"nonzero\" {fill} d=\"{d}\"/>");
     }
+}
+
+/// SV-141: the outline of a box, as the reference writes it: the corners
+/// relative to `origin`, which a transform moves into place.
+fn box_line(
+    (ox, oy): (f64, f64),
+    (left, top, right, bottom): (f64, f64, f64, f64),
+    width: f64,
+) -> String {
+    let [left, top, right, bottom] = [left, top, right, bottom].map(number);
+    format!(
+        "<path fill=\"none\" stroke-width=\"{}\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\" stroke=\"rgb(0%, 0%, 0%)\" stroke-opacity=\"1\" stroke-miterlimit=\"2\" d=\"M {left} {top} L {right} {top} L {right} {bottom} L {left} {bottom} Z M {left} {top} \" transform=\"matrix(1, 0, 0, 1, {}, {})\"/>\n",
+        number(width),
+        number(ox),
+        number(oy)
+    )
 }
 
 fn stroke_line(path: &[Segment], pen: &Pen, zoom: f64) -> String {
@@ -923,5 +970,18 @@ mod tests {
         assert_eq!((ink.y0, ink.y1), (50.0, 51.0));
         let ink = ink_box(&path, 0.5, 1.5).unwrap();
         assert_eq!((ink.y0, ink.y1), (75.0, 77.0));
+    }
+
+    #[test]
+    fn a_box_outline_is_one_closed_path_moved_into_place() {
+        // SV-141: the corners are relative to the origin the transform
+        // gives, and the path is closed and returns to its start.
+        let line = box_line((39.0, 93.0), (2.5, -12.5, 14.5, 3.5), 1.0);
+        assert!(
+            line.contains("d=\"M 2.5 -12.5 L 14.5 -12.5 L 14.5 3.5 L 2.5 3.5 Z M 2.5 -12.5 \"")
+        );
+        assert!(line.contains("stroke-miterlimit=\"2\""));
+        assert!(line.contains("transform=\"matrix(1, 0, 0, 1, 39, 93)\""));
+        assert!(line.ends_with("/>\n"));
     }
 }

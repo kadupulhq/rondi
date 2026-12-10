@@ -10,7 +10,10 @@ use super::graph_svg::{
     snap,
 };
 use rondi::ArgText;
-use rondi::font::Face;
+use rondi::font::{
+    Face, Lean, Shaped, Source, alone_reach, box_is_early, default_face, draw_box, follows_feed,
+    italic_extra, paragraph_edges, split_lines,
+};
 use rondi::graph::{Graph, Kind};
 use rondi::layout::{Faces, Frame, Sizes, ValueRange};
 
@@ -25,6 +28,55 @@ fn text_width(
 ) -> f64 {
     face.borrow()
         .width_text(&ArgText::drawn_pieces(text), size, tab, skip)
+}
+
+/// The items of a box: its outline, written from `(x - run, y + down)`,
+/// then each digit as a text of its own, for a text whose baseline starts at
+/// `(x, y)` with the box's pen `step` along it (SV-141).
+fn box_items(
+    drawing: &rondi::font::BoxDrawing,
+    (x, y): (f64, f64),
+    (run, step, down): (f64, f64, f64),
+    orientation: Orientation,
+    color: Rgba,
+) -> Vec<Item> {
+    let (left, top, right, bottom) = drawing.outline;
+    let mut items = vec![Item::Boxed {
+        origin: (x - run, y + down),
+        rect: (
+            run + step + left,
+            top - down,
+            run + step + right,
+            bottom - down,
+        ),
+        width: drawing.stroke,
+    }];
+    let font = Font {
+        face: default_face().clone(),
+        size: drawing.digit_size,
+        orientation,
+    };
+    for &(digit, dx, dy) in &drawing.digits {
+        items.push(Item::Text {
+            font: font.clone(),
+            color,
+            glyphs: vec![Glyph {
+                ch: digit,
+                face: None,
+                id: None,
+                x: x + step + dx,
+                y: y + dy,
+            }],
+            exact: false,
+        });
+    }
+    items
+}
+
+/// The width and height of `text`, a piece of argument text, as a block of
+/// lines as the drawing measures it.
+fn block_size(face: &Face, text: &str, size: f64, tab: f64, skip: f64) -> (f64, f64) {
+    face.block(&ArgText::drawn_pieces(text), size, tab, skip)
 }
 
 /// The colours of the graph parts (SV-11): RRDtool's defaults, then
@@ -183,6 +235,29 @@ enum Side {
 }
 
 /// What builds the scene, kept together to pass around.
+/// One line of a text without markup and how far it reaches from its
+/// baseline.
+struct LineBox {
+    text: String,
+    width: f64,
+    /// Whether a line feed ends the line before this one.
+    feed: bool,
+    ascent: f64,
+    descent: f64,
+}
+
+/// Where the box of a character is and how its line is made.
+struct BoxAt {
+    ch: char,
+    size: f64,
+    /// The run's start on its baseline.
+    origin: (f64, f64),
+    /// How far along the run the box's pen is.
+    step: f64,
+    /// Whether the run holds nothing but boxes.
+    alone: bool,
+}
+
 struct Builder<'a> {
     im: &'a Graph,
     options: &'a GraphArgs,
@@ -201,6 +276,31 @@ struct Builder<'a> {
     /// With `--pango-markup`, the text the one layout shows: a text that
     /// does not parse as markup is drawn as this instead (SV-138).
     held: rondi::layout::markup::Held,
+    /// Where the marked-up line being drawn starts, which the boxes in its
+    /// runs are placed from (SV-141).
+    line_start: Option<f64>,
+    /// The middle a text with line breaks is centred on, for the next
+    /// `runs()` (SV-141).
+    centre: Option<f64>,
+    /// How far the bottom of the text is below the baseline of the line
+    /// being drawn, when it is not the last line: the outlines of its
+    /// boxes are written from there (SV-141).
+    later: Option<f64>,
+    /// Whether the text being drawn may start the whole text (SV-141).
+    lead_allowed: bool,
+    /// Whether the next `glyphs()` call starts the whole text.
+    lead: bool,
+    /// Whether the marked-up line being drawn holds nothing but boxes, as
+    /// its runs say one by one (SV-141).
+    line_alone: Option<bool>,
+    /// Whether the marked-up line being drawn has a box as its last
+    /// character so far (SV-141).
+    after_box: Option<bool>,
+    /// How the next run is slanted (SV-141).
+    lean: Lean,
+    /// How far apart the baselines of that text's lines are, when it is
+    /// not by the lines' own heights.
+    pitch: Option<f64>,
     legend_boxes: Vec<(f64, f64)>,
 }
 
@@ -247,6 +347,15 @@ pub(crate) fn build(
         items: Vec::new(),
         halted_at: None,
         held: rondi::layout::markup::Held::new(&frame.held),
+        line_start: None,
+        centre: None,
+        later: None,
+        lead_allowed: true,
+        lead: false,
+        after_box: None,
+        line_alone: None,
+        lean: Lean::None,
+        pitch: None,
         legend_boxes: Vec::new(),
     };
     let (width, height) = (frame.image_width as f64, frame.image_height as f64);
@@ -487,18 +596,73 @@ impl Builder<'_> {
         text: &str,
         face: &Face,
         size: f64,
-        (x, y): (f64, f64),
+        start: (f64, f64),
         orientation: Orientation,
         color: Rgba,
     ) {
-        // Compatibility: axis labels and the tag pass through the layout
-        // that markup texts use, so they are what a later text that does
-        // not parse is drawn as.
-        // Provenance: black-box; docs/compatibility/graph-svg.md SV-138.
+        self.text_block(text, face, size, start, orientation, color, (None, None));
+    }
+
+    /// `text()` for a text that may have line breaks. The lines hang one
+    /// under the other from the baseline of the first, each starting at
+    /// the same edge, `pitch` pixels apart when it is given and by their
+    /// own heights otherwise.
+    // Compatibility: axis labels and the tag pass through the layout that
+    // markup texts use, so they are what a later text that does not parse
+    // is drawn as.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-138,
+    // SV-141.
+    #[allow(clippy::too_many_arguments)]
+    fn text_block(
+        &mut self,
+        text: &str,
+        face: &Face,
+        size: f64,
+        (x, y): (f64, f64),
+        orientation: Orientation,
+        color: Rgba,
+        (pitch, centre): (Option<f64>, Option<f64>),
+    ) {
         if self.options.pango_markup {
             self.held.set(text);
         }
-        self.glyphs(text, face, size, (x, y), orientation, color);
+        if split_lines(text).len() == 1 && centre.is_none() {
+            self.lead = self.lead_allowed;
+            self.glyphs(text, face, size, (x, y), orientation, color);
+            return;
+        }
+        let (cos, sin) = orientation.turn();
+        let lines = self.line_boxes(text, face, size);
+        let edges = centre.map(|middle| {
+            let widths: Vec<(f64, bool)> = lines.iter().map(|l| (l.width, l.feed)).collect();
+            paragraph_edges(&widths, middle)
+        });
+        let mut baselines = vec![0.0];
+        let mut across = 0.0;
+        for (index, line) in lines.iter().enumerate() {
+            if index > 0 {
+                across += line.ascent;
+                let baseline = match pitch {
+                    Some(pitch) if line.feed => baselines[index - 1] + pitch,
+                    _ => across,
+                };
+                across = baseline;
+                baselines.push(baseline);
+            }
+            across += line.descent;
+        }
+        let bottom = baselines.last().copied().unwrap_or(0.0)
+            + lines.last().map_or(0.0, |line| line.descent);
+        let count = lines.len();
+        for (index, line) in lines.into_iter().enumerate() {
+            let baseline = baselines[index];
+            let left = edges.as_ref().map_or(x, |edges| edges[index]);
+            let start = (left + baseline * sin, y + baseline * cos);
+            self.later = (index + 1 < count).then_some(bottom - baseline);
+            self.lead = index == 0 && self.lead_allowed;
+            self.glyphs(&line.text, face, size, start, orientation, color);
+        }
+        self.later = None;
     }
 
     /// The glyphs of `text()`, for a run of a line that is already laid
@@ -512,47 +676,159 @@ impl Builder<'_> {
         orientation: Orientation,
         color: Rgba,
     ) {
-        let zoom = self.zoom;
         let (cos, sin) = orientation.turn();
         // Each glyph starts where the advances of the ones before it end
         // (SV-40, SV-134), measured as the layout measures them. A
         // character the shaper merged into the glyph before it, or made
         // invisible, gets no glyph of its own.
         let text = ArgText::drawn_pieces(text);
-        let shaped = face.shape_text(&text, size);
+        let shaped = if std::mem::take(&mut self.lead) {
+            face.shape_lead(&text, size)
+        } else {
+            face.shape_text(&text, size)
+        };
+        let alone = self
+            .line_alone
+            .unwrap_or_else(|| alone_reach(&shaped, size).is_some());
         let mut step = 0.0;
-        let mut glyphs = Vec::new();
-        for (ch, shaped) in text.chars().zip(shaped) {
-            // A glyph `dx` along and `dy` below the pen, turned with the
-            // text.
-            let mut place = |id: Option<u32>, dx: f64, dy: f64| {
-                let along = step + dx;
-                glyphs.push(Glyph {
-                    ch,
-                    id,
-                    x: (x + along * cos + dy * sin) * zoom,
-                    y: (y + dy * cos - along * sin) * zoom,
-                });
-            };
-            if shaped.drawn {
-                if shaped.glyphs.is_empty() {
-                    place(None, 0.0, 0.0);
-                }
-                for glyph in &shaped.glyphs {
-                    // Glyph 0 is the face's glyph for a missing character,
-                    // which is drawn from the character instead.
-                    place((glyph.id != 0).then_some(glyph.id), glyph.x, glyph.y);
-                }
+        let mut pending = Vec::new();
+        let mut early = Vec::new();
+        let mut after_box = self.after_box.unwrap_or(false);
+        for (ch, mut one) in text.chars().zip(shaped) {
+            // Compatibility: spaces right after a box are not drawn, in
+            // the run of the box or the runs that follow it.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+            let own_space = ch == ' ' && matches!(one.source, Source::Own);
+            if own_space && after_box {
+                one.drawn = false;
             }
-            step += shaped.advance;
+            after_box = matches!(one.source, Source::Box(_)) || (after_box && own_space);
+            // Compatibility: a character no face has is a box. The box of
+            // a control character is drawn before the text around it,
+            // which stays one group; any other box is drawn where it
+            // stands, the text before it a group of its own.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+            if let Source::Box(code) = one.source {
+                let at = BoxAt {
+                    ch: code,
+                    size,
+                    origin: (x, y),
+                    step,
+                    alone,
+                };
+                let boxed = self.hex_box(at, orientation, color);
+                if box_is_early(ch) {
+                    early.extend(boxed);
+                } else {
+                    // A box that stands where it is comes after the boxes
+                    // of the controls before it.
+                    self.items.extend(std::mem::take(&mut early));
+                    self.finish_glyphs(face, size, orientation, color, &mut pending);
+                    self.items.extend(boxed);
+                }
+            } else {
+                let pen = (x + step * cos, y - step * sin);
+                pending.extend(self.placed(ch, &one, pen, (cos, sin)));
+            }
+            step += one.advance;
+            if let Source::Box(code) = one.source {
+                step += italic_extra(code, size, self.lean);
+            }
+        }
+        if self.after_box.is_some() {
+            self.after_box = Some(after_box);
+        }
+        self.items.extend(early);
+        self.finish_glyphs(face, size, orientation, color, &mut pending);
+    }
+
+    /// The glyphs of one shaped character with its pen at `pen`, turned by
+    /// `(cos, sin)`.
+    fn placed(
+        &self,
+        ch: char,
+        shaped: &Shaped,
+        pen: (f64, f64),
+        (cos, sin): (f64, f64),
+    ) -> Vec<Glyph> {
+        // Compatibility: a character the text's face lacks is drawn from
+        // the installed face it was measured in.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+        let other = match &shaped.source {
+            Source::Fallback(face) => Some(face.clone()),
+            _ => None,
+        };
+        if !shaped.drawn {
+            return Vec::new();
+        }
+        // A glyph `dx` along and `dy` below the pen, turned with the text.
+        let place = |id: Option<u32>, dx: f64, dy: f64| Glyph {
+            ch,
+            face: other.clone(),
+            id,
+            x: (pen.0 + dx * cos + dy * sin) * self.zoom,
+            y: (pen.1 + dy * cos - dx * sin) * self.zoom,
+        };
+        if shaped.glyphs.is_empty() {
+            return vec![place(None, 0.0, 0.0)];
+        }
+        // Glyph 0 is the face's glyph for a missing character, which is
+        // drawn from the character instead.
+        shaped
+            .glyphs
+            .iter()
+            .map(|glyph| place((glyph.id != 0).then_some(glyph.id), glyph.x, glyph.y))
+            .collect()
+    }
+
+    /// Writes the glyphs gathered so far as one text.
+    fn finish_glyphs(
+        &mut self,
+        face: &Face,
+        size: f64,
+        orientation: Orientation,
+        color: Rgba,
+        glyphs: &mut Vec<Glyph>,
+    ) {
+        if glyphs.is_empty() {
+            return;
         }
         let font = self.text_font(face, size, orientation);
         self.items.push(Item::Text {
             font,
             color,
-            glyphs,
+            glyphs: std::mem::take(glyphs),
             exact: false,
         });
+    }
+
+    /// The box of `ch`, whose pen is `step` along a text that starts at
+    /// `(x, y)` on its baseline (SV-141): its outline, then each digit as
+    /// a text of its own, to be put in place by the caller.
+    // Compatibility: nothing is drawn for a box in turned text or under
+    // `--zoom`, where the reference's box keeps its unzoomed size and
+    // the turned boxes were not probed. The box still takes its room.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+    fn hex_box(&mut self, at: BoxAt, orientation: Orientation, color: Rgba) -> Vec<Item> {
+        let BoxAt {
+            ch,
+            size,
+            origin: (x, y),
+            step,
+            alone,
+        } = at;
+        if orientation != Orientation::Upright || self.zoom != 1.0 {
+            return Vec::new();
+        }
+        let drawing = draw_box(ch, size, italic_extra(ch, size, self.lean), alone);
+        // The outline is written from the start of the line, not of the
+        // run its box is in.
+        let run = x - self.line_start.unwrap_or(x);
+        // Compatibility: the outline of a box in an earlier line is
+        // written from the bottom of the text's last line.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+        let down = self.later.unwrap_or(drawing.line_bottom);
+        box_items(&drawing, (x, y), (run, step, down), orientation, color)
     }
 
     fn stroke(&mut self, path: Path, width: f64, color: Rgba) {
@@ -941,7 +1217,7 @@ impl Builder<'_> {
             self.runs(&line, start, Orientation::Upright, self.palette.font);
             return;
         }
-        let width = text_width(&face, text, size, 0.0, 0.0);
+        let width = block_size(&face, text, size, 0.0, 0.0).0;
         // Compatibility: labels are centred on their time, starting at
         // a whole pixel.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-104.
@@ -1111,8 +1387,12 @@ impl Builder<'_> {
             );
             return;
         }
-        let baseline = y - (face.line_height(size) / 2.0).floor() + face.ascent(size);
-        let x = x_for(text_width(&face, text, size, 0.0, 0.0));
+        let (block_width, block_height) = block_size(&face, text, size, 0.0, 0.0);
+        let first = self.line_boxes(text, &face, size);
+        let ascent = first.first().map_or(face.ascent(size), |line| line.ascent);
+        let height = block_height.max(face.line_height(size));
+        let baseline = y - (height / 2.0).floor() + ascent;
+        let x = x_for(block_width);
         self.text(text, &face, size, (x, baseline), Orientation::Upright, font);
     }
 
@@ -1141,7 +1421,15 @@ impl Builder<'_> {
     }
 
     /// A vertical label in the UNIT font, turned `degrees` about `(x, y)`.
-    fn turned_label(&mut self, text: &str, (x, y): (f64, f64), degrees: f64) {
+    // Compatibility: a character no face has is not modelled as a box in
+    // a turned label, which keeps the drawing of the font's missing glyph
+    // that Rondi had before (SV-141); the boxes there were not probed.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+    fn turned_label(&mut self, text: &str, at: (f64, f64), degrees: f64) {
+        rondi::font::with_boxes(false, || self.turned_label_text(text, at, degrees));
+    }
+
+    fn turned_label_text(&mut self, text: &str, (x, y): (f64, f64), degrees: f64) {
         if text.is_empty() {
             return;
         }
@@ -1159,11 +1447,18 @@ impl Builder<'_> {
         let line = self.marked_line(text, &face, &font, size, (0.0, 0.0));
         let (width, height, ascent) = match &line {
             Some(line) => (line.width, line.height, line.ascent),
-            None => (
-                text_width(&face, text, size, 0.0, 0.0),
-                face.ascent(size) + face.descent(size),
-                face.ascent(size),
-            ),
+            None => {
+                let (width, height) = block_size(&face, text, size, 0.0, 0.0);
+                let ascent = self
+                    .line_boxes(text, &face, size)
+                    .first()
+                    .map_or(face.ascent(size), |line| line.ascent);
+                (
+                    width,
+                    height.max(face.ascent(size) + face.descent(size)),
+                    ascent,
+                )
+            }
         };
         // Compatibility: the run starts half its width before the centre
         // and half its height above it, along and across the turned text.
@@ -1199,6 +1494,13 @@ impl Builder<'_> {
             }
             return;
         };
+        // Compatibility: `\n`, `<br>` and `<br/>` in a title are line
+        // feeds, with or without markup.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+        let text = text
+            .replace("\\n", "\n")
+            .replace("<br/>", "\n")
+            .replace("<br>", "\n");
         let size = self.sizes.title;
         let face = self.faces.title.clone();
         let font = self.faces.title_font.clone();
@@ -1208,23 +1510,23 @@ impl Builder<'_> {
             // Compatibility: the line hangs from the title's top, which is
             // rounded like a path point before the runs are placed.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-136.
-            let start = (
-                middle - (line.width / 2.0).floor(),
-                snap(top, self.zoom) + line.ascent,
-            );
+            let start = (0.0, snap(top, self.zoom) + line.ascent);
+            self.centre = Some(middle);
+            self.pitch = Some(1.6 * size);
             self.runs(&line, start, Orientation::Upright, self.palette.font);
             return;
         }
-        let text_width = text_width(&face, &text, size, 0.0, 0.0);
-        let x = middle - (text_width / 2.0).floor();
         let y = top + face.ascent(size);
-        self.text(
+        // Compatibility: the lines of a title are 1.6 times its size apart.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+        self.text_block(
             &text,
             &face,
             size,
-            (x, y),
+            (0.0, y),
             Orientation::Upright,
             self.palette.font,
+            (Some(1.6 * size), Some(middle)),
         );
     }
 
@@ -1268,10 +1570,26 @@ impl Builder<'_> {
                 );
                 self.runs(&line, start, Orientation::Upright, color);
             } else {
-                let text_width = text_width(&face, &text, size, 0.0, 0.0);
-                let x = middle - (text_width / 2.0).floor();
-                let y = bottom - face.descent(size);
-                self.text(&text, &face, size, (x, y), Orientation::Upright, color);
+                let x = middle - (block_size(&face, &text, size, 0.0, 0.0).0 / 2.0).floor();
+                // The block ends at `bottom`, so its first line starts
+                // above the lines under it.
+                let lines = self.line_boxes(&text, &face, size);
+                let below: f64 = lines
+                    .iter()
+                    .skip(1)
+                    .map(|line| line.ascent + line.descent)
+                    .sum();
+                let descent = lines.first().map_or(0.0, |line| line.descent);
+                let y = bottom - below - descent;
+                self.text_block(
+                    &text,
+                    &face,
+                    size,
+                    (x, y),
+                    Orientation::Upright,
+                    color,
+                    (None, None),
+                );
             }
         }
     }
@@ -1319,6 +1637,53 @@ impl Builder<'_> {
         orientation: Orientation,
         color: Rgba,
     ) {
+        // A centred text has an edge for each line; the others start every
+        // line at `x`.
+        let edges = self.centre.take().map(|middle| line.edges(middle));
+        let edge = |index: usize| edges.as_ref().map_or(x, |edges| edges[index]);
+        // Compatibility: the lines after the first hang one under the
+        // other, each from the bottom of the one before it.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+        let (cos, sin) = orientation.turn();
+        let pitch = self.pitch.take();
+        let mut across = line.own_height - line.ascent;
+        let mut baselines: Vec<f64> = Vec::new();
+        for next in &line.rest {
+            across += next.ascent;
+            // A line feed puts the next line `pitch` further when there
+            // is one; any other break by the lines' own heights.
+            let baseline = match (pitch, baselines.last()) {
+                (Some(pitch), Some(&before)) if next.feed => before + pitch,
+                (Some(pitch), None) if next.feed => pitch,
+                _ => across,
+            };
+            across = baseline + next.height - next.ascent;
+            baselines.push(baseline);
+        }
+        let bottom = baselines.last().copied().unwrap_or(0.0)
+            + line
+                .rest
+                .last()
+                .map_or(0.0, |next| next.height - next.ascent);
+        self.later = (!line.rest.is_empty()).then_some(bottom);
+        self.line_runs(line, (edge(0), y), orientation, color);
+        for (index, next) in line.rest.iter().enumerate() {
+            let baseline = baselines[index];
+            self.later = (index + 1 < line.rest.len()).then_some(bottom - baseline);
+            let start = (edge(index + 1) + baseline * sin, y + baseline * cos);
+            self.line_runs(next, start, orientation, color);
+        }
+        self.later = None;
+    }
+
+    /// The runs of one line, from `(x, y)` on its baseline.
+    fn line_runs(
+        &mut self,
+        line: &rondi::layout::markup::Line,
+        (x, y): (f64, f64),
+        orientation: Orientation,
+        color: Rgba,
+    ) {
         use rondi::layout::markup::Piece;
         let (cos, sin) = orientation.turn();
         // A point `along` the line and `across` it, below the baseline,
@@ -1347,6 +1712,9 @@ impl Builder<'_> {
                 alpha.unwrap_or(color.alpha),
             ),
         };
+        self.line_start = Some(x);
+        self.after_box = Some(false);
+        self.line_alone = Some(!line.runs.is_empty() && line.runs.iter().all(|run| run.boxes_only));
         for piece in &line.order {
             match *piece {
                 Piece::Run(index) => {
@@ -1358,7 +1726,10 @@ impl Builder<'_> {
                         continue;
                     }
                     let fill = paint(run.color, run.alpha);
+                    self.lean = run.lean;
+                    self.lead = run.lead;
                     self.glyphs(&run.text, &run.face, run.size, at, orientation, fill);
+                    self.lean = Lean::None;
                     // Compatibility: a run's baseline is a whole number of
                     // markup units from the top of its line and is written
                     // as that.
@@ -1380,6 +1751,9 @@ impl Builder<'_> {
                 }
             }
         }
+        self.line_start = None;
+        self.after_box = None;
+        self.line_alone = None;
     }
 
     /// SV-26: each item's text, then its marker.
@@ -1411,26 +1785,7 @@ impl Builder<'_> {
                 );
             } else {
                 self.legend_boxes.push((item.width, item.height));
-                let shown = &item.text;
-                let baseline = item.bottom - face.descent(size);
-                // A tab ends a run; the next starts at the tab stop the
-                // layout measured (SV-40).
-                let mut start = 0;
-                for part in shown.split('\t') {
-                    let pen = item.left
-                        + text_width(&face, &shown[..start], size, self.tab, (2.0 * size).floor());
-                    if !part.is_empty() {
-                        self.text(
-                            part,
-                            &face,
-                            size,
-                            (pen, baseline),
-                            Orientation::Upright,
-                            self.palette.font,
-                        );
-                    }
-                    start += part.len() + 1;
-                }
+                self.legend_text(item, &face, size);
             }
             if matches!(
                 element.kind,
@@ -1446,6 +1801,78 @@ impl Builder<'_> {
                 }
             }
         }
+    }
+
+    /// The text of a legend item without markup, line by line from the
+    /// item's bottom up (SV-141).
+    fn legend_text(&mut self, item: &rondi::layout::Placed, face: &Face, size: f64) {
+        let lines = self.line_boxes(&item.text, face, size);
+        let total: f64 = lines.iter().map(|line| line.ascent + line.descent).sum();
+        let mut top = item.bottom - total;
+        for (number, line) in lines.into_iter().enumerate() {
+            let baseline = top + line.ascent;
+            top += line.ascent + line.descent;
+            // A tab ends a run; the next starts at the tab stop the layout
+            // measured (SV-40).
+            let mut start = 0;
+            for (index, part) in line.text.split('\t').enumerate() {
+                let before = ArgText::drawn_pieces(&line.text[..start]);
+                let skip = (2.0 * size).floor();
+                let pen = item.left
+                    + if number == 0 {
+                        face.width_text(&before, size, self.tab, skip)
+                    } else {
+                        face.width_later_line(&before, size, self.tab, skip)
+                    };
+                if !part.is_empty() {
+                    // Only the very start of the text can hold a lone mark
+                    // with room (SV-141).
+                    self.lead_allowed = number == 0 && index == 0;
+                    self.text(
+                        part,
+                        face,
+                        size,
+                        (pen, baseline),
+                        Orientation::Upright,
+                        self.palette.font,
+                    );
+                }
+                start += part.len() + 1;
+            }
+        }
+        self.lead_allowed = true;
+    }
+
+    /// The lines of `text` with how far each reaches above and below its
+    /// baseline: a line of the face, or more when it holds a box or a
+    /// glyph of a taller face (SV-141).
+    fn line_boxes(&self, text: &str, face: &Face, size: f64) -> Vec<LineBox> {
+        split_lines(text)
+            .into_iter()
+            .enumerate()
+            .map(|(index, range)| {
+                let range_start = range.start;
+                let line = &text[range];
+                let drawn = ArgText::drawn_pieces(line);
+                let shaped = if index == 0 {
+                    face.shape_lead(&drawn, size)
+                } else {
+                    face.shape_text(&drawn, size)
+                };
+                let reach = face.line_reach(&shaped, size);
+                LineBox {
+                    text: line.to_owned(),
+                    width: if index == 0 {
+                        text_width(face, line, size, 0.0, 0.0)
+                    } else {
+                        face.width_later_line(&drawn, size, 0.0, 0.0)
+                    },
+                    feed: follows_feed(text, range_start),
+                    ascent: reach.ascent,
+                    descent: reach.descent,
+                }
+            })
+            .collect()
     }
 
     fn marker(&mut self, item: &rondi::layout::Placed, advance: f64) {
@@ -1612,6 +2039,48 @@ mod tests {
                 .then(|| graph_grid::LogScale::new(1.0, 1e6, 60.0))
                 .flatten(),
         }
+    }
+
+    #[test]
+    fn a_box_is_an_outline_and_a_text_for_each_digit() {
+        // SV-141: `日` at 8 points, the pen 37 along a line whose baseline
+        // is at 93 and whose bottom is 5 below it: the outline from 39.5 to
+        // 51.5 and 80.5 to 96.5, and the digits 65 over E5.
+        let drawing = draw_box('\u{65e5}', 8.0, 0.0, false);
+        let items = box_items(
+            &drawing,
+            (0.0, 93.0),
+            (0.0, 37.0, drawing.line_bottom),
+            Orientation::Upright,
+            Rgba::new(0.0, 0.0, 0.0, 1.0),
+        );
+        assert_eq!(items.len(), 5);
+        let Item::Boxed {
+            origin,
+            rect,
+            width,
+        } = &items[0]
+        else {
+            panic!("the outline comes first");
+        };
+        assert_eq!((*origin, *width), ((0.0, 98.0), 1.0));
+        assert_eq!(*rect, (39.5, -12.5 - 5.0, 51.5, 3.5 - 5.0));
+        let digits: Vec<(char, f64, f64)> = items[1..]
+            .iter()
+            .map(|item| match item {
+                Item::Text { glyphs, .. } => (glyphs[0].ch, glyphs[0].x, glyphs[0].y),
+                _ => panic!("a digit is a text"),
+            })
+            .collect();
+        assert_eq!(
+            digits,
+            [
+                ('6', 41.0, 88.0),
+                ('5', 46.0, 88.0),
+                ('E', 41.0, 95.0),
+                ('5', 46.0, 95.0)
+            ]
+        );
     }
 
     #[test]

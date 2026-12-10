@@ -27,11 +27,16 @@
 
 #[cfg(unix)]
 mod discover;
+mod fallback;
 mod file;
 #[cfg(unix)]
 mod select;
 mod spec;
 
+pub use fallback::{
+    BoxDrawing, HexBox, Lean, Reach, box_is_early, draw_box, follows_feed, hex_box, italic_extra,
+    paragraph_edges, split_lines,
+};
 pub use spec::{Description, MAX_FAMILIES, Slant};
 
 use crate::ArgText;
@@ -149,6 +154,22 @@ pub struct Shaped {
     /// shaper's dotted circle. Empty for the built-in face, whose glyph is
     /// the character itself.
     pub glyphs: Vec<PlacedGlyph>,
+    /// Where the glyphs come from.
+    pub source: Source,
+}
+
+/// Where a shaped character gets its glyph from (graph-svg.md SV-141).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    /// The face the text was shaped with, or nothing at all for a
+    /// character that has no width.
+    Own,
+    /// Another installed face, which the character's glyph numbers are
+    /// those of.
+    Fallback(Face),
+    /// A box of the character's code point in hexadecimal digits, which
+    /// is measured and not drawn.
+    Box(char),
 }
 
 /// A glyph of a loaded face, placed relative to the origin of the
@@ -517,6 +538,175 @@ fn whole_pixels(advance: f64) -> f64 {
     (advance + 0.5).floor()
 }
 
+/// Whether the host's fallback model applies (SV-141): Linux, where the
+/// reference is known to take a missing character from another installed
+/// face or draw a box. macOS takes it from the system's font cascade, which
+/// is not modelled.
+const FALLBACK_MODELLED: bool = cfg!(all(unix, not(target_os = "macos")));
+
+thread_local! {
+    /// Whether a character no face has is measured as a hex box, on this
+    /// thread: a graph is laid out and drawn on one.
+    static BOXES_MODELLED: Cell<bool> = const { Cell::new(true) };
+}
+
+// Compatibility: under `--zoom` RRDtool's boxes keep their unzoomed size
+// while the layout here is measured unzoomed and scaled afterwards, so a
+// zoomed graph measures such a character as the face's missing glyph, as
+// before boxes were modelled: 49 of 153 zoomed probes then agree with
+// RRDtool, against 8 with boxes scaled.
+// Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+/// Chooses whether characters no face has are measured and drawn as hex
+/// boxes (the default) or as the face's missing glyph. A process that
+/// zooms a graph turns boxes off, for its thread, before laying it out.
+pub fn model_boxes(on: bool) {
+    BOXES_MODELLED.set(on);
+}
+
+/// Runs `work` with boxes modelled or not, as [`model_boxes`] says, and
+/// restores the choice that was made before.
+pub fn with_boxes<T>(on: bool, work: impl FnOnce() -> T) -> T {
+    let before = BOXES_MODELLED.replace(on);
+    let result = work();
+    BOXES_MODELLED.set(before);
+    result
+}
+
+/// Most installed faces tried, in order, for a character the text's face
+/// lacks. Bounds the font files read for it on a host with many fonts.
+const MAX_FALLBACK_FACES: usize = 16;
+
+/// The weight of a regular face, which fallback faces are ordered around.
+#[cfg(unix)]
+const REGULAR_WEIGHT: u16 = 400;
+
+/// A box standing for `ch`.
+fn boxed(ch: char, size: f64) -> Shaped {
+    Shaped {
+        advance: hex_box(ch, size).advance,
+        drawn: false,
+        glyphs: Vec::new(),
+        source: Source::Box(ch),
+    }
+}
+
+/// A character with no width and no glyph.
+fn nothing() -> Shaped {
+    Shaped {
+        advance: 0.0,
+        drawn: false,
+        glyphs: Vec::new(),
+        source: Source::Own,
+    }
+}
+
+/// How far above and below its baseline `shaped` makes a line reach at
+/// `size` points beyond the text's own face: boxes rise above it, and a
+/// character from another face reaches as far as that face does.
+// Compatibility: a line is as tall as the tallest face it has a glyph
+// from, so the box of a missing character, or a character from a taller
+// face, makes the line taller.
+// Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+pub fn reach(shaped: &[Shaped], size: f64) -> Reach {
+    shaped.iter().fold(Reach::default(), |reach, one| {
+        reach.union(match &one.source {
+            Source::Own => Reach::default(),
+            Source::Box(ch) => hex_box(*ch, size).reach,
+            Source::Fallback(face) => Reach {
+                ascent: face.ascent(size),
+                descent: face.descent(size),
+            },
+        })
+    })
+}
+
+/// How far a line of only boxes reaches (SV-141), or `None` when the
+/// shaped text has any other character that takes room, in which case the
+/// face's own line counts too.
+pub fn alone_reach(shaped: &[Shaped], size: f64) -> Option<Reach> {
+    let mut alone: Option<Reach> = None;
+    for one in shaped {
+        match &one.source {
+            Source::Box(ch) if one.glyphs.is_empty() => {
+                let next = hex_box(*ch, size).alone;
+                alone = Some(alone.map_or(next, |reach| reach.union(next)));
+            }
+            _ if one.advance == 0.0 && one.glyphs.is_empty() => {}
+            _ => return None,
+        }
+    }
+    alone
+}
+
+/// How far the pen has moved after `shaped`, the characters of `text`. A
+/// tab advances to the next multiple of `tab` pixels beyond `skip`.
+fn pen_width(text: &str, shaped: &[Shaped], tab: f64, skip: f64) -> f64 {
+    let mut pen = 0.0_f64;
+    for (ch, one) in text.chars().zip(shaped) {
+        if ch == '\t' && tab > 0.0 {
+            pen = ((pen.max(skip) / tab).floor() + 1.0) * tab;
+        } else {
+            pen += one.advance;
+        }
+    }
+    pen
+}
+
+impl fallback::Covers for Face {
+    fn covers(&self, ch: char) -> bool {
+        self.has_glyph(ch)
+    }
+}
+
+/// The installed faces, other than the text's own, a missing character is
+/// taken from, in the order they are tried: upright before slanted, the
+/// weight nearest regular first, then by file. Found and loaded once per
+/// process, at most [`MAX_FALLBACK_FACES`] of them.
+//
+// Compatibility: the reference takes the character from the first
+// installed face that has it, in any family and style; which face comes
+// first when several have it is only known for the DejaVu faces, where
+// regular weights come before bold.
+// Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+fn fallback_faces() -> &'static [Face] {
+    static FACES: OnceLock<Vec<Face>> = OnceLock::new();
+    FACES.get_or_init(|| {
+        #[cfg(unix)]
+        {
+            guarded(|| Some(load_fallback_faces(host_index()))).unwrap_or_default()
+        }
+        #[cfg(not(unix))]
+        Vec::new()
+    })
+}
+
+#[cfg(unix)]
+fn load_fallback_faces(index: &select::Index) -> Vec<Face> {
+    fallback_order(index)
+        .into_iter()
+        .filter_map(|(path, face)| shared_face(&path, face))
+        .take(MAX_FALLBACK_FACES)
+        .collect()
+}
+
+/// The faces of `index` as the files and face numbers to try, in order.
+#[cfg(unix)]
+fn fallback_order(index: &select::Index) -> Vec<(PathBuf, u32)> {
+    let mut order: Vec<&select::Entry> = index.faces.iter().collect();
+    order.sort_by_key(|entry| {
+        (
+            entry.info.slant.slanted(),
+            entry.info.weight.abs_diff(REGULAR_WEIGHT),
+            entry.file,
+            entry.info.index,
+        )
+    });
+    order
+        .into_iter()
+        .filter_map(|entry| Some((index.files.get(entry.file)?.clone(), entry.info.index)))
+        .collect()
+}
+
 /// What tells faces apart: the loaded face's address and the synthetic
 /// changes.
 type FaceKey = (usize, u64, bool);
@@ -622,7 +812,165 @@ impl Face {
     /// earlier character's glyph advances 0. Text longer than
     /// [`MAX_SHAPED_CHARS`], and every text of the built-in face, is
     /// measured with the built-in face's advance for every character.
+    ///
+    /// On Linux a character the face lacks is taken from another installed
+    /// face, or is a box (SV-141); on other hosts it is the face's glyph
+    /// for missing characters.
     pub fn shape_text(&self, text: &str, size: f64) -> Vec<Shaped> {
+        self.shape_with_fallback(text, size)
+            .unwrap_or_else(|| self.shape_own(text, size))
+    }
+
+    /// [`shape_text`](Self::shape_text) of text that starts the whole text
+    /// being drawn, where a combining mark with no base has the room of a
+    /// dotted circle.
+    pub fn shape_lead(&self, text: &str, size: f64) -> Vec<Shaped> {
+        let mut shaped = self.shape_text(text, size);
+        self.seat_lone_mark(text, &mut shaped, size);
+        shaped
+    }
+
+    // Compatibility: a combining mark that starts the whole text (not a
+    // run after other text, a line after a break, or a part after a tab)
+    // has no base to join, and takes the room of a dotted circle in the
+    // face it comes from, a character cell in the monospaced default face;
+    // the marks after it join it, and a mark after a box or a space joins
+    // that. After Hangul and some other characters RRDtool gives a mark
+    // room where Rondi does not (SV-141 unsettled 30).
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+    fn seat_lone_mark(&self, text: &str, shaped: &mut [Shaped], size: f64) {
+        if !FALLBACK_MODELLED {
+            return;
+        }
+        let Some(first) = shaped.first_mut() else {
+            return;
+        };
+        if matches!(first.source, Source::Box(_)) {
+            // A box for a mark no face has also gets the room of a dotted
+            // circle of the text's own face, beside its own.
+            if text.chars().next().is_some_and(fallback::is_combining) {
+                first.advance += self.dotted_circle(size);
+                // The circle is a character of the text's own face, which
+                // gives the line the face's height again.
+                first.glyphs.push(PlacedGlyph {
+                    id: 0,
+                    x: 0.0,
+                    y: 0.0,
+                });
+            }
+            return;
+        }
+        if first.advance != 0.0 || first.glyphs.is_empty() {
+            return;
+        }
+        let face = match &first.source {
+            Source::Own => self,
+            Source::Fallback(face) => face,
+            Source::Box(_) => return,
+        };
+        // The circle is drawn, and the mark after it, one circle on.
+        if let Some(circle) = face.glyph_id('\u{25CC}') {
+            let room = face.dotted_circle(size);
+            for glyph in &mut first.glyphs {
+                glyph.x += room;
+            }
+            first.glyphs.insert(
+                0,
+                PlacedGlyph {
+                    id: circle,
+                    x: 0.0,
+                    y: 0.0,
+                },
+            );
+            first.advance = room;
+            first.drawn = true;
+        }
+    }
+
+    /// The advance of a dotted circle in this face at `size` points.
+    fn dotted_circle(&self, size: f64) -> f64 {
+        self.shape_own("\u{25CC}", size)
+            .first()
+            .map_or(0.0, |one| one.advance)
+    }
+
+    /// [`shape`](Self::shape) with the characters the face lacks taken from
+    /// other faces; `None` when there are none, or on a host without the
+    /// model.
+    fn shape_with_fallback(&self, text: &str, size: f64) -> Option<Vec<Shaped>> {
+        if !FALLBACK_MODELLED
+            || self.live().is_none()
+            || text.chars().nth(MAX_SHAPED_CHARS).is_some()
+        {
+            return None;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let own_only = |at: usize| {
+            let next = chars.get(at + 1).copied();
+            fallback::classify(chars[at], next, self, &[] as &[Face]) == fallback::Class::Own
+        };
+        if (0..chars.len()).all(own_only) {
+            return None;
+        }
+        let others = fallback_faces();
+        let mut classes = fallback::plan(&chars, self, others);
+        if !BOXES_MODELLED.get() {
+            for class in &mut classes {
+                if *class == fallback::Class::Box {
+                    *class = fallback::Class::Own;
+                }
+            }
+        }
+        Some(self.shape_planned(&chars, &classes, others, size))
+    }
+
+    /// `chars` shaped from the sources `classes` give each: this face,
+    /// the `others`, a box, or nothing.
+    fn shape_planned(
+        &self,
+        chars: &[char],
+        classes: &[fallback::Class],
+        others: &[Face],
+        size: f64,
+    ) -> Vec<Shaped> {
+        let mut shaped = Vec::with_capacity(chars.len());
+        let unseen = fallback::unseen_spaces(chars, classes);
+        for (class, span) in fallback::runs(classes) {
+            let run = &chars[span];
+            match class {
+                fallback::Class::Own => {
+                    shaped.extend(self.shape_own(&run.iter().collect::<String>(), size));
+                }
+                fallback::Class::Other(number) => {
+                    shaped.extend(others[number].shape_other(run, size));
+                }
+                fallback::Class::Box => shaped.extend(run.iter().map(|&ch| boxed(ch, size))),
+                fallback::Class::Zero => shaped.extend(run.iter().map(|_| nothing())),
+            }
+        }
+        for (one, _) in shaped
+            .iter_mut()
+            .zip(&unseen)
+            .filter(|&(_, &hidden)| hidden)
+        {
+            one.drawn = false;
+        }
+        shaped
+    }
+
+    /// `run` shaped in this face as the fallback for characters of another.
+    fn shape_other(&self, run: &[char], size: f64) -> Vec<Shaped> {
+        self.shape_own(&run.iter().collect::<String>(), size)
+            .into_iter()
+            .map(|shaped| Shaped {
+                source: Source::Fallback(self.clone()),
+                ..shaped
+            })
+            .collect()
+    }
+
+    /// `text` shaped with this face alone.
+    fn shape_own(&self, text: &str, size: f64) -> Vec<Shaped> {
         let scale = self
             .live()
             .map(|loaded| size * PIXELS_PER_POINT / loaded.units_per_em);
@@ -655,6 +1003,7 @@ impl Face {
                         advance: pen,
                         drawn: glyphs.iter().any(|glyph| glyph.advance != 0),
                         glyphs: placed,
+                        source: Source::Own,
                     }
                 })
                 .collect();
@@ -665,6 +1014,7 @@ impl Face {
                 advance,
                 drawn: true,
                 glyphs: Vec::new(),
+                source: Source::Own,
             })
             .collect()
     }
@@ -672,7 +1022,7 @@ impl Face {
     /// The advance of each character of `text` at `size` points, in whole
     /// pixels, as [`shape`](Self::shape) measures them.
     pub fn advances_text(&self, text: &str, size: f64) -> Vec<f64> {
-        self.shape_text(text, size)
+        self.shape_lead(text, size)
             .into_iter()
             .map(|shaped| shaped.advance)
             .collect()
@@ -693,15 +1043,53 @@ impl Face {
     /// multiple of `tab` pixels from the start of the text that lies beyond
     /// `skip` (GR-64).
     pub fn width_text(&self, text: &str, size: f64, tab: f64, skip: f64) -> f64 {
-        let mut pen = 0.0_f64;
-        for (ch, advance) in text.chars().zip(self.advances_text(text, size)) {
-            if ch == '\t' && tab > 0.0 {
-                pen = ((pen.max(skip) / tab).floor() + 1.0) * tab;
+        pen_width(text, &self.shape_lead(text, size), tab, skip)
+    }
+
+    /// [`width_text`](Self::width_text) of a line after the first of a
+    /// text, where a mark with no base has no room.
+    pub fn width_later_line(&self, text: &str, size: f64, tab: f64, skip: f64) -> f64 {
+        pen_width(text, &self.shape_text(text, size), tab, skip)
+    }
+
+    /// Width and height of `text` at `size` points as a block of lines
+    /// (SV-141): as wide as its widest line and as tall as all of them,
+    /// each at least a line of the face and taller when it holds a box.
+    /// Tabs are stopped as [`width`](Self::width) does for each line.
+    pub fn block(&self, text: &str, size: f64, tab: f64, skip: f64) -> (f64, f64) {
+        let (mut width, mut height) = (0.0_f64, 0.0);
+        for (index, range) in split_lines(text).into_iter().enumerate() {
+            let line = &text[range];
+            let shaped = if index == 0 {
+                self.shape_lead(line, size)
             } else {
-                pen += advance;
-            }
+                self.shape_text(line, size)
+            };
+            width = width.max(pen_width(line, &shaped, tab, skip));
+            height += self.line_extent(&shaped, size);
         }
-        pen
+        (width, height)
+    }
+
+    /// The height of a line of `shaped` text at `size` points: the face's
+    /// line, taller when it holds a box or a glyph of a taller face, and
+    /// as tall as its boxes when it holds nothing else (SV-141).
+    pub fn line_extent(&self, shaped: &[Shaped], size: f64) -> f64 {
+        let reach = self.line_reach(shaped, size);
+        reach.ascent + reach.descent
+    }
+
+    /// How far a line of `shaped` text reaches above and below its
+    /// baseline, as [`line_extent`](Self::line_extent) has it.
+    pub fn line_reach(&self, shaped: &[Shaped], size: f64) -> Reach {
+        if let Some(alone) = alone_reach(shaped, size) {
+            return alone;
+        }
+        let beyond = reach(shaped, size);
+        Reach {
+            ascent: self.ascent(size).max(beyond.ascent),
+            descent: self.descent(size).max(beyond.descent),
+        }
     }
 
     /// Pixels from the top of a line of text to its baseline at `size`
@@ -765,6 +1153,24 @@ impl Face {
             }
             _ => self.line_height(size),
         }
+    }
+
+    /// Whether the face has a glyph for `ch`; never for the built-in face.
+    pub fn has_glyph(&self, ch: char) -> bool {
+        self.glyph_id(ch).is_some()
+    }
+
+    /// The face's glyph for `ch`, if it has one.
+    fn glyph_id(&self, ch: char) -> Option<u32> {
+        let loaded = self.live()?;
+        guarded_by(loaded, || {
+            loaded
+                .font
+                .charmap()
+                .map_unicode(ch)
+                .map(|glyph| glyph.to_u32())
+                .filter(|&glyph| glyph != 0)
+        })
     }
 
     /// The unhinted outline of `ch` at `size` points, or `None` when the

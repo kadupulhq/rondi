@@ -2251,8 +2251,13 @@ and the labels of `--x-grid` never fail on a byte that is not part of a UTF-8
 character: each such byte is drawn as one U+FFFD, so a truncated sequence of
 n bytes draws n of them (`\xe2\x82` draws two, `\xf0\x9f\x98` three, an
 encoded surrogate three). The layout measures the replaced text. A character
-in U+10FF80 to U+10FFFF is one glyph, as any other; RRDtool draws such a
-character as a box of its code point, which Rondi does not (RD-029). Under
+in U+10FF80 to U+10FFFF is one character, as any other. RRDtool draws it as
+a box of its code point (six digits), and on Linux with the pinned image's
+fonts Rondi does too, measuring and drawing a legend as RRDtool does
+(`graph-svg.md` SV-141); in a title the placement of the box differs
+(SV-141 unsettled 28), and on macOS the character is drawn as the font's
+missing glyph (RD-029). An invalid byte is one U+FFFD, which both programs
+draw and measure alike on Linux. Under
 `--pango-markup` text with such a byte is a markup error and is drawn as
 SV-138 describes. RRDtool also writes one warning per drawn text on standard
 error; Rondi does not. The valid encodings of U+FFFE and U+FFFF are drawn as
@@ -2353,7 +2358,7 @@ their class; the expectation stays RRDtool's. They are summarized here.
 | `imgformat-005`, `-006`, `out-017`, `-018` | GR-93 | policy | refuses PDF, EPS |
 | `grid-dash-011`, `line-044`, `-045`, `hrule-027`, `-028`, `vrule-027`, `-028` | GR-24, GR-50, GR-54 | defect | no Cairo warning for zero or negative dashes |
 | `font-003`, `layout-049` (macOS); `font-019` (Linux) | GR-60 | defect | one font's metrics for every family |
-| `legend-030` | GR-60 | defect | CJK fallback metrics |
+| `legend-030` (macOS) | `graph-svg.md` SV-141 | defect | characters the face lacks are measured with its missing glyph on macOS, where RRDtool's fallback is the host's |
 | none | GR-114 | defect | `RRD_DEFAULT_FONT` is not read; no font name changes metrics or glyphs |
 | `layout-026` to `-028` (Linux) | GR-81 | defect | legend `coords` under `--zoom` |
 

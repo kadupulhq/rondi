@@ -145,14 +145,11 @@ impl Metrics {
                 let line = markup::line(text, &base, self.tab, self.gap());
                 (line.width, line.height)
             }
-            None => (
-                self.face.width_text(
-                    &ArgText::drawn_pieces(text),
-                    self.size,
-                    self.tab,
-                    self.gap(),
-                ),
-                self.face.line_height(self.size),
+            None => self.face.block(
+                &ArgText::drawn_pieces(text),
+                self.size,
+                self.tab,
+                self.gap(),
             ),
         }
     }
