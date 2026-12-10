@@ -2,6 +2,7 @@
 
 use super::markup;
 use crate::font::{Description, Face};
+use crate::rrd_binary::rrd_mul_add;
 
 /// How an unterminated legend line is aligned (`TEXTALIGN`, GR-56).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -102,28 +103,23 @@ impl Metrics {
         (2.0 * self.size).floor()
     }
 
-    fn line_advance(&self) -> i64 {
-        (1.8 * self.size).floor() as i64
-    }
-
-    /// How far `\u` moves back up over a line that is not the first.
-    fn up_advance(&self) -> i64 {
-        (1.8 * self.size).ceil() as i64
-    }
-
-    // Compatibility: `\s` advances a line less the size rounded up.
-    // Provenance: black-box compatibility test (the `\s` probes at legend
-    // sizes from 3 to 20 points recorded under GR-66).
-    fn short_advance(&self) -> i64 {
-        self.line_advance() - self.size.ceil() as i64
-    }
-
-    /// Space below the last line.
-    // Compatibility: 0.6 of the whole-pixel margin.
+    /// The legend's height with the space below its last line, for lines
+    /// that advance `advance` in all.
+    // Compatibility: the space is 0.6 of the whole-pixel margin and is
+    // added before the sum is cut to whole pixels, toward zero. At
+    // 7 points the space is 8.4, so a legend that advances 12 is 20 px
+    // and one that goes 12 px back up is -3.
     // Provenance: black-box compatibility test (image heights at legend
-    // sizes from 1 to 40 points in steps of 0.25).
-    pub fn trailer(&self) -> i64 {
-        (0.6 * self.gap()).floor() as i64
+    // sizes from 1 to 40 points in steps of 0.25, and the `\u` sequences
+    // recorded under GR-66).
+    //
+    // Compatibility: the product is fused with the sum where the pinned
+    // builds fuse it (aarch64), so a sum that would be 1 to 3 px comes out
+    // just below and loses a pixel when 0.6 of the margin is whole.
+    // Provenance: black-box compatibility test (`\u` with `\s` at legend
+    // sizes 5, 7.5, 10, 12.5, 15 and 20 on the three hosts).
+    pub fn block(&self, advance: i64) -> i64 {
+        rrd_mul_add(self.gap(), 0.6, advance as f64).trunc() as i64
     }
 
     /// Width and height of an item's text. Markup can make an item taller
@@ -287,37 +283,42 @@ fn line_align(line: &Line) -> Align {
     }
 }
 
-/// Vertical advance after a line (GR-66). A line without items advances
-/// only for `\s` and `\u`, or when it is right aligned or centered.
+/// Where the next line starts after line `index`, which starts `cursor`
+/// below the first (GR-66). A line without items moves on only for `\s`
+/// and `\u`, or when it is right aligned or centered.
 //
 // Compatibility: an empty right aligned or centered line takes a whole line.
 // Provenance: black-box compatibility test (`COMMENT:\r` and `COMMENT:\c`
 // between two lines, and `TEXTALIGN:right` with no legend text).
 //
-// Compatibility: `\u` moves back up over the line with items it ends or
-// follows: by ceil(1.8·size) when that line is not the first, otherwise,
-// and after an empty line, by floor(1.8·size). A line with items that ends
-// in `\u` first advances as usual, so the next line is 0 or 1 px higher.
-// Provenance: black-box compatibility test (legend-005 and the `\u` probes
-// at legend sizes 5 to 20 recorded under GR-66).
-fn advance(lines: &[Line], index: usize, metrics: &Metrics) -> i64 {
+// Compatibility: the position is in whole pixels from the first line, and
+// each move adds its exact length and cuts the sum toward zero: a line
+// moves on by 1.8 sizes, `\s` then goes back up by the size, `\u` goes
+// back up by 1.8 sizes, after its own line's move when it has items. So
+// below the first line a move down is the length rounded down and a move
+// up the length rounded up, and above it the other way round.
+// Provenance: black-box compatibility test (legend-005, up-001 to -028 and
+// every sequence of up to four `a\l`, `a\u`, `\u` and `\s` lines at
+// legend sizes 7, 8, 9 and 10 recorded under GR-66).
+fn advance(lines: &[Line], index: usize, cursor: i64, metrics: &Metrics) -> i64 {
     let line = &lines[index];
     let filled = !line.items.is_empty();
-    let up_over = |line: usize| {
-        if line > 0 && !lines[line].items.is_empty() {
-            metrics.up_advance()
-        } else {
-            metrics.line_advance()
-        }
-    };
+    // Compatibility: the 1.8 sizes are multiplied and added in one fused
+    // step where the pinned builds fuse them (aarch64). The product is
+    // then not rounded first, so at 5 points a line that starts 10 px
+    // above the first moves on by 10, not 9.
+    // Provenance: black-box compatibility test (sequences of up to six
+    // `a\l`, `\u` and `\s` lines at legend sizes 5 and 10 on macOS, and
+    // of up to three on the three hosts).
+    let moved =
+        |from: i64, sizes: f64| rrd_mul_add(metrics.size, sizes, from as f64).trunc() as i64;
+    let down = |from: i64| moved(from, 1.8);
     match line.end {
-        End::Space => metrics.short_advance(),
-        End::Up if filled => metrics.line_advance() - up_over(index),
-        End::Up => -index.checked_sub(1).map_or(metrics.line_advance(), up_over),
-        _ if filled || matches!(line_align(line), Align::Right | Align::Center) => {
-            metrics.line_advance()
-        }
-        _ => 0,
+        End::Space => moved(down(cursor), -1.0),
+        End::Up if filled => moved(down(cursor), -1.8),
+        End::Up => moved(cursor, -1.8),
+        _ if filled || matches!(line_align(line), Align::Right | Align::Center) => down(cursor),
+        _ => cursor,
     }
 }
 
@@ -384,7 +385,8 @@ pub fn place(
     // Beside the graph the lines align within the widest one.
     let (from, to) = area.unwrap_or((left, left + width));
     let room = to - from;
-    let mut cursor = first_bottom;
+    // How far below the first line the current one starts.
+    let mut cursor = 0;
     let mut bottoms = Vec::with_capacity(lines.len());
     let mut starts = Vec::with_capacity(lines.len());
     for (index, line) in lines.iter().enumerate() {
@@ -398,7 +400,7 @@ pub fn place(
             }
             Align::Justified => (from, 0.0),
         };
-        bottoms.push(cursor);
+        bottoms.push(first_bottom.saturating_add(cursor));
         starts.push((x, spread));
         // Compatibility: a right aligned line takes no room when the image
         // ends at or before the legend margin, and a justified line takes
@@ -413,7 +415,7 @@ pub fn place(
             _ => false,
         };
         if !takes_no_room {
-            cursor += advance(&lines, index, metrics);
+            cursor = advance(&lines, index, cursor, metrics);
         }
     }
     // Mirrored within the lines of the flipped items, so the space between
@@ -446,7 +448,7 @@ pub fn place(
     placed.sort_by_key(|item| item.element);
     Ok(Laid {
         placed,
-        height: cursor - first_bottom,
+        height: cursor,
         width,
     })
 }
@@ -527,8 +529,8 @@ mod tests {
         assert_eq!(lefts(&["left\\l", "\\u", "right\\r"])[1], (430.0, 148.0));
         assert_eq!(lefts(&["a\\l", "b\\u", "c\\l"])[2], (16.0, 161.0));
         assert_eq!(lefts(&["\\l", "\\l", "x"])[0], (16.0, 148.0));
-        // An empty `\\u` after a line that is not the first moves up by
-        // ceil(1.8·size); after the first line by floor(1.8·size).
+        // At 8 points a line is 14.4 px: from 28 below the first line an
+        // empty `\\u` moves up to 13, and from 14 to 0.
         assert_eq!(lefts(&["a\\l", "b\\l", "\\u", "c\\l"])[2], (16.0, 161.0));
         assert_eq!(lefts(&["a\\l", "\\u", "b\\l"])[1], (16.0, 148.0));
         // When 1.8·size is whole, both are the same.
@@ -556,6 +558,70 @@ mod tests {
             Order::TopDown,
         );
         assert_eq!(up.unwrap().height, -14);
+    }
+
+    /// Where the lines of `texts` start below the first, and the legend's
+    /// advance, at `size` points.
+    fn starts(size: f64, texts: &[&str]) -> (Vec<f64>, i64) {
+        let metrics = Metrics { size, ..METRICS };
+        let laid = place(
+            &entries(texts),
+            &metrics,
+            Some((16.0, 465.0)),
+            16.0,
+            0,
+            Order::TopDown,
+        )
+        .unwrap();
+        (
+            laid.placed.iter().map(|item| item.bottom).collect(),
+            laid.height,
+        )
+    }
+
+    #[test]
+    fn moves_are_cut_toward_zero() {
+        // GR-66 at 7 points, where a line is 12.6 px: below the first line
+        // down is 12 and up 13, above it down is 13 and up 12.
+        assert_eq!(
+            starts(7.0, &["a\\l", "b\\u", "c\\l"]),
+            (vec![0.0, 12.0, 11.0], 23)
+        );
+        assert_eq!(
+            starts(7.0, &["\\u", "\\u", "a\\l", "b\\l"]),
+            (vec![-24.0, -11.0], 1)
+        );
+        assert_eq!(starts(7.0, &["\\u", "\\u", "\\u"]).1, -36);
+        // `\s` moves on a line and back up the size, each cut.
+        assert_eq!(starts(12.5, &["\\s"]).1, 9);
+        assert_eq!(starts(7.0, &["\\u", "\\s", "a\\l"]).0, vec![-7.0]);
+        // The space below the last line is added before the cut.
+        let metrics = Metrics {
+            size: 7.0,
+            ..METRICS
+        };
+        assert_eq!(metrics.block(0), 8);
+        assert_eq!(metrics.block(-12), -3);
+        assert_eq!(metrics.block(-8), 0);
+        assert_eq!(metrics.block(-9), 0);
+    }
+
+    #[test]
+    fn products_are_fused_where_rrdtool_fuses_them() {
+        let fused = cfg!(target_arch = "aarch64");
+        // 5 points: a line 10 px above the first moves on by 10 px when
+        // 1.8 is not rounded into the product.
+        let lines = ["\\u", "\\u", "\\s", "\\s", "a\\l", "b\\l"];
+        let second = if fused { 0.0 } else { -1.0 };
+        assert_eq!(starts(5.0, &lines).0, vec![-10.0, second]);
+        // 10 points: 0.6 of 20 is just under 12.
+        let metrics = Metrics {
+            size: 10.0,
+            ..METRICS
+        };
+        assert_eq!(metrics.block(-10), if fused { 1 } else { 2 });
+        assert_eq!(metrics.block(0), 12);
+        assert_eq!(metrics.block(-18), -6);
     }
 
     #[test]

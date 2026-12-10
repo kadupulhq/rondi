@@ -380,7 +380,7 @@ fn above(options: &Options, entries: &[Entry], parts: &Parts) -> Result<Frame, S
         parts.first_line(parts.top),
         options.order,
     )?;
-    let graph_top = parts.top + laid.height + parts.metrics.trailer();
+    let graph_top = parts.top + parts.metrics.block(laid.height);
     let graph_height = if options.full_size {
         (options.height - graph_top - parts.x_labels - parts.watermark).max(1)
     } else {
@@ -418,7 +418,7 @@ fn below(options: &Options, entries: &[Entry], parts: &Parts) -> Result<Frame, S
     };
     let block = |laid: &Laid| {
         if options.show_legend {
-            laid.height + parts.metrics.trailer()
+            parts.metrics.block(laid.height)
         } else if options.full_size {
             // Compatibility: full-size mode leaves one more pixel.
             // Provenance: black-box compatibility test

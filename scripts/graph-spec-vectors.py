@@ -1247,6 +1247,27 @@ def up_cases() -> None:
                 *[lines[name] for name in names])
 
 
+def upmix_cases() -> None:
+    """Runs of `\\u` lines at the start and the end of a legend, and
+    `\\u` with `\\s` (GR-66)."""
+    lines = {
+        'a': 'COMMENT:a\\l', 'b': 'COMMENT:b\\l', 'c': 'COMMENT:c\\l',
+        'u': 'COMMENT:\\u', 'bu': 'COMMENT:b\\u', 's': 'COMMENT:\\s',
+    }
+    for size in ['5', '7', '7.5', '8', '10']:
+        for names in [['u'], ['u', 'u'], ['u', 'u', 'a', 'b'],
+                      ['a', 'b', 'c', 'u', 'u', 'u'],
+                      ['u', 'u', 'u', 'a', 'b', 'u'], ['u', 'bu'],
+                      ['a', 'bu', 'u'], ['u', 's'], ['s', 'u'],
+                      ['u', 'u', 's', 's', 'a', 'a']]:
+            run('upmix', *GV, LINE, '-n', f'LEGEND:{size}',
+                *[lines[name] for name in names])
+    for extra in [['--legend-position', 'north'], ['--full-size-mode'],
+                  ['--legend-direction', 'bottomup']]:
+        run('upmix', *GV, LINE, '-n', 'LEGEND:7', *extra,
+            lines['u'], lines['u'], lines['a'], lines['b'])
+
+
 def scale_cases() -> None:
     transforms = ['x', 'x,1000000,*', 'x,0.001,*', 'x,3,-', 'x,-1,*',
                   '0,x,*,7,+', '0,x,*', 'x,1e-9,*', 'x,1e12,*',
@@ -1873,6 +1894,7 @@ def all_cases() -> list[dict]:
     fit_cases()
     range_cases()
     up_cases()
+    upmix_cases()
     prep_cases()
     scale_cases()
     data_cases()
