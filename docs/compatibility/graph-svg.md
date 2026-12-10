@@ -1983,10 +1983,118 @@ what parses, each classed by the kind of warning printed; 86 graphs
 with texts that do not parse in the legend, title, labels and
 watermark, for `graphv` sizes, legend boxes and glyph positions; the
 height of an empty legend text at 20 sizes from 6 to 24 points in three
-faces on macOS. Not reproduced: the warnings on standard error, and
-axis labels, which RRDtool reads as markup too and Rondi draws as given
-(an x-axis format such as `%H<%M` therefore shows the label before it
-in RRDtool).
+faces on macOS. Not reproduced: the warnings on standard error. Axis
+labels are markup too (SV-140).
+
+**SV-140** (bb; compat; partly platform-specific). Axis labels under
+`--pango-markup`. The texts are *x labels* (the format of an `--x-grid`
+spec and `--week-fmt`), *left labels* written with `--left-axis-format`
+and *right labels* written with `--right-axis-format`. Each is first
+written in full, with `strftime` or `printf`, and the result is then read
+as markup, so `%%` gives a `%` before reading, `&amp;` gives `&`, and a
+comment draws nothing: `--x-grid` format `%%M<i>%S</i>` draws `%M`
+regular and `00` italic, `&lt;%M&gt;` draws `<47>`, `<!-- c -->%M` draws
+`47`. A `<` or `&` left after writing makes the text unreadable (SV-138).
+A label with no format, a logarithmic label (a format is ignored there,
+SV-122), an automatic x label, a label from a formatter and the
+vertical labels (SV-136) are as they were: nothing in them is markup, or
+they are laid out already. Left labels take the format where Rondi
+applies one, with `--alt-y-grid` (the ordinary grid is a known
+divergence).
+
+*Layout.* A label is one line laid out as SV-136 lays out a legend: runs
+split at each tag, a run's own size, face and rise, a tab to the stops
+of SV-40, a run of spaces not drawn, and *W* the width of all runs, *A*
+the greatest ascent of a run plus its rise, and *H* the line's height, a
+whole number, as there. *A* and *H* of the plain label are those of the
+axis font (10 and 13 px at the default 7 points). Positions are not
+rounded beyond what is said here.
+
+- An x label is centred on its tick and hangs from the top a plain label
+  has, 3 px below the graph: its start is the tick less ⌊*W*/2⌋ (an odd
+  *W* of 21 is centred like 20: `<big>%M:</big>` on the tick at 84 starts
+  at 74), and its baseline is that top plus *A*. This differs from
+  a legend, which is placed by its bottom. With a top of 78, `x-large`
+  text (*A* 13) has its baseline at 91, `<big>` at 89, `<small>` at 86;
+  `%M<sub>%S</sub>` at 88 with the subscript run at 89.357422 (the
+  macOS axis em of 9.7222 px, the 286/2048 of SV-136), and `%M<sup>%S</sup>`
+  at 89.667 with the run at 85. A `rise` moves the baseline down by the
+  rise and the run up by it, so the run is drawn where it was.
+- A left label ends 7 px before the graph (the axis size, as a plain label
+  does) and starts *W* before that. A right label starts 7 px after the
+  graph. Both have the baseline *y* − ⌊*H*/2⌋ + *A* from the grid line's
+  row *y*, as a vertical label has from its middle, where *y* − ⌊*H*/2⌋
+  is first rounded to 1/256 px like a path point (SV-12; a line on
+  row 72.333 gives 72.332031 for a plain label's top): 59 for a plain
+  label on a line at 55, 60 for `x-large` (*A* 13, *H* 17), 58 for
+  `%.1lf<sub>u</sub>`, 59.667 for `%.1lf<sup>u</sup>`, 62.859 for `rise="6000"` and
+  53.141 for `rise="-6000"` (the run itself at 57 and 59).
+- The labels are drawn in the order of SV-20 and SV-105: the x labels,
+  then for each grid line the right label and the left one. A run's
+  colour is its own `foreground`; the rest is the FONT colour.
+- The margins and the size of the image do not change (`graphv`
+  reports the same `graph_left` and `image_width` with or without
+  markup and whatever it holds): room is made for the `0`, or for
+  `--units-length` of them, as before, and a wide label runs past it.
+
+*A label that is cut.* Under markup a left or right label is cut to its
+first 99 characters before it is read, not to the 29 of SV-117, so
+`<span size="x-large">%.1lf</span>` (34 characters) is read and the tag
+a cut splits makes the text unreadable: `<b>`, 89 `a`, `%.1lf` and
+`</b>` is read, with one more `a` it is not. RRDtool leaves out text
+that lies outside the image: a run that starts beyond the right edge or
+ends before the left one (the `0` after `<b>aaaaaaaaaaaaaa</b>` on the
+right of a 200 px graph, a one-glyph bold run at -10 to -4 on the left),
+and glyphs of a longer run far beyond an edge (a label of 29 `a` on the
+right of a 432 px image draws 29 glyphs, one that ends at 38 on the left
+only its last 23); Rondi writes them, as it does for SV-117. This is
+not specified further, and no case here relies on it.
+
+*A label that does not read.* The layout keeps the last text that read
+(SV-138), so a failing label is drawn as the text laid out before it,
+with that text's markup and in the failing label's font, at the place the
+failing label has, once for each failing label:
+
+| Failing label | The text drawn |
+|---|---|
+| an x label | the `0` of the room (SV-138 step 1), or nothing without it: with `--y-grid none` and no `--units-length` |
+| a `--week-fmt` label | the same |
+| a left label | the last x label, or with `--x-grid none` the `0`; empty after an x label that read as empty (`<b></b>`), which draws nothing |
+| a right label | the text laid out just before it: for the first line the last x label, afterwards the left label of the line before |
+| the vertical label, the right-axis label | the last label drawn before them (the last y label, else the last x label), in the label's own font and alignment |
+| the title | the last text before it, in the title font |
+| a legend or the watermark | as in SV-138: the title, laid out empty, comes first |
+
+A label that reads as nothing draws nothing, and it becomes the text the
+layout shows.
+
+*Platform.* Subscripts and superscripts are larger on macOS than on Linux
+(SV-136), so a label with one differs by host; the differential test
+compares each of its cases on macOS and on Linux aarch64. Tab stops are those
+of the legend only where the y labels have room (SV-138 step 1): with
+`--y-grid none` and no `--units-length`, RRDtool's first stop after
+`%M\t%S` lies 8 px beyond the legend's (`-T 40`: 48 px from the start
+against 40), and stops move by 32 px in a way that was not settled; Rondi
+does not reproduce it.
+
+Probes (RRDtool 1.11.0 on macOS, with Pango 1.59; the test's cases also
+on Linux aarch64 and x86_64, Pango 1.56.3): 43 graphs of three minutes
+on 300 by 60 px, for the x
+formats `%H<b>%M</b>`, `<b>%H:%M</b>`, `<span size="x-large">%M</span>`,
+`<big>`, `<small>`, `<sub>`, `<sup>`, `rise`, `foreground`, `<tt>`, a tab,
+`&amp;`, `&lt;%M&gt;`, `&#65;%M`, `%%M<i>%S</i>`, a comment, `%M<foo>`,
+`%M&` and `<b></b>`, with and without `--y-grid none` and
+`--units-length 3`; `--week-fmt` `W<b>%V</b>`, `<big>W%V</big>` and
+`W<foo>%V`; the left and right formats `<b>%.1lf</b>`, `<big>`,
+`<span size="x-large">`, `<sup>`, `<sub>`, both `rise` values,
+`<span foreground="red">`, `%%`, `&amp;` and `%.1lf<foo>`; a title,
+vertical label and right-axis label that do not read after labels; and
+`--zoom`, `--font AXIS:12` and `-T` with a tab.
+`graph_axis_markup_differential` compares the glyphs, their fills and
+positions and the bars of a part of these. Not reproduced: the warnings
+on standard error, the baseline of a `<sup>` run in an x label under
+`--zoom` 1.5 or 2, which lies about 0.0015 px from RRDtool's, and the
+unsettled points below (unsettled 20 to 22).
 
 ## 9. Platform variation
 
@@ -2225,9 +2333,9 @@ draws every text in the built-in face.
     `~/.fonts`, `~/.local/share/fonts` or `$XDG_DATA_HOME/fonts` of the
     oracle container was found in some runs and not in others, with the
     same command; the cause was not found.
-16. **Markup that does not parse** (SV-133): settled by SV-138. Rondi
-    draws and measures the earlier text as RRDtool does. Still open:
-    axis labels are markup in RRDtool and plain text in Rondi.
+16. **Markup that does not parse** (SV-133): settled by SV-138 and, for
+    axis labels, SV-140. Rondi draws and measures the earlier text as
+    RRDtool does.
 17. **Kerning and emboldening details** (SV-131, SV-134): the exact
     growth of emboldened outlines, and why Chalkduster's advances are
     fractional on Linux and whole on macOS.
@@ -2238,6 +2346,19 @@ draws every text in the built-in face.
 19. **Some Supplemental families on macOS** (SV-129): `Rockwell`,
     `Bodoni 72` and `Big Caslon` are installed with ordinary Latin glyphs
     and still unknown names; the whole folder was not probed.
+20. **Glyphs far outside the image** (SV-117, SV-140): RRDtool does not
+    draw a run that starts beyond the image's right edge or ends before
+    its left one, nor glyphs of a longer run far beyond an edge (about
+    94 px in one probe); the rule was not settled. Rondi writes them.
+21. **Tab stops in an axis label without room for y labels** (SV-140):
+    the stops of `--y-grid none` without `--units-length` lie 8 px
+    beyond the legend's at `-T 40` and move by 32 px at other values.
+22. **Axis texts that are not printf** (SV-140): the `<` or `&` of a
+    `strftime` result such as `%Z` of an unusual zone, and
+    `--left-axis-formatter timestamp|duration` (Rondi ignores it on the
+    left axis) with a format used as a `strftime` pattern, were not
+    settled; the format `'<b>%.1lf</b>'` with `timestamp` draws bold
+    `.1lf`.
 
 ## Feasibility of a pure Rust implementation
 

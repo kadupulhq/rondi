@@ -1477,6 +1477,7 @@ fn graph_faces(names: &graph_args::FontNames) -> rondi::layout::Faces {
         unit: face(&names.unit),
         legend: face(&names.legend),
         title_font: font(&names.title),
+        axis_font: font(&names.axis),
         unit_font: font(&names.unit),
         legend_font: font(&names.legend),
         watermark_font: font(&names.watermark),

@@ -161,6 +161,13 @@ impl Plot {
     }
 }
 
+/// The side of the graph a y label is on.
+#[derive(Clone, Copy)]
+enum Side {
+    Left,
+    Right,
+}
+
 /// What builds the scene, kept together to pass around.
 struct Builder<'a> {
     im: &'a Graph,
@@ -807,24 +814,39 @@ impl Builder<'_> {
                 true,
             );
         }
+        for (time, text) in grid.labels {
+            self.x_label(plot.x(time), &text);
+        }
+    }
+
+    /// One x label centred on `centre`, hanging 3 pixels below the graph
+    /// (SV-104, SV-140).
+    fn x_label(&mut self, centre: f64, text: &str) {
         let size = self.axis_size();
         let face = self.faces.axis.clone();
-        let baseline = bottom + 3.0 + face.ascent(size);
-        for (time, text) in grid.labels {
-            let width = face.width(&text, size, 0.0, 0.0);
-            // Compatibility: labels are centred on their time, starting at
-            // a whole pixel.
-            // Provenance: black-box; docs/compatibility/graph-svg.md SV-104.
-            let x = plot.x(time) - (width / 2.0).floor();
-            self.text(
-                &text,
-                &face,
-                size,
-                (x, baseline),
-                Orientation::Upright,
-                self.palette.font,
-            );
+        let top = self.plot.bottom + 3.0;
+        if let Some(line) = self.axis_line(text) {
+            // Compatibility: a marked-up label is centred by its whole
+            // width and hangs from the top a plain label has, so a taller
+            // run moves its baseline down.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-140.
+            let start = (centre - (line.width / 2.0).floor(), top + line.ascent);
+            self.runs(&line, start, Orientation::Upright, self.palette.font);
+            return;
         }
+        let width = face.width(text, size, 0.0, 0.0);
+        // Compatibility: labels are centred on their time, starting at
+        // a whole pixel.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-104.
+        let x = centre - (width / 2.0).floor();
+        self.text(
+            text,
+            &face,
+            size,
+            (x, top + face.ascent(size)),
+            Orientation::Upright,
+            self.palette.font,
+        );
     }
 
     /// SV-24, SV-102, SV-103, SV-105 to SV-110, SV-112 to SV-116.
@@ -855,6 +877,7 @@ impl Builder<'_> {
             base,
             units_exponent: options.units_exponent,
             left_format: options.left_labels.format.as_deref(),
+            markup: options.pango_markup,
         };
         let Some(grid) = graph_grid::y_grid(&axis) else {
             return;
@@ -867,6 +890,7 @@ impl Builder<'_> {
                 range: options.right_axis_range,
                 formatter: options.right_labels.formatter,
                 format: options.right_labels.format.as_deref(),
+                markup: options.pango_markup,
             }
             .labels(&grid, plot.min, plot.max),
             None => vec![None; grid.lines.len()],
@@ -909,6 +933,7 @@ impl Builder<'_> {
                 range: options.right_axis_range,
                 formatter: options.right_labels.formatter,
                 format: options.right_labels.format.as_deref(),
+                markup: options.pango_markup,
             });
         for line in &lines {
             let y = plot.y(line.at);
@@ -941,36 +966,47 @@ impl Builder<'_> {
     /// The right and then the left label of a y grid line at `y` (SV-25,
     /// SV-105).
     fn y_labels(&mut self, y: f64, right_label: Option<&str>, left_label: Option<&str>) {
-        let size = self.axis_size();
-        let face = self.faces.axis.clone();
-        let baseline = y - (face.line_height(size) / 2.0).floor() + face.ascent(size);
-        let font = self.palette.font;
-        // Compatibility: right labels start 7 pixels right of the graph,
-        // whatever their width.
-        // Provenance: black-box; docs/compatibility/graph-svg.md SV-105.
         if let Some(label) = right_label {
-            let x = self.plot.right + 7.0;
-            self.text(
-                label,
-                &face,
-                size,
-                (x, baseline),
-                Orientation::Upright,
-                font,
-            );
+            self.y_label(label, y, Side::Right);
         }
         if let Some(label) = left_label {
-            let width = face.width(label, size, 0.0, 0.0);
-            let x = self.plot.left - size - width;
-            self.text(
-                label,
-                &face,
-                size,
-                (x, baseline),
+            self.y_label(label, y, Side::Left);
+        }
+    }
+
+    /// One y label beside the grid line at `y`, which a left label ends 7
+    /// pixels before and a right label starts 7 pixels after (SV-105,
+    /// SV-140).
+    fn y_label(&mut self, text: &str, y: f64, side: Side) {
+        let size = self.axis_size();
+        let face = self.faces.axis.clone();
+        let font = self.palette.font;
+        let (left, right) = (self.plot.left, self.plot.right);
+        // Compatibility: right labels start 7 pixels right of the graph,
+        // whatever their width; left labels end 7 pixels left of it.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-105.
+        let x_for = |width: f64| match side {
+            Side::Right => right + 7.0,
+            Side::Left => left - size - width,
+        };
+        if let Some(line) = self.axis_line(text) {
+            // Compatibility: a marked-up label hangs from half its height
+            // above its line, rounded like a path point before the runs
+            // are placed, and a left one is aligned by its whole width.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-140.
+            let top = snap(y - (line.height / 2.0).floor(), self.zoom);
+            let baseline = top + line.ascent;
+            self.runs(
+                &line,
+                (x_for(line.width), baseline),
                 Orientation::Upright,
                 font,
             );
+            return;
         }
+        let baseline = y - (face.line_height(size) / 2.0).floor() + face.ascent(size);
+        let x = x_for(face.width(text, size, 0.0, 0.0));
+        self.text(text, &face, size, (x, baseline), Orientation::Upright, font);
     }
 
     /// The left vertical label, then the right one (SV-20, SV-25, SV-111).
@@ -1124,6 +1160,16 @@ impl Builder<'_> {
                 self.text(&text, &face, size, (x, y), Orientation::Upright, color);
             }
         }
+    }
+
+    /// An axis label laid out as markup when `--pango-markup` is given
+    /// (SV-140).
+    fn axis_line(&mut self, text: &str) -> Option<rondi::layout::markup::Line> {
+        let face = self.faces.axis.clone();
+        let font = self.faces.axis_font.clone();
+        let size = self.axis_size();
+        let stops = (self.tab, (2.0 * size).floor());
+        self.marked_line(text, &face, &font, size, stops)
     }
 
     /// The text laid out as markup when `--pango-markup` is given (SV-136),
