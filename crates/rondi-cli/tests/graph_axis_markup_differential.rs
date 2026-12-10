@@ -65,6 +65,21 @@ fn drawn(document: &str) -> Vec<String> {
     out
 }
 
+/// Whether this host has the fonts the cases were probed with: the pinned
+/// image, which sets `RONDI_REQUIRE_ORACLE`, or macOS with its stock fonts.
+/// Elsewhere (GitHub's hosted runners) RRDtool takes bold, italic and
+/// monospace runs from whatever fonts are installed and Rondi reads none.
+fn known_fonts() -> bool {
+    cfg!(target_os = "macos") || std::env::var_os("RONDI_REQUIRE_ORACLE").is_some()
+}
+
+/// Whether markup in `word` selects another face than the axis font's.
+fn changes_face(word: &str) -> bool {
+    ["<b>", "<i>", "<tt>", "font", "weight", "style"]
+        .iter()
+        .any(|mark| word.contains(mark))
+}
+
 /// The value of `--x-grid` that labels every minute with `format`.
 fn minutes(format: &str) -> String {
     format!("MINUTE:1:MINUTE:1:MINUTE:1:0:{format}")
@@ -95,6 +110,9 @@ fn assert_same_axis(sides: &Sides, x_grid: &str, args: &[&str]) {
         command.extend(["--x-grid", x_grid]);
     }
     command.extend_from_slice(args);
+    if !known_fonts() && command.iter().any(|word| changes_face(word)) {
+        return;
+    }
     let (up, ro) = sides.both(&command, &[]);
     let case = format!("{x_grid:?} {args:?}");
     assert_eq!(up.status, Some(0), "{case}: {}", up.stderr);
@@ -148,6 +166,9 @@ fn x_labels_are_formatted_before_they_are_read() {
 fn week_labels_are_laid_out_as_markup() {
     let Some(sides) = sides() else { return };
     for format in ["W<b>%V</b>", "<big>W%V</big>", "W<foo>%V"] {
+        if !known_fonts() && changes_face(format) {
+            continue;
+        }
         let (up, ro) = sides.both(
             &[
                 "graph",
