@@ -484,6 +484,13 @@ tree over the entries' names (1 entry: 1, 2: 2, 3: 2, 4: 3).
 counts only once the journal buffer is written out (with `-j`, an update
 of `a.rrd` adds 28 bytes; see rrdcached-daemon.md). (`cache-013` to
 `cache-016`, `journal-001`, `journal-002`.)
+The reference can answer a `STATS` that follows a `FLUSH` on the same
+connection before it has counted the write the `FLUSH` waited for:
+`UpdatesWritten` and `DataSetsWritten` then still show the values from
+before it. In the pinned aarch64 container that happened in 508 of 3000
+tries of `BATCH`, `FLUSH a.rrd`, `.`, `STATS` with `-B`, and in none of
+300 on macOS. Rondi counts a write before it lets the `FLUSH` that waits
+for it answer, so its `STATS` always shows the write.
 
 ## 7. INFO, LAST, FIRST
 
