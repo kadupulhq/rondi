@@ -329,6 +329,63 @@ fn steps(left: f64, first: usize, heights: &[f64], slope: bool) -> Vec<(f64, f64
     points
 }
 
+/// A point as it is written, in 1/256 of an output pixel (SV-12).
+fn written((x, y): (f64, f64), zoom: f64) -> (f64, f64) {
+    (snap(x, zoom) * zoom * 256.0, snap(y, zoom) * zoom * 256.0)
+}
+
+/// The points of the outline of a line or area that are written (SV-32):
+/// a point that repeats the one before it is left out, and so is one that
+/// lies on the straight line from the point before it to the point after
+/// it.
+fn written_points(points: &[(f64, f64)], zoom: f64) -> Vec<(f64, f64)> {
+    // Compatibility: both tests are made on the coordinates as written.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-32.
+    let written = |point: (f64, f64)| written(point, zoom);
+    let mut kept: Vec<(f64, f64)> = Vec::with_capacity(points.len());
+    for &point in points {
+        let to = written(point);
+        while let Some(&last) = kept.last() {
+            let at = written(last);
+            let before = kept.len().checked_sub(2).map(|index| written(kept[index]));
+            if at == to || before.is_some_and(|from| continues(from, at, to)) {
+                kept.pop();
+            } else {
+                break;
+            }
+        }
+        kept.push(point);
+    }
+    kept
+}
+
+/// The points of a closed outline that are written, or `None` for an
+/// outline that encloses nothing (SV-32).
+fn written_outline(points: &[(f64, f64)], zoom: f64) -> Option<Vec<(f64, f64)>> {
+    let mut points = written_points(points, zoom);
+    // Compatibility: the outline closes itself, so a last point on its
+    // first, or on the straight line back to its first, is not written.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-32.
+    let written = |point: (f64, f64)| written(point, zoom);
+    while let [first, .., before, last] = points[..] {
+        let closes = written(last) == written(first)
+            || continues(written(before), written(last), written(first));
+        if !closes {
+            break;
+        }
+        points.pop();
+    }
+    (points.len() >= 3).then_some(points)
+}
+
+/// Whether the step from `at` to `to` goes on in the direction of the
+/// step from `from` to `at`.
+fn continues(from: (f64, f64), at: (f64, f64), to: (f64, f64)) -> bool {
+    let (ax, ay) = (at.0 - from.0, at.1 - from.1);
+    let (bx, by) = (to.0 - at.0, to.1 - at.1);
+    ax * by == ay * bx && ax * bx + ay * by > 0.0
+}
+
 /// The closed outline of a run of an `AREA` from column `first` (SV-33):
 /// down the first column, along the lower edge, then back along the upper
 /// edge.
@@ -541,6 +598,10 @@ impl Builder<'_> {
 
     /// The value each pixel column draws for a drawing element, unknown as
     /// NaN (SV-100).
+    ///
+    /// The values begin one column before the graph, at the graph's start
+    /// time: a tick is drawn there (SV-35), and under `--slope-mode` a
+    /// slope into the first column begins there (SV-32).
     fn column_values(&self, index: usize) -> Vec<f64> {
         let element = &self.im.elements[index];
         let plot = self.plot;
@@ -548,7 +609,7 @@ impl Builder<'_> {
         // Compatibility: the last column draws nothing, so a run that
         // reaches it ends at R - 1.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-100.
-        (0..plot.width - 1)
+        (-1..plot.width - 1)
             .map(|column| {
                 // Compatibility: column k shows the row whose interval,
                 // closed at its start, holds start + (k + 1) seconds per
@@ -566,6 +627,17 @@ impl Builder<'_> {
                 }
             })
             .collect()
+    }
+
+    /// How many of the data values a line or area leaves out at their
+    /// start: the column before the graph, except under `--slope-mode`.
+    fn skipped(&self) -> usize {
+        usize::from(!self.options.slope_mode)
+    }
+
+    /// The x of the first value a line or area takes.
+    fn data_left(&self) -> f64 {
+        self.plot.left - 1.0 + self.skipped() as f64
     }
 
     /// LINE, AREA and TICK elements in order (SV-30 to SV-35).
@@ -623,13 +695,17 @@ impl Builder<'_> {
             return;
         }
         let mut path = Path::new();
-        for (first, heights) in runs(&self.heights(values)) {
-            path.extend(open_path(&steps(
-                self.plot.left,
-                first,
-                &heights,
-                self.options.slope_mode,
-            )));
+        let slope = self.options.slope_mode;
+        for (first, heights) in runs(&self.heights(values)[self.skipped()..]) {
+            let mut points = steps(self.data_left(), first, &heights, slope);
+            points = written_points(&points, self.zoom);
+            // Compatibility: a run that comes to a single point is not
+            // written.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-32.
+            if points.len() < 2 {
+                continue;
+            }
+            path.extend(open_path(&points));
         }
         if path.is_empty() {
             return;
@@ -686,11 +762,24 @@ impl Builder<'_> {
         }
         let slope = self.options.slope_mode;
         let color = Rgba::from_bytes(color);
-        for (first, run) in runs(&heights) {
-            let base = &base_heights[first..first + run.len()];
+        // Divergence: an `AREA` with a second color keeps the outline it
+        // had before the column in front of the graph was taken into
+        // account; RRDtool's gradient fills there were not settled
+        // (docs/compatibility/graph-svg.md unsettled 23).
+        let plain = color2.is_none();
+        let lead = if plain { self.skipped() } else { 1 };
+        let left = plot.left - 1.0 + lead as f64;
+        for (first, run) in runs(&heights[lead..]) {
+            let base = &base_heights[lead + first..lead + first + run.len()];
             let upper: Vec<f64> = run.iter().zip(base).map(|(v, b)| v.min(*b)).collect();
             let lower: Vec<f64> = run.iter().zip(base).map(|(v, b)| v.max(*b)).collect();
-            let points = area_outline(plot.left, first, &upper, &lower, slope);
+            let mut points = area_outline(left, first, &upper, &lower, slope);
+            if plain {
+                match written_outline(&points, self.zoom) {
+                    Some(written) => points = written,
+                    None => continue,
+                }
+            }
             match color2 {
                 Some(second) => {
                     let second = Rgba::from_bytes(second);
@@ -728,7 +817,10 @@ impl Builder<'_> {
             if !value.is_some_and(|value| value != 0.0) {
                 continue;
             }
-            let x = plot.left + column as f64 + 1.0;
+            // Compatibility: the column before the graph has a tick too,
+            // on the graph's left edge.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-35.
+            let x = plot.left + column as f64;
             let (from, to) = if fraction > 0.0 {
                 (plot.bottom + 1.0, plot.bottom - fraction * height)
             } else {
@@ -1604,6 +1696,48 @@ mod tests {
         assert_eq!((below[0].from, below[0].to), ((54.0, 75.0), (53.0, 55.0)));
         // A run of one column has a step of no width, and no quad.
         assert!(gradient_quads(&outline(52.0, 0, &[71.8], false), 50.0).is_empty());
+    }
+
+    #[test]
+    fn written_points_leave_out_repeats_and_points_on_a_line() {
+        // SV-32: slopes that follow each other share a point.
+        let stepped = steps(50.0, 0, &[60.0, 50.0, 45.0], true);
+        assert_eq!(
+            written_points(&stepped, 1.0),
+            [(51.0, 60.0), (52.0, 50.0), (53.0, 45.0)]
+        );
+        // Three columns rising by the same amount write only their ends.
+        let even = steps(50.0, 0, &[60.0, 50.0, 40.0, 40.0], true);
+        assert_eq!(
+            written_points(&even, 1.0),
+            [(51.0, 60.0), (53.0, 40.0), (54.0, 40.0)]
+        );
+        // Heights that are written alike count as one level.
+        let close = steps(50.0, 0, &[60.0, 60.0 + 1.0 / 1024.0, 60.0], true);
+        assert_eq!(written_points(&close, 1.0), [(51.0, 60.0), (53.0, 60.0)]);
+        // A step back along the same line is kept.
+        let back = [(51.0, 60.0), (53.0, 60.0), (52.0, 60.0)];
+        assert_eq!(written_points(&back, 1.0), back);
+    }
+
+    #[test]
+    fn an_outline_that_encloses_nothing_is_left_out() {
+        let flat = outline(50.0, 0, &[75.0], true);
+        assert_eq!(written_outline(&flat, 1.0), None);
+        let area = outline(50.0, 0, &[60.0, 60.0], true);
+        assert_eq!(
+            written_outline(&area, 1.0),
+            Some(vec![(51.0, 60.0), (51.0, 75.0), (52.0, 75.0), (52.0, 60.0)])
+        );
+        // A last point on the way back to the first is not written.
+        let stepped = [
+            (51.0, 60.0),
+            (51.0, 75.0),
+            (60.0, 75.0),
+            (60.0, 60.0),
+            (55.0, 60.0),
+        ];
+        assert_eq!(written_outline(&stepped, 1.0), Some(stepped[..4].to_vec()));
     }
 
     #[test]
