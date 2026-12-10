@@ -139,6 +139,10 @@ pub struct Frame {
     pub image_height: i64,
     /// Legend items in element order.
     pub legend: Vec<Placed>,
+    /// The text the one layout shows when drawing starts (SV-138): the
+    /// last legend text that parses as markup, or what was measured
+    /// before the legend.
+    pub held: String,
 }
 
 /// Margin around the image and gap before the right edge.
@@ -221,6 +225,12 @@ impl Parts {
             },
             markup: options.markup.then(|| options.faces.legend_font.clone()),
             face: options.faces.legend.clone(),
+            // Compatibility: the room for the y-axis labels is measured
+            // with a `0`, which the layout still shows when the legend is
+            // placed; it is not measured when the labels are hidden and
+            // no units length is given.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-138.
+            first: if options.tab_margin { "0" } else { "" },
         };
         let units = options.units_length * cell(&options.faces.axis, sizes.axis);
         let either = |set: bool, value: i64, otherwise: i64| if set { value } else { otherwise };
@@ -279,6 +289,7 @@ pub fn frame(options: &Options, entries: &[Entry]) -> Result<Frame, String> {
             image_width: options.width,
             image_height: options.height,
             legend: Vec::new(),
+            held: String::new(),
         });
     }
     let parts = Parts::new(options);
@@ -342,6 +353,7 @@ fn beside(options: &Options, entries: &[Entry], parts: &Parts) -> Result<Frame, 
     } else {
         parts.top + graph_height + parts.x_labels + parts.watermark
     };
+    let laid = place(legend_left)?;
     Ok(Frame {
         graph_left,
         graph_top: parts.top,
@@ -349,7 +361,8 @@ fn beside(options: &Options, entries: &[Entry], parts: &Parts) -> Result<Frame, 
         graph_height,
         image_width,
         image_height,
-        legend: place(legend_left)?.placed,
+        legend: laid.placed,
+        held: laid.held,
     })
 }
 
@@ -398,6 +411,7 @@ fn above(options: &Options, entries: &[Entry], parts: &Parts) -> Result<Frame, S
             graph_top + graph_height + parts.x_labels + parts.watermark
         },
         legend: laid.placed,
+        held: laid.held,
     })
 }
 
@@ -455,6 +469,12 @@ fn below(options: &Options, entries: &[Entry], parts: &Parts) -> Result<Frame, S
             options.height
         } else {
             fixed + graph_height + block(&laid)
+        },
+        // Without a legend nothing follows what was measured before it.
+        held: if options.show_legend {
+            laid.held
+        } else {
+            parts.metrics.first.to_owned()
         },
         legend: if options.show_legend {
             laid.placed

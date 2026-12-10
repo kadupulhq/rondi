@@ -730,6 +730,21 @@ impl Face {
         self.ascent(size) + self.descent(size)
     }
 
+    /// Height of a line without any text at `size` points.
+    // Compatibility: on macOS the ascent and the descent of such a line
+    // are added before the sum is rounded up, so it can be a pixel lower
+    // than a line of text; on Linux the two heights are the same.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-138.
+    pub fn empty_line_height(&self, size: f64) -> f64 {
+        match self.live() {
+            Some(loaded) if cfg!(target_os = "macos") => {
+                (size * PIXELS_PER_POINT * (loaded.ascent + loaded.descent) / loaded.units_per_em)
+                    .ceil()
+            }
+            _ => self.line_height(size),
+        }
+    }
+
     /// The unhinted outline of `ch` at `size` points, or `None` when the
     /// face cannot draw it: the built-in face, a character the face lacks,
     /// or a glyph that fails or exceeds the limits. A blank glyph has an

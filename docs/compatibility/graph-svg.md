@@ -810,8 +810,8 @@ standard error, repeated several times (`Pango-WARNING **: ... Error on
 line 1 ...`), the command
 still exits 0, and the item draws and measures some earlier text instead of
 its own: the tag text `RRDTOOL / TOBI OETIKER` for a first legend item,
-and a single `o` for a `COMMENT` after the valid item `Abcdef` (unsettled
-16).
+and a single `o` for a `COMMENT` after the valid item `Abcdef`. SV-138
+says which text.
 
 **SV-134** (bb; platform-specific). Sizes and advances. Sizes are points at
 100 pixels per inch (*px* = *pt*·100/72) for every face, as graph.md GR-60
@@ -1791,6 +1791,93 @@ macOS and on Linux aarch64 (underline and strike-through at 14 sizes from
 6 to 64 points, 28 nestings and attributes at 8 and 10 points, `--zoom 2`
 and `--zoom 4`), and 792 colour names, each beside a marker.
 
+**SV-138** (bb; compat; partly platform-specific). Markup that does not
+parse (`--pango-markup`).
+
+*What parses.* A text parses when all of these hold:
+
+- Every `&` starts `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` or a
+  character reference (`&#65;`, `&#x41;` with a lower-case `x`) to a
+  character other than 0, U+FFFE, U+FFFF and the surrogates.
+- Every `<` starts a tag, a comment (`<!-- -->`), a processing
+  instruction (`<? ?>`), a `<![CDATA[ ]]>` section or a `<!DOCTYPE >`
+  that ends. None of the four draws anything, the content of a `CDATA`
+  section included, and an end may share characters with the start
+  (`<!-->`, `<?>`). Any other `<!` does not parse.
+- The tags are `b`, `big`, `i`, `markup`, `s`, `small`, `span`, `sub`,
+  `sup`, `tt` and `u`, in lower case. They nest, and each is closed.
+- Only `span` takes attributes. Each has a known name (`_` may be
+  written `-`), is given once, is quoted, and holds a value of its
+  kind, read after its entities (`foreground="&#35;f00"` is red):
+  for example a weight name or a whole number from 0 up, a size name, a
+  whole number above 0 or a number of points or percent above 0, a
+  colour (a known name, or `#` and three channels of one to four
+  hexadecimal digits each), `true`, `false`, `yes`, `no`, `t`, `f`, `y`
+  or `n` for a flag.
+
+A value that selects no font or a size too large to draw still parses
+(`variant="unicase"`, `size="2147483647"`): RRDtool then prints a
+warning of another kind and lays the text out. The two hosts differ in
+one point: the Linux reference (Pango 1.56.3) takes the words of
+`underline`, `overline`, `font_scale`, `gravity`, `gravity_hint`,
+`text_transform`, `segment` and `baseline_shift` only in lower case,
+where the macOS reference (Pango 1.59.0) takes any case
+(`underline="SINGLE"`).
+
+*What is shown instead.* All texts of a graph go through one layout. A
+text that does not parse leaves the layout as it was, so the text laid
+out before it is measured and drawn again in its place, with that
+text's own markup (`<b>Bold</b>` stays bold) and in the font of the
+item that failed (`<big>` enlarges from the failed item's size). RRDtool
+prints a warning for each attempt on standard error (`Pango-WARNING **:
+... pango_layout_set_markup_with_accel: Error on line 1 ...`) and still
+exits 0. The texts are laid out in this order:
+
+1. A `0`, to size the room of the y-axis labels. It is not laid out
+   with `--y-grid none` unless `--units-length` is given.
+2. The legend texts, to place them: each text when it joins its line,
+   and each text of a line once more when the line is complete. So an
+   item that does not parse fills the line as the text laid out before
+   it, and takes the room of the text laid out before it in the second
+   pass: for the first item of a line, the last text of that line that
+   parses (`Abc<>` before `Defg\l` is 28 px wide in an 8 point legend of
+   7 px characters; before `Def<>\l`, with no text that parses, both are
+   the 7 px of the `0`). `graphv` reports positions from this placement.
+3. The drawn texts, in drawing order (SV-20 to SV-27): the x-axis
+   labels, the y-axis labels of both axes, the vertical label if it is
+   not empty, the right-axis label, the title (laid out even when it is
+   empty, and then shows nothing), the tag unless
+   `--disable-rrdtool-tag` is given, the watermark if there is one, and
+   then each legend text, followed by an `o` for an item with a colour
+   box, which sizes the box. An item with an empty legend text lays out
+   nothing.
+
+So a first legend item that does not parse is drawn as the tag text
+`RRDTOOL / TOBI OETIKER` in the legend font, as the watermark when
+there is one, or as nothing with `--disable-rrdtool-tag` and no
+watermark; one after an item with a colour box is drawn as `o`, and one
+after a `COMMENT` as the comment's text. A title, vertical label,
+right-axis label or watermark that does not parse is drawn as the text
+before it in the same order.
+`graphv` reports each legend item's width and height as drawn in step
+3, at the position of step 2, and `legend[n]` holds the text as given.
+
+*An empty layout.* A text without any character (the empty title, or
+`<b></b>`) is as high as a line of text on Linux. On macOS its height
+is the face's ascent and descent added and then rounded up, where a
+line of text rounds each up first, so it can be 1 px lower (13 px
+against 14 px at 8 points in the default face, 12 against 13 at 7).
+
+Probes (RRDtool 1.11.0 on macOS and on Linux aarch64): 589 texts for
+what parses, each classed by the kind of warning printed; 86 graphs
+with texts that do not parse in the legend, title, labels and
+watermark, for `graphv` sizes, legend boxes and glyph positions; the
+height of an empty legend text at 20 sizes from 6 to 24 points in three
+faces on macOS. Not reproduced: the warnings on standard error, and
+axis labels, which RRDtool reads as markup too and Rondi draws as given
+(an x-axis format such as `%H<%M` therefore shows the label before it
+in RRDtool).
+
 ## 9. Platform variation
 
 **SV-80** (bb; platform-specific). After normalization the documents of
@@ -1931,9 +2018,7 @@ labels and the watermark. On Linux a strike-through line is as wide as
 its run, where RRDtool's is as wide as the ink of the run's glyphs
 (SV-137; `svg-markup-273`): the ink of hinted glyphs is not known to
 Rondi. `underline="low"` is drawn as a single underline,
-`underline="error"` draws nothing where RRDtool draws a zigzag, an
-unknown colour name or malformed `#` colour is ignored where RRDtool
-takes the whole text as markup that does not parse, a tag that holds
+`underline="error"` draws nothing where RRDtool draws a zigzag, a tag that holds
 nothing but tabs draws no line (not probed), and `variant`, `letter_spacing` and the
 background attributes change nothing. A face without usable underline or
 strike-out figures gets the default face's. A script that follows another script can get a font number of
@@ -2033,9 +2118,9 @@ draws every text in the built-in face.
     `~/.fonts`, `~/.local/share/fonts` or `$XDG_DATA_HOME/fonts` of the
     oracle container was found in some runs and not in others, with the
     same command; the cause was not found.
-16. **Markup that does not parse** (SV-133): RRDtool draws earlier text
-    in place of the item. Whether Rondi should reproduce that, draw the
-    text literally or draw nothing is not decided.
+16. **Markup that does not parse** (SV-133): settled by SV-138. Rondi
+    draws and measures the earlier text as RRDtool does. Still open:
+    axis labels are markup in RRDtool and plain text in Rondi.
 17. **Kerning and emboldening details** (SV-131, SV-134): the exact
     growth of emboldened outlines, and why Chalkduster's advances are
     fractional on Linux and whole on macOS.

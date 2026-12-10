@@ -6,7 +6,11 @@
 //! whose height and baseline come from all of them. Lines under and
 //! through runs are bars drawn between the runs (SV-137).
 
+mod parses;
+
 use std::collections::HashMap;
+
+pub use parses::{Held, parses};
 
 use super::colors;
 use crate::font::{Description, Face, PIXELS_PER_POINT, Script, Slant, select};
@@ -181,7 +185,10 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
     let mut runs: Vec<Run> = Vec::new();
     let mut pen = 0.0_f64;
     let mut scripts: HashMap<usize, (f64, f64)> = HashMap::new();
+    // Whether the markup holds no character at all, not even a tab.
+    let mut blank = true;
     for span in spans(markup) {
+        blank &= span.text.is_empty();
         let previous = runs.last().map(|run| (run.face.clone(), run.size));
         let (size, rise) = resolve(
             &span.style.steps,
@@ -236,8 +243,10 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
     // Compatibility: the line reaches from the highest ascent to the lowest
     // descent of its runs, each moved by its rise, and never ends above the
     // baseline; its height is that reach rounded up. A text without runs
-    // is as tall as its own font.
-    // Provenance: black-box; docs/compatibility/graph-svg.md SV-136.
+    // is as tall as its own font, and one without any character as tall
+    // as an empty line of it.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-136,
+    // SV-138.
     let reach = |pick: fn(&Face, f64) -> f64, sign: f64| {
         runs.iter()
             .map(|run| pick(&run.face, run.size) + sign * run.rise)
@@ -248,10 +257,14 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
         reach(Face::descent, -1.0).map_or_else(|| base.face.descent(base.size), |low| low.max(0.0));
     Line {
         order: order(&runs, base.zoom),
-        runs,
         width: pen,
         ascent,
-        height: (ascent + descent).ceil(),
+        height: if blank {
+            base.face.empty_line_height(base.size)
+        } else {
+            (ascent + descent).ceil()
+        },
+        runs,
     }
 }
 
@@ -453,7 +466,13 @@ fn spans(markup: &str) -> Vec<Span> {
     let mut rest = markup;
     while let Some(ch) = rest.chars().next() {
         match ch {
-            '<' => match rest.find('>') {
+            // A comment or another construct that draws nothing.
+            '<' if matches!(parses::skipped(rest), Some(Some(_))) => {
+                if let Some(Some(after)) = parses::skipped(rest) {
+                    rest = after;
+                }
+            }
+            '<' => match parses::tag_end(rest) {
                 Some(end) => {
                     if !text.is_empty() {
                         done.push(Span {
@@ -522,11 +541,7 @@ fn entity(text: &str) -> Option<(char, usize)> {
         "gt" => Some('>'),
         "quot" => Some('"'),
         "apos" => Some('\''),
-        _ => name
-            .strip_prefix("#x")
-            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-            .or_else(|| name.strip_prefix('#').and_then(|dec| dec.parse().ok()))
-            .and_then(char::from_u32),
+        _ => name.strip_prefix('#').and_then(parses::numbered),
     }?;
     Some((ch, end + 1))
 }
@@ -548,8 +563,13 @@ fn open(tag: &str, number: usize, style: &mut Style) {
             up: name == "sup",
         }),
         "span" => {
+            // Compatibility: a value's entities are read before the
+            // value is, and a name may have `-` for `_`.
+            // Provenance: black-box; docs/compatibility/graph-svg.md
+            // SV-138 (`size="&#50;&#48;480"`, `foreground="&#35;f00"`).
             for (key, value) in pairs(attributes) {
-                attribute(key, value, style);
+                let value = parses::decode(value).unwrap_or_else(|| value.to_owned());
+                attribute(&key.replace('-', "_"), &value, style);
             }
         }
         _ => {}

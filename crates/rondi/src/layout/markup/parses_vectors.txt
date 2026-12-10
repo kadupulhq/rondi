@@ -1,0 +1,589 @@
+ok ok a&amp;b
+ok ok a&lt;
+ok ok &gt;
+ok ok &quot;
+ok ok &apos;
+bad bad &AMP;
+bad bad &amp
+bad bad &;
+ok ok &#65;
+ok ok &#x41;
+bad bad &#X41;
+bad bad &#0;
+ok ok &#1;
+ok ok &#9;
+bad bad &#xD800;
+bad bad &#x110000;
+bad bad &#xFFFE;
+bad bad &#65
+ok ok &# 65;
+bad bad &#-1;
+bad bad &nbsp;
+bad bad a & b
+bad bad a&
+ok ok <b>x</b>
+ok ok <b >x</b>
+bad bad < b>x</b>
+ok ok <b>x</b >
+bad bad <b>x</ b>
+ok ok <b/>
+ok ok <b />
+bad bad <b>x
+bad bad x</b>
+bad bad <b><i>x</b></i>
+ok ok <b><i>x</i></b>
+bad bad <B>x</B>
+bad bad <b x="1">y</b>
+bad bad <b weight="bold">y</b>
+bad bad <i style="italic">y</i>
+ok ok <span>x</span>
+bad bad <span foo="1">x</span>
+bad bad <span weight=bold>x</span>
+bad bad <span weight="bold" weight="bold">x</span>
+ok ok <span weight='bold'>x</span>
+ok ok <span weight = "bold">x</span>
+ok ok <span weight="bold"style="italic">x</span>
+ok ok <span  weight="bold"  >x</span>
+bad bad <span weight="">x</span>
+ok ok <span weight="BOLD">x</span>
+ok ok <span weight="Bold">x</span>
+ok ok <span weight="1">x</span>
+ok ok <span weight="0">x</span>
+ok ok <span weight="1000">x</span>
+ok ok <span weight="1001">x</span>
+bad bad <span weight="-5">x</span>
+bad bad <span weight="4.5">x</span>
+ok ok <markup>x</markup>
+ok ok <markup><b>x</b></markup>
+ok ok x<markup>y</markup>
+ok ok <b><markup>y</markup></b>
+bad bad <markup a="1">x</markup>
+ok ok <markup>x</markup>y
+ok ok <markup>x</markup><markup>y</markup>
+ok ok <!-- c -->x
+ok ok x<!-- c -->
+ok ok <!-- a -- b -->x
+bad bad <!--x
+ok ok <?pi?>x
+bad bad <?pi x
+ok ok <![CDATA[x]]>
+ok ok <![CDATA[<b>]]>
+ok ok <!DOCTYPE x>y
+bad bad <![CDATA[x
+ok ok <big>x</big>
+ok ok <small>x</small>
+ok ok <sub>x</sub>
+ok ok <sup>x</sup>
+ok ok <tt>x</tt>
+ok ok <u>x</u>
+ok ok <s>x</s>
+ok ok <i>x</i>
+bad bad <br>
+bad bad <br/>
+bad bad <p>x</p>
+bad bad <em>x</em>
+bad bad <strong>x</strong>
+bad bad <a href="x">y</a>
+bad bad <font>x</font>
+bad bad <span>
+bad bad <del>x</del>
+bad bad <ins>x</ins>
+bad bad <code>x</code>
+bad bad <center>x</center>
+bad bad <h1>x</h1>
+ok ok a>b
+ok ok a]]>b
+ok ok a"b
+ok ok a'b
+bad bad <>
+bad bad </>
+ok ok <b></b>
+bad bad <b>
+ok ok >
+bad bad <
+bad bad a<
+bad bad <a
+bad bad x<b
+bad bad 1 < 2
+bad bad 1 <2
+bad bad 1<2
+ok ok <span size="10">x</span>
+bad bad <span size="-1">x</span>
+bad bad <span size="0">x</span>
+bad bad <span size="abc">x</span>
+ok ok <span size="10pt">x</span>
+ok ok <span size="10.5pt">x</span>
+ok ok <span size="150%">x</span>
+ok ok <span size="xx-small">x</span>
+bad bad <span size="X-Large">x</span>
+bad bad <span size="huge">x</span>
+bad bad <span size="1e3">x</span>
+bad bad <span size="10 ">x</span>
+ok ok <span size=" 10">x</span>
+bad bad <span size="10.5">x</span>
+ok ok <span font_size="10000">x</span>
+ok ok <span style="italic">x</span>
+ok ok <span style="Italic">x</span>
+bad bad <span style="bogus">x</span>
+ok ok <span font_style="oblique">x</span>
+ok ok <span variant="smallcaps">x</span>
+ok ok <span variant="small-caps">x</span>
+bad bad <span variant="bogus">x</span>
+ok ok <span stretch="condensed">x</span>
+bad bad <span stretch="bogus">x</span>
+ok ok <span font_stretch="expanded">x</span>
+ok ok <span font_variant="normal">x</span>
+ok ok <span foreground="red">x</span>
+ok ok <span foreground="#f00">x</span>
+ok ok <span foreground="#ff0000">x</span>
+ok ok <span foreground="#ff000000">x</span>
+ok ok <span foreground="#ff00">x</span>
+bad bad <span foreground="#f">x</span>
+bad bad <span foreground="nosuchcolour">x</span>
+bad bad <span foreground="">x</span>
+ok ok <span foreground="RED">x</span>
+ok ok <span color="blue">x</span>
+ok ok <span fgcolor="blue">x</span>
+ok ok <span background="blue">x</span>
+ok ok <span bgcolor="blue">x</span>
+bad bad <span foreground="#gg0000">x</span>
+bad bad <span foreground="ff0000">x</span>
+ok ok <span foreground="#fff000000">x</span>
+ok ok <span foreground="#ffff00000000">x</span>
+ok ok <span underline="single">x</span>
+ok ok <span underline="double">x</span>
+ok ok <span underline="low">x</span>
+ok ok <span underline="error">x</span>
+ok ok <span underline="none">x</span>
+bad bad <span underline="true">x</span>
+bad bad <span underline="bogus">x</span>
+ok ok <span underline_color="red">x</span>
+bad bad <span underline_color="bogus">x</span>
+ok ok <span strikethrough="true">x</span>
+ok ok <span strikethrough="false">x</span>
+ok ok <span strikethrough="yes">x</span>
+bad bad <span strikethrough="1">x</span>
+bad bad <span strikethrough="TRUE">x</span>
+bad bad <span strikethrough="bogus">x</span>
+ok ok <span strikethrough_color="red">x</span>
+ok ok <span rise="1000">x</span>
+ok ok <span rise="-1000">x</span>
+bad bad <span rise="abc">x</span>
+bad bad <span rise="1.5">x</span>
+ok ok <span rise="5pt">x</span>
+ok ok <span baseline_shift="superscript">x</span>
+ok ok <span baseline_shift="1000">x</span>
+ok ok <span font_scale="superscript">x</span>
+ok ok <span letter_spacing="1024">x</span>
+bad bad <span letter_spacing="x">x</span>
+ok ok <span alpha="50%">x</span>
+ok ok <span alpha="1">x</span>
+ok ok <span alpha="65535">x</span>
+bad bad <span alpha="0">x</span>
+bad bad <span alpha="65536">x</span>
+bad bad <span alpha="101%">x</span>
+bad bad <span alpha="x">x</span>
+ok ok <span fgalpha="50%">x</span>
+ok ok <span bgalpha="50%">x</span>
+ok ok <span background_alpha="50%">x</span>
+ok ok <span font="Sans 10">x</span>
+ok ok <span font_desc="Sans 10">x</span>
+ok ok <span font="">x</span>
+ok ok <span font_family="Sans">x</span>
+ok ok <span face="Sans">x</span>
+ok ok <span font_features="tnum">x</span>
+ok ok <span lang="en">x</span>
+ok ok <span fallback="false">x</span>
+bad bad <span fallback="bogus">x</span>
+ok ok <span gravity="south">x</span>
+bad bad <span gravity="bogus">x</span>
+ok ok <span gravity_hint="strong">x</span>
+bad bad <span gravity_hint="bogus">x</span>
+bad bad <span strikethrough_colour="red">x</span>
+ok ok <span allow_breaks="false">x</span>
+ok ok <span insert_hyphens="false">x</span>
+ok ok <span show="spaces">x</span>
+ok ok <span line_height="1.5">x</span>
+ok ok <span text_transform="uppercase">x</span>
+ok ok <span segment="word">x</span>
+ok ok <span overline="single">x</span>
+ok ok <span overline_color="red">x</span>
+ok ok <span font_weight="bold">x</span>
+bad bad <span id="a">x</span>
+bad bad <span class="a">x</span>
+bad bad &#xFFFF;
+ok ok &#xFDD0;
+ok ok &#x1FFFE;
+ok ok &#+65;
+ok ok &#x 41;
+bad bad &#65x;
+bad bad &#;
+bad bad &#x;
+bad bad &#0x41;
+ok ok &#00065;
+ok ok &#x0041;
+bad bad &#99999999999;
+ok ok &#xa;
+ok ok &#13;
+ok ok &#127;
+ok ok &#128;
+ok ok &#xe000;
+bad bad &amp ;
+bad bad & amp;
+ok ok &lt;&gt;&amp;&quot;&apos;
+bad bad a &amp b
+ok ok <span font-size="10000">x</span>
+ok ok <span font-family="Sans">x</span>
+ok ok <span underline-color="red">x</span>
+bad bad <span Weight="bold">x</span>
+bad bad <span weight="bold" font_weight="bold">x</span>
+bad bad <span font="Sans" font_desc="Sans">x</span>
+bad bad <span color="red" foreground="red">x</span>
+bad bad <span size="10" font_size="10">x</span>
+ok ok <span\tweight="bold">x</span>
+ok ok <span\nweight="bold">x</span>
+ok ok <span weight="bold"/>
+ok ok <span/>
+bad bad <span weight="&quot;">x</span>
+bad bad <span lang="a&b">x</span>
+ok ok <span lang="a&amp;b">x</span>
+ok ok <span lang="a<b">x</span>
+ok ok <span lang="a>b">x</span>
+ok ok <span lang='a"b'>x</span>
+bad bad <span lang=>x</span>
+bad bad <span lang>x</span>
+bad bad <span =""></span>
+ok ok <b\t>x</b>
+ok ok <b\n>x</b>
+ok ok <b></b >
+bad bad <b/ >
+bad bad <b / >
+bad bad <1>x</1>
+bad bad <_b>x</_b>
+bad bad <b.>x</b.>
+bad bad <b:>x</b:>
+bad bad <span:x>y</span:x>
+ok ok <span weight="thin">x</span>
+ok ok <span weight="ultralight">x</span>
+ok ok <span weight="extralight">x</span>
+ok ok <span weight="light">x</span>
+ok ok <span weight="semilight">x</span>
+ok ok <span weight="demilight">x</span>
+ok ok <span weight="book">x</span>
+ok ok <span weight="normal">x</span>
+ok ok <span weight="regular">x</span>
+ok ok <span weight="medium">x</span>
+ok ok <span weight="semibold">x</span>
+ok ok <span weight="demibold">x</span>
+ok ok <span weight="bold">x</span>
+ok ok <span weight="ultrabold">x</span>
+ok ok <span weight="extrabold">x</span>
+ok ok <span weight="heavy">x</span>
+ok ok <span weight="black">x</span>
+ok ok <span weight="ultraheavy">x</span>
+ok ok <span weight="ultrablack">x</span>
+ok ok <span weight="extrablack">x</span>
+bad bad <span weight="bolder">x</span>
+bad bad <span weight="lighter">x</span>
+ok ok <span weight="NORMAL">x</span>
+bad bad <span weight="400 ">x</span>
+ok ok <span weight=" 400">x</span>
+ok ok <span weight="+400">x</span>
+bad bad <span weight="0x10">x</span>
+bad bad <span weight="99999999999">x</span>
+ok ok <span weight="2147483647">x</span>
+bad bad <span weight="2147483648">x</span>
+ok ok <span weight="ultra-bold">x</span>
+ok ok <span weight="semi-bold">x</span>
+ok ok <span size="xx-small">x</span>
+ok ok <span size="x-small">x</span>
+ok ok <span size="small">x</span>
+ok ok <span size="medium">x</span>
+ok ok <span size="large">x</span>
+ok ok <span size="x-large">x</span>
+ok ok <span size="xx-large">x</span>
+ok ok <span size="smaller">x</span>
+ok ok <span size="larger">x</span>
+bad bad <span size="xxx-large">x</span>
+ok ok <span size="1">x</span>
+ok ok <span size="2147483647">x</span>
+bad bad <span size="2147483648">x</span>
+bad bad <span size="99999999999">x</span>
+ok ok <span size="+10">x</span>
+bad bad <span size="10PT">x</span>
+bad bad <span size="10 pt">x</span>
+bad bad <span size="10.5.5pt">x</span>
+ok ok <span size=".5pt">x</span>
+bad bad <span size="0pt">x</span>
+bad bad <span size="-5pt">x</span>
+ok ok <span size="1e1pt">x</span>
+bad bad <span size="0%">x</span>
+ok ok <span size="50%">x</span>
+ok ok <span size="150.5%">x</span>
+bad bad <span size="-50%">x</span>
+bad bad <span size="%">x</span>
+bad bad <span size="pt">x</span>
+bad bad <span size="10px">x</span>
+bad bad <span size="10em">x</span>
+bad bad <span size="Small">x</span>
+bad bad <span size="LARGER">x</span>
+bad bad <span size="">x</span>
+ok ok <span style="normal">x</span>
+ok ok <span style="oblique">x</span>
+ok ok <span style="italic">x</span>
+ok ok <span style="ITALIC">x</span>
+ok ok <span style="roman">x</span>
+bad bad <span style="">x</span>
+ok ok <span variant="normal">x</span>
+ok ok <span variant="smallcaps">x</span>
+ok ok <span variant="small-caps">x</span>
+bad bad <span variant="small_caps">x</span>
+ok ok <span variant="all-small-caps">x</span>
+ok ok <span variant="allsmallcaps">x</span>
+ok ok <span variant="petite-caps">x</span>
+ok ok <span variant="all-petite-caps">x</span>
+ok ok <span variant="unicase">x</span>
+ok ok <span variant="title-caps">x</span>
+ok ok <span variant="SMALLCAPS">x</span>
+bad bad <span variant="">x</span>
+ok ok <span stretch="ultracondensed">x</span>
+ok ok <span stretch="extracondensed">x</span>
+ok ok <span stretch="condensed">x</span>
+ok ok <span stretch="semicondensed">x</span>
+ok ok <span stretch="normal">x</span>
+ok ok <span stretch="semiexpanded">x</span>
+ok ok <span stretch="expanded">x</span>
+ok ok <span stretch="extraexpanded">x</span>
+ok ok <span stretch="ultraexpanded">x</span>
+ok ok <span stretch="ultra-condensed">x</span>
+ok ok <span stretch="semi-expanded">x</span>
+bad bad <span stretch="ultra_condensed">x</span>
+ok ok <span stretch="CONDENSED">x</span>
+bad bad <span stretch="">x</span>
+ok ok <span underline="none">x</span>
+ok ok <span underline="single">x</span>
+ok ok <span underline="double">x</span>
+ok ok <span underline="low">x</span>
+ok ok <span underline="error">x</span>
+ok ok <span underline="single-line">x</span>
+ok ok <span underline="double-line">x</span>
+ok ok <span underline="error-line">x</span>
+bad ok <span underline="SINGLE">x</span>
+bad bad <span underline="yes">x</span>
+bad bad <span underline="false">x</span>
+bad bad <span underline="">x</span>
+ok ok <span overline="none">x</span>
+ok ok <span overline="single">x</span>
+bad bad <span overline="double">x</span>
+bad bad <span overline="true">x</span>
+bad bad <span overline="">x</span>
+ok ok <span strikethrough="true">x</span>
+ok ok <span strikethrough="false">x</span>
+ok ok <span strikethrough="yes">x</span>
+ok ok <span strikethrough="no">x</span>
+ok ok <span strikethrough="y">x</span>
+ok ok <span strikethrough="n">x</span>
+ok ok <span strikethrough="t">x</span>
+ok ok <span strikethrough="f">x</span>
+bad bad <span strikethrough="True">x</span>
+bad bad <span strikethrough="YES">x</span>
+bad bad <span strikethrough="on">x</span>
+bad bad <span strikethrough="off">x</span>
+bad bad <span strikethrough="0">x</span>
+bad bad <span strikethrough="1">x</span>
+bad bad <span strikethrough="">x</span>
+ok ok <span fallback="true">x</span>
+ok ok <span fallback="false">x</span>
+ok ok <span fallback="yes">x</span>
+ok ok <span fallback="no">x</span>
+ok ok <span fallback="y">x</span>
+ok ok <span fallback="n">x</span>
+ok ok <span fallback="t">x</span>
+ok ok <span fallback="f">x</span>
+bad bad <span fallback="1">x</span>
+bad bad <span fallback="0">x</span>
+ok ok <span allow_breaks="true">x</span>
+ok ok <span allow_breaks="false">x</span>
+bad bad <span allow_breaks="x">x</span>
+ok ok <span insert_hyphens="true">x</span>
+ok ok <span insert_hyphens="false">x</span>
+bad bad <span insert_hyphens="x">x</span>
+ok ok <span rise="0">x</span>
+ok ok <span rise="10">x</span>
+ok ok <span rise="-10">x</span>
+ok ok <span rise="+10">x</span>
+ok ok <span rise="5pt">x</span>
+ok ok <span rise="-5pt">x</span>
+ok ok <span rise="5.5pt">x</span>
+bad bad <span rise="1.5">x</span>
+bad bad <span rise="1e3">x</span>
+bad bad <span rise="10 ">x</span>
+ok ok <span rise=" 10">x</span>
+bad bad <span rise="10px">x</span>
+bad bad <span rise="2147483648">x</span>
+bad bad <span rise="99999999999">x</span>
+ok ok <span rise="">x</span>
+ok ok <span rise="pt">x</span>
+ok ok <span letter_spacing="0">x</span>
+ok ok <span letter_spacing="10">x</span>
+ok ok <span letter_spacing="-10">x</span>
+bad bad <span letter_spacing="5pt">x</span>
+bad bad <span letter_spacing="1.5">x</span>
+ok ok <span letter_spacing="">x</span>
+bad bad <span letter_spacing="x">x</span>
+ok ok <span baseline_shift="superscript">x</span>
+ok ok <span baseline_shift="subscript">x</span>
+ok ok <span baseline_shift="0">x</span>
+bad bad <span baseline_shift="-100">x</span>
+ok ok <span baseline_shift="5pt">x</span>
+bad bad <span baseline_shift="1.5">x</span>
+bad bad <span baseline_shift="x">x</span>
+bad bad <span baseline_shift="">x</span>
+bad ok <span baseline_shift="Superscript">x</span>
+ok ok <span font_scale="superscript">x</span>
+ok ok <span font_scale="subscript">x</span>
+ok ok <span font_scale="small-caps">x</span>
+ok ok <span font_scale="none">x</span>
+bad bad <span font_scale="normal">x</span>
+bad bad <span font_scale="x">x</span>
+bad bad <span font_scale="">x</span>
+ok ok <span alpha="1">x</span>
+ok ok <span alpha="65535">x</span>
+bad bad <span alpha="0">x</span>
+bad bad <span alpha="65536">x</span>
+bad bad <span alpha="-1">x</span>
+ok ok <span alpha="1%">x</span>
+ok ok <span alpha="100%">x</span>
+bad bad <span alpha="0%">x</span>
+bad bad <span alpha="50.5%">x</span>
+bad bad <span alpha="50 %">x</span>
+bad bad <span alpha="0.5">x</span>
+bad bad <span alpha="">x</span>
+ok ok <span alpha="+5">x</span>
+ok ok <span alpha="5%%">x</span>
+ok ok <span gravity="south">x</span>
+ok ok <span gravity="east">x</span>
+ok ok <span gravity="north">x</span>
+ok ok <span gravity="west">x</span>
+bad bad <span gravity="auto">x</span>
+bad ok <span gravity="SOUTH">x</span>
+bad bad <span gravity="x">x</span>
+bad bad <span gravity="">x</span>
+ok ok <span gravity_hint="natural">x</span>
+ok ok <span gravity_hint="strong">x</span>
+ok ok <span gravity_hint="line">x</span>
+bad bad <span gravity_hint="x">x</span>
+bad bad <span gravity_hint="">x</span>
+ok ok <span foreground="#fff">x</span>
+ok ok <span foreground="#ffff">x</span>
+bad bad <span foreground="#fffff">x</span>
+ok ok <span foreground="#ffffff">x</span>
+bad bad <span foreground="#fffffff">x</span>
+ok ok <span foreground="#ffffffff">x</span>
+ok ok <span foreground="#fffffffff">x</span>
+bad bad <span foreground="#ffffffffff">x</span>
+bad bad <span foreground="#fffffffffff">x</span>
+ok ok <span foreground="#ffffffffffff">x</span>
+bad bad <span foreground="#fffffffffffff">x</span>
+ok ok <span foreground="#ffffffffffffffff">x</span>
+bad bad <span foreground="#fffffffffffffffff">x</span>
+ok ok <span foreground="#FFF">x</span>
+bad bad <span foreground="#">x</span>
+bad bad <span foreground="red ">x</span>
+ok ok <span foreground=" red">x</span>
+ok ok <span foreground="Red">x</span>
+ok ok <span foreground="light blue">x</span>
+ok ok <span foreground="lightblue">x</span>
+ok ok <span foreground="LightBlue">x</span>
+ok ok <span foreground="grey50">x</span>
+ok ok <span foreground="gray100">x</span>
+bad bad <span foreground="gray101">x</span>
+bad bad <span foreground="transparent">x</span>
+bad bad <span foreground="rgb(255,0,0)">x</span>
+bad bad <span foreground="rgba(255,0,0,1)">x</span>
+ok ok <span foreground="DarkSlateGray4">x</span>
+bad bad <span foreground="x11 red">x</span>
+ok ok <span underline_color="#fff">x</span>
+bad bad <span underline_color="#ffff">x</span>
+ok ok <span underline_color="#ffffff">x</span>
+bad bad <span underline_color="#ffffffff">x</span>
+ok ok <span underline_color="#fffffffff">x</span>
+ok ok <span underline_color="#ffffffffffff">x</span>
+bad bad <span underline_color="#ffffffffffffffff">x</span>
+ok ok <span underline_color="red">x</span>
+bad bad <span underline_color="">x</span>
+ok ok <span background="#fff">x</span>
+ok ok <span background="#ffff">x</span>
+ok ok <span background="#ffffffff">x</span>
+ok ok <span background="red">x</span>
+bad bad <span background="bogus">x</span>
+bad bad <span background="">x</span>
+bad bad <span strikethrough_color="#ffff">x</span>
+ok ok <span strikethrough_color="red">x</span>
+bad bad <span strikethrough_color="bogus">x</span>
+bad bad <span overline_color="#ffff">x</span>
+ok ok <span overline_color="red">x</span>
+bad bad <span overline_color="bogus">x</span>
+ok ok <span lang="">x</span>
+ok ok <span lang="en">x</span>
+ok ok <span lang="xx-yy-zz">x</span>
+ok ok <span lang="!!!">x</span>
+ok ok <span font_features="">x</span>
+ok ok <span font_features="tnum">x</span>
+ok ok <span font_features="bogus=1">x</span>
+ok ok <span font_features="!!">x</span>
+ok ok <span font="">x</span>
+ok ok <span font="Sans">x</span>
+ok ok <span font="Sans 10">x</span>
+ok ok <span font="!!! 99999999999">x</span>
+ok ok <span font="10">x</span>
+ok ok <span font_family="">x</span>
+ok ok <span font_family=",,,">x</span>
+ok ok <span font_family="!!">x</span>
+ok ok <span show="none">x</span>
+ok ok <span show="spaces">x</span>
+ok ok <span show="line-breaks">x</span>
+ok ok <span show="ignorables">x</span>
+ok ok <span show="spaces|line-breaks">x</span>
+bad bad <span show="x">x</span>
+ok ok <span show="">x</span>
+ok ok <span line_height="1">x</span>
+ok ok <span line_height="1.5">x</span>
+ok ok <span line_height="0">x</span>
+ok ok <span line_height="-1">x</span>
+ok ok <span line_height="x">x</span>
+ok ok <span line_height="">x</span>
+ok ok <span line_height="1024">x</span>
+ok ok <span line_height="2000">x</span>
+ok ok <span line_height="0.5">x</span>
+ok ok <span text_transform="none">x</span>
+ok ok <span text_transform="lowercase">x</span>
+ok ok <span text_transform="uppercase">x</span>
+ok ok <span text_transform="capitalize">x</span>
+bad bad <span text_transform="x">x</span>
+bad bad <span text_transform="">x</span>
+ok ok <span segment="word">x</span>
+ok ok <span segment="sentence">x</span>
+bad bad <span segment="x">x</span>
+bad bad <span segment="">x</span>
+bad bad <!x>q
+ok ok <!DOCTYPE a>q
+bad bad <!>q
+bad bad <! >q
+ok ok <!-->q
+ok ok <!--->q
+bad bad <!- x>q
+bad bad <![x]>q
+ok ok <![CDATA[x]]>q
+bad bad <![CDATA[x]>q
+bad bad <!ELEMENT a>q
+bad bad <!a b="c>d">q
+bad bad <!a <b> >q
+ok ok <?>q
+ok ok <??>q
+bad bad <?x>q
+ok ok x<!--a-- b-->y
+ok ok <!--a--->y
+ok ok <![CDATA[a]]>
+ok ok <![CDATA[]]>
+bad bad <![cdata[a]]>q
