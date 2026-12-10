@@ -224,6 +224,13 @@ fn assert_same(observed: &[Vec<String>; 2]) {
     }
 }
 
+/// The two write counters of a `STATS` reply, and its other lines.
+fn split_write_counters(reply: &str) -> (Vec<&str>, Vec<&str>) {
+    reply.lines().partition(|line| {
+        line.starts_with("UpdatesWritten: ") || line.starts_with("DataSetsWritten: ")
+    })
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -960,14 +967,30 @@ fn settled_rules_match_upstream() {
         "TUNE sub/deep/f.rrd 3 tune -r x:bad!\nINFO sub/deep/f.rrd\n".to_owned(),
         "LIST RECURSIVE sub\nLIST /x..y\nLIST /sub/..\nLIST RECURSIVE missing\n".to_owned(),
     ];
+    /// The session that asks for `STATS` right after a `FLUSH`.
+    const FLUSHED: usize = 4;
+    assert!(sessions[FLUSHED].contains("FLUSH a.rrd\n.\nSTATS\n"));
     let sessions = sessions.iter().map(String::as_bytes).collect::<Vec<_>>();
     for options in [&["-B"][..], &[][..]] {
-        let observed = work.differential(options, &sessions);
+        let mut observed = work.differential(options, &sessions);
         assert!(
             observed[0][0].ends_with("\n0 1000000200\n"),
             "{}",
             observed[0][0]
         );
+        // RC-55: upstream can answer this STATS before it has counted the
+        // write the FLUSH waited for, so each of its two write counters is
+        // either settled or still 0. Rondi's are settled.
+        let (settled, rest) = split_write_counters(&observed[1][FLUSHED]);
+        assert_eq!(settled, ["UpdatesWritten: 1", "DataSetsWritten: 1"]);
+        let (upstream, upstream_rest) = split_write_counters(&observed[0][FLUSHED]);
+        assert_eq!(rest, upstream_rest);
+        assert_eq!(upstream.len(), settled.len());
+        for (count, settled) in upstream.iter().zip(&settled) {
+            let behind = settled.replace(": 1", ": 0");
+            assert!(count == settled || *count == behind, "{count}");
+        }
+        observed[0][FLUSHED] = observed[1][FLUSHED].clone();
         assert_same(&observed);
     }
 }
