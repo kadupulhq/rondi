@@ -166,9 +166,19 @@ const ROWS: &[Row] = {
 /// The label format of the week row, which `--week-fmt` replaces.
 const WEEK_FORMAT: &str = "Week %V";
 
-/// The most times of a step that the C library may fail to make before
-/// the step ends.
-const MOST_FAILED_TIMES: u32 = 366;
+/// How many times in a row the C library may fail to make before the step
+/// ends.
+// Compatibility: an hour step ends at the fourth failed time in a row and
+// a minute step at the 122nd; 120 in a row are passed over. No run of
+// other units long enough to end a step was found.
+// Provenance: black-box; docs/compatibility/graph-svg.md SV-139.
+const fn failed_times_that_end(unit: Unit) -> u32 {
+    match unit {
+        Unit::Hour => 4,
+        Unit::Minute => 122,
+        _ => 366,
+    }
+}
 
 /// The room of an x label in bytes.
 const X_LABEL_ROOM: usize = 99;
@@ -286,15 +296,14 @@ impl Calendar {
         loop {
             let time = self.time(&mut tm);
             // Compatibility: a time the C library cannot make, such as a
-            // day that the zone skipped, is left out and the step goes on.
+            // day that the zone skipped, is left out and the step goes on
+            // unless too many follow one another.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-139.
             let failed = time == -1;
-            if failed {
-                failures += 1;
-            }
+            failures = if failed { failures + 1 } else { 0 };
             // A time before the one before it is a field that wrapped
-            // around, and a run of failures a field out of range.
-            if failures > MOST_FAILED_TIMES
+            // around.
+            if failures >= failed_times_that_end(unit)
                 || (!failed && (time <= before || time > to || (time == to && !closed)))
             {
                 return times;

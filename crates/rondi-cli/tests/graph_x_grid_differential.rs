@@ -186,6 +186,37 @@ fn automatic_rows_follow_the_clock_changes_of_a_zone() {
             args,
         );
     }
+    // Hour and minute steps across such a day end after 4 and 122 times
+    // in a row that do not exist; shorter runs are passed over.
+    let across = (1_325_231_999, 1_325_431_999);
+    for (zone, range, spec) in [
+        ("Pacific/Apia", across, "HOUR:6:YEAR:100:YEAR:100:0:x"),
+        ("Pacific/Apia", across, "HOUR:7:YEAR:100:YEAR:100:0:x"),
+        (
+            "Pacific/Apia",
+            (1_325_066_400, 1_325_431_999),
+            "HOUR:7:YEAR:100:YEAR:100:0:x",
+        ),
+        ("Pacific/Apia", across, "HOUR:1:YEAR:100:YEAR:100:0:x"),
+        (
+            "Pacific/Apia",
+            (1_325_231_999, 1_325_251_999),
+            "MINUTE:11:YEAR:100:YEAR:100:0:x",
+        ),
+        (
+            "Pacific/Apia",
+            (1_325_231_999, 1_325_251_999),
+            "MINUTE:12:YEAR:100:YEAR:100:0:x",
+        ),
+        ("Pacific/Apia", across, "YEAR:100:YEAR:100:HOUR:6:0:%H"),
+        (
+            "Pacific/Kiritimati",
+            (788_860_799, 789_060_799),
+            "HOUR:6:YEAR:100:YEAR:100:0:x",
+        ),
+    ] {
+        assert_same_graph(&sides, zone, range, 1200, &["--x-grid", spec]);
+    }
     // `--utc` counts in UTC whatever the zone.
     for span in [100_000, 2_000_000, 24_000_000] {
         assert_same_grid(&sides, NEW_YORK, span, 400, &["--utc"]);

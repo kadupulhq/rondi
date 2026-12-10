@@ -1080,11 +1080,14 @@ lines and labels for good (GR-24), and of several specs the last counts.
 A time the C library cannot make is left out and the step goes on: in
 `Pacific/Apia`, which had no 30 December 2011, day lines counted from
 the 29th miss only that day (macOS; glibc makes a time for every field
-value). Not settled: after a run of such times RRDtool on macOS ends
-some steps where Rondi goes on. Across that day it ends hour steps
-after 4 failed times (`HOUR:6`, not `HOUR:7`) and minute steps after
-more than 120 (`MINUTE:10`, not `MINUTE:12`), while `SECOND:300` goes on
-after 288; Rondi ends a step after 366. A label cut inside a character
+value). A run of such times ends an hour step at the fourth and a minute
+step at the 122nd, and no later line or label of that step is drawn;
+shorter runs are passed over (`HOUR:6` from 21:59:59 on the 29th draws
+nothing after the gap, `HOUR:7` and `MINUTE:12` go on, `MINUTE:11`
+ends; the same in `Pacific/Kiritimati`, which had no 31 December 1994).
+Whether 121 minute times end a step is not known, and no run of other
+units long enough to end a step was found; Rondi ends those after 366.
+A label cut inside a character
 of several bytes differs from RRDtool's.
 
 *Counts that do not end.* A count of 0 or less, and an LPR of the
