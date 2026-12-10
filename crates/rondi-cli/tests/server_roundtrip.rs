@@ -3426,8 +3426,8 @@ fn rrdcached_journal_replays_across_upstream_and_rondi() {
     writes.push_str("STATS\nQUIT\n");
     killed_writes.push_str("STATS\nQUIT\n");
     // Upstream counts QueueLength and UpdatesWritten differently (RD-007),
-    // and bumps DataSetsWritten only after waking the FLUSH waiter, so a
-    // following STATS can race it.
+    // and can answer a STATS before it has counted the write a FLUSH waited
+    // for (RC-55), so a following STATS can race both write counters.
     let comparable = |response: String| {
         response
             .lines()
