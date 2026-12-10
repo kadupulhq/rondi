@@ -1069,9 +1069,12 @@ counted from the start time less LPR / 2, cut towards zero, and each
 label is centred on its time plus LPR / 2 and shows that moment. Labels
 whose centre is from the start to the end time, both included, are
 drawn. A negative LPR centres them before their time. The text has a
-room of 99 bytes; of a longer one the part the C library leaves there is
-drawn, the first 99 bytes on macOS and the conversions that fit in 98 on
-Linux. An empty LFM draws no labels. `--x-grid none` hides
+room of 99 bytes. Of a longer one RRDtool draws what the C library
+happens to leave there: the first 99 bytes on macOS, and on Linux text
+that differs between machines (the conversions that fit in 98 bytes on
+one aarch64 host, other text on an x86_64 one). Rondi draws the first 99
+bytes on macOS and the conversions that fit in 98 on Linux. An empty LFM
+draws no labels. `--x-grid none` hides
 lines and labels for good (GR-24), and of several specs the last counts.
 
 A time the C library cannot make is left out and the step goes on: in
