@@ -141,8 +141,23 @@ impl Plot {
 
     /// The pixel column of a time (SV-100).
     fn x(&self, time: f64) -> f64 {
-        let span = (self.end - self.start) as f64;
-        self.left + ((time - self.start as f64) * self.width as f64 / span).trunc()
+        // Compatibility: the time is scaled by the pixels of a second and
+        // added to the left edge before the fraction is cut off; the
+        // aarch64 reference fuses the two steps, which decides the column
+        // of a time that falls on the edge of a pixel.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-100.
+        let per_second = self.width as f64 / (self.end - self.start) as f64;
+        let elapsed = time - self.start as f64;
+        #[cfg(target_arch = "aarch64")]
+        let column = per_second.mul_add(elapsed, self.left);
+        #[cfg(not(target_arch = "aarch64"))]
+        let column = per_second * elapsed + self.left;
+        // A graph of no seconds has no pixels per second; the aarch64
+        // reference then puts every time in column 0.
+        if column.is_nan() {
+            return 0.0;
+        }
+        column.trunc()
     }
 }
 
@@ -758,9 +773,15 @@ impl Builder<'_> {
             return;
         }
         let plot = self.plot;
-        let Some(grid) = graph_grid::x_grid(plot.start, plot.end, plot.width) else {
-            return;
-        };
+        let options = self.options;
+        let grid = graph_grid::x_grid(&graph_grid::XAxis {
+            start: plot.start,
+            end: plot.end,
+            width: plot.width,
+            spec: options.x_grid.as_ref(),
+            week_format: options.week_format.as_deref(),
+            utc: options.utc,
+        });
         let (top, bottom) = (plot.top, plot.bottom);
         if !self.options.no_minor {
             for &time in &grid.minor {

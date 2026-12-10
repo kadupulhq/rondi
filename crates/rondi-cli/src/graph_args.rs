@@ -10,6 +10,7 @@ use std::error::Error;
 
 use super::cparse::{atoi, atol, rrd_strtodbl};
 use super::frontend::{OptionScanner, OptionSpec};
+use super::graph_grid::{Step, Unit, XSpec};
 use rondi::format_value::{DurationError, format_duration};
 use rondi::time::{TimeSpec, parse_time_spec, resolve_start_end};
 
@@ -83,7 +84,7 @@ enum Opt {
     /// Flags that only change pixels: accepted and otherwise ignored.
     Cosmetic,
     /// A value that only changes pixels and is never checked.
-    CosmeticValue,
+    WeekFormat,
     GraphType,
     MaxRows,
     Json,
@@ -120,7 +121,7 @@ const GRAPH_TABLE: &[OptionSpec<Opt>] = &[
     flag("alt-autoscale-max", Some('M'), Opt::AltAutoscaleMax),
     flag("no-gridfit", Some('N'), Opt::Cosmetic),
     value("x-grid", Some('x'), Opt::XGrid),
-    value("week-fmt", None, Opt::CosmeticValue),
+    value("week-fmt", None, Opt::WeekFormat),
     value("y-grid", Some('y'), Opt::YGrid),
     value("left-axis-formatter", None, Opt::LeftFormatter),
     value("left-axis-format", None, Opt::LeftFormat),
@@ -366,6 +367,10 @@ pub(crate) struct GraphArgs {
     pub(crate) hide_x_grid: bool,
     /// The label format of the last full `--x-grid` spec (GR-86).
     pub(crate) x_label_format: Option<String>,
+    /// The last `--x-grid` spec (graph-svg.md SV-139).
+    pub(crate) x_grid: Option<XSpec>,
+    /// `--week-fmt` (graph-svg.md SV-101).
+    pub(crate) week_format: Option<String>,
     pub(crate) y_grid: Option<YGrid>,
     pub(crate) right_axis: Option<(f64, f64)>,
     /// `--right-axis-range min:max`; an empty or NaN side is unbounded.
@@ -440,6 +445,8 @@ impl Default for GraphArgs {
             grid_dash: (1.0, 1.0),
             hide_x_grid: false,
             x_label_format: None,
+            x_grid: None,
+            week_format: None,
             y_grid: None,
             right_axis: None,
             right_axis_range: (None, None),
@@ -650,8 +657,12 @@ fn apply_graph_option(
         // -012).
         Opt::XGrid => match parse_x_grid(text)? {
             None => parsed.hide_x_grid = true,
-            Some(format) => parsed.x_label_format = Some(format),
+            Some(spec) => {
+                parsed.x_label_format = Some(spec.format.clone());
+                parsed.x_grid = Some(spec);
+            }
         },
+        Opt::WeekFormat => parsed.week_format = Some(text.to_owned()),
         Opt::YGrid => parsed.y_grid = Some(parse_y_grid(text)?),
         Opt::LeftFormatter => {
             parsed.left_labels.formatter =
@@ -763,7 +774,7 @@ fn apply_graph_option(
         Opt::NoMinor => parsed.no_minor = true,
         Opt::DynamicLabels => parsed.dynamic_labels = true,
         Opt::AltYGrid => parsed.alt_y_grid = true,
-        Opt::FontSmoothing | Opt::Cosmetic | Opt::CosmeticValue => {}
+        Opt::FontSmoothing | Opt::Cosmetic => {}
         Opt::MaxRows | Opt::Json | Opt::ShowTime | Opt::EnumDs => {
             unreachable!("xport option in the graph table")
         }
@@ -897,6 +908,14 @@ fn number_run(text: &str) -> (&str, &str) {
 /// C `%d`: optional white space and sign, at least one digit, kept as a
 /// 32-bit value. Returns the number and the rest of the text.
 fn scan_int(text: &str) -> Option<(i32, &str)> {
+    // Compatibility: the value saturates at 64 bits and is then narrowed
+    // to 32, so 2147483648 is negative and 4294967297 is 1.
+    // Provenance: black-box compatibility test (scan-071 to -073).
+    scan_long(text).map(|(value, rest)| (value as i32, rest))
+}
+
+/// C `%ld`: as [`scan_int`], kept as a 64-bit value that saturates.
+fn scan_long(text: &str) -> Option<(i64, &str)> {
     let trimmed = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
     let (negative, unsigned) = match trimmed.as_bytes().first() {
         Some(b'-') => (true, &trimmed[1..]),
@@ -907,42 +926,48 @@ fn scan_int(text: &str) -> Option<(i32, &str)> {
     if digits == 0 {
         return None;
     }
-    // Compatibility: the value saturates at 64 bits and is then narrowed
-    // to 32, so 2147483648 is negative and 4294967297 is 1.
-    // Provenance: black-box compatibility test (scan-071 to -073).
     let magnitude = unsigned[..digits].bytes().fold(0_i64, |total, byte| {
         total
             .saturating_mul(10)
             .saturating_add(i64::from(byte - b'0'))
     });
     let value = if negative { -magnitude } else { magnitude };
-    Some((value as i32, &unsigned[digits..]))
+    Some((value, &unsigned[digits..]))
 }
 
-/// `--x-grid` (GR-24): `None` for `none`, else the label format.
-fn parse_x_grid(text: &str) -> Result<Option<String>, Failure> {
+/// `--x-grid` (GR-24): `None` for `none`, else the spec.
+fn parse_x_grid(text: &str) -> Result<Option<XSpec>, Failure> {
     if text == "none" {
         return Ok(None);
     }
     let invalid = || -> Failure { "invalid x-grid format".into() };
     let mut rest = text;
-    let mut keywords = Vec::with_capacity(3);
+    let mut steps = Vec::with_capacity(3);
     for _ in 0..3 {
         let letters = rest.bytes().take_while(u8::is_ascii_uppercase).count();
         if !(1..=10).contains(&letters) || rest.as_bytes().get(letters) != Some(&b':') {
             return Err(invalid());
         }
-        keywords.push(&rest[..letters]);
-        let (_, after) = scan_int(&rest[letters + 1..]).ok_or_else(invalid)?;
+        let (count, after) = scan_int(&rest[letters + 1..]).ok_or_else(invalid)?;
+        steps.push((&rest[..letters], count));
         rest = after.strip_prefix(':').ok_or_else(invalid)?;
     }
-    let (_, after) = scan_int(rest).ok_or_else(invalid)?;
+    let (precision, after) = scan_long(rest).ok_or_else(invalid)?;
     let format = after.strip_prefix(':').ok_or_else(invalid)?;
-    const UNITS: [&str; 7] = ["SECOND", "MINUTE", "HOUR", "DAY", "WEEK", "MONTH", "YEAR"];
-    if let Some(unknown) = keywords.iter().find(|word| !UNITS.contains(word)) {
-        return Err(format!("unknown keyword {unknown}").into());
-    }
-    Ok(Some(format.to_owned()))
+    let step = |index: usize| -> Result<Step, Failure> {
+        let (word, count) = steps[index];
+        match Unit::from_keyword(word) {
+            Some(unit) => Ok((unit, count)),
+            None => Err(format!("unknown keyword {word}").into()),
+        }
+    };
+    Ok(Some(XSpec {
+        minor: step(0)?,
+        major: step(1)?,
+        label: step(2)?,
+        precision,
+        format: format.to_owned(),
+    }))
 }
 
 /// `--y-grid` (GR-24).
@@ -1594,10 +1619,21 @@ mod tests {
     fn grid_values() {
         assert_eq!(parse_x_grid("none").unwrap(), None);
         assert_eq!(
-            parse_x_grid("MINUTE: +1:HOUR:5:DAY:5:-5:%H:%M")
+            parse_x_grid("MINUTE: +1:HOUR:5:DAY:4294967297:-5:%H:%M").unwrap(),
+            Some(XSpec {
+                minor: (Unit::Minute, 1),
+                major: (Unit::Hour, 5),
+                label: (Unit::Day, 1),
+                precision: -5,
+                format: "%H:%M".to_owned(),
+            })
+        );
+        // The precision is a 64-bit number.
+        assert_eq!(
+            parse_x_grid("YEAR:1:MONTH:1:WEEK:1:4294967356:")
                 .unwrap()
-                .as_deref(),
-            Some("%H:%M")
+                .map(|spec| (spec.precision, spec.format)),
+            Some((4_294_967_356, String::new()))
         );
         assert_eq!(
             parse_x_grid("MINUTE:1:FOO:5:BAR:5:0:x")

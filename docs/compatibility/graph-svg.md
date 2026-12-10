@@ -322,7 +322,7 @@ The dashed stroke has `stroke-dasharray="ON OFF"` from `--grid-dash`
 written, one whose OFF value is 0 (`1:0`, `0:0`) writes a solid line
 without `stroke-dasharray`. Which values get grid lines and labels is graph layout,
 not specified in graph.md beyond the value range: SV-101 to SV-103 give the
-automatic grids, SV-112 to SV-114 the `--alt-y-grid` one, SV-116 the
+automatic grids, SV-139 the `--x-grid` specs, SV-112 to SV-114 the `--alt-y-grid` one, SV-116 the
 lines just outside the graph area and SV-119 to SV-122 the logarithmic
 one; the vectors pin it, and it can differ
 between hosts (SV-81, SV-113). `--right-axis` adds no grid lines, only
@@ -951,56 +951,159 @@ graph.md GR-91).
 `graph_width` − 1, at x = *L* + *k*) draws the value of the row whose
 interval, closed at its start and open at its end, holds the time
 start + (*k* + 1) × (end − start) / `graph_width`. A time (a grid line, a
-`VRULE`) is at x = *L* + trunc((*t* − start) × `graph_width` / (end −
-start)); a value at y = *B* − (*v* − min) × `graph_height` / (max − min),
+`VRULE`) is at x = trunc(*L* + (*t* − start) × *p*), where *p* =
+`graph_width` / (end − start) is rounded to a double first; the aarch64
+references add and multiply in one fused step, without rounding the
+product. So 140000 s into a graph of 2000000 s on 1200 pixels is in
+column 83, not 84, because 1200 / 2000000 is a little below 0.0006 as a
+double. A value is at y = *B* − (*v* − min) × `graph_height` / (max − min),
 not rounded beyond SV-12. A `TICK` of column *k* is at x = *L* + *k* + 1.
 The last column (*k* = `graph_width` − 1) draws nothing: a run of known
 values that reaches it ends at x = *R* − 1 (SV-30, SV-33), so such a line
 needs no clip, and a graph one column wide draws no data.
 
-**SV-101** (bb; compat). Automatic x grid. Lines fall on multiples of
-their unit counted in local time (weeks and steps of several days from a
-Sunday 00:00, probed in the C locale), from the start time up to but not
-including the end time; a label may also sit at the end time, and its
-text is the time it is centred on (`Week 37` for the week from Sunday
-9 September 2001); a minor line where a
-major line falls is not drawn. The row is chosen by seconds per pixel
-*s* = (end − start) / `graph_width`; each row is minor, major and label
-spacing, the label offset (the label is centred that far after its line
-time, halved; graph.md `--x-grid`) and the `strftime` format:
+**SV-101** (bb; compat; partly platform-specific). Automatic x grid.
+Without `--x-grid` the grid is a row of the table below, drawn as the
+spec of SV-139 that its columns make. The row is the last one whose two
+conditions hold: the seconds per pixel *s* = (end − start) /
+`graph_width` are at least the row's *s*, and the graph spans at least
+the row's span. Each row is the minor, major and label step, the label
+precision and the `strftime` format:
 
-| *s* from | Minor | Major | Labels | Offset | Format |
-|---|---|---|---|---|---|
-| 0 | 1 s | 5 s | 5 s | 0 | `%H:%M:%S` |
-| 0.08 | 1 s | 5 s | 10 s | 0 | `%H:%M:%S` |
-| 0.15 | 5 s | 15 s | 30 s | 0 | `%H:%M:%S` |
-| 0.4 | 10 s | 1 min | 1 min | 0 | `%H:%M` |
-| 0.7 | 20 s | 1 min | 1 min | 0 | `%H:%M` |
-| 1 | 30 s | 1 min | 2 min | 0 | `%H:%M` |
-| 2 | 1 min | 5 min | 5 min | 0 | `%H:%M` |
-| 5 | 2 min | 10 min | 10 min | 0 | `%H:%M` |
-| 10 | 5 min | 20 min | 20 min | 0 | `%H:%M` |
-| 30 | 10 min | 30 min | 1 h | 0 | `%H:%M` |
-| 60 | 30 min | 1 h | 2 h | 0 | `%H:%M` |
-| 140 | 1 h | 2 h | 4 h | 0 | `%a %H:%M` |
-| 180 | 1 h | 3 h | 6 h | 0 | `%a %H:%M` |
-| about 301.5 | 2 h | 6 h | 12 h | 0 | `%a %H:%M` |
-| about 666 | 6 h | 1 day | 1 day | 1 day | `%a %d %b` |
-| 1200 | 6 h | 1 day | 1 day | 1 day | `%d %b` |
-| 1800 | 12 h | 1 day | 2 days | 1 day | `%a %d %b` |
-| 2400 | 12 h | 1 day | 2 days | 1 day | `%d %b` |
-| 3600 | 1 day | 7 days | 1 week | 1 week | `Week %V` |
+| *s* from | Span from | Minor | Major | Labels | Precision | Format |
+|---|---|---|---|---|---|---|
+| 0 | | 1 s | 5 s | 1 s | 0 | `%H:%M:%S` |
+| 0.015 | | 1 s | 5 s | 5 s | 0 | `%H:%M:%S` |
+| 0.08 | | 1 s | 5 s | 10 s | 0 | `%H:%M:%S` |
+| 0.15 | | 5 s | 15 s | 30 s | 0 | `%H:%M:%S` |
+| 0.4 | | 10 s | 1 min | 1 min | 0 | `%H:%M` |
+| 0.7 | | 20 s | 1 min | 1 min | 0 | `%H:%M` |
+| 1 | | 30 s | 1 min | 2 min | 0 | `%H:%M` |
+| 2 | | 1 min | 5 min | 5 min | 0 | `%H:%M` |
+| 5 | | 2 min | 10 min | 10 min | 0 | `%H:%M` |
+| 10 | | 5 min | 20 min | 20 min | 0 | `%H:%M` |
+| 30 | | 10 min | 30 min | 1 h | 0 | `%H:%M` |
+| 60 | | 30 min | 1 h | 2 h | 0 | `%H:%M` |
+| 60 | 1 day | 30 min | 1 h | 3 h | 0 | `%a %H:%M` |
+| 140 | | 1 h | 2 h | 4 h | 0 | `%a %H:%M` |
+| 180 | | 1 h | 3 h | 6 h | 0 | `%a %H:%M` |
+| 300 | | 2 h | 6 h | 12 h | 0 | `%a %H:%M` |
+| 600 | | 6 h | 1 day | 1 day | 1 day | `%a %d %b` |
+| 1200 | | 6 h | 1 day | 1 day | 1 day | `%d %b` |
+| 1800 | | 12 h | 1 day | 2 days | 1 day | `%a %d %b` |
+| 2400 | | 12 h | 1 day | 2 days | 1 day | `%d %b` |
+| 3600 | | 1 day | 1 week | 1 week | 7 days | `Week %V` |
+| 12000 | | 1 day | 1 month | 1 month | 30 days | `%B %Y` |
+| 18000 | | 2 days | 1 month | 1 month | 30 days | `%B %Y` |
+| 23000 | | 1 week | 1 month | 1 month | 30 days | `%b %Y` |
+| 32000 | | 1 week | 1 month | 1 month | 30 days | `%b '%y` |
+| 42000 | | 1 week | 1 month | 2 months | 30 days | `%B %Y` |
+| 52000 | | 1 week | 1 month | 2 months | 30 days | `%b %Y` |
+| 78000 | | 1 week | 1 month | 2 months | 30 days | `%b '%y` |
+| 84000 | | 2 weeks | 1 month | 3 months | 30 days | `%B %Y` |
+| 94000 | | 2 weeks | 1 month | 3 months | 30 days | `%b %Y` |
+| 120000 | | 2 weeks | 1 month | 3 months | 30 days | `%b '%y` |
+| 130000 | | 1 month | 2 months | 4 months | 0 | `%Y-%m-%d` |
+| 142000 | | 1 month | 3 months | 6 months | 0 | `%Y-%m-%d` |
+| 220000 | | 1 month | 6 months | 12 months | 0 | `%Y-%m-%d` |
+| 400000 | | 2 months | 12 months | 12 months | 365 days | `%Y` |
+| 800000 | | 4 months | 12 months | 24 months | 365 days | `%Y` |
+| 2000000 | | 6 months | 12 months | 24 months | 365 days | `'%y` |
 
-The boundaries were bisected at `-w 400` over spans from 4 s to 4·10^9 s,
-and the vectors confirm the rows at 10, 20, 120 and 400 pixels for a
-1200 s span. The row also depends on the width: at `-w 1000` and 100 s
-per pixel RRDtool labels every 3 hours with `%a %H:%M`, a row the
-400-pixel scan never chose, so the table is only known to hold at 400
-pixels and for short spans.
-Below 0.015 s per pixel, between 285 and 302 and between 594 and 666 the
-probe could not match a row exactly, so those boundaries are approximate;
-from 12000 s per pixel on (month and year rows) the rows were not
-settled, and Rondi draws no automatic x grid there.
+`--week-fmt` replaces the format of the week row and of no other row;
+an empty one leaves the week row without labels, and the last one given
+counts. An `--x-grid` spec keeps its own format. With `--utc` the grid is
+counted in UTC, whatever the time zone.
+
+Probes (RRDtool 1.11.0 on macOS): each boundary bisected to one second
+of span at 200, 500, 1000 and 2500 pixels from 0.01 to 4000000 seconds
+per pixel; the span condition looked for at 300 to 10000 pixels in every
+row up to 20000 seconds per pixel and found in one; 700 graphs of random
+start, span, width and zone (UTC, New York, Berlin, Lord Howe Island,
+Kolkata, St. John's) from 0.006 to 4000000 seconds per pixel, half of
+them with a random `--x-grid` spec, all drawn as these rules say, and
+graphs of 10 and 20 pixels up to 200000000 seconds per pixel.
+
+**SV-139** (bb; compat; partly platform-specific). `--x-grid` specs.
+`GTM:GST:MTM:MST:LTM:LST:LPR:LFM` (graph.md GR-24) gives the minor
+lines, the major lines and the labels a unit and a count each, the
+labels a precision LPR in seconds and a `strftime` format LFM. The
+counts are 32-bit numbers and LPR a 64-bit one.
+
+*The times of a step.* The first time is the start time, in local
+calendar fields, cut down by unit:
+
+| Unit | The first time |
+|---|---|
+| `SECOND` | the second, less its remainder by the count |
+| `MINUTE` | second 0 of the minute, less its remainder by the count |
+| `HOUR` | 0:00 of the hour, less its remainder by the count |
+| `DAY` | midnight of the day, whatever the count |
+| `WEEK` | midnight of the first day of the week on or before the day |
+| `MONTH` | midnight of day 1 of the month, less its remainder by the count, January being 0 |
+| `YEAR` | midnight of 1 January of the year, less its remainder by the count |
+
+The first day of the week is Sunday, except on Linux (glibc), where it is
+the first weekday of the `LC_TIME` locale: Sunday in the C locale and
+`en_US`, Monday in `de_DE`, `en_GB`, `fr_FR`, `ru_RU` and `sv_SE`,
+Saturday in `fa_IR`. On macOS it is Sunday in every locale tried.
+So `MINUTE:45` begins at minute 0 or 45 of each hour it starts in,
+`MONTH:5` in January, June or November of the start year, and `DAY:3`
+and `WEEK:2` on the start day and the first day of its week. Each further time adds the
+count (seven times the count for weeks) to that one field of the time
+before, and the C library brings the fields back into their ranges: a
+step of 5 months from November runs April, September, February without
+starting again in January, and steps of 13 or 25 months are taken as
+they are. The fields carry the daylight saving flag of the time before.
+Where the clock has changed since, the C library moves the time by the
+change, and the fields continue from the moved time: in New York, months
+counted from September fall on 23:00 of the last day of the month from
+January on, and from July on at 0:00 of day 2. Hours, minutes and seconds
+are an hour, a minute and a second apart throughout.
+
+*What is drawn.* Lines are drawn for the times from the start time up
+to but not including the end time. A minor line at the time of a major
+line is left out, though not one that only shares its pixel column
+(`SECOND:1` over a day strokes all 86400 times). The label steps are
+counted from the start time less LPR / 2, cut towards zero, and each
+label is centred on its time plus LPR / 2 and shows that moment. Labels
+whose centre is from the start to the end time, both included, are
+drawn. A negative LPR centres them before their time. The text has a
+room of 99 bytes. Of a longer one RRDtool draws what the C library
+happens to leave there: the first 99 bytes on macOS, and on Linux text
+that differs between machines (the conversions that fit in 98 bytes on
+one aarch64 host, other text on an x86_64 one). Rondi draws the first 99
+bytes on macOS and the conversions that fit in 98 on Linux. An empty LFM
+draws no labels. `--x-grid none` hides
+lines and labels for good (GR-24), and of several specs the last counts.
+
+A time the C library cannot make is left out and the step goes on: in
+`Pacific/Apia`, which had no 30 December 2011, day lines counted from
+the 29th miss only that day (macOS; glibc makes a time for every field
+value). Not settled: after a run of such times RRDtool on macOS ends
+some steps where Rondi goes on. Across that day it ends hour steps
+after 4 failed times (`HOUR:6`, not `HOUR:7`) and minute steps after
+more than 120 (`MINUTE:10`, not `MINUTE:12`), while `SECOND:300` goes on
+after 288; Rondi ends a step after 366. A label cut inside a character
+of several bytes differs from RRDtool's.
+
+*Counts that do not end.* A count of 0 or less, and an LPR of the
+smallest 64-bit number, never finish in RRDtool with SVG output. Rondi
+draws no lines or labels for such a step and finishes. A count so large
+that the field leaves the range of the C library ends the step at once
+on both (`YEAR:2147483647`, `MONTH:2147483647`), except that
+`WEEK:2147483647` does not finish in RRDtool on Linux; Rondi ends that
+step too.
+
+*Platform.* The times are those of the host's C library (`mktime`,
+`localtime`, `timegm`), so the zone rules and the treatment of a wall
+clock time that a change skips or repeats are the host's, as is the
+first day of the week.
+
+Probes: as SV-101; 39 specs and option combinations for the units,
+the precision, the counts, the label text and repeated options
+(`graph_x_grid_differential.rs`); the week row in 12 locales on Linux
+aarch64 and 4 on macOS.
 
 **SV-102** (bb; compat). Automatic linear y grid. With *p* = pixels per
 unit, the minor step is the smallest of 1, 2 and 5 times a power of ten
@@ -2005,13 +2108,10 @@ of 10 also with `--base 1024`, where RRDtool steps by 512 over 0..3000.
 `--left-axis-format` is applied only under `--alt-y-grid`, and the
 `timestamp` and `duration` left formatters are not. Not
 implemented yet (those the vectors exercise are pending in the replay test
-with their reason): explicit
-`--x-grid` specs and the month and year rows of
-the automatic x grid, the
+with their reason): the
 per-host metrics of zoomed text (SV-80), and the joining of line steps closer than 1/256 px that
-RRDtool shows over large ranges (`svg-alty-137`, not specified). The grid follows the local time offset
-at the start of the graph through the whole range, so lines after a
-daylight saving change move by the change. A `--y-grid` of more than 65535 lines is not drawn.
+RRDtool shows over large ranges (`svg-alty-137`, not specified). An `--x-grid` step with a count of 0 or
+less draws nothing, where RRDtool does not finish (SV-139). A `--y-grid` of more than 65535 lines is not drawn.
 
 Markup (SV-133, SV-136) is drawn in legend text, titles, vertical
 labels and the watermark. On Linux a strike-through line is as wide as
@@ -2069,13 +2169,13 @@ draws every text in the built-in face.
 2. **Legend marker size** (SV-26): 8.4 px at size 8 and 9.6 px at size 10;
    no formula from the font metrics was found.
 3. **Grid placement** (SV-24, SV-101 to SV-103): the rules found
-   cover the automatic linear y grid and the x grid up to 12000 seconds
-   per pixel; for the automatic y grid the spans below about 1e-6 of
+   cover the automatic linear y grid and the x grid (SV-101, SV-139);
+   for the automatic y grid the spans below about 1e-6 of
    their value where RRDtool draws every minor line or a single line at
    the bottom edge instead of following the tenths rule, the label spacing of 13 px when that rule halves the lines, and
    the label of a line just above the top of some graphs lower than
-   50 px (all SV-102) are open, as are the month and year rows and the y
-   threshold at larger axis fonts.
+   50 px (all SV-102) are open, as is the y threshold at larger axis
+   fonts.
 4. **Native x86_64** (SV-81): recorded under emulation only, and the
    fused rounding of SV-81 was fitted on macOS and checked on Linux only
    against the recorded vectors.

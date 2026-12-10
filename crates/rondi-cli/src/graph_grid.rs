@@ -3,9 +3,8 @@
 //! Written from black-box runs of RRDtool 1.11.0, recorded as SV-100 to
 //! SV-116 in docs/compatibility/graph-svg.md: the automatic and the
 //! alternative (`--alt-y-grid`) linear y grids, the right axis labels and
-//! the x grid rows for up to 12000 seconds per pixel; SV-119 to SV-123 give
-//! the logarithmic y grid. The other x rows are not known; the callers
-//! decline them.
+//! the x grid; SV-119 to SV-123 give the logarithmic y grid and SV-139 the
+//! `--x-grid` specs.
 
 use super::graph_args::AxisFormatter;
 use super::print_format::{local_tm, locale_decimal_point, strftime_text};
@@ -24,113 +23,315 @@ pub(crate) struct Line {
     pub(crate) label: Option<String>,
 }
 
+/// A calendar unit of the x grid, as `--x-grid` names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Unit {
+pub(crate) enum Unit {
     Second,
     Minute,
     Hour,
     Day,
     Week,
+    Month,
+    Year,
 }
 
 impl Unit {
-    const fn seconds(self) -> i64 {
-        match self {
-            Self::Second => 1,
-            Self::Minute => 60,
-            Self::Hour => 3600,
-            Self::Day => 86_400,
-            Self::Week => 604_800,
-        }
+    /// The unit of an `--x-grid` keyword.
+    pub(crate) fn from_keyword(word: &str) -> Option<Self> {
+        Some(match word {
+            "SECOND" => Self::Second,
+            "MINUTE" => Self::Minute,
+            "HOUR" => Self::Hour,
+            "DAY" => Self::Day,
+            "WEEK" => Self::Week,
+            "MONTH" => Self::Month,
+            "YEAR" => Self::Year,
+            _ => return None,
+        })
     }
 }
 
-/// One row of the automatic x grid: minor lines, major lines, labels,
-/// the label's offset (as a span its label is centred on) and its format.
+/// Every so many units.
+pub(crate) type Step = (Unit, i32);
+
+/// What an x grid is drawn from: an `--x-grid` spec, or a row of the
+/// automatic grid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct XSpec {
+    pub(crate) minor: Step,
+    pub(crate) major: Step,
+    pub(crate) label: Step,
+    /// The seconds a label stands for; it is centred on their middle.
+    pub(crate) precision: i64,
+    /// The `strftime` format of the labels.
+    pub(crate) format: String,
+}
+
+/// One row of the automatic x grid, used from `from` seconds per pixel on
+/// graphs of at least `span` seconds.
 struct Row {
-    from_seconds_per_pixel: f64,
-    minor: (Unit, i64),
-    major: (Unit, i64),
-    label: (Unit, i64),
-    label_span: i64,
+    from: f64,
+    span: i64,
+    minor: Step,
+    major: Step,
+    label: Step,
+    precision: i64,
     format: &'static str,
 }
 
 const fn row(
-    from_seconds_per_pixel: f64,
-    minor: (Unit, i64),
-    major: (Unit, i64),
-    label: (Unit, i64),
-    label_span: i64,
+    from: f64,
+    minor: Step,
+    major: Step,
+    label: Step,
+    precision: i64,
     format: &'static str,
 ) -> Row {
     Row {
-        from_seconds_per_pixel,
+        from,
+        span: 0,
         minor,
         major,
         label,
-        label_span,
+        precision,
         format,
     }
 }
 
-// Compatibility: the automatic x grid is chosen by seconds per pixel.
+const DAY: i64 = 86_400;
+const WEEK: i64 = 7 * DAY;
+/// The room of a month label.
+const MONTH: i64 = 30 * DAY;
+/// The room of a year label.
+const YEAR: i64 = 365 * DAY;
+
+// Compatibility: the automatic x grid is the last row that the seconds per
+// pixel and the span of the graph both reach.
 // Provenance: black-box; docs/compatibility/graph-svg.md SV-101.
+// One row to a line, so that the table reads as one.
+#[rustfmt::skip]
 const ROWS: &[Row] = {
-    use Unit::{Day, Hour, Minute, Second, Week};
+    use Unit::{Day, Hour, Minute, Month, Second, Week};
+    const CLOCK: &str = "%H:%M:%S";
+    const TIME: &str = "%H:%M";
+    const DAY_TIME: &str = "%a %H:%M";
+    const LONG_MONTH: &str = "%B %Y";
+    const MONTH_YEAR: &str = "%b %Y";
+    const SHORT_MONTH: &str = "%b '%y";
+    const DATE: &str = "%Y-%m-%d";
     &[
-        row(0.0, (Second, 1), (Second, 5), (Second, 5), 0, "%H:%M:%S"),
-        row(0.08, (Second, 1), (Second, 5), (Second, 10), 0, "%H:%M:%S"),
-        row(0.15, (Second, 5), (Second, 15), (Second, 30), 0, "%H:%M:%S"),
-        row(0.4, (Second, 10), (Minute, 1), (Minute, 1), 0, "%H:%M"),
-        row(0.7, (Second, 20), (Minute, 1), (Minute, 1), 0, "%H:%M"),
-        row(1.0, (Second, 30), (Minute, 1), (Minute, 2), 0, "%H:%M"),
-        row(2.0, (Minute, 1), (Minute, 5), (Minute, 5), 0, "%H:%M"),
-        row(5.0, (Minute, 2), (Minute, 10), (Minute, 10), 0, "%H:%M"),
-        row(10.0, (Minute, 5), (Minute, 20), (Minute, 20), 0, "%H:%M"),
-        row(30.0, (Minute, 10), (Minute, 30), (Hour, 1), 0, "%H:%M"),
-        row(60.0, (Minute, 30), (Hour, 1), (Hour, 2), 0, "%H:%M"),
-        row(140.0, (Hour, 1), (Hour, 2), (Hour, 4), 0, "%a %H:%M"),
-        row(180.0, (Hour, 1), (Hour, 3), (Hour, 6), 0, "%a %H:%M"),
-        row(301.5, (Hour, 2), (Hour, 6), (Hour, 12), 0, "%a %H:%M"),
-        row(666.0, (Hour, 6), (Day, 1), (Day, 1), 86_400, "%a %d %b"),
-        row(1200.0, (Hour, 6), (Day, 1), (Day, 1), 86_400, "%d %b"),
-        row(1800.0, (Hour, 12), (Day, 1), (Day, 2), 86_400, "%a %d %b"),
-        row(2400.0, (Hour, 12), (Day, 1), (Day, 2), 86_400, "%d %b"),
-        row(3600.0, (Day, 1), (Day, 7), (Week, 1), 604_800, "Week %V"),
+        row(0.0, (Second, 1), (Second, 5), (Second, 1), 0, CLOCK),
+        row(0.015, (Second, 1), (Second, 5), (Second, 5), 0, CLOCK),
+        row(0.08, (Second, 1), (Second, 5), (Second, 10), 0, CLOCK),
+        row(0.15, (Second, 5), (Second, 15), (Second, 30), 0, CLOCK),
+        row(0.4, (Second, 10), (Minute, 1), (Minute, 1), 0, TIME),
+        row(0.7, (Second, 20), (Minute, 1), (Minute, 1), 0, TIME),
+        row(1.0, (Second, 30), (Minute, 1), (Minute, 2), 0, TIME),
+        row(2.0, (Minute, 1), (Minute, 5), (Minute, 5), 0, TIME),
+        row(5.0, (Minute, 2), (Minute, 10), (Minute, 10), 0, TIME),
+        row(10.0, (Minute, 5), (Minute, 20), (Minute, 20), 0, TIME),
+        row(30.0, (Minute, 10), (Minute, 30), (Hour, 1), 0, TIME),
+        row(60.0, (Minute, 30), (Hour, 1), (Hour, 2), 0, TIME),
+        Row {
+            span: DAY,
+            ..row(60.0, (Minute, 30), (Hour, 1), (Hour, 3), 0, DAY_TIME)
+        },
+        row(140.0, (Hour, 1), (Hour, 2), (Hour, 4), 0, DAY_TIME),
+        row(180.0, (Hour, 1), (Hour, 3), (Hour, 6), 0, DAY_TIME),
+        row(300.0, (Hour, 2), (Hour, 6), (Hour, 12), 0, DAY_TIME),
+        row(600.0, (Hour, 6), (Day, 1), (Day, 1), DAY, "%a %d %b"),
+        row(1200.0, (Hour, 6), (Day, 1), (Day, 1), DAY, "%d %b"),
+        row(1800.0, (Hour, 12), (Day, 1), (Day, 2), DAY, "%a %d %b"),
+        row(2400.0, (Hour, 12), (Day, 1), (Day, 2), DAY, "%d %b"),
+        row(3600.0, (Day, 1), (Week, 1), (Week, 1), WEEK, WEEK_FORMAT),
+        row(12_000.0, (Day, 1), (Month, 1), (Month, 1), MONTH, LONG_MONTH),
+        row(18_000.0, (Day, 2), (Month, 1), (Month, 1), MONTH, LONG_MONTH),
+        row(23_000.0, (Week, 1), (Month, 1), (Month, 1), MONTH, MONTH_YEAR),
+        row(32_000.0, (Week, 1), (Month, 1), (Month, 1), MONTH, SHORT_MONTH),
+        row(42_000.0, (Week, 1), (Month, 1), (Month, 2), MONTH, LONG_MONTH),
+        row(52_000.0, (Week, 1), (Month, 1), (Month, 2), MONTH, MONTH_YEAR),
+        row(78_000.0, (Week, 1), (Month, 1), (Month, 2), MONTH, SHORT_MONTH),
+        row(84_000.0, (Week, 2), (Month, 1), (Month, 3), MONTH, LONG_MONTH),
+        row(94_000.0, (Week, 2), (Month, 1), (Month, 3), MONTH, MONTH_YEAR),
+        row(120_000.0, (Week, 2), (Month, 1), (Month, 3), MONTH, SHORT_MONTH),
+        row(130_000.0, (Month, 1), (Month, 2), (Month, 4), 0, DATE),
+        row(142_000.0, (Month, 1), (Month, 3), (Month, 6), 0, DATE),
+        row(220_000.0, (Month, 1), (Month, 6), (Month, 12), 0, DATE),
+        row(400_000.0, (Month, 2), (Month, 12), (Month, 12), YEAR, "%Y"),
+        row(800_000.0, (Month, 4), (Month, 12), (Month, 24), YEAR, "%Y"),
+        row(2_000_000.0, (Month, 6), (Month, 12), (Month, 24), YEAR, "'%y"),
     ]
 };
 
-/// The most seconds per pixel the x grid rows are known for.
-pub(crate) const X_GRID_KNOWN_UP_TO: f64 = 12_000.0;
+/// The label format of the week row, which `--week-fmt` replaces.
+const WEEK_FORMAT: &str = "Week %V";
 
-/// The local time offset from UTC in force at `time`.
-fn utc_offset(time: i64) -> i64 {
-    local_tm(time).tm_gmtoff
+/// The most times of a step that the C library may fail to make before
+/// the step ends.
+const MOST_FAILED_TIMES: u32 = 366;
+
+/// The room of an x label in bytes.
+const X_LABEL_ROOM: usize = 99;
+
+/// The weekday that weeks begin on, Sunday being 0.
+// Compatibility: Sunday, except with glibc, where it is the first weekday
+// of the `LC_TIME` locale (Monday in `de_DE`, Saturday in `fa_IR`).
+// Provenance: black-box; docs/compatibility/graph-svg.md SV-139.
+fn first_weekday() -> i32 {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // glibc's `_NL_TIME_FIRST_WEEKDAY`, item 104 of `LC_TIME`, which
+        // the libc crate does not name.
+        const FIRST_WEEKDAY: libc::nl_item = (libc::LC_TIME << 16) | 104;
+        // SAFETY: nl_langinfo returns a pointer to static data of the
+        // locale, an empty string for an item it does not know; this item
+        // is one byte, 1 for Sunday to 7 for Saturday.
+        let day = unsafe { *libc::nl_langinfo(FIRST_WEEKDAY).cast::<u8>() };
+        if (1..=7).contains(&day) {
+            return i32::from(day) - 1;
+        }
+    }
+    0
 }
 
-/// The times from `start` to `end` that fall on a multiple of `count`
-/// units in local time.
-fn aligned_times((unit, count): (Unit, i64), start: i64, end: i64) -> Vec<i64> {
-    let step = unit.seconds() * count.max(1);
-    let offset = utc_offset(start);
-    // Compatibility: steps of several days, and weeks, count from a
-    // Sunday.
-    // Provenance: black-box; docs/compatibility/graph-svg.md SV-101.
-    let from_sunday = unit == Unit::Week || (unit == Unit::Day && count > 1);
-    let origin = if from_sunday { 3 * 86_400 } else { 0 };
-    let local = start + offset - origin;
-    let mut time = local.div_euclid(step) * step - offset + origin;
-    let mut times = Vec::new();
-    // Compatibility: a line at the end time is not drawn.
-    // Provenance: black-box; docs/compatibility/graph-svg.md SV-101.
-    while time < end {
-        if time >= start {
-            times.push(time);
-        }
-        time += step;
+/// Calendar arithmetic in local time, or in UTC with `--utc`.
+#[derive(Clone, Copy)]
+struct Calendar {
+    utc: bool,
+}
+
+impl Calendar {
+    /// The calendar fields of `time`, or `None` for a time the C library
+    /// cannot convert.
+    fn fields(self, time: i64) -> Option<libc::tm> {
+        let time = libc::time_t::try_from(time).ok()?;
+        // SAFETY: libc::tm is plain data; all-zero is a valid value.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        // SAFETY: both pointers refer to live, properly aligned values.
+        let converted = unsafe {
+            if self.utc {
+                libc::gmtime_r(&time, &mut tm)
+            } else {
+                libc::localtime_r(&time, &mut tm)
+            }
+        };
+        (!converted.is_null()).then_some(tm)
     }
-    times
+
+    /// The time of `tm`, whose fields the C library brings into their
+    /// ranges in place.
+    fn time(self, tm: &mut libc::tm) -> i64 {
+        // SAFETY: `tm` is a valid, exclusively borrowed value.
+        let time = unsafe {
+            if self.utc {
+                libc::timegm(tm)
+            } else {
+                libc::mktime(tm)
+            }
+        };
+        // time_t is 32-bit on some targets.
+        #[allow(clippy::useless_conversion)]
+        i64::from(time)
+    }
+
+    /// The times from `from` to `to` that `step` falls on; `to` itself
+    /// only when `closed`.
+    // Compatibility: the fields of the first time are cut down to a
+    // multiple of the step: seconds, minutes and hours within their minute,
+    // hour and day, months within their year, and years counted from year
+    // 0; days start at the first day's midnight and weeks on the first
+    // weekday on or before it.
+    // Each further time adds the step to one field of the time before,
+    // as the C library brought it into range, daylight saving flag
+    // included. So after a change of the clock the lines of days, weeks,
+    // months and years keep the offset from UTC they began with and fall
+    // an hour before or after midnight.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-101.
+    fn times(self, (unit, count): Step, from: i64, to: i64, closed: bool) -> Vec<i64> {
+        let mut times = Vec::new();
+        // A count below 1 is never finished by RRDtool (SV-139).
+        if count < 1 {
+            return times;
+        }
+        let Some(mut tm) = self.fields(from) else {
+            return times;
+        };
+        if unit != Unit::Second {
+            tm.tm_sec = 0;
+        }
+        if !matches!(unit, Unit::Second | Unit::Minute) {
+            tm.tm_min = 0;
+        }
+        if !matches!(unit, Unit::Second | Unit::Minute | Unit::Hour) {
+            tm.tm_hour = 0;
+        }
+        match unit {
+            Unit::Second => tm.tm_sec -= tm.tm_sec % count,
+            Unit::Minute => tm.tm_min -= tm.tm_min % count,
+            Unit::Hour => tm.tm_hour -= tm.tm_hour % count,
+            Unit::Day => {}
+            Unit::Week => tm.tm_mday -= (tm.tm_wday - first_weekday()).rem_euclid(7),
+            Unit::Month => {
+                tm.tm_mday = 1;
+                tm.tm_mon -= tm.tm_mon % count;
+            }
+            Unit::Year => {
+                tm.tm_mday = 1;
+                tm.tm_mon = 0;
+                tm.tm_year -= tm.tm_year.wrapping_add(1900) % count;
+            }
+        }
+        let mut before = i64::MIN;
+        let mut failures = 0;
+        loop {
+            let time = self.time(&mut tm);
+            // Compatibility: a time the C library cannot make, such as a
+            // day that the zone skipped, is left out and the step goes on.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-139.
+            let failed = time == -1;
+            if failed {
+                failures += 1;
+            }
+            // A time before the one before it is a field that wrapped
+            // around, and a run of failures a field out of range.
+            if failures > MOST_FAILED_TIMES
+                || (!failed && (time <= before || time > to || (time == to && !closed)))
+            {
+                return times;
+            }
+            if !failed {
+                if time >= from {
+                    times.push(time);
+                }
+                before = time;
+            }
+            let (field, amount) = match unit {
+                Unit::Second => (&mut tm.tm_sec, count),
+                Unit::Minute => (&mut tm.tm_min, count),
+                Unit::Hour => (&mut tm.tm_hour, count),
+                Unit::Day => (&mut tm.tm_mday, count),
+                Unit::Week => (&mut tm.tm_mday, count.wrapping_mul(7)),
+                Unit::Month => (&mut tm.tm_mon, count),
+                Unit::Year => (&mut tm.tm_year, count),
+            };
+            *field = field.wrapping_add(amount);
+        }
+    }
+}
+
+/// What the x grid depends on.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct XAxis<'a> {
+    pub(crate) start: i64,
+    pub(crate) end: i64,
+    /// The graph width in pixels.
+    pub(crate) width: i64,
+    /// An `--x-grid` spec, in place of the automatic grid.
+    pub(crate) spec: Option<&'a XSpec>,
+    /// `--week-fmt`.
+    pub(crate) week_format: Option<&'a str>,
+    /// `--utc`.
+    pub(crate) utc: bool,
 }
 
 /// The x grid of the time range: minor lines, major lines and labels,
@@ -142,40 +343,78 @@ pub(crate) struct XGrid {
     pub(crate) labels: Vec<(f64, String)>,
 }
 
-pub(crate) fn x_grid(start: i64, end: i64, width: i64) -> Option<XGrid> {
-    let seconds_per_pixel = (end - start) as f64 / width.max(1) as f64;
-    if seconds_per_pixel >= X_GRID_KNOWN_UP_TO {
-        return None;
-    }
+/// The row of the automatic grid for a graph of `span` seconds on `width`
+/// pixels.
+fn automatic(span: i64, width: i64, week_format: Option<&str>) -> XSpec {
+    let seconds_per_pixel = span as f64 / width as f64;
     let row = ROWS
         .iter()
         .rev()
-        .find(|row| seconds_per_pixel >= row.from_seconds_per_pixel)?;
-    let major = aligned_times(row.major, start, end);
-    // Compatibility: a minor line where a major line is drawn is left out.
+        .find(|row| seconds_per_pixel >= row.from && span >= row.span)
+        .unwrap_or(&ROWS[0]);
+    // Compatibility: `--week-fmt` is the label format of the week row
+    // only.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-101.
-    let minor = aligned_times(row.minor, start, end)
+    let format = match week_format {
+        Some(format) if row.label.0 == Unit::Week => format,
+        _ => row.format,
+    };
+    XSpec {
+        minor: row.minor,
+        major: row.major,
+        label: row.label,
+        precision: row.precision,
+        format: format.to_owned(),
+    }
+}
+
+pub(crate) fn x_grid(axis: &XAxis<'_>) -> XGrid {
+    let (start, end) = (axis.start, axis.end);
+    let chosen;
+    let spec = match axis.spec {
+        Some(spec) => spec,
+        None => {
+            chosen = automatic(end.saturating_sub(start), axis.width, axis.week_format);
+            &chosen
+        }
+    };
+    let calendar = Calendar { utc: axis.utc };
+    // Compatibility: a line at the end time is not drawn, and a minor line
+    // at the time of a major line is left out.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-101.
+    let major = calendar.times(spec.major, start, end, false);
+    let minor = calendar
+        .times(spec.minor, start, end, false)
         .into_iter()
-        .filter(|time| !major.contains(time))
+        .filter(|time| major.binary_search(time).is_err())
         .collect();
-    let half = row.label_span / 2;
-    // Compatibility: unlike lines, a label may sit at the end time; its
-    // text is the time it is centred on.
+    // Compatibility: a label is centred half its precision after its time,
+    // may sit at the end time, and shows the time it is centred on.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-101.
-    let labels = aligned_times(row.label, start - half, end + 1)
+    let half = spec.precision / 2;
+    let labels = calendar
+        .times(
+            spec.label,
+            start.saturating_sub(half),
+            end.saturating_sub(half),
+            true,
+        )
         .into_iter()
-        .map(|time| time + half)
-        .filter(|centre| (start..=end).contains(centre))
-        .map(|centre| {
-            let text = strftime_text(row.format, &local_tm(centre), 100);
-            (centre as f64, text)
+        .filter_map(|time| {
+            let centre = time.checked_add(half)?;
+            let tm = calendar.fields(centre)?;
+            // Compatibility: a label that does not fit is what the C
+            // library leaves of it in the label's room.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-139.
+            let text = strftime_text(&spec.format, &tm, X_LABEL_ROOM);
+            Some((centre as f64, text))
         })
         .collect();
-    Some(XGrid {
+    XGrid {
         minor,
         major,
         labels,
-    })
+    }
 }
 
 /// The SI prefixes of the left axis labels, for the powers −8 to 8 of
@@ -1661,15 +1900,166 @@ mod tests {
         }
     }
 
+    fn x_axis(start: i64, end: i64, width: i64) -> XAxis<'static> {
+        XAxis {
+            start,
+            end,
+            width,
+            spec: None,
+            week_format: None,
+            utc: true,
+        }
+    }
+
+    fn x_spec(minor: Step, major: Step, label: Step, precision: i64, format: &str) -> XSpec {
+        XSpec {
+            minor,
+            major,
+            label,
+            precision,
+            format: format.to_owned(),
+        }
+    }
+
     #[test]
     fn x_grid_of_twenty_minutes_on_120_pixels() {
-        // The expected labels hold in UTC only.
-        let grid = x_grid(1_000_000_000, 1_000_001_200, 120).unwrap();
-        if utc_offset(1_000_000_000) != 0 {
-            return;
-        }
+        let grid = x_grid(&x_axis(1_000_000_000, 1_000_001_200, 120));
         assert_eq!(grid.major, [1_000_000_800]);
         assert_eq!(grid.minor, [1_000_000_200, 1_000_000_500, 1_000_001_100]);
         assert_eq!(grid.labels, [(1_000_000_800.0, "02:00".to_owned())]);
+    }
+
+    #[test]
+    fn automatic_rows_follow_seconds_per_pixel_and_span() {
+        let row = |span: i64, width: i64| {
+            let spec = automatic(span, width, Some("W%U"));
+            (
+                spec.minor,
+                spec.major,
+                spec.label,
+                spec.precision,
+                spec.format,
+            )
+        };
+        use Unit::{Day, Hour, Minute, Month, Second, Week};
+        let clock = || "%H:%M:%S".to_owned();
+        assert_eq!(
+            row(14, 1000),
+            ((Second, 1), (Second, 5), (Second, 1), 0, clock())
+        );
+        assert_eq!(
+            row(15, 1000),
+            ((Second, 1), (Second, 5), (Second, 5), 0, clock())
+        );
+        // The same 100 seconds per pixel, below and from a day's span.
+        assert_eq!(
+            row(40_000, 400),
+            ((Minute, 30), (Hour, 1), (Hour, 2), 0, "%H:%M".to_owned())
+        );
+        assert_eq!(
+            row(100_000, 1000),
+            ((Minute, 30), (Hour, 1), (Hour, 3), 0, "%a %H:%M".to_owned())
+        );
+        assert_eq!(
+            row(5000 * 400, 400),
+            ((Day, 1), (Week, 1), (Week, 1), WEEK, "W%U".to_owned())
+        );
+        assert_eq!(
+            row(63_072 * 500, 500),
+            ((Week, 1), (Month, 1), (Month, 2), MONTH, "%b %Y".to_owned())
+        );
+        assert_eq!(
+            row(i64::from(i32::MAX), 10),
+            ((Month, 6), (Month, 12), (Month, 24), YEAR, "'%y".to_owned())
+        );
+    }
+
+    #[test]
+    fn months_and_years_step_through_the_calendar() {
+        // From Sunday 9 September 2001 01:46:40 UTC for three years.
+        let (start, end) = (1_000_000_000, 1_094_608_000);
+        let calendar = Calendar { utc: true };
+        let date = |time: i64| {
+            let tm = calendar.fields(time).unwrap();
+            (tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour)
+        };
+        let dates = |step| -> Vec<_> {
+            calendar
+                .times(step, start, end, false)
+                .into_iter()
+                .map(date)
+                .collect()
+        };
+        // Months are cut down within the first year, then counted on.
+        assert_eq!(
+            dates((Unit::Month, 5)),
+            [
+                (2001, 11, 1, 0),
+                (2002, 4, 1, 0),
+                (2002, 9, 1, 0),
+                (2003, 2, 1, 0),
+                (2003, 7, 1, 0),
+                (2003, 12, 1, 0),
+                (2004, 5, 1, 0)
+            ]
+        );
+        assert_eq!(dates((Unit::Year, 3)), [(2004, 1, 1, 0)]);
+        assert_eq!(dates((Unit::Year, 1)).len(), 3);
+        // Days start at the first day, weeks on its Sunday.
+        assert_eq!(
+            calendar.times((Unit::Day, 3), start, start + 7 * DAY, false),
+            [start - 6400 + 3 * DAY, start - 6400 + 6 * DAY]
+        );
+        assert_eq!(
+            calendar.times((Unit::Week, 1), start + DAY, start + 15 * DAY, false),
+            [start - 6400 + WEEK, start - 6400 + 2 * WEEK]
+        );
+    }
+
+    #[test]
+    fn steps_that_cannot_advance_draw_nothing() {
+        let calendar = Calendar { utc: true };
+        let (start, end) = (1_000_000_000, 1_000_000_180);
+        for count in [0, -1, i32::MIN] {
+            assert!(
+                calendar
+                    .times((Unit::Minute, count), start, end, true)
+                    .is_empty()
+            );
+        }
+        for unit in [Unit::Second, Unit::Week, Unit::Month, Unit::Year] {
+            assert!(calendar.times((unit, i32::MAX), start, end, false).len() <= 1);
+        }
+        assert!(
+            calendar
+                .times((Unit::Minute, 1), i64::MAX - 5, i64::MAX, true)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn labels_are_centred_half_their_precision_on() {
+        let step = (Unit::Minute, 1);
+        let labels = |precision| {
+            let spec = x_spec(step, step, step, precision, "%M.%S");
+            let axis = XAxis {
+                spec: Some(&spec),
+                ..x_axis(1_000_000_020, 1_000_000_140, 300)
+            };
+            let grid = x_grid(&axis);
+            assert_eq!(grid.major, [1_000_000_020, 1_000_000_080]);
+            assert!(grid.minor.is_empty());
+            grid.labels
+                .into_iter()
+                .map(|(_, text)| text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(0), ["47.00", "48.00", "49.00"]);
+        // Half of an odd precision is cut towards zero.
+        for precision in [60, 61, -60, -61] {
+            assert_eq!(labels(precision), ["47.30", "48.30"], "{precision}");
+        }
+        assert!(labels(i64::MAX).is_empty());
+        assert!(labels(i64::MIN).is_empty());
     }
 }

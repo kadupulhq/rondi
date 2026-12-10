@@ -311,7 +311,7 @@ cover every row in every accepted form.
 | `--alt-autoscale-max` | `-M` | flag | GR-71 |
 | `--no-gridfit` | `-N` | flag | rendering only |
 | `--x-grid` | `-x` | spec or `none` | GR-24 |
-| `--week-fmt` | | strftime text | accepted unchecked; rendering only |
+| `--week-fmt` | | strftime text | accepted unchecked; graph-svg.md SV-101 |
 | `--y-grid` | `-y` | `step:factor` or `none` | GR-24 |
 | `--left-axis-formatter` | | `numeric`, `timestamp`, `duration` | GR-25 |
 | `--left-axis-format` | | format | GR-25 |
@@ -490,7 +490,8 @@ order, so `LEGEND:12 DEFAULT:10` makes everything 10 and
   `ERROR: invalid x-grid format`. A grid step of 0 or less is
   **undefined**: the reference crashes for 0, and for a negative step it
   renders on macOS and crashes on Linux (`x-grid-009`, `-010`). Rondi
-  finishes (`x-grid-001` to `-019`). An LFM of 120 characters is
+  finishes (`x-grid-001` to `-019`). What a spec draws is graph-svg.md
+  SV-139. An LFM of 120 characters is
   **undefined**: it is accepted, but the formatted label overruns the
   reference's label buffer, and on the CI runner host Pango then prints
   `Invalid UTF-8 string` warnings with a process id (`x-grid-020`).
