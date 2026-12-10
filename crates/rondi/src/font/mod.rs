@@ -29,13 +29,14 @@
 mod discover;
 mod fallback;
 mod file;
+mod itemize;
 #[cfg(unix)]
 mod select;
 mod spec;
 
 pub use fallback::{
-    BoxDrawing, HexBox, Lean, Reach, box_is_early, draw_box, follows_feed, hex_box, italic_extra,
-    paragraph_edges, split_lines,
+    BoxDrawing, HexBox, Layout, Lean, Reach, box_is_early, draw_box, follows_feed, hex_box,
+    italic_extra, paragraph_edges, split_lines,
 };
 pub use spec::{Description, MAX_FAMILIES, Slant};
 
@@ -43,6 +44,7 @@ use crate::ArgText;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
+use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,6 +62,21 @@ pub const MAX_COLLECTION_FACES: u32 = 64;
 /// Longest text, in characters, that is shaped. Longer text is measured
 /// with the built-in face's metrics.
 pub const MAX_SHAPED_CHARS: usize = 4096;
+
+/// Most characters of one span whose faces are worked out together, so
+/// that its tab-separated parts of up to [`MAX_SHAPED_CHARS`] each are
+/// faced as the one text they are.
+const MAX_PLANNED_CHARS: usize = 16 * MAX_SHAPED_CHARS;
+
+/// The faces a span's characters are shaped from, worked out once by
+/// [`Face::plan_span`].
+pub enum SpanPlan {
+    /// The faces of every character of the span, planned together.
+    Whole(Option<Vec<fallback::Class>>),
+    /// Each part is planned alone, by the earlier rule for spaces.
+    PerPart,
+}
+
 /// Most working memory, in bytes, one glyph may ask for to be drawn.
 pub const MAX_DRAW_MEMORY: usize = 2 << 20;
 /// Most path segments of one glyph outline.
@@ -656,7 +673,16 @@ impl fallback::Covers for Face {
     fn covers(&self, ch: char) -> bool {
         self.has_glyph(ch)
     }
+
+    fn heavy(&self) -> bool {
+        self.live()
+            .is_some_and(|loaded| loaded.font.default_attributes().weight.value() >= HEAVY_WEIGHT)
+    }
 }
+
+/// The weight from which a face is bold for the fallback model, as for a
+/// synthetic bold (SV-131).
+const HEAVY_WEIGHT: f32 = 550.0;
 
 /// The installed faces, other than the text's own, a missing character is
 /// taken from, in the order they are tried: upright before slanted, the
@@ -817,8 +843,70 @@ impl Face {
     /// face, or is a box (SV-141); on other hosts it is the face's glyph
     /// for missing characters.
     pub fn shape_text(&self, text: &str, size: f64) -> Vec<Shaped> {
-        self.shape_with_fallback(text, size)
-            .unwrap_or_else(|| self.shape_own(text, size))
+        let chars: Vec<char> = text.chars().collect();
+        let plan = if chars.len() > MAX_SHAPED_CHARS {
+            SpanPlan::Whole(None)
+        } else {
+            self.plan_span(&chars, Layout::Whole)
+        };
+        self.shape_part(&plan, &chars, 0..chars.len(), size)
+    }
+
+    /// Where each character of `whole` gets its glyph from, worked out
+    /// once for the text so that its parts can be shaped one at a time, as
+    /// `layout` says they are.
+    pub fn plan_span(&self, whole: &[char], layout: Layout) -> SpanPlan {
+        // Compatibility: text split into several markup spans, and a span
+        // too long to plan together, keep the earlier rule for spaces,
+        // part by part; only a paragraph in one span has the new rule.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+        if layout == Layout::Spans || whole.len() > MAX_PLANNED_CHARS {
+            SpanPlan::PerPart
+        } else {
+            SpanPlan::Whole(self.plan_fallback(whole, layout))
+        }
+    }
+
+    /// [`shape_text`](Self::shape_text) of the characters `part` of `whole`,
+    /// which are faced as `plan` has them in the whole text: the spaces of
+    /// a part that follows a tab belong with the characters before the tab.
+    /// A part of more than [`MAX_SHAPED_CHARS`] characters is shaped from
+    /// the face alone.
+    pub fn shape_part(
+        &self,
+        plan: &SpanPlan,
+        whole: &[char],
+        part: Range<usize>,
+        size: f64,
+    ) -> Vec<Shaped> {
+        if part.len() > MAX_SHAPED_CHARS {
+            return self.shape_own(&whole[part].iter().collect::<String>(), size);
+        }
+        let planned = match plan {
+            SpanPlan::Whole(classes) => classes
+                .as_ref()
+                .map(|classes| classes[part.clone()].to_vec()),
+            SpanPlan::PerPart => self.plan_fallback(&whole[part.clone()], Layout::Spans),
+        };
+        match planned {
+            Some(classes) => self.shape_planned(&whole[part], &classes, fallback_faces(), size),
+            None => self.shape_own(&whole[part].iter().collect::<String>(), size),
+        }
+    }
+
+    /// [`shape_part`](Self::shape_part) of a part that starts the whole
+    /// text being drawn (see [`shape_lead`](Self::shape_lead)).
+    pub fn shape_lead_part(
+        &self,
+        plan: &SpanPlan,
+        whole: &[char],
+        part: Range<usize>,
+        size: f64,
+    ) -> Vec<Shaped> {
+        let text: String = whole[part.clone()].iter().collect();
+        let mut shaped = self.shape_part(plan, whole, part, size);
+        self.seat_lone_mark(&text, &mut shaped, size);
+        shaped
     }
 
     /// [`shape_text`](Self::shape_text) of text that starts the whole text
@@ -894,17 +982,13 @@ impl Face {
             .map_or(0.0, |one| one.advance)
     }
 
-    /// [`shape`](Self::shape) with the characters the face lacks taken from
-    /// other faces; `None` when there are none, or on a host without the
-    /// model.
-    fn shape_with_fallback(&self, text: &str, size: f64) -> Option<Vec<Shaped>> {
-        if !FALLBACK_MODELLED
-            || self.live().is_none()
-            || text.chars().nth(MAX_SHAPED_CHARS).is_some()
-        {
+    /// Where each of `chars` gets its glyph from, with the characters the
+    /// face lacks taken from other faces; `None` when there are none, on a
+    /// host without the model, or for a text beyond [`MAX_PLANNED_CHARS`].
+    fn plan_fallback(&self, chars: &[char], layout: Layout) -> Option<Vec<fallback::Class>> {
+        if !FALLBACK_MODELLED || self.live().is_none() || chars.len() > MAX_PLANNED_CHARS {
             return None;
         }
-        let chars: Vec<char> = text.chars().collect();
         let own_only = |at: usize| {
             let next = chars.get(at + 1).copied();
             fallback::classify(chars[at], next, self, &[] as &[Face]) == fallback::Class::Own
@@ -912,8 +996,7 @@ impl Face {
         if (0..chars.len()).all(own_only) {
             return None;
         }
-        let others = fallback_faces();
-        let mut classes = fallback::plan(&chars, self, others);
+        let mut classes = fallback::plan(chars, self, fallback_faces(), layout);
         if !BOXES_MODELLED.get() {
             for class in &mut classes {
                 if *class == fallback::Class::Box {
@@ -921,7 +1004,7 @@ impl Face {
                 }
             }
         }
-        Some(self.shape_planned(&chars, &classes, others, size))
+        Some(classes)
     }
 
     /// `chars` shaped from the sources `classes` give each: this face,

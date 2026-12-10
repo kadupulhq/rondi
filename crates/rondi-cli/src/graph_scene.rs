@@ -290,6 +290,8 @@ struct Builder<'a> {
     lead_allowed: bool,
     /// Whether the next `glyphs()` call starts the whole text.
     lead: bool,
+    /// The shaping of the run being drawn, when its layout has it.
+    preshaped: Option<Vec<Shaped>>,
     /// Whether the marked-up line being drawn holds nothing but boxes, as
     /// its runs say one by one (SV-141).
     line_alone: Option<bool>,
@@ -354,6 +356,7 @@ pub(crate) fn build(
         lead: false,
         after_box: None,
         line_alone: None,
+        preshaped: None,
         lean: Lean::None,
         pitch: None,
         legend_boxes: Vec::new(),
@@ -682,11 +685,16 @@ impl Builder<'_> {
         // character the shaper merged into the glyph before it, or made
         // invisible, gets no glyph of its own.
         let text = ArgText::drawn_pieces(text);
-        let shaped = if std::mem::take(&mut self.lead) {
-            face.shape_lead(&text, size)
-        } else {
-            face.shape_text(&text, size)
-        };
+        let preshaped = self.preshaped.take();
+        let shaped =
+            if let Some(shaped) = preshaped.filter(|shaped| shaped.len() == text.chars().count()) {
+                self.lead = false;
+                shaped
+            } else if std::mem::take(&mut self.lead) {
+                face.shape_lead(&text, size)
+            } else {
+                face.shape_text(&text, size)
+            };
         let alone = self
             .line_alone
             .unwrap_or_else(|| alone_reach(&shaped, size).is_some());
@@ -1728,6 +1736,7 @@ impl Builder<'_> {
                     let fill = paint(run.color, run.alpha);
                     self.lean = run.lean;
                     self.lead = run.lead;
+                    self.preshaped = Some(run.shaped.clone());
                     self.glyphs(&run.text, &run.face, run.size, at, orientation, fill);
                     self.lean = Lean::None;
                     // Compatibility: a run's baseline is a whole number of

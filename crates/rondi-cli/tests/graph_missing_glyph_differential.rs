@@ -259,6 +259,104 @@ fn other_legend_items_have_the_boxes_of_rrdtool() {
     }
 }
 
+/// Legends with spaces beside characters of another face (SV-141,
+/// "Spaces"): (id, extra arguments, item). The first item of each is a
+/// `LINE`, so the item measured has a box of its own.
+const SPACED: &[(&str, &[&str], &str)] = &[
+    (
+        "kadupul-gprint",
+        &["--font", "LEGEND:8:Courier"],
+        "GPRINT:v:AVERAGE:Average\\: 日本語 한국어 ไทย שלום%8.0lf",
+    ),
+    (
+        "kadupul-gprint-two-decimals",
+        &["--font", "LEGEND:8:Courier"],
+        "GPRINT:v:AVERAGE:Average\\: 日本語 한국어 ไทย שלום%8.2lf",
+    ),
+    ("hebrew-three-words", &[], "COMMENT:א א א"),
+    ("hebrew-trailing-space", &[], "COMMENT:וו וו "),
+    ("hebrew-then-digits", &[], "COMMENT:ab שלום    12"),
+    ("hebrew-then-letters", &[], "COMMENT:ab שלום    ab"),
+    ("hebrew-then-full-stop", &[], "COMMENT:שלום  ."),
+    ("hebrew-around-full-stop", &[], "COMMENT:שלום . שלום"),
+    ("hebrew-digit-then-hebrew", &[], "COMMENT:12 שלום"),
+    (
+        "hebrew-in-sans",
+        &["--font", "LEGEND:12:Sans"],
+        "COMMENT:ab שלום  12",
+    ),
+    (
+        "hebrew-at-12-points",
+        &["--font", "LEGEND:12:Courier"],
+        "COMMENT:ab שלום  12",
+    ),
+    ("tifinagh-trailing", &[], "COMMENT:ⴰ  "),
+    ("tifinagh-then-digit", &[], "COMMENT:ⴰ  12"),
+    ("tifinagh-words", &[], "COMMENT:ⴰ ⴰ ⴰ"),
+    ("tifinagh-after-letter", &[], "COMMENT:a ⴰ "),
+    ("braille-then-letter", &[], "COMMENT:⠁  a"),
+    ("emoji-beside-spaces", &[], "COMMENT:ⴰ  😀"),
+    ("mark-before-spaces", &[], "COMMENT:a\u{34f}  "),
+    ("tab-after-hebrew", &[], "COMMENT:שלום\\t  12"),
+    (
+        "tab-after-hebrew-in-ltr-text",
+        &[],
+        "COMMENT:ab שלום\\t  ab",
+    ),
+    ("tab-after-tifinagh", &[], "COMMENT:ⴰ\\t  12"),
+    // Cases a random comparison found that the first form of the rule got
+    // wrong (SV-141 unsettled 27): a mark beside a space, and Arabic, an
+    // emoji modifier, a bold face and a tab after right-to-left text, which
+    // keep the earlier rule.
+    ("mark-then-spaces-then-letter", &[], "COMMENT:x\u{34f} b"),
+    ("hebrew-after-arabic", &[], "COMMENT:مرحبا  שלום"),
+    // Text split into several markup spans keeps the earlier rule, which
+    // is what RRDtool gives here (the new rule gave 121 against 86).
+    (
+        "two-spans-keep-the-earlier-rule",
+        &["--pango-markup", "--font", "LEGEND:12:DejaVu Sans Mono"],
+        "COMMENT:ab 3<span>.5    א   Max</span>",
+    ),
+    (
+        "hebrew-point-then-space",
+        &["--font", "DEFAULT:10:DejaVu Serif Bold"],
+        "GPRINT:v:AVERAGE:t\u{5b0} \u{5b0}%lf",
+    ),
+    (
+        "arabic-after-hebrew-digits-before",
+        &["--font", "DEFAULT:16:DejaVu Serif"],
+        "GPRINT:v:AVERAGE:%lfם مر",
+    ),
+    (
+        "emoji-modifier-hebrew-arabic",
+        &["--pango-markup", "--font", "DEFAULT:14:DejaVu Serif"],
+        "COMMENT:\u{1f3fd}ו سل",
+    ),
+    (
+        "bold-hebrew-then-braille",
+        &["--font", "DEFAULT:10:DejaVu Sans Mono Bold"],
+        "COMMENT:[א ⠁⠃",
+    ),
+    (
+        "tab-after-arabic",
+        &["--font", "DEFAULT:7:DejaVu Sans Mono Oblique"],
+        "COMMENT:ا\\t ",
+    ),
+    (
+        "tab-after-hebrew-in-markup",
+        &["--pango-markup", "--font", "DEFAULT:16:DejaVu Serif Bold"],
+        "COMMENT:ד\\t ",
+    ),
+];
+
+#[test]
+fn spaces_beside_another_face_have_the_widths_of_rrdtool() {
+    let Some(sides) = sides() else { return };
+    for &(id, extra, item) in SPACED {
+        assert_same_boxes(&sides, id, extra, &["LINE1:v#ff0000:a", item]);
+    }
+}
+
 #[test]
 fn a_title_does_not_depend_on_its_characters() {
     let Some(sides) = sides() else { return };
