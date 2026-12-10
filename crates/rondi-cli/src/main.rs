@@ -1094,9 +1094,20 @@ fn graph_image_output(
         return Ok(ControlFlow::Break(()));
     }
     output.duration_error = options.unusable_duration_format();
-    let legends = graph_legends(&frame, &mut output.report);
-    if svg {
-        let scene = graph_scene::build(im, options, &layout, &frame, &range);
+    // Compatibility: a legend text that does not parse as markup is drawn
+    // as the text the layout showed before it, and `graphv` reports the
+    // size of what was drawn. Only the drawing order tells which text
+    // that is, so the scene is built for every image format then.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-138.
+    let unparsed = options.pango_markup
+        && frame
+            .legend
+            .iter()
+            .any(|item| !rondi::layout::markup::parses(&item.text));
+    let scene = (svg || unparsed).then(|| graph_scene::build(im, options, &layout, &frame, &range));
+    let boxes = scene.as_ref().map(|scene| scene.legend_boxes.as_slice());
+    let legends = graph_legends(&frame, boxes, &mut output.report);
+    if let Some(scene) = scene.filter(|_| svg) {
         if scene.invalid_matrix {
             // Compatibility: reported once, and the command still succeeds.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-118.
@@ -1109,17 +1120,26 @@ fn graph_image_output(
     Ok(ControlFlow::Continue(()))
 }
 
-fn graph_legends(frame: &rondi::layout::Frame, report: &mut GraphReport) -> Vec<GraphLegend> {
+/// Reports the legend items. `drawn` holds the width and height each text
+/// was drawn with, where those can differ from the placed ones (SV-138).
+fn graph_legends(
+    frame: &rondi::layout::Frame,
+    drawn: Option<&[(f64, f64)]>,
+    report: &mut GraphReport,
+) -> Vec<GraphLegend> {
     let mut legends = Vec::new();
     for (count, item) in frame.legend.iter().enumerate() {
+        let (width, height) = drawn
+            .and_then(|drawn| drawn.get(count).copied())
+            .unwrap_or((item.width, item.height));
         report.text(format!("legend[{count}]"), item.text.clone());
         report.text(
             format!("coords[{count}]"),
             format!(
                 "{},{},{},{}",
                 c_printf_double("%.0f", item.left),
-                c_printf_double("%.0f", item.bottom - item.height),
-                c_printf_double("%.0f", item.left + item.width),
+                c_printf_double("%.0f", item.bottom - height),
+                c_printf_double("%.0f", item.left + width),
                 c_printf_double("%.0f", item.bottom)
             ),
         );

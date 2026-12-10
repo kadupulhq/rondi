@@ -162,6 +162,10 @@ struct Builder<'a> {
     items: Vec<Item>,
     /// How many items were drawn when drawing stopped (SV-118).
     halted_at: Option<usize>,
+    /// With `--pango-markup`, the text the one layout shows: a text that
+    /// does not parse as markup is drawn as this instead (SV-138).
+    held: rondi::layout::markup::Held,
+    legend_boxes: Vec<(f64, f64)>,
 }
 
 /// Builds the scene of a laid-out graph.
@@ -206,6 +210,8 @@ pub(crate) fn build(
         right_axis_width: rondi::layout::right_axis_width(layout) as f64,
         items: Vec::new(),
         halted_at: None,
+        held: rondi::layout::markup::Held::new(&frame.held),
+        legend_boxes: Vec::new(),
     };
     let (width, height) = (frame.image_width as f64, frame.image_height as f64);
     builder.items.push(Item::Paint(builder.palette.back));
@@ -237,6 +243,7 @@ pub(crate) fn build(
         clip: (plot.left, plot.top - 1.0, plot.right, plot.bottom + 1.0),
         items,
         invalid_matrix: builder.halted_at.is_some(),
+        legend_boxes: builder.legend_boxes,
     }
 }
 
@@ -383,6 +390,27 @@ impl Builder<'_> {
     /// A run of text in `face` from `(x, y)` on the baseline, in image
     /// pixels.
     fn text(
+        &mut self,
+        text: &str,
+        face: &Face,
+        size: f64,
+        (x, y): (f64, f64),
+        orientation: Orientation,
+        color: Rgba,
+    ) {
+        // Compatibility: axis labels and the tag pass through the layout
+        // that markup texts use, so they are what a later text that does
+        // not parse is drawn as.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-138.
+        if self.options.pango_markup {
+            self.held.set(text);
+        }
+        self.glyphs(text, face, size, (x, y), orientation, color);
+    }
+
+    /// The glyphs of `text()`, for a run of a line that is already laid
+    /// out.
+    fn glyphs(
         &mut self,
         text: &str,
         face: &Face,
@@ -993,6 +1021,12 @@ impl Builder<'_> {
     /// SV-25.
     fn title(&mut self, width: f64) {
         let Some(text) = self.options.title.clone().filter(|text| !text.is_empty()) else {
+            // Compatibility: an empty title is laid out too, and shows
+            // nothing.
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-138.
+            if self.options.pango_markup {
+                self.held.set("");
+            }
             return;
         };
         let size = self.sizes.title;
@@ -1071,10 +1105,11 @@ impl Builder<'_> {
         }
     }
 
-    /// The text laid out as markup when `--pango-markup` is given (SV-136).
+    /// The text laid out as markup when `--pango-markup` is given (SV-136),
+    /// or the text the layout shows when `text` does not parse (SV-138).
     /// `font` is what selected `face`.
     fn marked_line(
-        &self,
+        &mut self,
         text: &str,
         face: &Face,
         font: &rondi::font::Description,
@@ -1088,7 +1123,7 @@ impl Builder<'_> {
                 size,
                 zoom: self.zoom,
             };
-            rondi::layout::markup::line(text, &base, tab, skip)
+            rondi::layout::markup::line(self.held.set(text), &base, tab, skip)
         })
     }
 
@@ -1142,7 +1177,7 @@ impl Builder<'_> {
                         continue;
                     }
                     let fill = paint(run.color, run.alpha);
-                    self.text(&run.text, &run.face, run.size, at, orientation, fill);
+                    self.glyphs(&run.text, &run.face, run.size, at, orientation, fill);
                     // Compatibility: a run's baseline is a whole number of
                     // markup units from the top of its line and is written
                     // as that.
@@ -1181,6 +1216,7 @@ impl Builder<'_> {
         for item in placed {
             let element = &self.im.elements[item.element];
             if let Some(line) = self.marked_line(&item.text, &face, &font, size, stops) {
+                self.legend_boxes.push((line.width, line.height));
                 let baseline = item.bottom - line.height + line.ascent;
                 self.runs(
                     &line,
@@ -1189,6 +1225,7 @@ impl Builder<'_> {
                     self.palette.font,
                 );
             } else {
+                self.legend_boxes.push((item.width, item.height));
                 let shown = &item.text;
                 let baseline = item.bottom - face.descent(size);
                 // A tab ends a run; the next starts at the tab stop the
@@ -1215,6 +1252,13 @@ impl Builder<'_> {
                 Kind::Line | Kind::Area | Kind::Tick | Kind::Hrule | Kind::Vrule
             ) {
                 self.marker(item, advance);
+                // Compatibility: the marker is sized by laying out an `o`,
+                // which the layout then shows.
+                // Provenance: black-box; docs/compatibility/graph-svg.md
+                // SV-138.
+                if self.options.pango_markup {
+                    self.held.set("o");
+                }
             }
         }
     }

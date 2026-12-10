@@ -239,6 +239,9 @@ pub(crate) struct Scene {
     pub(crate) items: Vec<Item>,
     /// Drawing stopped at a text turned by a non-finite angle (SV-118).
     pub(crate) invalid_matrix: bool,
+    /// Width and height of each legend text as it was drawn, in the order
+    /// of the frame's legend (SV-138).
+    pub(crate) legend_boxes: Vec<(f64, f64)>,
 }
 
 /// SV-10: `%f` from 0.1 up, six significant digits below, then trailing

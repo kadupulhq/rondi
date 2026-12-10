@@ -69,7 +69,11 @@ enum End {
 struct Item {
     entry: usize,
     text: String,
+    /// The width that fills the line.
     width: f64,
+    /// The width the next item starts after: the same, unless markup that
+    /// does not parse makes the item show another text by then (SV-138).
+    advance: f64,
     height: f64,
     /// Whether the usual gap follows the item (no `\g`).
     gap_after: bool,
@@ -92,6 +96,9 @@ pub struct Metrics {
     pub markup: Option<Description>,
     /// The face legend text is measured in.
     pub face: Face,
+    /// The text the layout shows before the legend is placed, which a
+    /// legend of texts that do not parse as markup is placed as (SV-138).
+    pub first: &'static str,
 }
 
 impl Metrics {
@@ -170,29 +177,60 @@ fn fill(items: &[Item], gap: f64) -> f64 {
         + gap * items.iter().skip(1).filter(|item| item.gap_after).count() as f64
 }
 
+/// An entry's text as it is laid out, and its marker.
+fn body(entry: &Entry) -> Result<(String, Option<char>), String> {
+    // Compatibility: the two characters `\t` stand for a tab.
+    // Provenance: black-box compatibility test (comment-016, -017).
+    let text = entry.text.replace("\\t", "\t");
+    let (body, marker) = split_marker(&text)?;
+    let body = if marker == Some('g') {
+        body.trim_end_matches(' ')
+    } else {
+        body
+    };
+    Ok((body.to_owned(), marker))
+}
+
 /// Groups entries into lines. `width` is the room for a line, or `None`
-/// for a legend beside the graph, whose lines only end at markers.
-fn lines(entries: &[Entry], metrics: &Metrics, width: Option<f64>) -> Result<Vec<Line>, String> {
+/// for a legend beside the graph, whose lines only end at markers. Also
+/// returns the text the layout shows afterwards (SV-138).
+fn lines(
+    entries: &[Entry],
+    metrics: &Metrics,
+    width: Option<f64>,
+) -> Result<(Vec<Line>, String), String> {
     let gap = metrics.gap();
     let mut done = Vec::new();
     let mut current: Vec<Item> = Vec::new();
     let mut align = Align::default();
     let mut open = false;
+    // Compatibility: each text goes through the one layout twice, once
+    // when it joins its line and once more, with the others of the line,
+    // when the line is complete and its items get their places. A text
+    // that does not parse as markup fills the line as the text laid out
+    // before it and takes the room of the text laid out before it then:
+    // for the first item of a line, the last text of the line that parses.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-138.
+    let mut held = markup::Held::new(metrics.first);
+    let complete = |items: &mut [Item], held: &mut markup::Held| {
+        if metrics.markup.is_some() {
+            for item in items {
+                item.advance = metrics.measure(held.set(&item.text)).0;
+            }
+        }
+    };
     for (index, entry) in entries.iter().enumerate() {
         open = true;
-        // Compatibility: the two characters `\t` stand for a tab.
-        // Provenance: black-box compatibility test (comment-016, -017).
-        let text = entry.text.replace("\\t", "\t");
-        let (body, marker) = split_marker(&text)?;
+        let (body, marker) = body(entry)?;
+        let body = body.as_str();
         let glue = marker == Some('g');
-        let body = if glue {
-            body.trim_end_matches(' ')
-        } else {
-            body
-        };
         align = entry.align;
         if !body.is_empty() {
-            let (item_width, item_height) = metrics.measure(body);
+            let (item_width, item_height) = if metrics.markup.is_some() {
+                metrics.measure(held.set(body))
+            } else {
+                metrics.measure(body)
+            };
             // Compatibility: the fit test uses the line's fill (GR-66). An
             // entry that ends the line always joins it; any other entry
             // starts a new line when the fill with it would not fit.
@@ -203,6 +241,7 @@ fn lines(entries: &[Entry], metrics: &Metrics, width: Option<f64>) -> Result<Vec
             if let Some(room) = width {
                 let after = fill(&current, gap) + item_width + if glue { 0.0 } else { gap };
                 if !current.is_empty() && !ends_line && after > room {
+                    complete(&mut current, &mut held);
                     done.push(Line {
                         items: std::mem::take(&mut current),
                         end: End::Wrap,
@@ -220,6 +259,7 @@ fn lines(entries: &[Entry], metrics: &Metrics, width: Option<f64>) -> Result<Vec
                 entry: index,
                 text: body.to_owned(),
                 width: item_width,
+                advance: item_width,
                 height: item_height,
                 gap_after: !glue || wrapped,
             });
@@ -229,6 +269,7 @@ fn lines(entries: &[Entry], metrics: &Metrics, width: Option<f64>) -> Result<Vec
             // against the oracle; a 45-character entry in a 50-pixel graph
             // before and after `TEXTALIGN:right`).
             if !ends_line && width.is_some_and(|room| item_width > room) {
+                complete(&mut current, &mut held);
                 done.push(Line {
                     items: std::mem::take(&mut current),
                     end: End::Wrap,
@@ -246,6 +287,7 @@ fn lines(entries: &[Entry], metrics: &Metrics, width: Option<f64>) -> Result<Vec
             Some('u') => End::Up,
             _ => continue,
         };
+        complete(&mut current, &mut held);
         done.push(Line {
             items: std::mem::take(&mut current),
             end,
@@ -259,13 +301,14 @@ fn lines(entries: &[Entry], metrics: &Metrics, width: Option<f64>) -> Result<Vec
     // Provenance: black-box compatibility test (layout fuzzing against the
     // oracle; `TEXTALIGN:right` and `CDEF` after the last `\l`).
     if open {
+        complete(&mut current, &mut held);
         done.push(Line {
             items: current,
             end: End::Wrap,
             align,
         });
     }
-    Ok(done)
+    Ok((done, held.shown().to_owned()))
 }
 
 /// How a line is aligned: by its marker, or by `TEXTALIGN` without one.
@@ -331,6 +374,8 @@ pub struct Laid {
     pub height: i64,
     /// Width of the widest line (legends beside the graph).
     pub width: f64,
+    /// The text the layout shows once the legend is placed (SV-138).
+    pub held: String,
 }
 
 /// Places `entries`. For a legend above or below the graph, `area` is the
@@ -345,7 +390,7 @@ pub fn place(
     order: Order,
 ) -> Result<Laid, String> {
     let gap = metrics.gap();
-    let lines = lines(entries, metrics, area.map(|(from, to)| to - from))?;
+    let (lines, held) = lines(entries, metrics, area.map(|(from, to)| to - from))?;
     // Compatibility: a bottom-up order mirrors the positions of items within
     // the lines they occupy, so the space between two lines stays with the
     // pair.
@@ -439,10 +484,10 @@ pub fn place(
                 text: item.text.clone(),
                 left: x,
                 bottom: bottom as f64,
-                width: item.width,
+                width: item.advance,
                 height: item.height,
             });
-            x += item.width + if item.gap_after { gap } else { 0.0 } + spread;
+            x += item.advance + if item.gap_after { gap } else { 0.0 } + spread;
         }
     }
     placed.sort_by_key(|item| item.element);
@@ -450,6 +495,7 @@ pub fn place(
         placed,
         height: cursor,
         width,
+        held,
     })
 }
 
@@ -462,7 +508,90 @@ mod tests {
         tab: 56.0,
         markup: None,
         face: Face::builtin(),
+        first: "0",
     };
+
+    /// Left edges and widths of `texts` placed as markup on one line.
+    fn marked(texts: &[&str], first: &'static str) -> (Vec<(f64, f64)>, String) {
+        let metrics = Metrics {
+            markup: Some(Description::default()),
+            first,
+            ..METRICS
+        };
+        let laid = place(
+            &entries(texts),
+            &metrics,
+            Some((16.0, 816.0)),
+            16.0,
+            100,
+            Order::TopDown,
+        )
+        .unwrap();
+        let boxes = laid
+            .placed
+            .iter()
+            .map(|item| (item.left, item.width))
+            .collect();
+        (boxes, laid.held)
+    }
+
+    #[test]
+    fn markup_that_does_not_parse_is_placed_as_the_text_before_it() {
+        // SV-138. Every character of the built-in face is 7 px wide at 8
+        // points, and the gap between items is 16 px.
+        let (boxes, held) = marked(&["Hello", "Abc<>", "Defg\\l"], "0");
+        assert_eq!(boxes, [(16.0, 35.0), (67.0, 35.0), (118.0, 28.0)]);
+        assert_eq!(held, "Defg");
+        // The first text of a line takes the room of the last one of the
+        // line that parses, and fills the line as what came before.
+        let (boxes, _) = marked(&["Abc<>", "Defg\\l"], "0");
+        assert_eq!(boxes, [(16.0, 28.0), (60.0, 28.0)]);
+        let (boxes, _) = marked(&["Abc<>", "De<>\\l", "Defg\\l"], "0");
+        assert_eq!(boxes, [(16.0, 7.0), (39.0, 7.0), (16.0, 28.0)]);
+        // 7 + 16 + 28 fill the line, so 749 px are left to spread.
+        let (boxes, _) = marked(&["Abc<>", "Defg"], "0");
+        assert_eq!(boxes, [(16.0, 28.0), (809.0, 28.0)]);
+        // With none that parses, as what was measured before the legend.
+        let (boxes, held) = marked(&["Abc<>", "Def<>\\l"], "0");
+        assert_eq!(boxes, [(16.0, 7.0), (39.0, 7.0)]);
+        assert_eq!(held, "0");
+        let (boxes, held) = marked(&["Abc<>", "Def<>\\l"], "");
+        assert_eq!(boxes, [(16.0, 0.0), (32.0, 0.0)]);
+        assert_eq!(held, "");
+    }
+
+    #[test]
+    fn markup_that_does_not_parse_wraps_as_the_text_before_it() {
+        // SV-138. In 100 px `Xy<>` fills its line as the 56 px of the
+        // text before it, so it wraps, where its own 28 px would fit. On
+        // its new line it takes the room of `Zz`, laid out after it.
+        let place = |texts: &[&str]| {
+            let metrics = Metrics {
+                markup: Some(Description::default()),
+                ..METRICS
+            };
+            let laid = place(
+                &entries(texts),
+                &metrics,
+                Some((16.0, 116.0)),
+                16.0,
+                100,
+                Order::TopDown,
+            )
+            .unwrap();
+            laid.placed
+                .iter()
+                .map(|item| (item.left, item.bottom, item.width))
+                .collect::<Vec<_>>()
+        };
+        let wrapped = place(&["Abcdefgh", "Xy<>", "Zz\\l"]);
+        assert_eq!(wrapped[0], (16.0, 100.0, 56.0));
+        assert_eq!((wrapped[1].0, wrapped[1].2), (16.0, 14.0));
+        assert!(wrapped[1].1 > wrapped[0].1);
+        assert_eq!(wrapped[2], (46.0, wrapped[1].1, 14.0));
+        let fits = place(&["Abcdefgh", "Xyzw", "Zz\\l"]);
+        assert_eq!(fits[1], (88.0, 100.0, 28.0));
+    }
 
     fn entries(texts: &[&str]) -> Vec<Entry> {
         texts
