@@ -2124,6 +2124,186 @@ on standard error, the baseline of a `<sup>` run in an x label under
 `--zoom` 1.5 or 2, which lies about 0.0015 px from RRDtool's, and the
 unsettled points below (unsettled 20 to 22).
 
+**SV-141** (bb; compat; platform-specific). Text in characters the
+selected font lacks, on Linux with the image's DejaVu fonts only. The
+rule and its numbers are the ones measured on the `rondi-oracle-arm64`
+image; with other fonts installed the same rules give other results. Only
+legend items are measured from their text: `LINE`, `AREA`, `COMMENT`,
+`GPRINT`, `HRULE` and `VRULE` legends. The characters of a title,
+vertical label, watermark or axis format do not change the size of the
+image, `graph_left` or `graph_top`; the line breaks of a title do (see
+*Lines*). Those texts are drawn by the same rules, but where they hold a
+box the placement was not reproduced (unsettled 28).
+
+- *Faces.* A character is taken from the text's face when it has it, and
+  otherwise from the first other installed face that has it, at the same
+  size and with that face's advance, which the layout rounds as it does
+  any advance. Rondi orders the faces by (slanted, distance of the weight
+  from 400, file, index within the file) and reads at most 16 of them. A
+  character no face has is a hex box, except the zero-width set and the
+  spaces below. Hebrew, Braille, mathematical letters and emoji come from
+  DejaVu Sans or Serif; Greek, Cyrillic, Armenian, arrows and box drawing
+  are in the default face; Han, Hangul, Thai, Devanagari, private use,
+  unassigned code points, non-characters, U+10000 and above except the
+  emoji DejaVu has, and every control character (C0, DEL, C1) are boxes.
+- *Zero width.* These have no advance and no box, and do not change the
+  line's height, whether or not a face has them: U+00AD, U+061C, U+17B4,
+  U+180B to U+180F, U+200B to U+200F, U+2028 to U+202E (the line
+  and paragraph separators only where they do not break a line), U+2060
+  to U+206F, the variation selectors U+FE00 to U+FE0F, U+FEFF, U+FFF0 to
+  U+FFF8, U+1D173 to U+1D17A, and the tag block U+E0000 to U+E0FFF; a
+  combining mark the face has joins the cell before it. A mark that
+  starts the whole text has no cell to join and takes the room of a
+  dotted circle of its face: 10 px for U+0301 at 12 points, 7 at 8, and
+  15 and 10 for U+034F, U+FE20 and U+05B0, which come from DejaVu Sans
+  (`--font LEGEND:12 COMMENT:U+0301`: 24,86,34,106 in RRDtool). The same
+  mark gets no room at the start of a markup run after other text
+  (`x<b>U+0301</b>` is 16,84,37,98, as `xU+0301` is), at the start of a
+  line after LF, CR, CR LF, U+2028 or U+2029 (`COMMENT:x LF U+0301`
+  is as wide as `COMMENT:x`), after a tab, after a space, a letter, a
+  zero-width character or the box of a Han character; a markup run that
+  starts the whole text has the room (`<b>U+0301</b>` is 16,84,30,98).
+  After Hangul, or after a control character's box, RRDtool gives the
+  mark room that Rondi does not (`LINE1:a#f00:한U+0301` is 16,79,52,98
+  in RRDtool and 45 in Rondi), and a mark at the start of a run in
+  another face is placed as the run's face does (unsettled 30).
+  Not zero
+  width: U+00A0, U+2000 to U+200A, U+202F, U+205F, U+FFF9 to U+FFFB (all
+  7 px at 8 points) and U+3000, which is as wide as a space of the face
+  although no face has it. U+1680 has the same width in Rondi, 7 px at 8
+  points, and 5 in RRDtool (unsettled 27).
+- *Emoji.* U+FE0F after a digit, a heart or another symbol that has an
+  emoji form takes that character from another face: a heart is 9 px at 8
+  points, and 7 in the default face; the digit of a keycap is the other
+  face's, and the combining keycap U+20E3 is a box. U+FE0E asks for
+  nothing. A flag, a family and a skin-toned hand are one box or glyph per
+  code point.
+- *Spaces.* A text that starts with a character from another face, not an
+  emoji and not before U+FE0F, takes the spaces before it and those right
+  after its run from that face: 4 px, not 7, at 8 points. After an
+  ordinary character the spaces keep the text's face. Why is unsettled
+  (unsettled 27).
+- *Box.* A box is drawn for one code point: four hexadecimal digits in
+  upper case up to U+FFFF in two columns of two, six above in two rows of
+  three. The advance is the outline's width plus the room at its sides.
+  The box is not scaled by `--zoom` and does not depend on the text's
+  face. The measured sizes follow; a size between them takes the nearest
+  row, the larger when two are equally near.
+
+| pt | 4-digit net | 6-digit net | line above baseline | line below | digit step d | row step r | box height | box bottom above line bottom |
+|---|---|---|---|---|---|---|---|---|
+| 4 | 11 | 14 | 10 | 5 | 3 | 5 | 12 | 1.5 |
+| 5 | 13 | 17 | 11 | 4 | 4 | 5 | 12 | 1.5 |
+| 6 | 13 | 17 | 11 | 4 | 4 | 5 | 12 | 1.5 |
+| 7 | 13 | 17 | 12 | 5 | 4 | 6 | 14 | 1.5 |
+| 8 | 15 | 20 | 14 | 5 | 5 | 7 | 16 | 1.5 |
+| 9 | 15 | 20 | 14 | 5 | 5 | 7 | 16 | 1.5 |
+| 10 | 17 | 23 | 15 | 6 | 6 | 8 | 18 | 1.5 |
+| 11 | 17 | 23 | 16 | 5 | 6 | 8 | 18 | 1.5 |
+| 12 | 17 | 23 | 16 | 4 | 6 | 7 | 16 | 1.5 |
+| 13 | 19 | 26 | 17 | 5 | 7 | 8 | 18 | 1.5 |
+| 14 | 19 | 26 | 19 | 5 | 7 | 8 | 18 | 3.5 |
+| 16 | 21 | 29 | 21 | 6 | 8 | 9 | 20 | 4.5 |
+| 18 | 23 | 32 | 24 | 6 | 9 | 10 | 22 | 4.5 |
+| 20 | 23 | 32 | 26 | 7 | 9 | 10 | 22 | 5.5 |
+| 24 | 27 | 38 | 31 | 8 | 11 | 13 | 28 | 6.5 |
+| 28 | 36 | 49 | 37 | 10 | 13 | 15 | 34 | 7 |
+| 32 | 40 | 55 | 42 | 11 | 15 | 17 | 38 | 8 |
+| 40 | 46 | 64 | 52 | 14 | 18 | 21 | 46 | 11 |
+
+  A line with a box reaches as far above and below its baseline as the
+  table says, or as far as the face when that is more, so a box makes the
+  line taller only at 4 to 11 points, by up to 7 px (a 15 px line at 4 to
+  6 points where the face's is 8 to 10, 19 against 14 at 8, 21 against 17
+  at 10), and the line's top, not its bottom, moves: the baseline rises by the
+  difference of the descents. A line that holds nothing but boxes is as
+  tall as the box's reach plus 3 px (6 at 28 points and above), and its
+  outline stands 1.5 px (3) above the line's bottom; any other character
+  in the line, a letter or a space, gives the ordinary rule (`--font
+  LEGEND:16 'COMMENT:日'` is 32,91,53,114 in RRDtool). A mark after a box
+  counts as another character. The outline is a
+  rectangle of width `cols * d + 2` (`+ 4` at 28 points and above) and the
+  height in the table, its left edge 2.5 px (5 at 28 and above) right of
+  the pen, drawn as a black stroke from the line's start with
+  `stroke-miterlimit` 2, one pixel thick and two at 28 points and above. The digits start 1.5 px inside its left edge (4
+  at 28 and above), are `d` px apart, and the second row's baseline is
+  1.5 px (3) above the outline's bottom and the first row `r` px above
+  that.
+- *Lines.* A line ends at CR, LF, CR LF or U+2029. U+2028 ends one too,
+  except before the end of the text and before another break. A break at
+  the end, a line feed included, makes an empty last line. The text is as
+  wide as its widest line and as tall as all its lines, each measured on
+  its own. A two-character `\n` is not a break in a legend. A centred
+  text (a title) centres each paragraph, a line feed starting one, on its
+  own widest line; lines after CR, U+2028 or U+2029 share the left edge
+  of their paragraph. In a title `\n` (two characters), `<br>`, `<br/>`
+  and a line feed are breaks, each after some text adds a line (at most
+  three count), and `graph_top` grows by 1.6 times the title's size per
+  line (`--title $'A\nB'`: 481,119 against 481,104 for `A`; `A\n` and
+  `A\r\n` count as two lines, a CR, U+2028 and U+2029 do not). The lines
+  of a title are 1.6 times its size apart after a line feed and by their
+  own heights after the other breaks. Markup does not change the rules
+  for the characters: the box follows the run's size (`<big>`, `<small>`,
+  `size`), `<b>` and `<tt>` do not change it, and in `<i>`, `<span
+  style="italic">` and `oblique` it is wider: 2 px for four digits and 3
+  for six, in the whole-point sizes 3 to 9, 12, 15 to 17, 20, 23, 26 to
+  28, 31, 34, 42, 45 and 50 (measured one size at a time; no rule was
+  found) and, at a weight of 550 or more, in every size but 18, 19, 30
+  and 53 and above; the digits spread over the extra
+  (`--pango-markup 'LINE1:a#f00:x <i>日</i>'`: 16,79,61,98 against
+  16,79,59,98 without). A face that is italic by itself does not widen
+  it.
+- *Drawing.* In SVG a character from another face is a glyph of that
+  face (its own font number), and a box is its outline and then each
+  digit as a glyph of the default face, a `<g fill>` of its own. The box of a
+  control, private-use or noncharacter code point (including U+10FF80 to
+  U+10FFFF, which an argument carries as a genuine character, GR-129) is
+  written, with its digits, before the text of the same run, and a box of
+  another kind after the text before it; unassigned code points other than
+  noncharacters (U+0378) also draw early in RRDtool and Rondi does not
+  tell them apart (unsettled 30). An invalid byte of an argument is one
+  U+FFFD, measured and drawn as any U+FFFD, and matches RRDtool on Linux. The spaces right after a box, in the same run or the
+  next ones, and those that start a text whose first other character is a
+  box, take room and are not drawn. Every line of a text is drawn: the
+  later lines hang from the bottom of the one before (legend items,
+  comments, watermarks and titles; `COMMENT:A\nB` draws `B` at y 95 under
+  `A` at 81), the outline of a box in an earlier line is written from the
+  bottom of the text's last line, and in a legend each line is placed in
+  the legend as the first is. Font numbers follow the first use in the
+  document.
+- *macOS.* The system's fonts supply the characters; the advances depend
+  on the installed fonts and the OS version, and Rondi models none of it.
+  Characters a face lacks are measured as before there. This is an open,
+  host-dependent difference under RD-029. What does not depend on a font
+  is done on every host: LF, CR, CR LF and U+2029 break a line, and U+2028
+  does before more text. Against Homebrew's `rrdtool` 1.11.0 on macOS the
+  glyph positions and `graphv` of plain and marked-up `COMMENT` and
+  `LINE` legends with LF, CR, CR LF, U+2028 and U+2029, three lines, a tab,
+  a watermark, a title, a vertical label and an x label were the same in
+  15 of 20 cases; the five that differ are a blank line between two
+  breaks and a trailing LF (RRDtool puts the line 1 px lower there), a
+  marked-up title's second line (38.101562 against 38.099219) and two
+  legends with a Han character and a break, whose fallback is the host's.
+
+Probes: `graph_missing_glyph_differential` compares `graphv` coordinates
+and image sizes of 52 single legends, of other legend items, of eight
+wrapped legends in six scripts, of a long legend of boxes, of texts with
+line breaks, of `<i>` boxes, of titles with line feeds and of lines of
+boxes and lone marks in seven sizes, and the glyphs and outlines drawn
+for 11 texts, for texts with line breaks and for `<i>` boxes;
+`graph_multiline_text` checks the multi-line drawing, the title lines and
+the centred title on every host without RRDtool. Of the specification, 47
+of the 48 cases, 667 of 765 leading characters and 540 of 540 embedded
+characters agree with RRDtool, the others being the points below.
+
+Not reproduced, each in the unsettled items below: the glyph shapes of
+the digits (Rondi draws the monospaced face's), right-to-left text,
+boxes under `--zoom` and in turned labels (26), the placement of boxes in
+titles, watermarks and axis labels (28), sub, sup and size on a box
+(29), the sizes the table does not list (30), and `--zoom` 2 on ASCII
+(the text's advances are 6.5 px at 8 points in RRDtool and 7 in Rondi,
+which is unreproduced on purpose: FB-11).
+
 ## 9. Platform variation
 
 **SV-80** (bb; platform-specific). After normalization the documents of
@@ -2407,6 +2587,56 @@ draws every text in the built-in face.
     with `-w 50` (RRDtool puts the graph at x = 0, Rondi keeps its left
     margin), and `--rigid` with every value outside the range (RRDtool
     writes no line, Rondi one outside the graph).
+26. **Boxes under `--zoom` and in turned labels** (SV-141): RRDtool's
+    box keeps its unzoomed size while the text around it is zoomed (`--zoom
+    2`, `COMMENT:日`: 16,84,50,98), and Rondi's layout is measured
+    unzoomed and scaled afterwards. With boxes modelled, 8 of 153
+    zoomed leading-character probes agreed with RRDtool and 49 with the
+    build before this change, which measures such characters as the
+    face's missing glyph. Rondi keeps that measurement and drawing under
+    `--zoom` (55 of 153 agree) and in turned labels, so no text drawn
+    before disappears; it is not RRDtool's, whose box is not scaled,
+    and was not modelled. The 48-case runner's `hex-box-zoom-2` still
+    differs by 1 px (16,84,51,98).
+27. **Hebrew spaces, U+1680, the family emoji** (SV-141): the spaces
+    between three or more Hebrew runs are 4 px in RRDtool and were
+    matched only for the cases of the 48-case runner; why a text that
+    starts with Hebrew takes narrow spaces is unknown. U+1680 is 5 px at
+    8 points and 13 at 20 in RRDtool and Rondi gives the width of the
+    first face that has it. The width of the family sequence (man,
+    joiner, woman, joiner, girl) was not matched. Right-to-left text is
+    placed by RRDtool in visual order and by Rondi in logical order.
+28. **Boxes in titles, watermarks and axis labels** (SV-141): the SVG
+    placement differs from RRDtool's by a few pixels or more: `-t 'A日A'`
+    puts the outline's origin at (140, 11.7) in RRDtool and
+    at (125, 30.7) here, `-W 'A日A'` at x 140 and 129, and a box in the
+    format of the y axis labels or of the x axis labels is placed
+    differently (`--font AXIS:8` with `✅%H` draws the box 3 px lower in
+    RRDtool: y 77 against 74 here). Only a vertical label draws no box
+    in Rondi (unsettled 26). The size of the graph agrees, as it does
+    not depend on the characters.
+29. **Boxes under markup** (SV-141): `<sub>` and `<sup>` put the
+    box's outline 0.45 and 5 px from where RRDtool does (`A<sup>日</sup>`:
+    -18.5 against -13.5), `<span size="20pt">` boxes and `<big>` at
+    24 points (36 high in RRDtool, between two rows) are not matched,
+    and a tag spanning a line feed in a title (`<b>A\nB</b>C`) is
+    parsed by RRDtool one paragraph at a time, drawing the raw `<b>A`.
+    A marked-up title's second line is 0.0023 px off (`-t $'A\nBBB'`:
+    38.101562 against 38.099219).
+30. **Sizes outside the table, other fonts** (SV-141): the table is
+    measured at its 18 sizes and a whole-point size between them (3,
+    15, 17, 19, 21 to 23, 25 to 27, 29 to 31, 34 to 39, 42 to 52) takes
+    the nearest row, which RRDtool does not (for example `--font
+    LEGEND:15`); the digit geometry above 24 points and at fractional
+    sizes, the width of a box with U+1AB0 or U+20DD (RRDtool adds a
+    dotted circle's room: 38 against 31 at 8 points) and the rule behind
+    the `<i>` sizes were not found. The fallback faces, the narrow
+    spaces and the box table were measured with DejaVu Sans, Sans Mono
+    and Serif only: a host with other fonts installed picks other
+    faces and its results differ. A combining mark after Hangul or after a
+    control character's box, a mark that starts a run in another face (a
+    Hebrew letter after it), and a mark at the start of a `<span size>`
+    run are not matched.
 
 ## Feasibility of a pure Rust implementation
 

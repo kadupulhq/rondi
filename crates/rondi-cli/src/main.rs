@@ -1075,6 +1075,9 @@ fn graph_image_output(
         return Err("XY diagram not implemented".into());
     }
     // One selection of faces measures the frame and draws the scene.
+    // Boxes keep their size under `--zoom` and are not modelled there
+    // (SV-141).
+    rondi::font::model_boxes(options.zoom == 1.0);
     let layout = layout_options(options);
     let frame = rondi::layout::frame(&layout, &legend_entries(im, options))?;
     output.image_size = (frame.image_width, frame.image_height);

@@ -724,13 +724,31 @@ fn time_and_duration_formats_keep_bytes() {
     }
 }
 
-// GR-129: a genuine character the carrier would spell is drawn as the one
-// glyph it is. Pango draws a character no font has as a box of its code
-// point, which Rondi does not reproduce, so this compares Rondi with
-// itself: the glyphs of a title are as many as its characters.
+// GR-129: a genuine character the carrier would spell is the one character
+// it is. On Linux with the pinned image's fonts it is a six-digit hex box
+// as any character the faces lack (graph-svg.md SV-141), and a legend
+// draws as RRDtool draws it. Elsewhere Pango's box is not reproduced, so
+// Rondi is compared with itself: the glyphs of a title are as many as its
+// characters.
 #[test]
-fn a_character_beyond_the_carrier_draws_as_one_glyph() {
+fn a_character_beyond_the_carrier_is_one_character() {
     let Some(sides) = fixture() else { return };
+    if cfg!(target_os = "linux") && std::env::var_os("RONDI_REQUIRE_ORACLE").is_some() {
+        for ch in RANGE {
+            for item in [
+                join(&[b"COMMENT:T", ch, b"T"]),
+                join(&[b"LINE1:x#ff0000:T", ch, b"T"]),
+                join(&[b"LINE1:x#ff0000:T", ch, ch, b"T"]),
+            ] {
+                let mut args = graph(b"graph", &[DEF, &item]);
+                args[1] = b"out.svg".to_vec();
+                args.splice(2..2, [b"-a".to_vec(), b"SVG".to_vec()]);
+                same(&sides, &args, 0);
+                same(&sides, &graphv(&[DEF, &item]), 0);
+            }
+        }
+        return;
+    }
     let glyphs = |title: &[u8]| {
         let mut args = graph(b"graph", &[b"--title", title, DEF, LINE]);
         args[1] = b"out.svg".to_vec();

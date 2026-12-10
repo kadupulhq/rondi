@@ -501,7 +501,7 @@ fn line_metrics_must_be_sensible() {
 #[test]
 fn invisible_and_merged_characters_are_not_drawn() {
     let face = Face::from_bytes(sample_font(), 0).unwrap();
-    let shaped = face.shape_text("0\u{200b}0\u{301} 0", 12.0);
+    let shaped = face.shape_own("0\u{200b}0\u{301} 0", 12.0);
     let drawn: Vec<bool> = shaped.iter().map(|shaped| shaped.drawn).collect();
     let advances: Vec<f64> = shaped.iter().map(|shaped| shaped.advance).collect();
     assert_eq!(drawn, [true, false, true, false, true, true], "{shaped:?}");
@@ -521,7 +521,7 @@ fn invisible_and_merged_characters_are_not_drawn() {
     assert_eq!(face.glyph_outline(1, 12.0), face.outline('0', 12.0));
     // A base with two marks the face lacks keeps all three glyphs in the
     // base's cluster; the marks get none of their own.
-    let marked = face.shape_text("0\u{301}\u{302}", 12.0);
+    let marked = face.shape_own("0\u{301}\u{302}", 12.0);
     assert_eq!(marked[0].glyphs.len(), 3, "{marked:?}");
     assert!(marked[1].glyphs.is_empty() && marked[2].glyphs.is_empty());
     assert_eq!(
@@ -764,4 +764,141 @@ fn held_faces_stay_within_the_hard_limit() {
         assert!(counted.entries.len() <= 3);
     }
     assert_eq!(held.len(), 3);
+}
+
+/// A character no face has.
+const NOBODY: char = '\u{10FFFF}';
+
+#[test]
+fn faces_say_which_characters_they_have() {
+    let face = Face::from_bytes(sample_font(), 0).unwrap();
+    assert!(face.has_glyph('0') && face.has_glyph(' '));
+    assert!(!face.has_glyph('a') && !face.has_glyph(NOBODY));
+    assert!(!Face::builtin().has_glyph('0'));
+}
+
+#[test]
+fn shaping_plans_take_each_character_from_its_source() {
+    use fallback::Class::{Box, Other, Own, Zero};
+    let sample = Face::from_bytes(sample_font(), 0).unwrap();
+    // The built-in face has nothing, so `0` comes from the other face.
+    let chars = ['0', NOBODY, '\u{200b}', '0'];
+    let classes = [Other(0), Box, Zero, Own];
+    let shaped =
+        Face::builtin().shape_planned(&chars, &classes, std::slice::from_ref(&sample), 8.0);
+    assert_eq!(shaped.len(), 4);
+    assert_eq!(shaped[0].source, Source::Fallback(sample));
+    // 500 of 1000 units at 8 points is 5.6 px, 6 whole.
+    assert_eq!(shaped[0].advance, 6.0);
+    assert!(shaped[0].drawn && !shaped[0].glyphs.is_empty());
+    // Boxes are measured, not drawn; format characters are nothing.
+    assert_eq!(shaped[1].source, Source::Box(NOBODY));
+    assert_eq!((shaped[1].advance, shaped[1].drawn), (20.0, false));
+    assert_eq!((shaped[2].advance, shaped[2].drawn), (0.0, false));
+    assert_eq!(shaped[3].source, Source::Own);
+    assert_eq!(shaped[3].advance, 7.0);
+}
+
+#[test]
+fn lines_reach_as_far_as_their_boxes_and_other_faces() {
+    let sample = Face::from_bytes(sample_font(), 0).unwrap();
+    let sources = [
+        Source::Own,
+        Source::Box('\u{65e5}'),
+        Source::Fallback(sample),
+    ];
+    let shaped: Vec<Shaped> = sources
+        .into_iter()
+        .map(|source| Shaped {
+            advance: 1.0,
+            drawn: true,
+            glyphs: Vec::new(),
+            source,
+        })
+        .collect();
+    assert_eq!(reach(&shaped[..1], 8.0), Reach::default());
+    // A line with a box reaches 14 px up and 5 down at 8 points.
+    assert_eq!(
+        reach(&shaped[..2], 8.0),
+        Reach {
+            ascent: 14.0,
+            descent: 5.0
+        }
+    );
+    // The sample face is 800 up and 200 down in 1000 units: 8.9 and 2.2 px
+    // at 8 points, rounded up.
+    let both = reach(&shaped, 8.0);
+    assert_eq!((both.ascent, both.descent), (14.0, 5.0));
+    assert_eq!(
+        reach(&shaped[2..], 8.0),
+        Reach {
+            ascent: 9.0,
+            descent: 3.0
+        }
+    );
+}
+
+#[test]
+fn text_is_measured_as_lines() {
+    let face = Face::builtin();
+    // One cell is 7 px and a line 14 px at 8 points.
+    assert_eq!(face.block("", 8.0, 0.0, 0.0), (0.0, 14.0));
+    assert_eq!(face.block("AB", 8.0, 0.0, 0.0), (14.0, 14.0));
+    assert_eq!(face.block("AB\nC", 8.0, 0.0, 0.0), (14.0, 28.0));
+    assert_eq!(face.block("AB\nC\n", 8.0, 0.0, 0.0), (14.0, 42.0));
+    assert_eq!(face.block("A\r\nBBB\u{2029}", 8.0, 0.0, 0.0), (21.0, 42.0));
+    // Tabs stop within their own line.
+    assert_eq!(face.block("A\tB\nC", 8.0, 56.0, 16.0), (63.0, 28.0));
+}
+
+#[test]
+fn a_missing_character_is_a_box_where_the_model_applies() {
+    let face = Face::from_bytes(sample_font(), 0).unwrap();
+    let text = format!("00{NOBODY}0");
+    let shaped = face.shape_text(&text, 8.0);
+    assert_eq!(shaped.len(), 4);
+    if FALLBACK_MODELLED {
+        assert_eq!(shaped[2].source, Source::Box(NOBODY));
+        assert_eq!(shaped[2].advance, 20.0);
+        let (_, height) = face.block(&text, 8.0, 0.0, 0.0);
+        // The face is 9 up and 3 down at 8 points; the box is taller.
+        assert_eq!(height, 19.0);
+    } else {
+        assert!(shaped.iter().all(|one| one.source == Source::Own));
+    }
+    // Text the face has entirely is shaped as the face does.
+    assert_eq!(face.shape_text("00 0", 8.0), face.shape_own("00 0", 8.0));
+}
+
+#[cfg(unix)]
+#[test]
+fn fallback_faces_are_tried_upright_and_regular_first() {
+    use discover::{FaceInfo, FaceSlant};
+    let face = |index, weight, slant| FaceInfo {
+        index,
+        families: vec!["Test".to_owned()],
+        primary: Some("Test".to_owned()),
+        weight,
+        width: 5,
+        slant,
+    };
+    let entry = |file, info| select::Entry { file, info };
+    let files = vec![
+        PathBuf::from("a-bold"),
+        PathBuf::from("b"),
+        PathBuf::from("c-italic"),
+    ];
+    let faces = vec![
+        entry(0, face(0, 700, FaceSlant::Upright)),
+        entry(2, face(0, 400, FaceSlant::Italic)),
+        entry(1, face(1, 400, FaceSlant::Upright)),
+        entry(1, face(0, 300, FaceSlant::Upright)),
+    ];
+    let index = select::Index::new(select::Platform::Linux, files, faces);
+    let order = fallback_order(&index);
+    let names: Vec<(&str, u32)> = order
+        .iter()
+        .map(|(path, face)| (path.to_str().unwrap(), *face))
+        .collect();
+    assert_eq!(names, [("b", 1), ("b", 0), ("a-bold", 0), ("c-italic", 0)]);
 }

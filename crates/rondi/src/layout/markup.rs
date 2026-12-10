@@ -14,7 +14,10 @@ pub use parses::{Held, parses, parses_arg};
 
 use super::colors;
 use crate::ArgText;
-use crate::font::{Description, Face, PIXELS_PER_POINT, Script, Slant, select};
+use crate::font::{
+    Description, Face, Lean, PIXELS_PER_POINT, Reach, Script, Slant, Source, alone_reach,
+    follows_feed, italic_extra, paragraph_edges, reach, select, split_lines,
+};
 
 /// Markup units in one point of size or one pixel of rise.
 const UNITS: f64 = 1024.0;
@@ -64,6 +67,17 @@ pub struct Run {
     pub size: f64,
     /// Pixels the run's baseline lies above the line's.
     pub rise: f64,
+    /// How far the run's boxes and characters from other faces reach
+    /// beyond its own face (SV-141).
+    pub reach: Reach,
+    /// Whether the run holds nothing but boxes, which reach as the boxes
+    /// do and not as the face's line (SV-141).
+    pub boxes_only: bool,
+    /// Whether the run starts the whole text, where a mark with no base
+    /// has room (SV-141).
+    pub lead: bool,
+    /// How the run is slanted, which widens its boxes (SV-141).
+    pub lean: Lean,
     /// The `foreground` colour, when the markup names one.
     pub color: Option<[u8; 3]>,
     /// The opacity the markup gives, from 0 to 1, when it gives one.
@@ -132,6 +146,15 @@ pub struct Line {
     pub ascent: f64,
     /// Whole pixels from the top of the line to its bottom.
     pub height: f64,
+    /// The height of this line alone: `height` for one line, and for a
+    /// text with line breaks the first line's, `height` being all of them.
+    pub own_height: f64,
+    /// The width of this line alone, as `own_height` is its height.
+    pub own_width: f64,
+    /// Whether a line feed ends the line before this one.
+    pub feed: bool,
+    /// The lines after the first, each laid out on its own (SV-141).
+    pub rest: Vec<Line>,
 }
 
 /// How a tag changes the size or the baseline.
@@ -183,12 +206,77 @@ pub fn markup_text(markup: &str) -> String {
 /// to the next multiple of `tab` pixels from the start of the line that
 /// lies beyond `skip` (GR-64).
 pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
+    let mut first = true;
+    let mut lines = by_lines(spans(markup)).into_iter().map(|(feed, spans)| {
+        let mut line = one_line(spans, base, tab, skip, std::mem::take(&mut first));
+        line.feed = feed;
+        line
+    });
+    let mut block = lines
+        .next()
+        .unwrap_or_else(|| one_line(Vec::new(), base, tab, skip, true));
+    // Compatibility: a text with line breaks is as wide as its widest line
+    // and as tall as all of them; its lines are drawn one under the other,
+    // each starting at the text's left edge.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-141.
+    block.own_height = block.height;
+    block.own_width = block.width;
+    for next in lines {
+        block.width = block.width.max(next.width);
+        block.height += next.height;
+        block.rest.push(next);
+    }
+    block
+}
+
+/// `spans` cut into the lines of their text (SV-141).
+fn by_lines(spans: Vec<Span>) -> Vec<(bool, Vec<Span>)> {
+    let text: String = spans.iter().map(|span| span.text.as_str()).collect();
+    let ranges = split_lines(&text);
+    if matches!(ranges.as_slice(), [only] if *only == (0..text.len())) {
+        return vec![(false, spans)];
+    }
+    ranges
+        .into_iter()
+        .map(|range| {
+            let feed = follows_feed(&text, range.start);
+            let mut from = 0;
+            let mut line = Vec::new();
+            for span in &spans {
+                let (start, end) = (from, from + span.text.len());
+                from = end;
+                let (start, end) = (start.max(range.start), end.min(range.end));
+                if start < end {
+                    line.push(Span {
+                        text: text[start..end].to_owned(),
+                        style: span.style.clone(),
+                    });
+                }
+            }
+            (feed, line)
+        })
+        .collect()
+}
+
+impl Line {
+    /// The left edge of this line and of each of the lines after it when
+    /// the text is centred on `middle` (SV-141).
+    pub fn edges(&self, middle: f64) -> Vec<f64> {
+        let widths: Vec<(f64, bool)> = std::iter::once((self.own_width, false))
+            .chain(self.rest.iter().map(|line| (line.width, line.feed)))
+            .collect();
+        paragraph_edges(&widths, middle)
+    }
+}
+
+/// One line of text laid out (SV-136).
+fn one_line(spans: Vec<Span>, base: &Base<'_>, tab: f64, skip: f64, first_line: bool) -> Line {
     let mut runs: Vec<Run> = Vec::new();
     let mut pen = 0.0_f64;
     let mut scripts: HashMap<usize, (f64, f64)> = HashMap::new();
     // Whether the markup holds no character at all, not even a tab.
     let mut blank = true;
-    for span in spans(markup) {
+    for span in spans {
         blank &= span.text.is_empty();
         let previous = runs.last().map(|run| (run.face.clone(), run.size));
         let (size, rise) = resolve(
@@ -201,6 +289,17 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
             base.face.clone()
         } else {
             select(&base.font.merged(&span.style.font))
+        };
+        // A face that is italic by itself does not widen its boxes.
+        let slanted = span
+            .style
+            .font
+            .slant
+            .is_some_and(|slant| slant != Slant::Upright);
+        let lean = match (slanted, span.style.font.weight) {
+            (false, _) => Lean::None,
+            (true, Some(weight)) if weight >= 550 => Lean::BoldItalic,
+            (true, _) => Lean::Italic,
         };
         // A line under or through the span runs on over its tabs.
         let (first, mut covered) = (runs.len(), pen);
@@ -217,15 +316,31 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
             if part.is_empty() {
                 continue;
             }
-            let width: f64 = face
-                .advances_text(&ArgText::drawn_pieces(part), size)
+            let lead = first_line && index == 0 && runs.is_empty() && pen == 0.0;
+            let drawn = ArgText::drawn_pieces(part);
+            let shaped = if lead {
+                face.shape_lead(&drawn, size)
+            } else {
+                face.shape_text(&drawn, size)
+            };
+            let alone = alone_reach(&shaped, size);
+            let wider: f64 = shaped
                 .iter()
+                .filter_map(|one| match one.source {
+                    Source::Box(ch) => Some(italic_extra(ch, size, lean)),
+                    _ => None,
+                })
                 .sum();
+            let width: f64 = shaped.iter().map(|one| one.advance).sum::<f64>() + wider;
             runs.push(Run {
                 text: part.to_owned(),
                 face: face.clone(),
                 size,
                 rise,
+                reach: alone.unwrap_or_else(|| reach(&shaped, size)),
+                boxes_only: alone.is_some(),
+                lead,
+                lean,
                 color: span.style.color,
                 alpha: span.style.alpha,
                 left: pen,
@@ -251,23 +366,51 @@ pub fn line(markup: &str, base: &Base<'_>, tab: f64, skip: f64) -> Line {
     // as an empty line of it.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-136,
     // SV-138.
-    let reach = |pick: fn(&Face, f64) -> f64, sign: f64| {
+    let span = |pick: &dyn Fn(&Run) -> f64, sign: f64| {
         runs.iter()
-            .map(|run| pick(&run.face, run.size) + sign * run.rise)
+            .map(|run| pick(run) + sign * run.rise)
             .reduce(f64::max)
     };
-    let ascent = reach(Face::ascent, 1.0).unwrap_or_else(|| base.face.ascent(base.size));
-    let descent =
-        reach(Face::descent, -1.0).map_or_else(|| base.face.descent(base.size), |low| low.max(0.0));
+    // A line of boxes alone is as tall as they are, without the face's line.
+    let only_boxes = !runs.is_empty() && runs.iter().all(|run| run.boxes_only);
+    let ascent = span(
+        &|run| {
+            let own = if only_boxes {
+                0.0
+            } else {
+                run.face.ascent(run.size)
+            };
+            own.max(run.reach.ascent)
+        },
+        1.0,
+    )
+    .unwrap_or_else(|| base.face.ascent(base.size));
+    let descent = span(
+        &|run| {
+            let own = if only_boxes {
+                0.0
+            } else {
+                run.face.descent(run.size)
+            };
+            own.max(run.reach.descent)
+        },
+        -1.0,
+    )
+    .map_or_else(|| base.face.descent(base.size), |low| low.max(0.0));
+    let height = if blank {
+        base.face.empty_line_height(base.size)
+    } else {
+        (ascent + descent).ceil()
+    };
     Line {
         order: order(&runs, base.zoom),
         width: pen,
         ascent,
-        height: if blank {
-            base.face.empty_line_height(base.size)
-        } else {
-            (ascent + descent).ceil()
-        },
+        height,
+        own_height: height,
+        own_width: pen,
+        feed: false,
+        rest: Vec::new(),
         runs,
     }
 }
@@ -802,6 +945,45 @@ mod tests {
             zoom: 1.0,
         };
         line(markup, &base, 40.0, 16.0)
+    }
+
+    #[test]
+    fn text_with_line_breaks_is_as_wide_as_a_line_and_as_tall_as_all() {
+        // Cells are 7 px and lines 14 px at 8 points.
+        let one = base_line("<span foreground=\"#f00\">AA</span>B");
+        assert_eq!((one.width, one.height), (21.0, 14.0));
+        let two = base_line("<span foreground=\"#f00\">AA</span>\r<u>BBBB</u>");
+        assert_eq!((two.width, two.height), (28.0, 28.0));
+        // The runs are those of the first line; the lines after it are
+        // laid out in `rest`, with their own width and place.
+        let texts: Vec<&str> = two.runs.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(texts, ["AA"]);
+        assert_eq!((two.own_width, two.rest.len()), (14.0, 1));
+        let later: Vec<&str> = two.rest[0]
+            .runs
+            .iter()
+            .map(|run| run.text.as_str())
+            .collect();
+        assert_eq!(later, ["BBBB"]);
+        assert!(!two.rest[0].feed);
+        // A line feed starts a paragraph, centred on its own widest line;
+        // a carriage return does not.
+        let feed = base_line("AA\nBBBB");
+        assert_eq!(feed.edges(50.0), [43.0, 36.0]);
+        assert_eq!(two.edges(50.0), [36.0, 36.0]);
+        // A feed or a carriage return at the end adds an empty line.
+        assert_eq!(base_line("AA\n").height, 28.0);
+        assert_eq!(base_line("AA\r\n").height, 28.0);
+        assert_eq!(base_line("A\nBB\nC").height, 42.0);
+        // A break inside a tag cuts the span in two.
+        assert_eq!(base_line("<u>A\nBBB</u>").width, 21.0);
+    }
+
+    #[test]
+    fn a_run_reaches_as_far_as_its_boxes() {
+        let line = base_line("AB");
+        assert_eq!(line.runs[0].reach, Reach::default());
+        assert_eq!(line.ascent, line.runs[0].face.ascent(8.0));
     }
 
     /// The style of a markup's first stretch of text.
