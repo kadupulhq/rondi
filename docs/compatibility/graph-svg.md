@@ -1080,11 +1080,18 @@ lines and labels for good (GR-24), and of several specs the last counts.
 A time the C library cannot make is left out and the step goes on: in
 `Pacific/Apia`, which had no 30 December 2011, day lines counted from
 the 29th miss only that day (macOS; glibc makes a time for every field
-value). Not settled: after a run of such times RRDtool on macOS ends
-some steps where Rondi goes on. Across that day it ends hour steps
-after 4 failed times (`HOUR:6`, not `HOUR:7`) and minute steps after
-more than 120 (`MINUTE:10`, not `MINUTE:12`), while `SECOND:300` goes on
-after 288; Rondi ends a step after 366. A label cut inside a character
+value). A run of such times ends an hour step at the fourth and a minute
+step at the 122nd, and no later line or label of that step is drawn,
+nor any minor line after the last time of a major step that ended so
+(`MINUTE:30:HOUR:1` draws no minor line after 23:00 on the 29th, and
+`MINUTE:1:YEAR:2147483647`, whose first major time is in a year that
+cannot be made, none at all);
+shorter runs are passed over (`HOUR:6` from 21:59:59 on the 29th draws
+nothing after the gap, `HOUR:7` and `MINUTE:12` go on, `MINUTE:11`
+ends; the same in `Pacific/Kiritimati`, which had no 31 December 1994).
+Whether 121 minute times end a step is not known, and no run of other
+units long enough to end a step was found; Rondi ends those after 366.
+A label cut inside a character
 of several bytes differs from RRDtool's.
 
 *Counts that do not end.* A count of 0 or less, and an LPR of the
@@ -1092,8 +1099,8 @@ smallest 64-bit number, never finish in RRDtool with SVG output. Rondi
 draws no lines or labels for such a step and finishes. A count so large
 that the field leaves the range of the C library ends the step at once
 on both (`YEAR:2147483647`, `MONTH:2147483647`), except that
-`WEEK:2147483647` does not finish in RRDtool on Linux; Rondi ends that
-step too.
+`WEEK:2147483647` does not finish in RRDtool on Linux, nor
+`DAY:2147483647` on macOS; Rondi ends those steps too.
 
 *Platform.* The times are those of the host's C library (`mktime`,
 `localtime`, `timegm`), so the zone rules and the treatment of a wall

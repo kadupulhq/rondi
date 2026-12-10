@@ -166,9 +166,19 @@ const ROWS: &[Row] = {
 /// The label format of the week row, which `--week-fmt` replaces.
 const WEEK_FORMAT: &str = "Week %V";
 
-/// The most times of a step that the C library may fail to make before
-/// the step ends.
-const MOST_FAILED_TIMES: u32 = 366;
+/// How many times in a row the C library may fail to make before the step
+/// ends.
+// Compatibility: an hour step ends at the fourth failed time in a row and
+// a minute step at the 122nd; 120 in a row are passed over. No run of
+// other units long enough to end a step was found.
+// Provenance: black-box; docs/compatibility/graph-svg.md SV-139.
+const fn failed_times_that_end(unit: Unit) -> u32 {
+    match unit {
+        Unit::Hour => 4,
+        Unit::Minute => 122,
+        _ => 366,
+    }
+}
 
 /// The room of an x label in bytes.
 const X_LABEL_ROOM: usize = 99;
@@ -198,6 +208,14 @@ fn first_weekday() -> i32 {
 #[derive(Clone, Copy)]
 struct Calendar {
     utc: bool,
+}
+
+/// The times of a step between two times.
+struct Walk {
+    times: Vec<i64>,
+    /// The last time made, when the step ended on times that the C library
+    /// could not make.
+    cut: Option<i64>,
 }
 
 impl Calendar {
@@ -247,14 +265,20 @@ impl Calendar {
     // months and years keep the offset from UTC they began with and fall
     // an hour before or after midnight.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-101.
-    fn times(self, (unit, count): Step, from: i64, to: i64, closed: bool) -> Vec<i64> {
+    fn times(self, step: Step, from: i64, to: i64, closed: bool) -> Vec<i64> {
+        self.walk(step, from, to, closed).times
+    }
+
+    /// The times of `step` as [`Self::times`] gives them, and how the step
+    /// ended.
+    fn walk(self, (unit, count): Step, from: i64, to: i64, closed: bool) -> Walk {
         let mut times = Vec::new();
         // A count below 1 is never finished by RRDtool (SV-139).
         if count < 1 {
-            return times;
+            return Walk { times, cut: None };
         }
         let Some(mut tm) = self.fields(from) else {
-            return times;
+            return Walk { times, cut: None };
         };
         if unit != Unit::Second {
             tm.tm_sec = 0;
@@ -286,18 +310,25 @@ impl Calendar {
         loop {
             let time = self.time(&mut tm);
             // Compatibility: a time the C library cannot make, such as a
-            // day that the zone skipped, is left out and the step goes on.
+            // day that the zone skipped, is left out and the step goes on
+            // unless too many follow one another.
             // Provenance: black-box; docs/compatibility/graph-svg.md SV-139.
             let failed = time == -1;
-            if failed {
-                failures += 1;
-            }
+            failures = if failed { failures + 1 } else { 0 };
             // A time before the one before it is a field that wrapped
-            // around, and a run of failures a field out of range.
-            if failures > MOST_FAILED_TIMES
-                || (!failed && (time <= before || time > to || (time == to && !closed)))
-            {
-                return times;
+            // around.
+            // Compatibility: a step whose first time cannot be made ends at
+            // once (`YEAR:1700` from 2001).
+            // Provenance: black-box; docs/compatibility/graph-svg.md SV-139.
+            let no_first = failed && before == i64::MIN;
+            if no_first || failures >= failed_times_that_end(unit) {
+                return Walk {
+                    times,
+                    cut: Some(before),
+                };
+            }
+            if !failed && (time <= before || time > to || (time == to && !closed)) {
+                return Walk { times, cut: None };
             }
             if !failed {
                 if time >= from {
@@ -382,10 +413,14 @@ pub(crate) fn x_grid(axis: &XAxis<'_>) -> XGrid {
     // Compatibility: a line at the end time is not drawn, and a minor line
     // at the time of a major line is left out.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-101.
-    let major = calendar.times(spec.major, start, end, false);
+    // Compatibility: where the major step ended on times that the C library
+    // could not make, no minor line after its last time is drawn.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-139.
+    let Walk { times: major, cut } = calendar.walk(spec.major, start, end, false);
     let minor = calendar
         .times(spec.minor, start, end, false)
         .into_iter()
+        .take_while(|&time| cut.is_none_or(|last| time <= last))
         .filter(|time| major.binary_search(time).is_err())
         .collect();
     // Compatibility: a label is centred half its precision after its time,
