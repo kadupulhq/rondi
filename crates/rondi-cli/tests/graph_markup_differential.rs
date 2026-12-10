@@ -255,7 +255,9 @@ fn other_texts_that_do_not_parse_are_the_text_laid_out_before_them() {
         &["COMMENT:a<!-- x > y -->z<?pi > ?>b", LINE],
         &["COMMENT:p<![CDATA[a<b>]]>q<!DOCTYPE d>r", LINE],
         &["COMMENT:<![CDATA[a]]>", LINE],
-        &["COMMENT:<span font=\"a>b\">x</span>&# 65;&#+66;", LINE],
+        // `lang`, since an unknown font name selects a face that depends
+        // on the fonts of the host.
+        &["COMMENT:<span lang=\"a>b\">x</span>&# 65;&#+66;", LINE],
         &["COMMENT:Hello", "COMMENT:<!x>q"],
         // Entities in an attribute value are read before the value.
         &[
