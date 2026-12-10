@@ -144,7 +144,7 @@ directory as `<dir>`.
 | `legend` | legend placement: markers, alignment, spacing, wrapping, direction, position |
 | `scale` | `value_min`/`value_max` under autoscale and the scaling options |
 | `fit` | the fitted legend and frame rules of GR-60 to GR-66 at several font sizes, and random combinations from a fixed seed |
-| `range` | the value range rules of GR-70 to GR-73 found by black-box probes |
+| `range` | the value range rules of GR-70 to GR-74 found by black-box probes |
 | `up` | `\u` lines after and between other lines at several legend sizes (GR-66) |
 | `upmix` | runs of `\u` lines at the start and the end of a legend, and `\u` with `\s`, at whole and fractional line heights (GR-66) |
 | `prep` | data preparation: fetch steps, reduction, CDEF windows, the export grid, VDEF windows and SHIFT (GR-47 to GR-49) |
@@ -1705,6 +1705,80 @@ instead of sensible values, the bounds move out to whole multiples of
 step·factor. With data -70..60, `-y 2:1` and `-y 0.5:4` give a maximum of
 58 and `-y 1:1 -u 3` gives 57 (`scale-189` to `-191`, `range-017` to
 `-019`).
+
+**GR-74** (bb; compat). The rows the automatic range reads at the end of
+the graph. Let *p* = (`end` - `start`) / `width` be the seconds one pixel
+column spans. Column *c* (0 to `width` - 1) starts at `start` + *p*·*c* and
+reads the row whose interval holds that second, with a column that starts
+exactly where a row ends belonging to the row after it. The last column
+starts at `end` - *p*, so the range takes in every row that begins at or
+before that second. Rondi read the row that ends there instead, which
+leaves out one row when the last column starts less than a second after
+a row's end, and so differed in `value_min` and `value_max` and in every y.
+The first column is unchanged: the fetch holds no row that ends at or
+before `start`, so a graph reads from the first row ending after it.
+
+Probes, rows 60 s long ending at multiples of 60, `start` 1000000082 (the
+last row each side takes in):
+
+| `end` | width | last column starts | RRDtool | Rondi before |
+| --- | --- | --- | --- | --- |
+| 1000000141 | 60 | 1000000140.02 | 1000000200 | 1000000140 only |
+| 1000000201 | 60 | 1000000199.02 | 1000000200 | 1000000200 |
+| 1000000202 | 60 | 1000000200.00 | 1000000260 | 1000000200 |
+| 1000000263 | 60 | 1000000259.98 | 1000000260 | 1000000260 |
+| 1000000264 | 60 | 1000000260.97 | 1000000320 | 1000000260 |
+| 1000000143 | 20 | 1000000139.95 | 1000000140 only | 1000000140 only |
+| 1000000144 | 20 | 1000000140.90 | 1000000200 | 1000000140 only |
+| 1000000206 | 20 | 1000000199.80 | 1000000200 | 1000000200 |
+| 1000000207 | 20 | 1000000200.75 | 1000000260 | 1000000200 |
+| 1000000261 | 120 | 1000000259.51 | 1000000260 | 1000000260 |
+| 1000000262 | 120 | 1000000260.50 | 1000000320 | 1000000260 |
+
+Probed and unchanged by the rule's form: pixels of under a second to over
+a minute, starts and ends on and off row ends, one and several RRAs,
+`--step` and the DEF's `step=`, `reduce=`, `start=` and `end=`, LINE, AREA
+and STACK, CDEF and VDEF values, `--slope-mode`, `--logarithmic`,
+`--alt-autoscale` with `-min` and `-max`, limits with and without
+`--rigid` and `--allow-shrink`, `--base 1024` and `--full-size-mode`.
+Every row between the first and the last is read whichever the pixel width,
+so a single spike row shows in the range at 100 s to a pixel and at 2 s.
+The drawing already read its columns this way (SV-100: column *k* shows
+the row holding `floor(start + (k + 1)·span / width) + 1` in the closed
+form of the lookup); only the value range did not. The drawing and the
+range now share `Graph::value_at_column`.
+
+Counts. One-off measurements from scripts that are not in the repository,
+on macOS against RRDtool 1.11.0: of 1500 random `graphv` commands 1483
+agreed before the rule and 1498 after, and of 2000 weighted to starts and
+ends on row ends 1940 before and 1997 after; none that agreed before
+differs. A second, independent measurement took 3600 `graphv` commands on macOS
+(75 fixed, 0 regressed), 1200 on Linux (24 fixed, 0 regressed), a boundary
+sweep of 15,192 comparisons that all equal RRDtool where main differed in
+314, and 500 Linux SVG documents with glyph outlines stripped (6 fixed, 0
+regressed).
+
+What still differs, none of it touched by this rule and all of it on main
+too. The figures depend on the probed file, which is not in the
+repository, and the conditions were not examined:
+
+- `--alt-autoscale-min` together with `--alt-autoscale-max` gives a
+  different `value_max` (the largest class): `graphv /dev/null --start
+  1000000082 --end 1000000802 -w 60 --alt-autoscale-min
+  --alt-autoscale-max DEF:a=f.rrd:v:AVERAGE LINE1:a#f00` over 60 s rows
+  gave 687.92 in RRDtool and 746.71 in Rondi on one file and 1200.5
+  against 1304.5 on another (RRDtool matches `--alt-autoscale-min`
+  alone).
+- A DEF `step=` over some windows: Rondi fails with `ERROR: SANITY CHECK:
+  ... rows cannot be reduced by ...` where RRDtool draws. Which windows
+  is not settled: over 60 s rows it was seen with `step=1000` on one file
+  and not on others, and with `--start 1004352332 --end 1004352375 -w 25`
+  and `step=240`, where an end of 1004352600 agrees. A `step=` of 100000
+  fails in both with the same text.
+- `--logarithmic --rigid --allow-shrink`: the minimum, and on some files
+  the maximum, differs.
+- `-l -100` over data from 0 to 1200: the minimum is -200 in RRDtool and
+  -100 in Rondi.
 
 ## 11. Output
 

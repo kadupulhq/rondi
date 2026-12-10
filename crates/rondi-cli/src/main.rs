@@ -1693,7 +1693,7 @@ fn scale_values(im: &rondi::graph::Graph, width: i64) -> rondi::layout::Scale {
         for (run, time) in column_times(im.start, im.end, columns).enumerate() {
             let mut value = match element.source.map(|source| &im.elements[source]) {
                 Some(source) if source.kind == Kind::Vdef => source.vdef.value,
-                Some(_) => im.value_at(element.source.unwrap_or_default(), time),
+                Some(_) => im.value_at_column(element.source.unwrap_or_default(), time),
                 None => element.value,
             };
             if element.stack {

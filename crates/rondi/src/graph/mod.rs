@@ -472,6 +472,18 @@ impl Graph {
         }
     }
 
+    /// The value the variable of element `index` has in the pixel column
+    /// that starts at whole second `second`, as the value range reads it.
+    pub fn value_at_column(&self, index: usize, second: i64) -> f64 {
+        // Compatibility: rows are closed at their start and open at their
+        // end for this lookup, so a column starting exactly where a row
+        // ends reads the row after it. The last column starts one pixel
+        // width before the graph's end and so reads the row holding that
+        // second, which `value_at` would leave to the row before.
+        // Provenance: black-box; docs/compatibility/graph.md GR-74.
+        self.value_at(index, second.saturating_add(1))
+    }
+
     /// The grid shared by the series of the elements `sources` (GR-48).
     pub fn grid(&self, sources: &[usize]) -> Result<Grid, StoreError> {
         data::grid(self, sources.iter().map(|&index| &self.elements[index]))
@@ -516,6 +528,56 @@ mod tests {
         assert_eq!(unaligned.at(120), 1.0);
         assert_eq!(unaligned.at(130), 2.0);
         assert!(unaligned.at(131).is_nan());
+    }
+
+    #[test]
+    fn a_column_starting_where_a_row_ends_reads_the_next_row() {
+        let mut graph = Graph::new(100, 160, 20);
+        graph.elements.push(Element {
+            kind: Kind::Def,
+            series: Series {
+                start: 100,
+                step: 20,
+                values: vec![1.0, 2.0, 3.0, 4.0],
+                beyond: 0.0,
+            },
+            ..Element::default()
+        });
+        // Rows end at 120, 140, 160 and 180.
+        assert_eq!(graph.value_at(0, 140), 2.0);
+        assert_eq!(graph.value_at_column(0, 140), 3.0);
+        assert_eq!(graph.value_at_column(0, 139), 2.0);
+        // The first column, which starts at the series' start, reads its
+        // first row, and a column past the last row reads nothing.
+        assert_eq!(graph.value_at_column(0, 100), 1.0);
+        assert!(graph.value_at_column(0, 180).is_nan());
+        assert!(graph.value_at_column(0, i64::MAX).is_nan());
+        // A second before the series is unknown, and so is the one whose
+        // next second is the series' start.
+        assert!(graph.value_at_column(0, -5).is_nan());
+        assert!(graph.value_at_column(0, 99).is_nan());
+        assert_eq!(graph.value_at_column(0, 100), 1.0);
+    }
+
+    #[test]
+    fn a_one_second_series_is_read_a_second_later() {
+        let mut graph = Graph::new(10, 14, 1);
+        graph.elements.push(Element {
+            kind: Kind::Def,
+            series: Series {
+                start: 10,
+                step: 1,
+                values: vec![1.0, 2.0, 3.0, 4.0],
+                beyond: 0.0,
+            },
+            ..Element::default()
+        });
+        // Rows end at 11, 12, 13 and 14: a column starting at a row's end
+        // reads the next row.
+        assert_eq!(graph.value_at_column(0, 10), 1.0);
+        assert_eq!(graph.value_at_column(0, 11), 2.0);
+        assert_eq!(graph.value_at_column(0, 13), 4.0);
+        assert!(graph.value_at_column(0, 14).is_nan());
     }
 
     #[test]
