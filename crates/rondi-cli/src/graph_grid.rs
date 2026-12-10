@@ -108,6 +108,8 @@ const YEAR: i64 = 365 * DAY;
 // Compatibility: the automatic x grid is the last row that the seconds per
 // pixel and the span of the graph both reach.
 // Provenance: black-box; docs/compatibility/graph-svg.md SV-101.
+// One row to a line, so that the table reads as one.
+#[rustfmt::skip]
 const ROWS: &[Row] = {
     use Unit::{Day, Hour, Minute, Month, Second, Week};
     const CLOCK: &str = "%H:%M:%S";
@@ -142,99 +144,22 @@ const ROWS: &[Row] = {
         row(1800.0, (Hour, 12), (Day, 1), (Day, 2), DAY, "%a %d %b"),
         row(2400.0, (Hour, 12), (Day, 1), (Day, 2), DAY, "%d %b"),
         row(3600.0, (Day, 1), (Week, 1), (Week, 1), WEEK, WEEK_FORMAT),
-        row(
-            12_000.0,
-            (Day, 1),
-            (Month, 1),
-            (Month, 1),
-            MONTH,
-            LONG_MONTH,
-        ),
-        row(
-            18_000.0,
-            (Day, 2),
-            (Month, 1),
-            (Month, 1),
-            MONTH,
-            LONG_MONTH,
-        ),
-        row(
-            23_000.0,
-            (Week, 1),
-            (Month, 1),
-            (Month, 1),
-            MONTH,
-            MONTH_YEAR,
-        ),
-        row(
-            32_000.0,
-            (Week, 1),
-            (Month, 1),
-            (Month, 1),
-            MONTH,
-            SHORT_MONTH,
-        ),
-        row(
-            42_000.0,
-            (Week, 1),
-            (Month, 1),
-            (Month, 2),
-            MONTH,
-            LONG_MONTH,
-        ),
-        row(
-            52_000.0,
-            (Week, 1),
-            (Month, 1),
-            (Month, 2),
-            MONTH,
-            MONTH_YEAR,
-        ),
-        row(
-            78_000.0,
-            (Week, 1),
-            (Month, 1),
-            (Month, 2),
-            MONTH,
-            SHORT_MONTH,
-        ),
-        row(
-            84_000.0,
-            (Week, 2),
-            (Month, 1),
-            (Month, 3),
-            MONTH,
-            LONG_MONTH,
-        ),
-        row(
-            94_000.0,
-            (Week, 2),
-            (Month, 1),
-            (Month, 3),
-            MONTH,
-            MONTH_YEAR,
-        ),
-        row(
-            120_000.0,
-            (Week, 2),
-            (Month, 1),
-            (Month, 3),
-            MONTH,
-            SHORT_MONTH,
-        ),
+        row(12_000.0, (Day, 1), (Month, 1), (Month, 1), MONTH, LONG_MONTH),
+        row(18_000.0, (Day, 2), (Month, 1), (Month, 1), MONTH, LONG_MONTH),
+        row(23_000.0, (Week, 1), (Month, 1), (Month, 1), MONTH, MONTH_YEAR),
+        row(32_000.0, (Week, 1), (Month, 1), (Month, 1), MONTH, SHORT_MONTH),
+        row(42_000.0, (Week, 1), (Month, 1), (Month, 2), MONTH, LONG_MONTH),
+        row(52_000.0, (Week, 1), (Month, 1), (Month, 2), MONTH, MONTH_YEAR),
+        row(78_000.0, (Week, 1), (Month, 1), (Month, 2), MONTH, SHORT_MONTH),
+        row(84_000.0, (Week, 2), (Month, 1), (Month, 3), MONTH, LONG_MONTH),
+        row(94_000.0, (Week, 2), (Month, 1), (Month, 3), MONTH, MONTH_YEAR),
+        row(120_000.0, (Week, 2), (Month, 1), (Month, 3), MONTH, SHORT_MONTH),
         row(130_000.0, (Month, 1), (Month, 2), (Month, 4), 0, DATE),
         row(142_000.0, (Month, 1), (Month, 3), (Month, 6), 0, DATE),
         row(220_000.0, (Month, 1), (Month, 6), (Month, 12), 0, DATE),
         row(400_000.0, (Month, 2), (Month, 12), (Month, 12), YEAR, "%Y"),
         row(800_000.0, (Month, 4), (Month, 12), (Month, 24), YEAR, "%Y"),
-        row(
-            2_000_000.0,
-            (Month, 6),
-            (Month, 12),
-            (Month, 24),
-            YEAR,
-            "'%y",
-        ),
+        row(2_000_000.0, (Month, 6), (Month, 12), (Month, 24), YEAR, "'%y"),
     ]
 };
 
