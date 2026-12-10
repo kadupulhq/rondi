@@ -167,9 +167,14 @@ fn a_title_line_feed_adds_a_line_1_6_times_the_title_size_below() {
 
 /// Where a character the faces lack is modelled (Linux), a box is one
 /// closed outline and four digit glyphs, in the position of its text.
+/// Which characters the faces lack depends on the host's fonts, so this
+/// runs only where they are the pinned image's.
 #[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_box_is_an_outline_and_four_digits_where_boxes_are_modelled() {
+    if std::env::var_os("RONDI_REQUIRE_ORACLE").is_none() {
+        return;
+    }
     let temp = setup();
     let document = svg(temp.path(), &[], "COMMENT:A\u{65e5}A");
     let outlines = document

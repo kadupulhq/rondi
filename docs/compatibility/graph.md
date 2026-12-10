@@ -2358,7 +2358,7 @@ their class; the expectation stays RRDtool's. They are summarized here.
 | `imgformat-005`, `-006`, `out-017`, `-018` | GR-93 | policy | refuses PDF, EPS |
 | `grid-dash-011`, `line-044`, `-045`, `hrule-027`, `-028`, `vrule-027`, `-028` | GR-24, GR-50, GR-54 | defect | no Cairo warning for zero or negative dashes |
 | `font-003`, `layout-049` (macOS); `font-019` (Linux) | GR-60 | defect | one font's metrics for every family |
-| `legend-030` | GR-60 | defect | CJK fallback metrics |
+| `legend-030` (macOS) | `graph-svg.md` SV-141 | defect | characters the face lacks are measured with its missing glyph on macOS, where RRDtool's fallback is the host's |
 | none | GR-114 | defect | `RRD_DEFAULT_FONT` is not read; no font name changes metrics or glyphs |
 | `layout-026` to `-028` (Linux) | GR-81 | defect | legend `coords` under `--zoom` |
 

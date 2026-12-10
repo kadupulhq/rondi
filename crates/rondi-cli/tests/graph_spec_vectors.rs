@@ -36,6 +36,7 @@ const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// Platform list of a divergence seen on every platform.
 const ALL: &[&str] = &[];
 const LINUX: &[&str] = &["linux-x86_64", "linux-aarch64"];
+const MACOS: &[&str] = &["macos"];
 
 /// Why Rondi differs from RRDtool on a vector.
 #[derive(Clone, Copy)]
@@ -143,9 +144,9 @@ const KNOWN_DIVERGENCES: &[Divergence] = &[
     ),
     div(
         "graph-legend-030",
-        ALL,
+        MACOS,
         DEFECT,
-        "GR-60: fallback font metrics",
+        "graph-svg.md SV-141: the host's fallback fonts on macOS",
     ),
 ];
 
@@ -177,7 +178,14 @@ fn platform_key() -> Option<&'static str> {
 /// Vectors whose sizes come from a face other than the built-in one's
 /// metrics: they can match only where the host's fonts are found and
 /// trusted.
-const HOST_FACES: &[&str] = &["graph-font-003", "graph-font-019", "graph-layout-049"];
+#[rustfmt::skip]
+const HOST_FACES: &[&str] = &[
+    "graph-font-003",
+    "graph-font-019",
+    "graph-layout-049",
+    // Characters the default face lacks come from the host's other faces.
+    "graph-legend-030",
+];
 
 /// Whether Rondi reads this host's fonts. Where the default face is missing
 /// or its font tree is not trusted (GitHub's hosted runners have a
