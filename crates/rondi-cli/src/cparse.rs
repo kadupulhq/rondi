@@ -24,6 +24,27 @@ pub(crate) fn atol(value: &str) -> i64 {
     i64::from(unsafe { libc::atol(value.as_ptr()) })
 }
 
+/// Appends one decimal digit to the number read so far.
+//
+// Compatibility: on aarch64 RRDtool's reader rounds the multiplication
+// and the addition once, which differs from two roundings once the number
+// has 16 digits or more: `1.9999999999999996` reads below 2 there and as
+// 2 on x86-64. `rondi::rrd_number` reads update values and RPN constants
+// with the same split.
+// Provenance: black-box; docs/compatibility/graph.md GR-70 (`-u
+// -1.9999999999999996 -y 1:1 -r --allow-shrink`, arm64 and amd64 oracles).
+fn accumulate(number: f64, digit: u8) -> f64 {
+    let digit = f64::from(digit - b'0');
+    #[cfg(target_arch = "aarch64")]
+    {
+        number.mul_add(10.0, digit)
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        number * 10.0 + digit
+    }
+}
+
 /// RRDtool's decimal string conversion. The second value is the end of the
 /// conversion; 0 means none, which also covers an out-of-range exponent.
 fn rrd_strtod(text: &[u8]) -> (f64, usize) {
@@ -48,7 +69,7 @@ fn rrd_strtod(text: &[u8]) -> (f64, usize) {
     let mut exponent = 0_i32;
     let mut digits = 0;
     while let Some(byte) = digit(position) {
-        number = number * 10.0 + f64::from(byte - b'0');
+        number = accumulate(number, *byte);
         position += 1;
         digits += 1;
     }
@@ -56,7 +77,7 @@ fn rrd_strtod(text: &[u8]) -> (f64, usize) {
         position += 1;
         let mut decimals = 0_i32;
         while let Some(byte) = digit(position) {
-            number = number * 10.0 + f64::from(byte - b'0');
+            number = accumulate(number, *byte);
             position += 1;
             digits += 1;
             decimals = decimals.wrapping_add(1);
@@ -191,6 +212,14 @@ mod tests {
     fn strtodbl_matches_rrd_strtod() {
         assert_eq!(rrd_strtodbl("1.5", None), Ok(1.5));
         assert_eq!(rrd_strtodbl("1e", None), Ok(1.0));
+        // A number of 17 digits rounds once per digit on x86-64 and once
+        // per fused step on aarch64.
+        let long = rrd_strtodbl("1.9999999999999996", None).unwrap();
+        if cfg!(target_arch = "aarch64") {
+            assert!(long < 2.0);
+        } else {
+            assert_eq!(long, 2.0);
+        }
         assert!(rrd_strtodbl("Infinity", None).unwrap().is_infinite());
         assert_eq!(
             rrd_strtodbl("abc", Some("option -l")),
