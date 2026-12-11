@@ -433,9 +433,9 @@ written. Without `--slope-mode` this shows only where two heights that
 differ are written alike (`svg-alty-137`, a line over a very large
 range).
 
-Gradient areas (SV-125) are cut from the polygon without the column in
-front of the graph and with every point; what RRDtool writes for them
-when that column is known is unsettled 23.
+Gradient areas (SV-125) are cut from the same outline, the column in
+front of the graph included, but from every point, not the written ones:
+the slopes of a ramp stay quads of their own.
 
 **SV-33** (bb; compat). `AREA`. One filled path per run of known values,
 enclosing the steps of SV-30 and the base line. For positive values over
@@ -1665,14 +1665,18 @@ position (`-195`). Gradient areas are cut from the resulting outline
 
 **SV-125** (bb; compat). Gradient quads. An `AREA` with a second color
 is drawn from the outline that the same `AREA` without the second color
-would have (SV-33, with the slopes of SV-32 under `--slope-mode` and the
-placement of SV-124 under `--logarithmic`). Let one closed subpath of
-that outline be the points *P*0, *P*1, …, *P*n−1 as written, and let
-*ref* be the y of *P*1, the first point after the start. The segments
-(*P*1, *P*2), …, (*P*n−2, *P*n−1) and then (*P*n−1, *P*0′), where *P*0′
-is *P*0 moved one pixel right, are taken in this order. Each segment
-from (*xa*, *ya*) to (*xb*, *yb*) with *xa* ≠ *xb* and *yb* ≠ *ref* is
-written as the fill
+would have (SV-33, with the column in front of the graph and the slopes of
+SV-32 under `--slope-mode` and the placement of SV-124 under
+`--logarithmic`), taken before the points are left out (SV-32). Let one
+closed subpath of that outline be the points *P*0, *P*1, …, *P*n−1, where
+a point that is exactly the point before it counts once and trailing
+points that return to *P*0 as written (SV-12) are not counted (points on
+the straight line back to *P*0 stay), and let *ref* be the y of *P*1, the
+first point after the start. The segments (*P*2, *P*3), …, (*P*n−2,
+*P*n−1) and then (*P*n−1, *P*0′), where *P*0′ is *P*0 moved one pixel
+right, are taken in this order. Each segment from (*xa*, *ya*) to (*xb*,
+*yb*) with *xa* ≠ *xb* and *yb* not written (SV-12) as *ref* is written
+as the fill
 
 ```
 M xa ref L xa yb L xb yb L xb ref Z M xa ref
@@ -1681,11 +1685,25 @@ M xa ref L xa yb L xb yb L xb ref Z M xa ref
 with its own gradient (SV-34) from x1 = *xa* to x2 = *xb*. With *c* =
 (*ya* + *yb*)/2 computed from the value positions before the rounding of
 SV-12, the gradient's y1 and y2 are *c* + *g* and *c* for *g* > 0, *ref*
-and *c* for *g* = 0, and *ref* and *ref* + *g* for *g* < 0. Each quad is
+and *c* for *g* = 0, and *ref* and *ref* + *g* for *g* < 0. The ends are
+written as computed, without the zoom, and under `--zoom` *z* every
+gradient carries `gradientTransform="matrix(z, 0, 0, z, 0, 0)"` (with *z*
+as SV-10 writes numbers); without `--zoom` it carries none. Each quad is
 an element of its own for the clip rule of SV-13: its own ink box decides
 whether it is written as is, not written (a quad wholly outside the clip
 rectangle, `svg-grad-207`, `-208`) or clipped, and consecutive quads that
 need the same clip rectangle share one clip group as SV-13 says.
+
+The segment (*P*1, *P*2) makes no quad. It runs along *ref* for values
+over a base at the bottom and for every run without a column in front of
+the graph, so only a run that starts with a slope from that column is
+affected: below the base, under `--slope-mode`, the slope from the
+column in front of the graph to the first column is not a quad (`AREA` of
+negated values, `--slope-mode`, 10 columns of values alternating between
+two heights: the first quad lies at x = 53 to 54, where the slope from 51
+to 52 would have made one at 51 to 52; the test
+`graph_gradient_area_differential` covers such areas over its own
+fixture).
 
 Consequences:
 
@@ -2621,17 +2639,66 @@ draws every text in the built-in face.
     left axis) with a format used as a `strftime` pattern, were not
     settled; the format `'<b>%.1lf</b>'` with `timestamp` draws bold
     `.1lf`.
-23. **Gradient areas under `--slope-mode` from the graph's start**
-    (SV-32, SV-125): when the column in front of the graph is known,
-    RRDtool's first quads differ from Rondi's by a pixel in x and in the
-    height they hang from (`AREA:x#f00#00f --slope-mode`: `M 52 70.214844
-    L 52 91.574219 L 53 …` against Rondi's `M 51 70.214844 L 51 81.054688
-    L 52 …`), and a level stretch starts at 52 where Rondi's starts at
-    53. Which points the quads are cut from there was not settled.
-    Gradient areas differ without `--slope-mode` too: over nearly flat
-    data RRDtool joins the quads of heights that are written alike
-    (4 gradients where Rondi writes 97), and under `--zoom` it writes
-    unscaled gradient ends with a `gradientTransform`.
+23. **Gradient areas** (SV-32, SV-125). Settled: under `--slope-mode`
+    the quads are cut from the outline that starts on the column in
+    front of the graph, without the points that return to its start and
+    without the first slope after that column (SV-125); a quad whose
+    height is written on the reference height is left out although the
+    heights differ before writing; under `--zoom` the gradient ends are
+    unscaled and the gradient has a `gradientTransform` (SV-125).
+    Measured with a generator of random `AREA:v#f00#00f` graphs (eleven
+    60 s fixtures: ramps, alternating, nearly flat, gaps, negative,
+    random; windows that start on and inside a row; widths 1 to 400;
+    `gradheight` 20, -10, 0 and default; `--slope-mode`, `--zoom`,
+    `--logarithmic`, `--rigid`, `-A`, `STACK` and a `LINE`), the number of
+    commands whose SVG paths, gradients and clip groups equal RRDtool's
+    before and after, 0 commands that were right before and are wrong
+    now: macOS arm64, 1499 commands, 1023 before, 1474 after; Linux
+    arm64 (image), 1000 commands, 672 before, 985 after; Linux x86-64
+    (image), the same 1000 commands, 672 before, 985 after. A second,
+    independent generator (1381 commands that RRDtool draws, zoom from
+    0.5 to 4, `--only-graph`, `--full-size-mode`) gave, for the gradient
+    definitions and gradient paths alone, 716 fixed, 651 unchanged and
+    equal, 14 still different and 0 regressed on macOS arm64 and on
+    Linux arm64, and 720, 653, 8 and 0 on Linux x86-64; the counts depend
+    on the generator.
+    **Open**, 15 of the 1000 Linux commands (25 of the 1499 on macOS), 13
+    of the 15 over the nearly flat fixture; the others are below:
+    - Neighbouring quads whose heights lie within a few float32 steps of
+      each other are joined into one quad by RRDtool, with *c* taken
+      from the ends of the joined stretch and, between stretches that
+      are not joined, from a slope between the neighbouring ends
+      instead of an upright step. What was probed: two columns beside
+      columns on the base, at heights over 5 to 200 pixels (690 pairs, y
+      from 71 to 270.5 at 256 px graph height): they join when the two
+      y values, taken as float32, differ by at most four float32 steps
+      of their size (about 1.2e-4 px near y 266, 6e-5 near 171 and 3e-5
+      near 71), which matches all 690. Longer stretches do not follow a
+      simple rule that was found: three columns that step by 0.74 of
+      that limit give one joined quad and one single, four give one
+      joined quad and two singles drawn between the neighbouring
+      points, and a stretch whose columns lie within about 1.4 limits of
+      each other joined seven columns. Rondi writes one quad per pixel
+      there (recorded before this change, not repeated: 4 gradients in RRDtool
+      against 97 in Rondi on
+      `rrdtool graph - --imgformat SVG --start 1000003300 --end 1000009300
+      -w 100 -h 200 DEF:x=flat2.rrd:v:AVERAGE AREA:x#f00#00f` over a file
+      of 60 s rows near 100.0002; the file is not in the repository).
+    - On aarch64 (macOS and Linux, not x86-64) RRDtool writes a gradient
+      end that is a tiny residue where Rondi writes 0, mostly at the top
+      of an autoscaled range (`y2="0.000000000000008882"`), with and
+      without `--slope-mode`; about half of the 14 above.
+    - With `--only-graph`, or `--rigid` and a lower limit above the
+      data, RRDtool leaves out quads that lie wholly outside the image
+      and Rondi writes them (19 gradients against 40 in one probe under
+      `--slope-mode`).
+    - `AREA:z#f00#00f --slope-mode` over a file whose first rows are 0
+      and whose graph starts in them differs in the plain area already
+      (the plain outline starts on the left edge where RRDtool's starts
+      at the first non-zero column), so it is not a gradient matter.
+    - `-A` with `--slope-mode` over `step.rrd` (a probe file): the grid
+      lines differ for the plain area too, so it is not a gradient
+      matter.
 24. (Settled: the value range at the graph's end follows GR-74 in
     `graph.md`; the last pixel column reads the row it starts in, so a
     graph whose end lies within a row takes in that row too. The exact
