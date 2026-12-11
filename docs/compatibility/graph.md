@@ -946,7 +946,9 @@ more than 128849018820 over 60 s rows) is used and printed as 2147483647:
 `step=1000000000000` gives `18446744071562067969 rows cannot be reduced by
 2147483647 `, as do `step=9223372036854775807`, 18446744073709551615 and
 100000000000000000000, a `step=` of digits that does not fit in 64 bits
-being read as the largest 64-bit number (this window and `d.rrd` below). The archive step does not matter: 300 s and 100 s archives
+being read as the largest 64-bit number (this window and `d.rrd` below). On
+x86-64 the same commands print `2147483648 rows cannot be reduced by
+-2147483648 ` (amd64 oracle, `step=` from 128849018880 up, five windows). The archive step does not matter: 300 s and 100 s archives
 with *f* of 4 and 8 behave the same. Fixture `d.rrd`: 60 s rows
 (`rrdtool create d.rrd --start 1004350000 --step 60 DS:v0:GAUGE:120:U:U
 RRA:AVERAGE:0.5:1:200`, then `rrdtool update d.rrd <t>:<v> ...` with
