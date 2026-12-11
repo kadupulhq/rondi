@@ -933,6 +933,47 @@ trailing space and an empty line), where *n* is
 (floor(*e*/new step) − ceil(*s*/new step))·new step / *a* for the
 fetched start *s* and end *e*, printed as an unsigned 64-bit number
 (`prep-015`, `-016`; GR-32).
+The count is checked as a number of rows per bucket: it fails only when
+the unsigned count is not a multiple of *f*. A window with no whole new
+step gives -*f* and so 2^64 - *f*, which a power of two divides, so for *f*
+of 4, 8, 16, 32 and 64 the DEF does not fail. It is then one unknown
+bucket, ending at the first multiple of the new step after the window's
+end (`graphv` draws it with the range 0..1 and `PRINT` of a VDEF gives
+`nan`; `xport` has one row, stamped there, with `NaN`). Factors that are not powers of two (3, 5, 6, 10, 17, 48, 1440) fail as
+before, the text unchanged; a factor of 2 failed in no probe (the table
+shows `step=120` drawing). A factor above 2147483647 (a `step=` of
+more than 128849018820 over 60 s rows) is used and printed as 2147483647:
+`step=1000000000000` gives `18446744071562067969 rows cannot be reduced by
+2147483647 `, as do `step=9223372036854775807`, 18446744073709551615 and
+100000000000000000000, a `step=` of digits that does not fit in 64 bits
+being read as the largest 64-bit number (this window and `d.rrd` below). On
+x86-64 the same commands print `2147483648 rows cannot be reduced by
+-2147483648 ` (amd64 oracle, `step=` from 128849018880 up, five windows). The archive step does not matter: 300 s and 100 s archives
+with *f* of 4 and 8 behave the same. Fixture `d.rrd`: 60 s rows
+(`rrdtool create d.rrd --start 1004350000 --step 60 DS:v0:GAUGE:120:U:U
+RRA:AVERAGE:0.5:1:200`, then `rrdtool update d.rrd <t>:<v> ...` with
+`t` = 1004350000 + 60·row and `v` = row mod 7 for row 1 to 60); command
+`graphv /dev/null --start <s> --end <e> -w 25
+DEF:x=d.rrd:v0:AVERAGE:step=<n> LINE1:x#f00`:
+
+| `step=` | *f* | `--start 1004352361 --end 1004352390` RRDtool | Rondi before |
+| --- | --- | --- | --- |
+| 120 | 2 | draws | same |
+| 180 | 3 | error, 18446744073709551613 by 3 | same |
+| 240 | 4 | draws | error, ...612 by 4 |
+| 300 | 5 | error, ...611 by 5 | same |
+| 480 | 8 | draws | error, ...608 by 8 |
+| 600 | 10 | error, ...606 by 10 | same |
+| 960 | 16 | draws | error, ...600 by 16 |
+| 1000 | 17 | error, ...599 by 17 | same |
+| 1920 | 32 | draws | error, ...584 by 32 |
+
+`--start 1004352332 --end 1004352375` with `step=240` draws (RRDtool and
+now Rondi) and `xport` gives `<start>` and `<end>` 1004352480, `<step>`
+240 and one `NaN` row; the same window with `step=1000` fails in both.
+Over 60 s rows at `-w 25`, windows of 30 s at 58 starts 70 s apart and
+steps from 120 to 3600 s fail or draw as the table says for every start.
+
 
 **GR-48** (bb; compat). Series on a common grid. A CDEF's step is the
 greatest common divisor of the steps of the series it names, and its
@@ -1653,6 +1694,64 @@ only widen the range). Then:
    below 0.1 toward zero), the bound is kept.
 4. The result times *k* is reported as `value_min` and `value_max`.
 
+A bound that moves away from zero does not stay on the first candidate:
+when the quotient of the bound by the power, computed in double
+arithmetic, is exactly 0.1 or more, it goes to the next candidate, which
+for 0.1 itself is 0.2 (every other candidate is kept when the quotient
+equals it). So `-l -100` over data that reach 1500 gives -200 where the
+other candidates give themselves (`-l -99` -99, `-l -101` -200, `-l -300`
+-300), and data alternating between -1200 and 100 give a maximum of 200.
+Toward zero a bound on 0.1 stays, as does one below it. The quotient is
+that of the bound as RRDtool reads it, not as the decimal text would be
+read exactly: its decimal reader accumulates the digits in double
+arithmetic, so `-l -0.09999999999999999` is read as 0.1 and moves, while
+`-l -0.09999999999999998` is read a double below 0.1 and stays; on
+aarch64 the reader multiplies and adds in one step, which reads
+`1.9999999999999996` below 2 where x86-64 reads 2. The rule holds at every
+power probed: 1e-24 to 1e30 in base 1000 and 1024^-8 to 1024^10 with
+`--base 1024`, for the tenth and three doubles either side of it as a
+lower and as an upper bound under `--rigid --allow-shrink` (1064 probes
+on macOS arm64, all equal). The decades where the power is not an exact
+double, 1e-9 and 1e-6, have no exception: data alternating between -1e-10
+and 1.2e-9 give a minimum of -1e-10 (the quotient is a double below 0.1),
+and between -1e-7 and 1.2e-6 one of -2e-7 (it is 0.1). An earlier reading
+of this rule as "0.1, or one double below it" came from taking the text
+of the limits at its exact value and is wrong. Fixtures, 60 s rows
+(`rrdtool create <name> --start 999999900 --step 60 DS:v:GAUGE:120:U:U
+RRA:AVERAGE:0.5:1:200`, then `rrdtool update <name> <t>:<v> ...` for
+`t` = 999999900 + 60·row, row 1 to 40): `r.rrd` holds 100·row, `low.rrd`
+-1200 on odd rows and 100 on even rows, `high.rrd` -100 and 1200,
+`n9.rrd` -1e-10 and 1.2e-9, `p9.rrd` -1.2e-9 and 1e-10, `n6.rrd` -1e-7
+and 1.2e-6, `p6.rrd` -1.2e-6 and 1e-7, `wide.rrd` -1e15 and 1e15. Window
+`--start 1000000082 --end 1000000802 -w 60`, `DEF:x=<name>:v:AVERAGE
+LINE1:x#f00`:
+
+| fixture | options | RRDtool (min, max) | Rondi before |
+| --- | --- | --- | --- |
+| `r.rrd` | none | 300, 1500 | same |
+| `r.rrd` | `-l -99` | -99, 1500 | same |
+| `r.rrd` | `-l -100` | -200, 1500 | -100, 1500 |
+| `r.rrd` | `-l -101` | -200, 1500 | same |
+| `r.rrd` | `-l -300` | -300, 1500 | same |
+| `r.rrd` | `--base 1024 -l -102.4` | -204.8, 1536 | -102.4, 1536 |
+| `low.rrd` | none | -1200, 200 | -1200, 100 |
+| `high.rrd` | none | -200, 1200 | -100, 1200 |
+| `n9.rrd` | none | -1e-10, 1.2e-9 | same |
+| `p9.rrd` | none | -1.2e-9, 1e-10 | same |
+| `n6.rrd` | none | -2e-7, 1.2e-6 | same |
+| `p6.rrd` | none | -1.2e-6, 2e-7 | same |
+| `wide.rrd` | `-r --allow-shrink -l -0.1 -u 5` | -0.2, 5 | -0.1, 5 |
+| `wide.rrd` | `-r --allow-shrink -l -5 -u 0.1` | -5, 0.2 | -5, 0.1 |
+| `wide.rrd` | `-r --allow-shrink -l -0.09999999999999999 -u 5` | -0.2, 5 | -0.1, 5 |
+| `wide.rrd` | `-r --allow-shrink -l -0.09999999999999998 -u 5` | -0.1, 5 | same |
+
+A sweep that is not in the repository took every power from 1e-24 to 1e30
+(base 1000) and 1024^-8 to 1024^10, the tenth as a literal and as 0.1
+times the power, and three doubles either side of each, as the lower
+bound (`-r --allow-shrink -l -<b> -u <5 times the power>`) and the upper
+bound, against a ±1e30 fixture: of 1064 probes all equal RRDtool, 216 of
+them where main differed.
+
 Examples pinned by black-box sweeps and the `scale` vectors: data 1.333 to
 19.333 gives 1.2 to 20; 0 to 1 gives 0 to 1; 3 to 3 gives 2.5 to 3.5;
 -3 to -3 gives -3 to -2.5; 1.5 to 2000 gives 1.5 to 2000; 900 to 2000
@@ -1685,6 +1784,33 @@ Data 0.1..0.2 gives -0.945..1.245, data 1e-9·(1.33..19.33) gives
 -0.11..0.11, and with `--base 1024` data 1000..1001 gives 989.55..1011.45
 (`scale-024`, `-079`, `range-030` to `-057`).
 
+With `--alt-autoscale-min` and `--alt-autoscale-max` both given (without
+`--alt-autoscale`, in either order) only the minimum is widened: the
+result equals `--alt-autoscale-min` alone, and the maximum is the data
+maximum, or a limit, unrounded. With `--alt-autoscale` the pair makes no
+difference (`-A -J`, `-A -M` and `-A -J -M` equal `-A`). `--y-grid`
+(GR-73) overrides all three options. Fixture `f.rrd`: 60 s rows
+(`rrdtool create f.rrd --start 999999900 --step 60 DS:v:GAUGE:120:U:U
+RRA:AVERAGE:0.5:1:100`, then `rrdtool update f.rrd <t>:<v> ...` with
+`t` = 999999900 + 60·row and `v` = (37·row mod 211) + 3 for row 1 to
+40); window `--start 1000000082 --end 1000000802 -w 60`,
+`DEF:a=f.rrd:v:AVERAGE LINE1:a#f00`:
+
+| options | RRDtool (min, max) | Rondi before |
+| --- | --- | --- |
+| none | 10, 200 | same |
+| `-J` | -4.5, 199 | same |
+| `-M` | 14, 217.5 | same |
+| `-J -M` and `-M -J` | -4.5, 199 | -4.5, 217.5 |
+| `-A`, `-A -J`, `-A -M`, `-A -J -M` | -4.5, 217.5 | same |
+| `-J -M -l 0 -u 300` | -30, 300 | -30, 330 |
+| `-J -M -l 50 -u 150` | -4.5, 199 | -4.5, 217.5 |
+| `-J -M --base 1024` | -4.5, 199 | -4.5, 217.5 |
+| `-J -M -r -l 0 -u 300` | 0, 300 | same |
+| `-J -M -r --allow-shrink -l 50 -u 150` | 40, 150 | 40, 160 |
+| `-J -M -o` | 7, 398 | same |
+| `-J -M -y 20:1` (and `-A`, `-J`, `-M` with it) | 0, 200 | -4.5, 217.5 |
+
 **GR-72** (doc, bb; compat). `--logarithmic` requires positive values: a
 `-l` of 0 or less fails with
 `ERROR: for a logarithmic yaxis you must specify a lower-limit > 0`. Let
@@ -1699,12 +1825,49 @@ no positive value the range is `2.5500000000e-09`..`1.0200000000e+01`;
 `-u 100` over the same data gives a maximum of 100 (`scale-006`, `-050`,
 `-072`, `-177` to `-181`, `range-001` to `-013`).
 
+With `--rigid --allow-shrink` a limit is used only when it cuts into the
+data: a lower limit at or above *lo* is the minimum and a lower limit
+below it leaves *lo*/2; an upper limit at or below *hi* is the maximum and
+one above it leaves *hi*·2. Step 2 of GR-70 then applies, so a lower limit
+above the maximum gives 0.99 times the maximum. Without `--allow-shrink`
+(`--rigid` alone) the limits are used as given. Without `--rigid`, a lower
+limit equal to the smallest positive value of real data is the minimum
+(`-o -l 14` over data of 14 and 199 gives 14..398, `-l 15` 7..398, where
+the range without limits is 7..398), while one equal to the extreme assumed
+without a positive value is halved (`-o -l 5.1e-9 -u 5.1`, GR-72 above);
+an upper limit equal to the largest value is used in both. Over constant
+data of 1.2e6 `-o -l 1.2e6` gives 1.2e6..2.4e6, and over constant 1e15
+`-l 999999999999999.9 -o -X 6` a minimum of 1e15 (the reader turns the
+limit into 1e15), where 6e5 and 5e14 were given (`c12.rrd`, `c15.rrd`: 60
+s rows as above holding that value on every row). Fixture `log.rrd`: 60 s
+rows as in GR-70 (`low.rrd`'s recipe) holding 14 on odd rows and 199 on
+even rows, so *lo* = 14 and *hi* = 199 and the range without limits is
+7..398; window `--start 1000000082 --end 1000000802 -w 60`,
+`DEF:x=log.rrd:v:AVERAGE LINE1:x#f00`, options `-o -r --allow-shrink`
+and:
+
+| limits | RRDtool (min, max) | Rondi before |
+| --- | --- | --- |
+| `-l 1`, `-l 5`, `-l 10`, `-l 13` | 7, 398 | the limit, 398 |
+| `-l 14`, `-l 15`, `-l 100` | the limit, 398 | same |
+| `-l 500` | 394.02, 398 | same |
+| `-u 100`, `-u 198`, `-u 199` | 7, the limit | same |
+| `-u 200`, `-u 300`, `-u 397`, `-u 399`, `-u 1000` | 7, 398 | 7, the limit |
+| `-l 10 -u 50` | 7, 50 | 10, 50 |
+| `-l 100 -u 10` | 9.9, 10 | same |
+
+A fixture alternating 1 and -12 (*lo* = *hi* = 1) gives 0.5..2 without
+limits, `-l 1` 1..2, and `-u 100`, `-l 10 -u 50` and `-l 5 -u 5` ..2
+with a lower end of 0.5, 1.98 and 1.98.
+
 **GR-73** (bb; compat). `--units-exponent`, `--alt-y-grid` and
 `--alt-y-mrtg` do not change the range. `--y-grid <step>:<factor>` does:
 instead of sensible values, the bounds move out to whole multiples of
 step·factor. With data -70..60, `-y 2:1` and `-y 0.5:4` give a maximum of
 58 and `-y 1:1 -u 3` gives 57 (`scale-189` to `-191`, `range-017` to
-`-019`).
+`-019`). The alternative autoscale options (GR-71) do not apply
+with `--y-grid`: the bounds are the same multiples whichever of `-A`, `-J`
+and `-M` are given (`f.rrd` of GR-71 with `-y 20:1` gives 0..200).
 
 **GR-74** (bb; compat). The rows the automatic range reads at the end of
 the graph. Let *p* = (`end` - `start`) / `width` be the seconds one pixel
@@ -1758,27 +1921,80 @@ sweep of 15,192 comparisons that all equal RRDtool where main differed in
 314, and 500 Linux SVG documents with glyph outlines stripped (6 fixed, 0
 regressed).
 
-What still differs, none of it touched by this rule and all of it on main
-too. The figures depend on the probed file, which is not in the
-repository, and the conditions were not examined:
+What still differs in the value range after GR-70 to GR-73 and GR-47 are
+matched, with the commands that show it (fixtures as in those rules; a
+`wide.rrd` fixture is -1e15 and 1e15 alternating on 60 s rows, `a8.rrd`
+-100 and 1e6):
 
-- `--alt-autoscale-min` together with `--alt-autoscale-max` gives a
-  different `value_max` (the largest class): `graphv /dev/null --start
-  1000000082 --end 1000000802 -w 60 --alt-autoscale-min
-  --alt-autoscale-max DEF:a=f.rrd:v:AVERAGE LINE1:a#f00` over 60 s rows
-  gave 687.92 in RRDtool and 746.71 in Rondi on one file and 1200.5
-  against 1304.5 on another (RRDtool matches `--alt-autoscale-min`
-  alone).
-- A DEF `step=` over some windows: Rondi fails with `ERROR: SANITY CHECK:
-  ... rows cannot be reduced by ...` where RRDtool draws. Which windows
-  is not settled: over 60 s rows it was seen with `step=1000` on one file
-  and not on others, and with `--start 1004352332 --end 1004352375 -w 25`
-  and `step=240`, where an end of 1004352600 agrees. A `step=` of 100000
-  fails in both with the same text.
-- `--logarithmic --rigid --allow-shrink`: the minimum, and on some files
-  the maximum, differs.
-- `-l -100` over data from 0 to 1200: the minimum is -200 in RRDtool and
-  -100 in Rondi.
+- With `--logarithmic` and a negative `--upper-limit` under `--rigid`, GR-70
+  step 2 leaves an inverted range (`value_min` -99, `value_max` -100), and
+  RRDtool writes `OOPS: Cairo has issues it can't even die: invalid matrix
+  (not invertible)` on standard error after the same report that Rondi
+  writes without the message: `graphv /dev/null --start 1000001220 --end
+  1000002600 -w 300 -u -100 -r -o DEF:a=r1200.rrd:v:AVERAGE LINE1:a#f00`
+  (`r1200.rrd`: 60 s rows as in GR-70 with values from 0 to 3900 in 40
+  equal steps) and `--start 1000000140 --end 1000000440 -w 400 -u -50 -r
+  -M -o --step 60 DEF:a=a5.rrd:v:AVERAGE LINE1:a#f00` (`a5.rrd`: -1200 and
+  -100 alternating).
+- RRDtool does not finish within 8 s, and Rondi draws, for a fine
+  `--y-grid` over a very wide range: `graphv /dev/null --start 1000000800
+  --end 1000000900 -w 100 -J -y 50:5 DEF:a=wide.rrd:v:AVERAGE AREA:a#f00`.
+- RRDtool does not finish within 8 s, and Rondi draws, for `--alt-autoscale`
+  over a very small range: `graphv /dev/null --start 1000000082 --end
+  1000000802 -w 60 -A DEF:x=t10.rrd:v:AVERAGE LINE1:x#f00` for `t10.rrd`
+  (60 s rows from 999999900 alternating 1e-10 and 1.5e-10; likewise 1e-11
+  and 2e-11, and 1e-13 and 3e-13).
+- A few limits at or near a power of 1024 or a very small bound under
+  `--rigid --allow-shrink`, or non-rigid with both limits, still differ
+  in one bound. `--start 1000001746 --end 1000002466 -w 60 -l
+  -2.3611832414348224e+20 -u 1.1805916207174112e+21 --base 1024
+  DEF:a=high.rrd:v:AVERAGE LINE1:a#f00` (`high.rrd`: -100 and 1200
+  alternating on 60 s rows as in GR-70) gives a `value_min` of
+  -2.3611832414e+20 in RRDtool and -2.8823037615e+20 in Rondi and in main;
+  `--start 1000001179 --end 1000001279 -w 25 -r --allow-shrink -l -5e-18
+  -u 9.999999999999997e-19 DEF:a=r.rrd:v:AVERAGE LINE1:a#f00` (`r.rrd` as
+  in GR-70) gives 8e-19 and 1e-18 in RRDtool and 9e-19 and 1e-18 in
+  Rondi. Neither is a regression from the rules above (main gives the same
+  as Rondi) and the cause is not found.
+- On x86-64 only, two limits of 16 or 17 digits differ in one bound, in
+  main as well: `-l 99999999999999.97 -u 999999999999999.8` with a DEF
+  `step=36000` gives a `value_min` of 1e14 in RRDtool and 9e13 in Rondi,
+  and `-u -9.999999999999998e-13 -r --allow-shrink` gives a `value_max` of
+  -8e-13 in RRDtool and -9e-13 in Rondi.
+- RRDtool accepts a DEF `step=+240`, and Rondi refuses it, in main as
+  well.
+- In 300 Linux SVG documents (below) 23 differ from RRDtool in drawing
+  details that are not the range; in 5 of them Rondi's range, report and
+  print lines equal RRDtool's and the document differs, in 18 the
+  document is the same as before these rules.
+
+Measurements for GR-47, GR-70 and GR-71 to GR-73 (the scripts are not in
+the repository; each command is a `graphv` or `graph` of a random window,
+widths 1 to 400 and options from every scale option and their
+combinations, `-J`/`-M`/`-A` in both orders, `-l`/`-u` at and around the
+candidates, `-r`, `--allow-shrink`, `-o`, `-y`, `-Y`, `--base 1024`,
+`--step`, `step=` from 60 to 86400 over 23 fixtures of the kinds above;
+the whole report apart from the image, the exit status and standard
+error were compared, with a timeout of 8 s counted as a result). Counts
+are of equal results before and after, against main at the commit before
+these rules. macOS, RRDtool 1.11.0: 4000 commands (3200 and 800 from two
+seeds) gave 3548 equal before and 3967 after, 419 fixed, 0 regressed, 33
+still different; 2000 commands weighted to bounds near 0.1, 0.2 and 1
+times every power gave 1668 before and 1918 after, 250 fixed, 0
+regressed, 82 still different, of which 78 are RRDtool timeouts and 4 are
+the differences above. Linux (`rondi-oracle-arm64`, the image's RRDtool
+1.11.0): 500 commands gave 437 equal before and 496 after, 59 fixed, 0
+regressed, 4 still different; 500 weighted to the tenths gave 413 before
+and 475 after, 62 fixed, 0 regressed, 25 still different (not all
+classified; the ones shown are fine `-y` grids, `-A` over tiny ranges and
+the differences above). 300 Linux SVG documents with glyph outline
+definitions stripped: 246 before and 277 after, 31 fixed, 0 regressed.
+The 1064 sweep ran on macOS arm64. An independent sweep of the tenth of
+every power from 1e-12 to 1e18 in base 1000 and 1024, as data and as a
+limit and one or two doubles either side (1420 probes), equals RRDtool on
+macOS arm64, Linux arm64 and Linux amd64, and the reader of limit text
+equals RRDtool on the three for ten limits of 16 to 18 digits next to an
+integer.
 
 ## 11. Output
 

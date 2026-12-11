@@ -430,7 +430,22 @@ fn reduce(mut series: Series, wanted: u64, cf: Cf) -> Result<Series, StoreError>
         return Ok(series);
     }
     let base = round_down(series.start, archive_step)?;
-    let factor = wanted.div_ceil(step);
+    // Compatibility: a factor beyond the largest 32-bit signed number is
+    // used, counted and reported as that number.
+    // Provenance: black-box; docs/compatibility/graph.md GR-47 (`step=` of
+    // 1.3e11 and more over 60 s rows).
+    let uncapped = wanted.div_ceil(step);
+    let factor = uncapped.min(i32::MAX as u64);
+    // Compatibility: on x86-64 a factor beyond that number is counted and
+    // reported as the smallest 32-bit signed number when the window is
+    // shorter than one new step.
+    // Provenance: black-box; docs/compatibility/graph.md GR-47 (the same
+    // `step=` values in the amd64 oracle).
+    let reported = if uncapped > factor && cfg!(not(target_arch = "aarch64")) {
+        i64::from(i32::MIN)
+    } else {
+        factor as i64
+    };
     let new_step = factor.checked_mul(step).ok_or_else(too_many_rows)?;
     let span = signed_step(new_step)?;
     let first = series.start;
@@ -440,12 +455,18 @@ fn reduce(mut series: Series, wanted: u64, cf: Cf) -> Result<Series, StoreError>
     let full = last.div_euclid(span) - ceil_div(first, span);
     if full < 0 {
         // Compatibility: the row count is printed as an unsigned number,
-        // so a window shorter than one new step shows a huge count.
-        // Provenance: black-box compatibility test (prep-015, num-097).
-        let rows = (full.wrapping_mul(span) / archive_step) as u64;
-        return Err(StoreError::Rrd(format!(
-            "SANITY CHECK: {rows} rows cannot be reduced by {factor} \n"
-        )));
+        // so a window shorter than one new step shows a huge count. The
+        // check fails only when that count is not a whole number of
+        // rows per bucket, which a power of two always divides; then the
+        // result is a single unknown bucket.
+        // Provenance: black-box compatibility test (prep-015, num-097);
+        // docs/compatibility/graph.md GR-47.
+        let rows = full.wrapping_mul(reported) as u64;
+        if !rows.is_multiple_of(reported as u64) {
+            return Err(StoreError::Rrd(format!(
+                "SANITY CHECK: {rows} rows cannot be reduced by {reported} \n"
+            )));
+        }
     }
     let start = round_down(first, span)?;
     let end = round_up(given_end, span)?;
@@ -752,6 +773,27 @@ mod tests {
                 .len(),
             7
         );
+        // A window with no whole new step fails only when the factor is
+        // not a power of two; otherwise it is one unknown bucket.
+        let short = series(1_004_352_300, 60, &[1.0, 2.0]);
+        let one = reduce(short.clone(), 240, Cf::Average).unwrap();
+        assert_eq!(
+            (one.start, one.step, one.values.len()),
+            (1_004_352_240, 240, 1)
+        );
+        assert!(one.values[0].is_nan());
+        assert_eq!(
+            reduce(short.clone(), 960, Cf::Average)
+                .unwrap()
+                .values
+                .len(),
+            1
+        );
+        let error = reduce(series(1_004_352_360, 60, &[1.0]), 180, Cf::Average).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "SANITY CHECK: 18446744073709551613 rows cannot be reduced by 3 \n"
+        );
         let error = reduce(series(3500, 300, &[1.0]), 86400, Cf::Average).unwrap_err();
         assert_eq!(
             error.to_string(),
@@ -812,10 +854,21 @@ mod tests {
 
     #[test]
     fn reduction_steps_are_checked() {
-        // The bucket step would not fit in 64 bits.
-        assert!(reduce(series(0, 2, &[1.0]), u64::MAX, Cf::Average).is_err());
-        // It fits as an unsigned number but not as a time.
-        assert!(reduce(series(0, 3, &[1.0]), u64::MAX, Cf::Average).is_err());
+        // The factor is limited to the largest 32-bit signed number, so
+        // that a step of any size reads as at most that many rows.
+        let wide = reduce(series(0, 2, &[1.0]), u64::MAX, Cf::Average).unwrap();
+        assert_eq!(wide.step, 2 * i32::MAX as u64);
+        // A window shorter than one such step reports the factor as the
+        // platform's RRDtool does.
+        let short = reduce(series(T, 60, &[1.0]), u64::MAX, Cf::Average).unwrap_err();
+        let expected = if cfg!(target_arch = "aarch64") {
+            "SANITY CHECK: 18446744071562067969 rows cannot be reduced by 2147483647 \n"
+        } else {
+            "SANITY CHECK: 2147483648 rows cannot be reduced by -2147483648 \n"
+        };
+        assert_eq!(short.to_string(), expected);
+        // A bucket step that does not fit as a time is still refused.
+        assert!(reduce(series(0, u64::MAX / 2, &[1.0]), u64::MAX, Cf::Average).is_err());
         // A zero archive step is read as one second.
         let reduced = reduce(series(T, 0, &[1.0, 3.0]), 2, Cf::Average).unwrap();
         assert_eq!((reduced.step, reduced.values), (2, vec![2.0]));

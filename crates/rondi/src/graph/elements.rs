@@ -169,6 +169,20 @@ fn cf_code(cf: Cf) -> u8 {
     }
 }
 
+/// The seconds of a `step=` of digits only, at least 1, saturating at the
+/// largest unsigned 64-bit number.
+// Compatibility: a step of 20 digits or more is read as the largest 64-bit
+// number, so it fails like any step too long for the window.
+// Provenance: black-box; docs/compatibility/graph.md GR-47 (`step=` of
+// 1e20 gives the error text of 2^63).
+fn step_value(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let step = text.parse::<u64>().unwrap_or(u64::MAX);
+    (step > 0).then_some(step)
+}
+
 /// `DEF:<vname>=<file>:<ds>:<CF>[:step=][:start=][:end=][:reduce=][:daemon=]`
 /// (GR-43).
 //
@@ -184,9 +198,9 @@ fn def(graph: &Graph, fields: &mut Fields<'_>, times: TimeResolver<'_>, debug: i
         None => None,
     };
     let fetch_step = match fields.named("step") {
-        Some(text) => match text.parse::<u64>() {
-            Ok(step) if step > 0 && text.bytes().all(|byte| byte.is_ascii_digit()) => step,
-            _ => return Err(format!("Bad step value: {text}")),
+        Some(text) => match step_value(&text) {
+            Some(step) => step,
+            None => return Err(format!("Bad step value: {text}")),
         },
         None => graph.step,
     };
