@@ -483,12 +483,28 @@ impl Definitions {
         id
     }
 
-    fn gradient(&mut self, from: (f64, f64), to: (f64, f64), start: Rgba, end: Rgba) -> usize {
+    fn gradient(
+        &mut self,
+        from: (f64, f64),
+        to: (f64, f64),
+        zoom: f64,
+        start: Rgba,
+        end: Rgba,
+    ) -> usize {
         let id = self.gradients;
         self.gradients += 1;
+        // Compatibility: the ends of a gradient are written unscaled, and
+        // under `--zoom` the gradient carries the zoom as its transform.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-125.
+        let transform = if zoom == 1.0 {
+            String::new()
+        } else {
+            let z = number(zoom);
+            format!(" gradientTransform=\"matrix({z}, 0, 0, {z}, 0, 0)\"")
+        };
         let _ = write!(
             self.shapes,
-            "<linearGradient id=\"linear-pattern-{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\">\n<stop offset=\"0\" stop-color=\"{}\" stop-opacity=\"{}\"/>\n<stop offset=\"1\" stop-color=\"{}\" stop-opacity=\"{}\"/>\n</linearGradient>\n",
+            "<linearGradient id=\"linear-pattern-{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"{transform}>\n<stop offset=\"0\" stop-color=\"{}\" stop-opacity=\"{}\"/>\n<stop offset=\"1\" stop-color=\"{}\" stop-opacity=\"{}\"/>\n</linearGradient>\n",
             number(from.0),
             number(from.1),
             number(to.0),
@@ -609,8 +625,7 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
                     Clipping::Whole => body.unclip(),
                     Clipping::Within(rect) => body.clip_to(&mut defs, rect),
                 }
-                let scaled = |(x, y): (f64, f64)| (x * zoom, y * zoom);
-                let number = defs.gradient(scaled(*from), scaled(*to), *start, *end);
+                let number = defs.gradient(*from, *to, zoom, *start, *end);
                 let line = format!(
                     "<path fill-rule=\"nonzero\" fill=\"url(#linear-pattern-{number})\" d=\"{}\"/>\n",
                     path_data(path, zoom, zoom)

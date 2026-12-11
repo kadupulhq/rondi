@@ -530,6 +530,18 @@ fn area_outline(
     points
 }
 
+/// Drops the points at the end of a closed outline that return to its first
+/// point as written.
+fn leave_start(points: &mut Vec<(f64, f64)>, zoom: f64) {
+    // Compatibility: a gradient area's outline does not end on its first
+    // point, as a plain area's does not (SV-32); points on the straight
+    // line back to it stay, since each slope is a quad of its own.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-125.
+    while points.len() > 1 && written(points[points.len() - 1], zoom) == written(points[0], zoom) {
+        points.pop();
+    }
+}
+
 /// One gradient fill of an `AREA`: its path and the ends of its gradient.
 #[derive(Clone, Debug, PartialEq)]
 struct Quad {
@@ -538,10 +550,13 @@ struct Quad {
     to: (f64, f64),
 }
 
-/// The gradient fills cut from one closed outline of an `AREA`, its points
-/// as written (SV-34, SV-125).
-fn gradient_quads(outline: &[(f64, f64)], gradient: f64) -> Vec<Quad> {
-    let (Some(&start), Some(&(_, reference))) = (outline.first(), outline.get(1)) else {
+/// The gradient fills cut from one closed outline of an `AREA`, every
+/// point of it and not only the points as written (SV-34, SV-125).
+fn gradient_quads(outline: &[(f64, f64)], gradient: f64, zoom: f64) -> Vec<Quad> {
+    // A point that repeats the one before it takes no part.
+    let mut points = outline.to_vec();
+    points.dedup();
+    let (Some(&start), Some(&(_, reference))) = (points.first(), points.get(1)) else {
         return Vec::new();
     };
     // Divergence: a gradient height that is not finite (`gradheight=inf`
@@ -556,15 +571,20 @@ fn gradient_quads(outline: &[(f64, f64)], gradient: f64) -> Vec<Quad> {
     let finite = |y: f64| y.clamp(-f64::MAX, f64::MAX);
     // Compatibility: each segment of the outline after its first point,
     // closed back to one pixel right of that point, that is not upright
-    // and does not end on the height of the outline's second point is a
+    // and does not end, as written, on the height of the outline's second point is a
     // quad hanging from that height, with its own gradient anchored at the
     // segment's middle height.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-125.
     let closing = (start.0 + 1.0, start.1);
-    let ends = outline[1..].iter().copied().chain(std::iter::once(closing));
+    let ends = points[2.min(points.len())..]
+        .iter()
+        .copied()
+        .chain(std::iter::once(closing));
     ends.clone()
         .zip(ends.skip(1))
-        .filter(|&((xa, _), (xb, yb))| xa != xb && yb != reference)
+        .filter(|&((xa, _), (xb, yb))| {
+            xa != xb && written((xb, yb), zoom).1 != written((xb, reference), zoom).1
+        })
         .map(|((xa, ya), (xb, yb))| {
             let centre = (ya + yb) / 2.0;
             let (y1, y2) = if gradient > 0.0 {
@@ -1061,12 +1081,13 @@ impl Builder<'_> {
         }
         let slope = self.options.slope_mode;
         let color = Rgba::from_bytes(color);
-        // Divergence: an `AREA` with a second color keeps the outline it
-        // had before the column in front of the graph was taken into
-        // account; RRDtool's gradient fills there were not settled
-        // (docs/compatibility/graph-svg.md unsettled 23).
+        // Compatibility: an `AREA` with a second color is cut from the
+        // outline of the same `AREA` without it, the column in front of
+        // the graph included, but with every point, not the written ones
+        // (SV-125).
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-125.
         let plain = color2.is_none();
-        let lead = if plain { self.skipped() } else { 1 };
+        let lead = self.skipped();
         let left = plot.left - 1.0 + lead as f64;
         for (first, run) in runs(&heights[lead..]) {
             let base = &base_heights[lead + first..lead + first + run.len()];
@@ -1078,11 +1099,13 @@ impl Builder<'_> {
                     Some(written) => points = written,
                     None => continue,
                 }
+            } else {
+                leave_start(&mut points, self.zoom);
             }
             match color2 {
                 Some(second) => {
                     let second = Rgba::from_bytes(second);
-                    for quad in gradient_quads(&points, gradient_height) {
+                    for quad in gradient_quads(&points, gradient_height, self.zoom) {
                         self.items.push(Item::Gradient {
                             path: quad.path,
                             from: quad.from,
@@ -2181,7 +2204,7 @@ mod tests {
     fn gradient_quads_of_positive_steps_follow_sv_34() {
         // Two steps from column 52: right to left, the first one pixel
         // right of the run's start.
-        let quads = gradient_quads(&outline(52.0, 0, &[71.8, 71.8, 60.0], false), 50.0);
+        let quads = gradient_quads(&outline(52.0, 0, &[71.8, 71.8, 60.0], false), 50.0, 1.0);
         assert_eq!(quads.len(), 2);
         assert_eq!(
             corners(&quads[0]),
@@ -2194,12 +2217,12 @@ mod tests {
             [(54.0, 75.0), (54.0, 71.8), (53.0, 71.8), (53.0, 75.0)]
         );
         // gradheight 0 and below anchor at the base.
-        let flat = gradient_quads(&outline(52.0, 0, &[71.8, 71.8], false), 0.0);
+        let flat = gradient_quads(&outline(52.0, 0, &[71.8, 71.8], false), 0.0, 1.0);
         assert_eq!((flat[0].from, flat[0].to), ((54.0, 75.0), (53.0, 71.8)));
-        let below = gradient_quads(&outline(52.0, 0, &[71.8, 71.8], false), -20.0);
+        let below = gradient_quads(&outline(52.0, 0, &[71.8, 71.8], false), -20.0, 1.0);
         assert_eq!((below[0].from, below[0].to), ((54.0, 75.0), (53.0, 55.0)));
         // A run of one column has a step of no width, and no quad.
-        assert!(gradient_quads(&outline(52.0, 0, &[71.8], false), 50.0).is_empty());
+        assert!(gradient_quads(&outline(52.0, 0, &[71.8], false), 50.0, 1.0).is_empty());
     }
 
     #[test]
@@ -2257,6 +2280,7 @@ mod tests {
                 (88.0, 59.800781),
             ],
             30.0,
+            1.0,
         );
         let slope = &quads[1];
         assert_eq!(
@@ -2284,7 +2308,7 @@ mod tests {
             f64::MAX,
             -f64::MAX,
         ] {
-            let quads = gradient_quads(&shape, gradient);
+            let quads = gradient_quads(&shape, gradient, 1.0);
             assert!(!quads.is_empty());
             for quad in quads {
                 let ends = [quad.from.0, quad.from.1, quad.to.0, quad.to.1];
@@ -2295,7 +2319,48 @@ mod tests {
             }
         }
         // Outlines too short to cut give nothing.
-        assert!(gradient_quads(&[], 50.0).is_empty());
-        assert!(gradient_quads(&[(1.0, 2.0)], 50.0).is_empty());
+        assert!(gradient_quads(&[], 50.0, 1.0).is_empty());
+        assert!(gradient_quads(&[(1.0, 2.0)], 50.0, 1.0).is_empty());
+    }
+
+    #[test]
+    fn gradient_quads_leave_out_ends_written_on_the_reference() {
+        // SV-125: a step 0.001 above the reference is written on it
+        // (1/256 of a pixel), so it makes no quad; one a pixel above does.
+        let level = outline(52.0, 0, &[74.999, 74.999, 60.0], false);
+        let quads = gradient_quads(&level, 50.0, 1.0);
+        assert_eq!(quads.len(), 1);
+        assert_eq!(corners(&quads[0])[1], (55.0, 60.0));
+    }
+
+    #[test]
+    fn gradient_quads_start_after_the_first_slope_of_a_slope_outline() {
+        // SV-32, SV-125: below the base the first segment runs from the
+        // column in front of the graph to the first column and makes no
+        // quad; the slopes after it do, and so does the run back along the
+        // base to one pixel right of the start.
+        let heights = [65.0, 25.0, 65.0, 25.0, 65.0];
+        let mut points = area_outline(50.0, 0, &[15.0; 5], &heights, true);
+        leave_start(&mut points, 1.0);
+        let quads = gradient_quads(&points, 50.0, 1.0);
+        let spans: Vec<(f64, f64)> = quads.iter().map(|quad| (quad.from.0, quad.to.0)).collect();
+        assert_eq!(spans, [(53.0, 54.0), (55.0, 52.0)]);
+    }
+
+    #[test]
+    fn leave_start_drops_only_returns_to_the_first_point() {
+        let mut points = vec![(51.0, 25.0), (51.0, 75.0), (52.0, 65.0), (51.0, 25.0)];
+        leave_start(&mut points, 1.0);
+        assert_eq!(points, [(51.0, 25.0), (51.0, 75.0), (52.0, 65.0)]);
+        // A point on the line back to the start stays.
+        let mut sloped = vec![(51.0, 25.0), (51.0, 75.0), (53.0, 35.0), (52.0, 30.0)];
+        leave_start(&mut sloped, 1.0);
+        assert_eq!(sloped.len(), 4);
+        // Every return goes, also one that only reads as the start once
+        // written.
+        let start = (51.0, 25.0);
+        let mut twice = vec![start, (51.0, 75.0), (52.0, 65.0), (51.0, 25.000_001), start];
+        leave_start(&mut twice, 1.0);
+        assert_eq!(twice, [start, (51.0, 75.0), (52.0, 65.0)]);
     }
 }
