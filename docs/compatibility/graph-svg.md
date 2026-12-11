@@ -224,7 +224,8 @@ to (55, 71) gets `M 54 70 L 56 70 L 56 96 L 54 96 Z M 54 70`, one clip per
 tick, since ticks in different columns did not share a rectangle in any probe. Whether the ink box of a stroke with miter joins is widened further
 was not tested (every clipped stroke RRDtool draws uses round joins or a
 single straight segment). With `--only-graph` the clip rectangle encloses
-the image, so no clip is written. Under zoom see SV-14.
+the image, so no clip is written, but an element that does not overlap
+the image is not written (SV-142). Under zoom see SV-14.
 
 **SV-14** (bb; compat). `--zoom z`. The root size is *z* times the image
 size, not truncated. Filled shapes and text are written in output
@@ -2377,6 +2378,73 @@ titles, watermarks and axis labels (28), sub, sup and size on a box
 (the text's advances are 6.5 px at 8 points in RRDtool and 7 in Rondi,
 which is unreproduced on purpose: FB-11).
 
+**SV-142** (bb; compat). Elements outside the image. A stroke, a fill
+or a gradient fill (also one that SV-13 does not clip: grid and axis) whose ink box does not overlap the image is not
+written. The ink box is that of SV-13, the box of the path points as
+written, widened by half the stroke width and rounded outward to whole
+pixels, taken at the output scale (`--zoom` included); the image is the
+rectangle from (0, 0) to the image size. "Does not overlap" means the
+intersection has no area, so a box that only touches the image along an
+edge is not written either: a `LINE1` at y 60.5 on a 60 px image has the
+box 60 to 61 and is not written, at y 60.25 it has 59 to 61 and is, as a
+line at y -0.5 is not and one at y -0.25 is. The rule is per element: a
+`LINE` or `AREA` path, a `TICK`, one gradient quad, one grid line, each
+decided by its own box; one that reaches into the image is written whole
+or clipped as SV-13 says. It applies to every data element (`LINE` of any
+width, with and without `dashes`, `AREA`, plain and gradient, `STACK`,
+`TICK` with a positive and a negative fraction), with and without
+`--slope-mode` and `--zoom`. It shows where the clip rectangle reaches
+past the image, which is `--only-graph` (the graph fills the image and
+the rectangle is one pixel taller above and below): data wholly above or
+below `--rigid` limits, and the gradient quads of such an area, are not
+written, where a clip rectangle that lies inside the image (every graph
+without `--only-graph`) already left them out. A gradient fill left out
+leaves out its `<linearGradient>` definition too, so the numbers of the
+later gradients and clip groups are those of what is written.
+
+Text is not part of this rule and is written as before. RRDtool leaves
+out some text outside the image, but not by the box of a run: on macOS a
+`COMMENT` wider than a 120 px `--full-size-mode` image is cut glyph by
+glyph (glyphs up to x 226 written, from x 233 not), and a 37-glyph title
+that lies wholly below a 13 px high `--full-size-mode` image (`-w 52 -h
+13`, at y 23.7 from x -118) is written on Linux arm64 and not on macOS.
+A rule that dropped whole runs outside the image was tried and left out
+for that reason (unsettled 25).
+
+The case that shows it most is `--full-size-mode` with a small `--width`.
+The graph is one pixel wide (`graphv` `graph_width` 1, as for any width
+that leaves no room) at `graph_left` 51, and RRDtool's drawing does not
+move it: at `-w 50` the image has x 0 to 50, so the graph's canvas, its
+data, the right half of the grid lines, the vertical axis (a 0.6 stroke
+at x 51, box 50 to 52, touching only) and the axis arrow lie past the
+right edge and are not written, while the left half of the grid lines
+(x 49 to 51) and the horizontal axis (x 47 to 56) are. A legend east or
+west of the graph, the right axis and a title behave the same: what
+reaches the image is written, the rest is not. With `--only-graph` the
+graph fills the image at any width and nothing is left out.
+
+Probes (a generator of this change; counts are of its own commands and
+depend on it). Values and limits (`--rigid`, `-l`/`-u` above, below and
+through ramps, alternating, negative, sine and gapped rows, 60 s step,
+widths 40 and 100, height 60, `--only-graph`, `--zoom`, `--slope-mode`,
+`--logarithmic`; `LINE` 1, 2, 3, 5 with dashes, `AREA`, gradient `AREA`
+with `gradheight` 50, 0 and -10, `STACK`, `TICK`), then values from 7
+pixels below to 7 above a 60 px graph in quarter pixels, then 10 to 200
+px wide full-size images 10 to 100 px high with and without `--only-graph`,
+`-t`, a legend east and west, `--right-axis`, `--zoom 2`, `--slope-mode`,
+`--logarithmic` and `--rigid` limits, `GPRINT` and `COMMENT` legends,
+`HRULE`, `VRULE`, `TICK`. Against RRDtool on macOS arm64 (6684 commands
+that RRDtool draws, of 6810; 126 of the rest are `--logarithmic` with
+negative limits, which it refuses): 1772 commands were wrong before and
+are right now, 4802 were right before and are right now, 0 were right
+before and are wrong now, 110 differ in both builds (the points listed
+under unsettled item 25). Linux arm64, every second command (3351 that
+RRDtool draws, of 3405): 832 fixed, 2341 equal, 0 regressed, 178 differ
+in both; Linux x86-64, every fourth (1676 of 1703): 412 fixed, 1179
+equal, 0 regressed, 85 differ in both. PNG output and `graphv` are
+unchanged from before, because the rule is in the SVG writer only (the
+md5 of both was equal on three commands, one a narrow full-size image).
+
 ## 9. Platform variation
 
 **SV-80** (bb; platform-specific). After normalization the documents of
@@ -2688,10 +2756,10 @@ draws every text in the built-in face.
       end that is a tiny residue where Rondi writes 0, mostly at the top
       of an autoscaled range (`y2="0.000000000000008882"`), with and
       without `--slope-mode`; about half of the 14 above.
-    - With `--only-graph`, or `--rigid` and a lower limit above the
-      data, RRDtool leaves out quads that lie wholly outside the image
-      and Rondi writes them (19 gradients against 40 in one probe under
-      `--slope-mode`).
+    - (Settled by SV-142: quads that lie wholly outside the image are
+      left out, with `--only-graph` and with `--rigid` limits away from
+      the data; 19 gradients against 40 in the probe that showed it.
+      What differs there now is the aarch64 gradient end above.)
     - `AREA:z#f00#00f --slope-mode` over a file whose first rows are 0
       and whose graph starts in them differs in the plain area already
       (the plain outline starts on the left edge where RRDtool's starts
@@ -2707,15 +2775,55 @@ draws every text in the built-in face.
     `--logarithmic`: a separate measurement found `value_min` wrong in 12 of
     270 logarithmic commands, for example 4.5 against 1.0, all right with
     the rule.)
-25. **Seen beside the slope probes, not examined**: `--full-size-mode`
-    with `-w 50` (RRDtool puts the graph at x = 0, Rondi keeps its left
-    margin; `graphv` agrees, so this is the drawing of a one-pixel graph
-    area), and `--rigid` with every value outside the range (RRDtool
-    writes no line, Rondi one outside the graph). A probe of `-l 5000 -u
-    6000 --rigid` over data of 600 to 700 agrees on the lines, but on
-    macOS RRDtool also writes two empty `<image width="0">` elements with
-    `<mask>` partners that Rondi omits (identical on Linux). Neither is a
-    value range difference.
+25. **Drawing outside the image** (SV-142). Settled: an element whose
+    ink box (SV-13) does not overlap the image is not written, per
+    element, with or without a clip, so `--rigid` or `-l`/`-u` limits
+    away from the data with `--only-graph` write no line, area, tick or
+    gradient quad (Rondi wrote them outside the graph), and a narrow
+    `--full-size-mode` image, whose one-pixel graph lies past its right
+    edge, has the graph, its data, the right half of its grid lines, its
+    vertical axis and arrow left out; text is written as before. The first report of this item, that RRDtool puts the graph
+    at x = 0 at `-w 50`, was not reproduced: with and without
+    `--only-graph`, a title, legends east and west, `--right-axis`,
+    `--zoom` and widths 10 to 200 the graph is where `graphv` says
+    (`graph_left` 51 without `--only-graph`) and what lies beyond the
+    image is not drawn. Measured with a generator of this change (macOS
+    arm64 6684 commands: 1772 fixed, 0 regressed, 110 differ in both;
+    Linux arm64, half of them: 832, 0, 178; Linux x86-64, a quarter:
+    412, 0, 85; measured with a text rule that was then removed, and a
+    second generator, comparing strokes and fills only, gave 1430 fixed
+    and 0 regressed of 4147 on macOS arm64 and 1771 and 0 of 5203 on
+    Linux arm64; the counts depend on the generator). **Open**, found beside it, not part of the rule:
+    - The vertical watermark of an image shorter than about 34 px
+      (`--full-size-mode -h 10`, any width) has fewer glyphs in RRDtool:
+      17 of 22 at `-h 10` and `-h 13`, 18 at 16, 19 at 19 and 22, 20 at 25
+      and 28, 21 at 31, all 22 from 34. The last glyph written fits
+      "baseline y at most image height + 76" at the default size 8 with
+      and without `--zoom`, but not at `-n WATERMARK:5`, 6, 10 or 14
+      (`-n WATERMARK:14` at `-h 50` writes 20, the last at y 233), and
+      the same counts hold for a 54 character `--watermark`; the rule
+      was not found. Rondi writes all 22.
+    - `--full-size-mode -w 12` (and no other of the widths tried: 10 to
+      15, 44 to 70 in twos, 90 and 200): the glyphs of the vertical
+      watermark are at x `0.000000000000000888` and up in steps of that
+      size in RRDtool, Rondi writes 0 (seen on macOS arm64).
+    - `-l -300 -u -200` (data outside the limits, not rigid, so the axis
+      labels widen) over `neg.rrd` or `ramp.rrd` writes y axis labels of
+      5 glyphs in RRDtool and 3 in Rondi
+      (`rrdtool graph - --imgformat SVG --start 1000000020 --end
+      1000003600 -w 100 -h 60 -l -300 -u -200 DEF:x=neg.rrd:v:AVERAGE
+      LINE1:x#f00` over 60 s rows of -10 down to -69); it is a label
+      matter, not drawing, and not examined.
+    - On Linux, `--zoom` with a watermark differs in the watermark's
+      glyphs (`-w 100 -h 60 -l 200 -u 300 --rigid --zoom 1.5
+      --slope-mode` on the arm64 image); not examined further.
+    - The two empty `<image width="0">` elements with `<mask>` partners
+      that macOS RRDtool writes, seen again in every probe on macOS
+      (Linux does not write them), are not drawn by Rondi and stay open;
+      the probes above left them out of both sides.
+    - Text outside the image: RRDtool leaves some of it out, glyph by
+      glyph in one probe and differently on macOS and Linux in another
+      (SV-142); Rondi writes all of it.
 26. **Boxes under `--zoom` and in turned labels** (SV-141): RRDtool's
     box keeps its unzoomed size while the text around it is zoomed (`--zoom
     2`, `COMMENT:日`: 16,84,50,98), and Rondi's layout is measured

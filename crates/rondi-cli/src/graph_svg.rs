@@ -837,13 +837,26 @@ fn decide(
     clip_rect: Rect,
     image: Rect,
 ) -> Clipping {
+    let Some(ink) = ink_box(path, spread, zoom) else {
+        return if clip {
+            Clipping::Hidden
+        } else {
+            Clipping::Whole
+        };
+    };
+    let ink = ink.intersect(image);
+    // Compatibility: a stroke or fill whose ink box does not overlap the
+    // image is not written, clipped or not, whatever the clip rectangle
+    // (`--only-graph` puts the rectangle around the image and a little
+    // beyond it, and a graph pushed past the right edge of a narrow
+    // `--full-size-mode` image has its grid and axis there).
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-142.
+    if ink.is_empty() {
+        return Clipping::Hidden;
+    }
     if !clip {
         return Clipping::Whole;
     }
-    let Some(ink) = ink_box(path, spread, zoom) else {
-        return Clipping::Hidden;
-    };
-    let ink = ink.intersect(image);
     if ink.within(clip_rect) {
         return Clipping::Whole;
     }
@@ -947,6 +960,53 @@ mod tests {
             ),
             _ => panic!("expected a clip"),
         }
+    }
+
+    #[test]
+    fn elements_outside_the_image_are_not_written() {
+        // The clip rectangle of `--only-graph` reaches one pixel beyond the
+        // image, but an ink box that only touches the image is not drawn.
+        let image = Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 100.0,
+            y1: 60.0,
+        };
+        let clip = Rect {
+            x0: 0.0,
+            y0: -1.0,
+            x1: 100.0,
+            y1: 61.0,
+        };
+        let line = |y: f64| vec![Segment::Move(10.0, y), Segment::Line(90.0, y)];
+        // A one pixel wide line at y 60.5 has the box 60..61, touching.
+        assert!(matches!(
+            decide(true, &line(60.5), 0.5, 1.0, clip, image),
+            Clipping::Hidden
+        ));
+        assert!(matches!(
+            decide(true, &line(60.25), 0.5, 1.0, clip, image),
+            Clipping::Whole
+        ));
+        assert!(matches!(
+            decide(true, &line(-0.5), 0.5, 1.0, clip, image),
+            Clipping::Hidden
+        ));
+        assert!(matches!(
+            decide(true, &line(-0.25), 0.5, 1.0, clip, image),
+            Clipping::Whole
+        ));
+        // Unclipped strokes follow the same rule (a grid line past the
+        // right edge of a narrow `--full-size-mode` image).
+        let vertical = |x: f64| vec![Segment::Move(x, 5.0), Segment::Line(x, 50.0)];
+        assert!(matches!(
+            decide(false, &vertical(100.5), 0.3, 1.0, clip, image),
+            Clipping::Hidden
+        ));
+        assert!(matches!(
+            decide(false, &vertical(99.5), 0.3, 1.0, clip, image),
+            Clipping::Whole
+        ));
     }
 
     #[test]
