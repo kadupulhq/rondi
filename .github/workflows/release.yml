@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   release:
-    uses: kadupulhq/.github/.github/workflows/release.yml@b75aa2c4533c568b24f1e062992f103d5c1b3c4e # main
+    uses: kadupulhq/.github/.github/workflows/release.yml@e3220a9df5321b353af3ec57584461e653e54808 # main
     with:
       generate-notes: true
       # Pushes ghcr.io/kadupulhq/rondi for linux/amd64 and linux/arm64 from
