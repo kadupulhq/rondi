@@ -4384,6 +4384,17 @@ fn check_legend_direction_rows(
     }
 }
 
+/// The alpha byte of pixel (`x`, `y`) of an RGBA PNG.
+fn png_alpha(path: &Path, x: u32, y: u32) -> u8 {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(std::fs::read(path).unwrap()))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!(frame.color_type, png::ColorType::Rgba);
+    pixels[((y * frame.width + x) * 4 + 3) as usize]
+}
+
 fn check_color_and_visual_options(
     temp: &tempfile::TempDir,
     alias: &Path,
@@ -4455,7 +4466,11 @@ fn check_color_and_visual_options(
         &["LINE1:x"],
     );
     assert!(alpha_result.status.success());
-    assert_eq!(image_pixel(&alpha_path, 0, 0), [255, 127, 127]);
+    // A background with alpha is written as it is, with straight (not
+    // premultiplied) colour and the alpha kept (the earlier writer
+    // flattened it onto white; RRDtool does not).
+    assert_eq!(image_pixel(&alpha_path, 0, 0), [255, 0, 0]);
+    assert_eq!(png_alpha(&alpha_path, 0, 0), 128);
     for (option, value) in [("--grid-dash", "1:3"), ("--border", "0")] {
         let path = temp.path().join(format!("option-{option}.png"));
         let result = render_options(alias, &path, &[option, value], &["LINE1:x#ff0000:load"]);
@@ -5182,8 +5197,13 @@ fn rrdtool_graphv_xml_json_and_graph_file_match_xport_subset() {
             .unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         let frame = reader.next_frame(&mut pixels).unwrap();
-        assert_eq!(frame.color_type, png::ColorType::Rgb);
-        let offset = ((y * frame.width + x) * 3) as usize;
+        // RRDtool writes RGB, or RGBA when a pixel is not opaque.
+        let channels = match frame.color_type {
+            png::ColorType::Rgb => 3,
+            png::ColorType::Rgba => 4,
+            other => panic!("unexpected PNG colour type {other:?}"),
+        };
+        let offset = ((y * frame.width + x) * channels) as usize;
         [pixels[offset], pixels[offset + 1], pixels[offset + 2]]
     };
     let render_options =

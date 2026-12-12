@@ -388,6 +388,7 @@ pub(crate) fn build(
         width,
         height,
         zoom: options.zoom,
+        gridfit: options.gridfit,
         clip: (plot.left, plot.top - 1.0, plot.right, plot.bottom + 1.0),
         items,
         invalid_matrix: builder.halted_at.is_some(),
@@ -1087,6 +1088,12 @@ impl Builder<'_> {
         // (SV-125).
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-125.
         let plain = color2.is_none();
+        // Compatibility: a gradient area whose first color is fully
+        // transparent is not drawn at all, whatever its second color.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-125.
+        if !plain && color.invisible() {
+            return;
+        }
         let lead = self.skipped();
         let left = plot.left - 1.0 + lead as f64;
         for (first, run) in runs(&heights[lead..]) {

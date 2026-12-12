@@ -82,6 +82,8 @@ enum Opt {
     NoMinor,
     DynamicLabels,
     AltYGrid,
+    /// `--no-gridfit`: the PNG writer leaves points where they are.
+    NoGridfit,
     /// Flags that only change pixels: accepted and otherwise ignored.
     Cosmetic,
     /// A value that only changes pixels and is never checked.
@@ -120,7 +122,7 @@ const GRAPH_TABLE: &[OptionSpec<Opt>] = &[
     flag("alt-autoscale", Some('A'), Opt::AltAutoscale),
     flag("alt-autoscale-min", Some('J'), Opt::AltAutoscaleMin),
     flag("alt-autoscale-max", Some('M'), Opt::AltAutoscaleMax),
-    flag("no-gridfit", Some('N'), Opt::Cosmetic),
+    flag("no-gridfit", Some('N'), Opt::NoGridfit),
     value("x-grid", Some('x'), Opt::XGrid),
     value("week-fmt", None, Opt::WeekFormat),
     value("y-grid", Some('y'), Opt::YGrid),
@@ -388,6 +390,9 @@ pub(crate) struct GraphArgs {
     /// `--pango-markup`: legend text is measured without its markup.
     pub(crate) pango_markup: bool,
     pub(crate) slope_mode: bool,
+    /// Points of PNG output are fitted to the pixel grid (graph-png.md
+    /// PN-5) unless `--no-gridfit` is given.
+    pub(crate) gridfit: bool,
     pub(crate) no_minor: bool,
     pub(crate) dynamic_labels: bool,
     pub(crate) alt_y_grid: bool,
@@ -461,6 +466,7 @@ impl Default for GraphArgs {
             xy_graph: false,
             pango_markup: false,
             slope_mode: false,
+            gridfit: true,
             no_minor: false,
             dynamic_labels: false,
             alt_y_grid: false,
@@ -774,6 +780,7 @@ fn apply_graph_option(
         }
         Opt::PangoMarkup => parsed.pango_markup = true,
         Opt::SlopeMode => parsed.slope_mode = true,
+        Opt::NoGridfit => parsed.gridfit = false,
         Opt::NoMinor => parsed.no_minor = true,
         Opt::DynamicLabels => parsed.dynamic_labels = true,
         Opt::AltYGrid => parsed.alt_y_grid = true,

@@ -41,7 +41,7 @@ impl Rgba {
         Self { alpha, ..self }
     }
 
-    fn invisible(self) -> bool {
+    pub(crate) fn invisible(self) -> bool {
         self.alpha == 0.0
     }
 }
@@ -158,7 +158,7 @@ impl Orientation {
 
     /// Whether glyph positions go to 1/256 of a pixel: text turned by
     /// other than a multiple of a quarter turn is placed as computed.
-    fn snaps(self) -> bool {
+    pub(crate) fn snaps(self) -> bool {
         match self {
             Self::Turned(bits) => f64::from_bits(bits) == 180.0,
             _ => true,
@@ -176,7 +176,7 @@ pub(crate) struct Font {
 }
 
 impl Font {
-    fn key(&self) -> (Face, u64, Orientation) {
+    pub(crate) fn key(&self) -> (Face, u64, Orientation) {
         (self.face.clone(), self.size.to_bits(), self.orientation)
     }
 }
@@ -246,6 +246,9 @@ pub(crate) struct Scene {
     pub(crate) width: f64,
     pub(crate) height: f64,
     pub(crate) zoom: f64,
+    /// Whether the PNG writer fits points to the pixel grid (graph-png.md
+    /// PN-5); the SVG document does not change with it.
+    pub(crate) gridfit: bool,
     /// The rectangle data elements are clipped to, unzoomed (SV-13).
     pub(crate) clip: (f64, f64, f64, f64),
     pub(crate) items: Vec<Item>,
