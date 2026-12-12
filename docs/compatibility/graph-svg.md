@@ -1665,7 +1665,9 @@ position (`-195`). Gradient areas are cut from the resulting outline
 (SV-125, `-197`).
 
 **SV-125** (bb; compat). Gradient quads. An `AREA` with a second color
-is drawn from the outline that the same `AREA` without the second color
+whose first color is fully transparent (`AREA:v#00ff0000#ff0000ff`) is not
+drawn: no quad and no gradient is written, where an alpha of 1 writes them
+all. Otherwise it is drawn from the outline that the same `AREA` without the second color
 would have (SV-33, with the column in front of the graph and the slopes of
 SV-32 under `--slope-mode` and the placement of SV-124 under
 `--logarithmic`), taken before the points are left out (SV-32). Let one

@@ -1,14 +1,14 @@
-//! Glyph outlines for SVG graphs.
+//! Glyph outlines for SVG and PNG graphs.
 //!
 //! RRDtool's outlines come from the host's font files and rasterizer
 //! (graph-svg.md SV-43); the comparison masks them (SV-60). Glyphs are
 //! drawn unhinted from the host's default face when Rondi found it
 //! ([`rondi::font`]). A character that face cannot draw, or every
 //! character when there is no face, is drawn from the built-in 8×8 bitmap
-//! face the PNG renderer uses, scaled to the glyph's advance and line
-//! height, each run of set pixels a rectangle. A blank glyph has an empty
-//! outline.
+//! face, scaled to the glyph's advance and line height, each run of set
+//! pixels a rectangle. A blank glyph has an empty outline.
 
+use super::graph_raster::PathOp;
 use super::graph_svg::{Font, number, snap};
 use rondi::font::Segment;
 use std::fmt::Write as _;
@@ -30,14 +30,37 @@ fn bitmap(ch: char) -> [u8; 8] {
 /// shaping gave one, relative to its origin on the baseline, as SVG path
 /// data; empty for a blank glyph.
 pub(crate) fn outline(ch: char, id: Option<u32>, font: &Font) -> String {
-    let face = &font.face;
-    let drawn = match id {
-        Some(id) => face.glyph_outline(id, font.size),
-        None => face.outline(ch, font.size),
-    };
-    match drawn {
+    match face_segments(ch, id, font) {
         Some(segments) => face_outline(&segments, font),
-        None => bitmap_outline(ch, font),
+        None => bitmap_svg(ch, font),
+    }
+}
+
+/// The outline of `ch` as drawing steps relative to its origin on the
+/// baseline, for the PNG renderer; a blank glyph has none. Points are
+/// placed as the SVG outline places them.
+pub(crate) fn path_ops(ch: char, id: Option<u32>, font: &Font) -> Vec<PathOp> {
+    match face_segments(ch, id, font) {
+        Some(segments) => face_ops(&segments, font),
+        None => bitmap_rectangles(ch, font)
+            .into_iter()
+            .flat_map(|corners| {
+                [
+                    PathOp::Move(corners[0]),
+                    PathOp::Line(corners[1]),
+                    PathOp::Line(corners[2]),
+                    PathOp::Line(corners[3]),
+                    PathOp::Close,
+                ]
+            })
+            .collect(),
+    }
+}
+
+fn face_segments(ch: char, id: Option<u32>, font: &Font) -> Option<Vec<Segment>> {
+    match id {
+        Some(id) => font.face.glyph_outline(id, font.size),
+        None => font.face.outline(ch, font.size),
     }
 }
 
@@ -49,56 +72,77 @@ fn turned(font: &Font) -> impl Fn(f64, f64) -> (f64, f64) {
     move |x, y| (snap(x * cos + y * sin, 1.0), snap(y * cos - x * sin, 1.0))
 }
 
+/// A face's outline as moves, lines and cubic curves (a quadratic one as
+/// the same curve in cubic form: each control point two thirds of the way
+/// from an end to the quadratic's control point).
+fn face_ops(segments: &[Segment], font: &Font) -> Vec<PathOp> {
+    let place = turned(font);
+    let at = |(x, y): (f64, f64)| place(x, y);
+    let mut current = (0.0, 0.0);
+    let mut start = current;
+    let mut ops = Vec::with_capacity(segments.len());
+    for segment in segments {
+        match *segment {
+            Segment::MoveTo(x, y) => {
+                ops.push(PathOp::Move(at((x, y))));
+                (start, current) = ((x, y), (x, y));
+            }
+            Segment::LineTo(x, y) => {
+                ops.push(PathOp::Line(at((x, y))));
+                current = (x, y);
+            }
+            Segment::QuadTo(cx, cy, x, y) => {
+                let (x0, y0) = current;
+                let first = (x0 + 2.0 / 3.0 * (cx - x0), y0 + 2.0 / 3.0 * (cy - y0));
+                let second = (x + 2.0 / 3.0 * (cx - x), y + 2.0 / 3.0 * (cy - y));
+                ops.push(PathOp::Cubic(at(first), at(second), at((x, y))));
+                current = (x, y);
+            }
+            Segment::CurveTo(cx0, cy0, cx1, cy1, x, y) => {
+                ops.push(PathOp::Cubic(at((cx0, cy0)), at((cx1, cy1)), at((x, y))));
+                current = (x, y);
+            }
+            Segment::Close => {
+                ops.push(PathOp::Close);
+                current = start;
+            }
+        }
+    }
+    ops
+}
+
 /// SVG path data for a face's outline, in the form the reference writes:
 /// moves, lines and cubic curves, with a move back to a closed contour's
 /// start unless another contour begins there.
 fn face_outline(segments: &[Segment], font: &Font) -> String {
-    let place = turned(font);
     let mut out = String::new();
     let point = |out: &mut String, command: &str, points: &[(f64, f64)]| {
         out.push_str(command);
         for &(x, y) in points {
-            let (x, y) = place(x, y);
             let _ = write!(out, " {} {}", number(x), number(y));
         }
         out.push(' ');
     };
-    let (mut start, mut current) = ((0.0, 0.0), (0.0, 0.0));
+    let mut start = (0.0, 0.0);
     // The point a closed contour returns to, written only if the path
     // continues from it rather than with a move of its own.
     let mut reopen = None;
-    for segment in segments {
-        if !matches!(segment, Segment::MoveTo(..))
+    for op in face_ops(segments, font) {
+        if !matches!(op, PathOp::Move(..))
             && let Some(at) = reopen.take()
         {
             point(&mut out, "M", &[at]);
         }
-        match *segment {
-            Segment::MoveTo(x, y) => {
+        match op {
+            PathOp::Move(at) => {
                 reopen = None;
-                point(&mut out, "M", &[(x, y)]);
-                (start, current) = ((x, y), (x, y));
+                point(&mut out, "M", &[at]);
+                start = at;
             }
-            Segment::LineTo(x, y) => {
-                point(&mut out, "L", &[(x, y)]);
-                current = (x, y);
-            }
-            Segment::QuadTo(cx, cy, x, y) => {
-                // The same curve as a cubic: each control point two thirds
-                // of the way from an end to the quadratic's control point.
-                let (x0, y0) = current;
-                let first = (x0 + 2.0 / 3.0 * (cx - x0), y0 + 2.0 / 3.0 * (cy - y0));
-                let second = (x + 2.0 / 3.0 * (cx - x), y + 2.0 / 3.0 * (cy - y));
-                point(&mut out, "C", &[first, second, (x, y)]);
-                current = (x, y);
-            }
-            Segment::CurveTo(cx0, cy0, cx1, cy1, x, y) => {
-                point(&mut out, "C", &[(cx0, cy0), (cx1, cy1), (x, y)]);
-                current = (x, y);
-            }
-            Segment::Close => {
+            PathOp::Line(at) => point(&mut out, "L", &[at]),
+            PathOp::Cubic(first, second, at) => point(&mut out, "C", &[first, second, at]),
+            PathOp::Close => {
                 out.push_str("Z ");
-                current = start;
                 reopen = Some(start);
             }
         }
@@ -109,7 +153,9 @@ fn face_outline(segments: &[Segment], font: &Font) -> String {
     out
 }
 
-fn bitmap_outline(ch: char, font: &Font) -> String {
+/// The rectangles, as four corners each, of the runs of set pixels of the
+/// bitmap of `ch` scaled to the glyph's advance and line height.
+fn bitmap_rectangles(ch: char, font: &Font) -> Vec<[(f64, f64); 4]> {
     let rows = bitmap(ch);
     let advance = rondi::layout::advance(font.size);
     let ascent = rondi::layout::ascent(font.size);
@@ -119,7 +165,7 @@ fn bitmap_outline(ch: char, font: &Font) -> String {
     // A point of the upright glyph, turned counter-clockwise about the
     // origin (y grows downwards).
     let place = |x: f64, y: f64| -> (f64, f64) { (x * cos + y * sin, y * cos - x * sin) };
-    let mut out = String::new();
+    let mut rectangles = Vec::new();
     for (row, bits) in rows.iter().enumerate() {
         let mut column = 0;
         while column < 8 {
@@ -135,14 +181,21 @@ fn bitmap_outline(ch: char, font: &Font) -> String {
             let x1 = column as f64 * cell_width;
             let y0 = row as f64 * cell_height - ascent;
             let y1 = y0 + cell_height;
-            let corners = [place(x0, y0), place(x1, y0), place(x1, y1), place(x0, y1)];
-            let (first_x, first_y) = (number(corners[0].0), number(corners[0].1));
-            let _ = write!(out, "M {first_x} {first_y} ");
-            for (x, y) in &corners[1..] {
-                let _ = write!(out, "L {} {} ", number(*x), number(*y));
-            }
-            let _ = write!(out, "Z M {first_x} {first_y} ");
+            rectangles.push([place(x0, y0), place(x1, y0), place(x1, y1), place(x0, y1)]);
         }
+    }
+    rectangles
+}
+
+fn bitmap_svg(ch: char, font: &Font) -> String {
+    let mut out = String::new();
+    for corners in bitmap_rectangles(ch, font) {
+        let (first_x, first_y) = (number(corners[0].0), number(corners[0].1));
+        let _ = write!(out, "M {first_x} {first_y} ");
+        for (x, y) in &corners[1..] {
+            let _ = write!(out, "L {} {} ", number(*x), number(*y));
+        }
+        let _ = write!(out, "Z M {first_x} {first_y} ");
     }
     out
 }
