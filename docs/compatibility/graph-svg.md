@@ -1147,11 +1147,12 @@ whose lines are at least 5 pixels apart. Labels go on multiples of the
 minor step times a factor: for a step 1·10^n the first of 2 and 5, for
 2·10^n always 5, for 5·10^n the first of 2 and 4, whose spacing in pixels
 is at least twice the axis font size in points (probed for sizes 5 to 9;
-sizes 10 to 12 give a slightly lower threshold). Lines are drawn from the
+sizes 10 to 12 give a slightly lower threshold, and at sizes 5 and 6 a
+tenth of rigid ranges probed, 12 of 120, still differ). Lines are drawn from the
 bottom up at every multiple of the minor step within the range or within
 half a pixel of it (SV-116); a labelled line is major. Three further
-rules apply, with *s* the SI magnitude of SV-103 taken from the range
-alone (`--units-exponent` does not change it):
+rules apply, with *s* the SI magnitude of SV-103 taken from the extent of
+SV-143 (`--units-exponent` does not change it):
 
 - Only lines whose value divided by 1000^*s* is a whole number of tenths
   are drawn, labelled or not; the others are left out. 1.00..1.05 and
@@ -1172,7 +1173,12 @@ alone (`--units-exponent` does not change it):
   and 0.1..0.10037 at 50 px label every remaining line where this rule
   gives every second one. This happens at any span where the rule
   halves such a step (0.000684854..0.0012673 at 80 px spans 46 % of its
-  larger end). Not modelled.
+  larger end). The threshold is 2*z* − 1 pixels instead of 2*z* for axis
+  font size *z*, found exactly at sizes 7 (13.0 against 14.0) and 8 (15
+  against 16); 0..1.153e6 at 150 px labels every remaining line and
+  0..1.154e6 every second one, with `--rigid` limits
+  (`graph_y_axis_differential`). Sizes 10 to 12 have a still lower
+  threshold, not modelled.
 - When exactly one labelled line lies inside the graph, the highest
   drawn line inside it is labelled too (and so major). Inside means not
   above the top edge, decided from the line's pixel row as SV-81
@@ -1183,7 +1189,13 @@ alone (`--units-exponent` does not change it):
 - The minor step is the mantissa times 10 to the power that gives it in
   units of 1000^*s*, rounded, times 1000^*s*, rounded; this differs from
   a single power of ten only below 1 and only moves lines at an edge
-  across it (SV-81).
+  across it (SV-81). The 5 pixel test is made on that step in units:
+  *graph_height* · step / ((*hi* − *lo*) / 1000^*s*) must be at least 5,
+  as one division of the scaled step, not a step of 5 pixels worth of
+  value. It decides ties: over 0..1000 · 1000^−3 (a range a rounding
+  error above 1e-6, which a limit of 0.000001 does not give) at 100
+  px the step 5e-8 is refused, and 0..0.000908 at 50 px refuses 1e-4
+  where the limit 0..0.001 accepts it.
 
 Differential runs of these rules against RRDtool 1.11.0 on macOS over
 777 random and probed ranges of 50 px and more (magnitudes 10^−16
@@ -1191,15 +1203,16 @@ to 10^17, spans of at least about 1/1000 of the larger end, with and
 without a title) found no difference in the lines drawn or labelled;
 an independent rerun added 150 random `--alt-y-grid` ranges and 150
 spans of 1e-4 to 2e-3 of their value without a difference, and found
-the two exceptions above (the 13 px one also at wide spans). Graphs lower than 50 px also follow them in 79 of 80
+the two exceptions above (the 13 px one, now partly modelled by the
+`2*size - 1` rule, also at wide spans). Graphs lower than 50 px also follow them in 79 of 80
 random ranges (`svg-doc-021`, 10 px, labels 0 and 20); in the other,
 −89..−75.1 at 30 px, RRDtool labels the line −75 that lies 0.2 px above
 the top as well, which is not specified.
 
 **SV-103** (bb; compat). y labels. With *m* the SI magnitude
-(⌊log10(max(|min|, |max|)) / 3⌋, a power of 1000), labels are the value
-divided by 1000^*m*, written `%4.0f`, or `%4.1f` when (max + minor step)
-/ 1000^*m* is below 10; for *m* ≠ 0 a space and the SI prefix follow
+(⌊log10(*e*) / 3⌋, a power of 1000, *e* the extent of SV-143), labels
+are the value divided by 1000^*m*, written `%4.0f`, or `%4.1f` under the
+decimal condition of SV-144; for *m* ≠ 0 a space and the SI prefix follow
 (`' 200 m'`), a space in place of the prefix for 0 (`'   0  '`). The
 prefixes of the left axis, in this grid and in that of SV-114, cover the
 powers −8 to 8 of 1000: `y`, `z`, `a`, `f`, `p`, `n`, `u`, `m`, a space,
@@ -1207,6 +1220,40 @@ powers −8 to 8 of 1000: `y`, `z`, `a`, `f`, `p`, `n`, `u`, `m`, a space,
 (`' 1.0 Z'` for 0..3e21, `svg-grid-148`; `' 1 ?'` for 0..3e-27,
 `svg-alty-135`). This is wider than the table of format-strings.md FS-18,
 which the right axis uses (SV-107).
+
+**SV-143** (bb; compat). The extent. The SI magnitude *m* of the labels,
+and *s* of the tenths rule, the minor-step scaling and the decimal
+condition (SV-102, SV-103), come from the extent *e*, the larger
+magnitude of the two bounds of the value range before they are rounded to
+sensible values (graph.md GR-70 step 2: the data and any `-l`/`-u` limit
+or `--alt-autoscale` widening, not the rounded ends), not from the range
+RRDtool then draws. `ValueRange::extent` carries it. With `--rigid` the
+range is the limits and the two agree. Data 0..999 draw the range 0..1000
+and label `1000`, `800`, ... (*e* = 999, *m* = 0), where data 0..1000 label
+`1.0 k`, `0.8 k`; 0..999000 labels `1000 k`, not `1.0 M`; 0..0.999 labels
+`1000 m`; −999..500 labels `-1000` and `500`. The grid density follows,
+because the tenths rule counts tenths of the unit of *m*. Under
+`--base 1024` the unit is 1024^*m* with *m* = ⌊ln *e* / ln 1024⌋ and the
+minor steps are 1, 2 or 5 times a power of ten of that unit (0..3000 steps
+512, 0..0.4 labels ` 500 m` for 0.5/1024 steps), labels are the value over
+1024^*m* with the prefix of the power *m* of 1000 steps, and the tenths
+rule uses a tenth of the unit. Probed over 2000 random ranges (SV-102
+probes) and pinned by `graph_y_axis_differential`.
+
+**SV-144** (bb; compat). Decimals and `--left-axis-format`. Left labels
+are `%4.1f` when (⌊max/*step*⌋ · *step* + *step*) / unit is below 10, or
+when the label step (value between consecutive labels) over the unit is
+below 1; otherwise `%4.0f`. The two differ from the former
+(max + step) / unit only for a negative max (−600..−0.001 writes
+decimals, −600..0 does not) and for narrow spans: 100..105 at 400 px
+writes `105.0`, `104.8`, and 60..61 writes `61.0`, `60.9`. The right axis
+keeps only the first condition (SV-109). `--left-axis-format` applies to
+the automatic grid as well as to SV-112: the value divided by the unit
+base^*m* (*m* as SV-103, `--units-exponent` honoured), with no prefix, so
+0..5000 writes `5.00`, `4.00`, 0..0.5 writes `500.00`, and with
+`--units-exponent 0` 5000 writes `5000.00`. This replaces the earlier
+statement that the format applies to the alternative grid only and to the
+unscaled value (SV-115).
 
 **SV-104** (bb; compat). x labels are centred on their time: they start
 ⌊*w*/2⌋ left of its pixel (*w* = characters × advance).
@@ -1421,8 +1468,9 @@ y labels of SV-25. Examples: 0..1 gives ` 0`, ` 1`; 0..13 gives `  0`,
 - With `--base 1024` the steps are in units of 1024^*m*: 0..1024 has lines
   every 102.4 and labels `0.2 k` every 204.8, 0..1e6 lines every 102400
   and labels ` 200 k` every 204800 (`svg-alty-136`, `-137`).
-- `--left-axis-format` writes the unscaled value with the given format on
-  the same lines (`10.00`, `svg-alty-141`).
+- `--left-axis-format` writes the value divided by the unit of *m* with
+  the given format on the same lines (`10.00`, `svg-alty-141`), as it does
+  on the automatic grid (SV-144).
 - With `--y-grid step:factor` the lines follow `--y-grid` (every *step*,
   major every *step*·*factor*) and no left y label is drawn at all; the
   label room stays (`svg-alty-140`). `--right-axis` still labels the major
@@ -2550,7 +2598,7 @@ aarch64 builds round as `linux-aarch64` and `macos` do, other targets
 as `linux-x86_64`. The tenths rule of SV-102 divides by 1000^*s* also
 under `--base 1024`, inside that divergence below; Rondi applies it to
 spans of any length and keeps the label spacing of twice the font size,
-so the very short spans and the 13 px spacing of SV-102 differ. Of
+so the very short spans of SV-102 differ. Of
 these rules Rondi does not reproduce the offset of about 0.002 px of
 glyph origins at angles other than multiples of 90° (SV-111,
 `svg-raxis-109`), or the decades that carry the major lines of row F
@@ -2569,10 +2617,13 @@ Rondi writes the blank and off-image label glyphs that RRDtool leaves out
 (SV-117), and draws no y grid where an extreme `--units-exponent` or a
 range near the smallest double makes the steps of SV-112 not finite.
 A timestamp right label of a time the C library cannot convert (1e18 s)
-has another date than RRDtool's, and the automatic grid steps in powers
-of 10 also with `--base 1024`, where RRDtool steps by 512 over 0..3000.
-`--left-axis-format` is applied only under `--alt-y-grid`, and the
-`timestamp` and `duration` left formatters are not. Not
+has another date than RRDtool's. The `timestamp` and `duration` left
+formatters are not implemented. Large labels under an explicit
+`--units-exponent` (8e12 written `7999999967232`, 0.999999 with
+`--units-exponent -3` written `999999995904 m`) differ from RRDtool's by
+what look like single-precision effects, not modelled (SV-143 unsettled),
+and the label threshold of axis font sizes 10 to 12 is lower than the
+twice-the-size rule (SV-102): 8 of 43 `-n AXIS:12` cases differ. Not
 implemented yet (those the vectors exercise are pending in the replay test
 with their reason): the
 per-host metrics of zoomed text (SV-80). An `--x-grid` step with a count of 0 or
@@ -2637,10 +2688,12 @@ draws every text in the built-in face.
    cover the automatic linear y grid and the x grid (SV-101, SV-139);
    for the automatic y grid the spans below about 1e-6 of
    their value where RRDtool draws every minor line or a single line at
-   the bottom edge instead of following the tenths rule, the label spacing of 13 px when that rule halves the lines, and
+   the bottom edge instead of following the tenths rule, and
    the label of a line just above the top of some graphs lower than
    50 px (all SV-102) are open, as is the y threshold at larger axis
-   fonts.
+   fonts, a few `--y-grid step:factor` ranges with extra edge labels,
+   `--alt-autoscale` on spans of 1e-5 of the value, and the large labels
+   under `--units-exponent` of SV-143.
 4. **Native x86_64** (SV-81): recorded under emulation only, and the
    fused rounding of SV-81 was fitted on macOS and checked on Linux only
    against the recorded vectors.

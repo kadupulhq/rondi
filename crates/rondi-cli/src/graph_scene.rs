@@ -142,6 +142,8 @@ struct Plot {
     end: i64,
     min: f64,
     max: f64,
+    /// The larger magnitude of the bounds before rounding (the y labels).
+    extent: f64,
     /// `--logarithmic`: values are placed by their logarithm.
     logarithmic: bool,
     /// The logarithmic scale, when the range has one.
@@ -326,6 +328,7 @@ pub(crate) fn build(
         end: im.end,
         min: range.min,
         max: range.max,
+        extent: range.extent,
         logarithmic: options.logarithmic,
         log_scale: options
             .logarithmic
@@ -1290,6 +1293,7 @@ impl Builder<'_> {
         let axis = graph_grid::YAxis {
             min: plot.min,
             max: plot.max,
+            extent: plot.extent,
             top: plot.top,
             height: plot.bottom - plot.top,
             axis_size: size,
@@ -2073,6 +2077,7 @@ mod tests {
             end: 1200,
             min: 1.0,
             max: 1e6,
+            extent: 1e6,
             logarithmic,
             log_scale: logarithmic
                 .then(|| graph_grid::LogScale::new(1.0, 1e6, 60.0))
