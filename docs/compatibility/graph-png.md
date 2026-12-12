@@ -216,17 +216,19 @@ Peak memory measured by the review was 4.31 GB at the size limit (32767 by
 
 ## Open
 
-- **Layout of text graphs (the main cause).** Text graphs with default
-  autoscale sit at SSIM 0.80 to 0.87 in the review's corpus because of a layout
-  difference that predates this change and shows in the SVG too: Rondi labels
-  the y axis `1.0 k`, `0.9 k` where RRDtool writes `1000`, `900`, and the density
-  of the minor grid differs. With `--rigid --lower-limit 0 --upper-limit 1000`
-  the same graphs reach a median SSIM of 0.9995 on macOS. The corpus graphs
-  `stack3-300` and `stack-line-300` (`--start 999913600 --end 1000000000
-  --title T --vertical-label V DEF:a=... AREA:a#EA8F00:one STACK:b#00CF00:two
-  STACK:c#0022FF:three`, values near 1000) show it: Rondi draws 34 of RRDtool's
-  44 dashed grid lines there, SSIM 0.90 and 0.92. It is a layout difference,
-  not a rasteriser one.
+- **Layout of text graphs (y axis settled).** Text graphs with default autoscale
+  sat at SSIM 0.80 to 0.87 in the review's corpus because of a y axis layout
+  difference that showed in the SVG too: labels `1.0 k`, `0.9 k` where RRDtool
+  writes `1000`, `900`, and a different density of the minor grid (the corpus
+  graphs `stack3-300` and `stack-line-300` drew 34 of RRDtool's 44 dashed grid
+  lines). The automatic y grid now takes the SI magnitude of its labels from the
+  data's extent before rounding, and the other rules of
+  `graph-svg.md` SV-102, SV-103, SV-143 and SV-144, so the labels, their rows
+  and the grid lines of default-autoscale graphs equal RRDtool's in the
+  differential corpora. The SSIM of that corpus was not re-measured with this
+  change. What still differs on the y axis is listed in `graph-svg.md` Known
+  divergences (large labels under `--units-exponent`, axis font sizes 10 to 12,
+  a few `--y-grid` ranges).
 - **Text.** Glyph outlines are filled without hinting, RRDtool's are hinted
   and, on Linux, positioned on whole pixels; the text region differs in 2.5%
   (macOS) to 4.5% (Linux) of its pixels and, at `--zoom 2` on Linux, 0.84 of

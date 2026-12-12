@@ -543,6 +543,9 @@ fn prefix(table: &[char], power: i32) -> char {
 pub(crate) struct YAxis<'a> {
     pub(crate) min: f64,
     pub(crate) max: f64,
+    /// The larger magnitude of the bounds before they were rounded, which
+    /// the SI magnitude of the labels follows.
+    pub(crate) extent: f64,
     /// The pixel row of the top of the graph area.
     pub(crate) top: f64,
     /// The graph height in pixels.
@@ -596,7 +599,7 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
             if axis.alternative {
                 alternative_steps(min, max, axis.base, left_magnitude(axis))
             } else {
-                automatic_steps(per_unit, axis.axis_size, largest(axis))
+                automatic_steps(per_unit, (height, range), axis.axis_size, units(axis))
             }
         }
     };
@@ -629,7 +632,7 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
     // tenths; the others are left out, labelled or not.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-102.
     let every = if automatic {
-        tenth_lines(step, largest(axis))
+        tenth_lines(step, units(axis))
     } else {
         Every::All
     };
@@ -647,36 +650,9 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
         })
         .collect();
     if axis.explicit.is_none() {
-        // Compatibility: with a single labelled line inside the graph, the
-        // highest line inside it is labelled too. Whether a line at the top
-        // edge is inside depends on the host's rounding (SV-81).
-        // Provenance: black-box; docs/compatibility/graph-svg.md SV-81, SV-102, SV-113.
-        let inside = |line: &Line| inside_graph(axis, line.at);
-        if lines
-            .iter()
-            .filter(|line| line.major && inside(line))
-            .count()
-            == 1
-            && let Some(highest) = lines.iter_mut().rev().find(|line| inside(line))
-        {
-            highest.major = true;
-        }
+        mark_lone_major(axis, &mut lines);
     }
-    // Compatibility: `--alt-y-grid` with `--y-grid` draws the `--y-grid`
-    // lines without any label.
-    // Provenance: black-box; docs/compatibility/graph-svg.md SV-115.
-    let labelled = !(axis.alternative && axis.explicit.is_some());
-    let left_decimal = (max + step) / 1000_f64.powi(automatic_magnitude(axis)) < 10.0;
-    if labelled {
-        let text = |value: f64| match (axis.alternative, axis.left_format) {
-            (true, Some(format)) => formatted_label(format, value, axis.markup),
-            (true, None) => alternative_label(axis, label_step, value),
-            (false, _) => automatic_label(axis, left_decimal, value),
-        };
-        for line in lines.iter_mut().filter(|line| line.major) {
-            line.label = Some(text(line.at));
-        }
-    }
+    let left_decimal = label_lines(axis, &mut lines, step, label_step);
     Some(YLines {
         lines,
         step,
@@ -685,20 +661,74 @@ pub(crate) fn y_grid(axis: &YAxis<'_>) -> Option<YLines> {
     })
 }
 
+/// Makes the highest line inside the graph major when only one line
+/// inside it is.
+fn mark_lone_major(axis: &YAxis<'_>, lines: &mut [Line]) {
+    // Compatibility: with a single labelled line inside the graph, the
+    // highest line inside it is labelled too. Whether a line at the top
+    // edge is inside depends on the host's rounding (SV-81).
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-81, SV-102, SV-113.
+    let inside = |line: &Line| inside_graph(axis, line.at);
+    let majors = lines
+        .iter()
+        .filter(|line| line.major && inside(line))
+        .count();
+    if majors == 1
+        && let Some(highest) = lines.iter_mut().rev().find(|line| inside(line))
+    {
+        highest.major = true;
+    }
+}
+
+/// Gives the major lines their labels and returns whether the left labels
+/// have a decimal by the first rule of SV-144.
+fn label_lines(axis: &YAxis<'_>, lines: &mut [Line], step: f64, label_step: f64) -> bool {
+    let unit = axis.base.powi(automatic_magnitude(axis));
+    // Compatibility: a label has a decimal when the line after the last one
+    // inside the range is below 10 units, or when the label step is below a
+    // unit.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-144.
+    let left_decimal = ((axis.max / step).floor() * step + step) / unit < 10.0;
+    // Compatibility: `--alt-y-grid` with `--y-grid` draws the `--y-grid`
+    // lines without any label.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-115.
+    if axis.alternative && axis.explicit.is_some() {
+        return left_decimal;
+    }
+    let decimal = left_decimal || label_step / unit < 1.0;
+    let text = |value: f64| match (axis.alternative, axis.left_format) {
+        // Compatibility: `--left-axis-format` also applies to the automatic
+        // grid, to the value in units, without a prefix.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-144.
+        (_, Some(format)) => formatted_label(format, value / unit, axis.markup),
+        (true, None) => alternative_label(axis, label_step, value),
+        (false, None) => automatic_label(axis, decimal, value),
+    };
+    for line in lines.iter_mut().filter(|line| line.major) {
+        line.label = Some(text(line.at));
+    }
+    left_decimal
+}
+
 /// The minor step and the label step of the automatic grid.
-fn automatic_steps(per_unit: f64, axis_size: f64, largest: f64) -> (f64, f64) {
+fn automatic_steps(
+    per_unit: f64,
+    (height, range): (f64, f64),
+    axis_size: f64,
+    units: Units,
+) -> (f64, f64) {
     // Compatibility: the minor step is the smallest 1, 2 or 5 times a power
-    // of ten at least 5 pixels apart; labels go on the smallest multiple at
-    // least twice the axis font size apart.
+    // of ten, in units of the base to the magnitude of the range, at least
+    // 5 pixels apart; labels go on the smallest multiple at least twice the
+    // axis font size apart.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-102.
-    let mut exponent = ((5.0 / per_unit).log10().floor() as i32).saturating_sub(1);
+    let mut exponent = ((5.0 / (per_unit * units.unit())).log10().floor() as i32).saturating_sub(1);
     let (step, mantissa) = loop {
-        let power = 10_f64.powi(exponent);
         if let Some(&mantissa) = [1.0, 2.0, 5.0]
             .iter()
-            .find(|&&mantissa| mantissa * power * per_unit >= 5.0)
+            .find(|&&mantissa| apart(mantissa, exponent, (height, range), units))
         {
-            break (si_step(mantissa, exponent, largest), mantissa);
+            break (units.step(mantissa, exponent), mantissa);
         }
         exponent += 1;
     };
@@ -707,7 +737,11 @@ fn automatic_steps(per_unit: f64, axis_size: f64, largest: f64) -> (f64, f64) {
         2 => &[5.0],
         _ => &[2.0, 4.0],
     };
-    let spacing = 2.0 * axis_size;
+    // Compatibility: when the tenths rule leaves every second line of a
+    // 5·10^n step, labels need one pixel less than twice the font size.
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-102.
+    let halved = mantissa as i32 == 5 && tenth_lines(step, units) == Every::Nth(2);
+    let spacing = 2.0 * axis_size - if halved { 1.0 } else { 0.0 };
     let factor = factors
         .iter()
         .copied()
@@ -716,28 +750,71 @@ fn automatic_steps(per_unit: f64, axis_size: f64, largest: f64) -> (f64, f64) {
     (step, factor * step)
 }
 
-/// `mantissa` times 10^`exponent`, rounded as RRDtool's lines show.
-fn si_step(mantissa: f64, exponent: i32, largest: f64) -> f64 {
-    let plain = mantissa * 10_f64.powi(exponent);
-    // Compatibility: the step is the mantissa times a power of ten in units
-    // of the SI magnitude of the range, then times that magnitude. This can
-    // differ from a single power of ten by a rounding error, enough to move
-    // a line at the top edge across it (SV-81).
+/// Whether lines `mantissa` times 10^`exponent` units apart are at least 5
+/// pixels apart on a graph `height` pixels high over `range`.
+fn apart(mantissa: f64, exponent: i32, (height, range): (f64, f64), units: Units) -> bool {
+    // Compatibility: the pixels are the height times the step in units,
+    // divided by the range in units, so a step that is exactly 5 pixels
+    // apart in exact arithmetic can fall just short: 0 to 1e-6 reached
+    // through 9.9e-7 draws every 1e-7 and not every 5e-8, as RRDtool does.
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-102.
-    let magnitude = si_magnitude(largest);
-    let scaled = mantissa
-        * 10_f64.powf(f64::from(exponent) - 3.0 * f64::from(magnitude))
-        * 1000_f64.powf(f64::from(magnitude));
-    if scaled.is_normal() { scaled } else { plain }
+    let grid = mantissa * 10_f64.powf(f64::from(exponent));
+    let pixels = height * grid / (range / units.unit());
+    if pixels.is_nan() {
+        return units.step(mantissa, exponent) * height / range >= 5.0;
+    }
+    pixels >= 5.0
 }
 
-/// The power of 1000 of the automatic labels of a range whose larger end
-/// is `largest`, without `--units-exponent` (SV-103).
-fn si_magnitude(largest: f64) -> i32 {
-    if largest > 0.0 {
-        (largest.log10() / 3.0).floor() as i32
-    } else {
-        0
+/// What the automatic y grid counts in.
+#[derive(Clone, Copy, Debug)]
+struct Units {
+    /// The larger magnitude of the bounds before they were rounded.
+    extent: f64,
+    /// `--base`, 1000 or 1024.
+    base: f64,
+}
+
+impl Units {
+    /// The power of the base the labels of a range of this extent are
+    /// written in, without `--units-exponent` (SV-103).
+    fn magnitude(self) -> i32 {
+        if self.extent <= 0.0 {
+            0
+        } else if self.base == 1000.0 {
+            (self.extent.log10() / 3.0).floor() as i32
+        } else {
+            (self.extent.ln() / self.base.ln()).floor() as i32
+        }
+    }
+
+    /// The base to the magnitude.
+    fn unit(self) -> f64 {
+        self.base.powf(f64::from(self.magnitude()))
+    }
+
+    /// `mantissa` times 10^`exponent` units, rounded as RRDtool's lines
+    /// show.
+    fn step(self, mantissa: f64, exponent: i32) -> f64 {
+        // Compatibility: the step is the mantissa times a power of ten in
+        // units, then times the unit. This can differ from a single power
+        // of ten by a rounding error, enough to move a line at the top
+        // edge across it (SV-81).
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-102.
+        let scaled = mantissa * 10_f64.powf(f64::from(exponent)) * self.unit();
+        if scaled.is_normal() {
+            scaled
+        } else {
+            mantissa * 10_f64.powi(exponent.saturating_add(3 * self.magnitude()))
+        }
+    }
+}
+
+/// The units of the automatic grid of `axis`.
+fn units(axis: &YAxis<'_>) -> Units {
+    Units {
+        extent: axis.extent,
+        base: axis.base,
     }
 }
 
@@ -787,11 +864,11 @@ impl Every {
 
 /// The lines whose value is a whole number of tenths of the SI unit of
 /// `largest` (SV-102), as multiples of `step`.
-fn tenth_lines(step: f64, largest: f64) -> Every {
+fn tenth_lines(step: f64, units: Units) -> Every {
     // A step of 1, 2 or 5 times a power of ten below a tenth divides it, so
     // the kept lines are every so many steps; counting them avoids the
     // rounding of the line values of very short ranges.
-    let steps = (0.1 * 1000_f64.powi(si_magnitude(largest)) / step).round();
+    let steps = (0.1 * units.base.powi(units.magnitude()) / step).round();
     if !steps.is_finite() || steps <= 1.0 {
         Every::All
     } else if steps >= 1e15 {
@@ -801,11 +878,6 @@ fn tenth_lines(step: f64, largest: f64) -> Every {
     }
 }
 
-/// The larger magnitude of the two ends of the range.
-fn largest(axis: &YAxis<'_>) -> f64 {
-    axis.min.abs().max(axis.max.abs())
-}
-
 /// The power of 1000 the automatic labels are written in.
 fn automatic_magnitude(axis: &YAxis<'_>) -> i32 {
     // Compatibility: the SI magnitude is that of the largest end, or the
@@ -813,7 +885,7 @@ fn automatic_magnitude(axis: &YAxis<'_>) -> i32 {
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-103, SV-109.
     match axis.units_exponent {
         Some(exponent) => exponent / 3,
-        None => si_magnitude(largest(axis)),
+        None => units(axis).magnitude(),
     }
 }
 
@@ -823,7 +895,7 @@ fn left_magnitude(axis: &YAxis<'_>) -> i32 {
     // Provenance: black-box; docs/compatibility/graph-svg.md SV-114, SV-115.
     match axis.units_exponent {
         Some(exponent) => exponent / 3,
-        None if largest(axis) > 0.0 => (largest(axis).ln() / axis.base.ln()).floor() as i32,
+        None if axis.extent > 0.0 => (axis.extent.ln() / axis.base.ln()).floor() as i32,
         None => 0,
     }
 }
@@ -832,7 +904,7 @@ fn left_magnitude(axis: &YAxis<'_>) -> i32 {
 fn automatic_label(axis: &YAxis<'_>, decimal: bool, value: f64) -> String {
     let magnitude = automatic_magnitude(axis);
     let format = if decimal { "%4.1f" } else { "%4.0f" };
-    let number = label_printf(format, value / 1000_f64.powi(magnitude));
+    let number = label_printf(format, value / axis.base.powi(magnitude));
     if magnitude == 0 {
         return number;
     }
@@ -883,7 +955,11 @@ fn alternative_label(axis: &YAxis<'_>, label_step: f64, value: f64) -> String {
     // the text short either way.
     let count = |digits: f64| digits.max(0.0) as u64;
     let decimals = count(-(label_step / unit).log10().floor());
-    let digits = count((largest(axis) / unit).log10().ceil()).max(1);
+    // Compatibility: the digits are counted on the rounded range; only
+    // the unit follows the extent (SV-143).
+    // Provenance: black-box; docs/compatibility/graph-svg.md SV-114.
+    let reach = axis.min.abs().max(axis.max.abs());
+    let digits = count((reach / unit).log10().ceil()).max(1);
     let spec = NumberSpec {
         width: digits.saturating_add(decimals).saturating_add(1),
         precision: Some(decimals),
@@ -1316,6 +1392,7 @@ mod tests {
         YAxis {
             min,
             max,
+            extent: min.abs().max(max.abs()),
             top: 15.0,
             height,
             axis_size: 7.0,
@@ -1382,6 +1459,142 @@ mod tests {
         assert_eq!(labels(-5.0, 5.0, 60.0), ["-5.0", " 0.0", " 5.0"]);
         assert_eq!(labels(0.0, 9.0, 200.0).len(), 10);
         assert_eq!(labels(0.0, 9.0, 200.0)[1], " 1.0");
+    }
+
+    /// The trimmed labels of a range rounded from data of this `extent`.
+    fn rounded_labels(min: f64, max: f64, extent: f64, height: f64, base: f64) -> Vec<String> {
+        let axis = YAxis {
+            extent,
+            base,
+            ..axis(min, max, height)
+        };
+        labels_of(&axis)
+            .iter()
+            .map(|label| label.trim().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn labels_follow_the_unrounded_extent() {
+        // SV-143: data up to 999 give the range 0..1000, written in units
+        // (`1000`), not in thousands (`1.0 k`); data up to 1000 give the
+        // latter.
+        assert_eq!(
+            rounded_labels(0.0, 1000.0, 999.0, 100.0, 1000.0),
+            ["0", "200", "400", "600", "800", "1000"]
+        );
+        assert_eq!(
+            rounded_labels(0.0, 1000.0, 1000.0, 100.0, 1000.0),
+            ["0.0", "0.2 k", "0.4 k", "0.6 k", "0.8 k", "1.0 k"]
+        );
+        assert_eq!(
+            rounded_labels(-1000.0, 500.0, 999.0, 100.0, 1000.0)[..2],
+            ["-1000", "-500"]
+        );
+        // The tenths of the unit follow it too: 5 pixels is 50000 over
+        // 0..1e6, and 50000 is no tenth of a million.
+        let lines = |extent| {
+            let axis = YAxis {
+                extent,
+                ..axis(0.0, 1e6, 100.0)
+            };
+            y_grid(&axis).unwrap().lines.len()
+        };
+        assert_eq!(lines(999_000.0), 21);
+        assert_eq!(lines(1e6), 11);
+    }
+
+    #[test]
+    fn steps_of_other_bases_count_in_units_of_the_base() {
+        // SV-143: over 0..0.48828125 (0.4 rounded in base 1024) the lines
+        // are 50/1024 apart and the labels write multiples of 1/1024.
+        let base = 1024.0;
+        assert_eq!(
+            rounded_labels(0.0, 0.488_281_25, 0.4, 100.0, base),
+            ["0", "100 m", "200 m", "300 m", "400 m", "500 m"]
+        );
+        let axis = YAxis {
+            extent: 0.4,
+            base,
+            ..axis(0.0, 0.488_281_25, 100.0)
+        };
+        let grid = y_grid(&axis).unwrap();
+        assert!((grid.step - 50.0 / 1024.0).abs() < 1e-15);
+        assert_eq!(grid.lines.len(), 11);
+    }
+
+    #[test]
+    fn a_step_just_short_of_five_pixels_is_not_drawn() {
+        // SV-102: over 0..0.001 at 50 pixels the step 1e-4 is exactly 5
+        // pixels, but counted in micro units (data up to 0.000908) the
+        // pixels fall just short and the lines are 2e-4 apart; counted in
+        // milli units (a limit of 0.001) they are 1e-4 apart.
+        let lines = |extent| {
+            let axis = YAxis {
+                extent,
+                ..axis(0.0, 1000.0 * 1000_f64.powf(-2.0), 50.0)
+            };
+            y_grid(&axis).unwrap().lines.len()
+        };
+        assert_eq!(lines(0.000_908), 6);
+        assert_eq!(lines(0.001), 11);
+    }
+
+    #[test]
+    fn labels_need_a_decimal_when_their_step_is_below_a_unit() {
+        // SV-144: the label step in units below 1, or the line after the
+        // last one inside the range (counted down for a range below 0)
+        // below 10 units.
+        assert_eq!(
+            rounded_labels(-600.0, -5.0, 5.0, 100.0, 1000.0)[0],
+            "-600.0"
+        );
+        assert_eq!(rounded_labels(-600.0, 0.0, 600.0, 100.0, 1000.0)[0], "-600");
+        assert_eq!(
+            rounded_labels(14.0, 14.5, 14.5, 100.0, 1000.0),
+            ["14.0", "14.1", "14.2", "14.3", "14.4", "14.5"]
+        );
+        assert_eq!(
+            rounded_labels(50_000.0, 53_000.0, 53_000.0, 200.0, 1000.0)[..2],
+            ["50.0 k", "50.5 k"]
+        );
+        // A label step of exactly a unit has none.
+        assert_eq!(
+            rounded_labels(100.0, 105.0, 105.0, 200.0, 1000.0),
+            ["100", "101", "102", "103", "104", "105"]
+        );
+    }
+
+    #[test]
+    fn labels_are_closer_by_a_pixel_when_the_tenths_rule_halves_the_lines() {
+        // SV-102: 0..1.1535e6 at 150 pixels has a label for each remaining
+        // line (13.0 pixels apart), one a pixel further out for every second.
+        let labelled = |max: f64| {
+            labels_of(&YAxis {
+                extent: max,
+                ..axis(0.0, max, 150.0)
+            })
+            .len()
+        };
+        assert_eq!(labelled(1_153_000.0), 12);
+        assert_eq!(labelled(1_154_000.0), 6);
+    }
+
+    #[test]
+    fn left_axis_format_writes_the_value_in_units() {
+        // SV-144: the automatic grid and the alternative one both divide
+        // the value by the unit of its magnitude before the format.
+        for alternative in [false, true] {
+            let axis = YAxis {
+                alternative,
+                left_format: Some("%.2lf"),
+                extent: 5000.0,
+                ..axis(0.0, 5000.0, 100.0)
+            };
+            let labels = labels_of(&axis);
+            assert_eq!(labels.first().map(String::as_str), Some("0.00"));
+            assert_eq!(labels.last().map(String::as_str), Some("5.00"));
+        }
     }
 
     #[test]
@@ -1564,6 +1777,31 @@ mod tests {
             labels_of(&alternative(-0.5, 0.25)),
             ["-400 m", "-200 m", "   0  ", " 200 m"]
         );
+        // The width counts the digits of the rounded range, not of the
+        // extent that gives the unit.
+        let small = YAxis {
+            extent: 1e-5,
+            ..alternative(0.0, 1.2e-4)
+        };
+        assert_eq!(labels_of(&small), ["   0  ", " 100 u"]);
+        // SV-143: the unit follows the extent, not the rounded range.
+        let below = YAxis {
+            extent: 999.0,
+            ..alternative(0.0, 1200.0)
+        };
+        assert_eq!(
+            labels_of(&below),
+            [
+                "    0", "  200", "  400", "  600", "  800", " 1000", " 1200"
+            ]
+        );
+        // SV-115: `--base 1024` counts in its own powers.
+        let binary = YAxis {
+            base: 1024.0,
+            extent: 3000.0,
+            ..alternative(0.0, 3072.0)
+        };
+        assert_eq!(labels_of(&binary), [" 0  ", " 1 k", " 2 k", " 3 k"]);
         let formatted = YAxis {
             left_format: Some("%.2lf"),
             ..alternative(0.0, 1.0)

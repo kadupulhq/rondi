@@ -65,6 +65,9 @@ impl Default for RangeOptions {
 pub struct ValueRange {
     pub min: f64,
     pub max: f64,
+    /// The larger magnitude of the two bounds before they are rounded to
+    /// sensible values: the SI magnitude of the y labels comes from it.
+    pub extent: f64,
 }
 
 /// The values that take part in scaling, already stacked.
@@ -180,13 +183,19 @@ fn round_bound(value: f64, power: f64, up: bool) -> f64 {
 
 /// Chooses the value range (GR-70 to GR-73).
 pub fn value_range(scale: &Scale, options: &RangeOptions) -> ValueRange {
-    if options.logarithmic {
-        let (min, max) = settled(scale, options);
-        return ValueRange { min, max };
+    let (low, high) = settled(scale, options);
+    let (min, max) = rounded(low, high, options);
+    ValueRange {
+        min,
+        max,
+        extent: low.abs().max(high.abs()),
     }
-    let (min, max) = settled(scale, options);
-    if options.rigid && !options.allow_shrink {
-        return ValueRange { min, max };
+}
+
+/// The bounds of the range once `settled` ones are rounded.
+fn rounded(min: f64, max: f64, options: &RangeOptions) -> (f64, f64) {
+    if options.logarithmic || (options.rigid && !options.allow_shrink) {
+        return (min, max);
     }
     if let Some(range) = y_grid_range(min, max, options) {
         return range;
@@ -195,10 +204,10 @@ pub fn value_range(scale: &Scale, options: &RangeOptions) -> ValueRange {
         return range;
     }
     let power = power_below(min.abs().max(max.abs()), options.base);
-    ValueRange {
-        min: round_bound(min, power, false),
-        max: round_bound(max, power, true),
-    }
+    (
+        round_bound(min, power, false),
+        round_bound(max, power, true),
+    )
 }
 
 /// The `--y-grid` range: the bounds move out to whole label intervals
@@ -208,14 +217,14 @@ pub fn value_range(scale: &Scale, options: &RangeOptions) -> ValueRange {
 // intervals instead of sensible values, and the alternative autoscale
 // options do not apply.
 // Provenance: black-box; docs/compatibility/graph.md GR-73.
-fn y_grid_range(min: f64, max: f64, options: &RangeOptions) -> Option<ValueRange> {
+fn y_grid_range(min: f64, max: f64, options: &RangeOptions) -> Option<(f64, f64)> {
     let (step, factor) = options.y_grid?;
     let interval = step * f64::from(factor);
     if interval > 0.0 && interval.is_finite() {
-        return Some(ValueRange {
-            min: (min / interval).floor() * interval,
-            max: (max / interval).ceil() * interval,
-        });
+        return Some((
+            (min / interval).floor() * interval,
+            (max / interval).ceil() * interval,
+        ));
     }
     None
 }
@@ -226,7 +235,7 @@ fn y_grid_range(min: f64, max: f64, options: &RangeOptions) -> Option<ValueRange
 // widens only the minimum, as the minimum option alone does, whatever the
 // order of the options; with `--alt-autoscale` the pair makes no difference.
 // Provenance: black-box; docs/compatibility/graph.md GR-71.
-fn alt_autoscale_range(min: f64, max: f64, options: &RangeOptions) -> Option<ValueRange> {
+fn alt_autoscale_range(min: f64, max: f64, options: &RangeOptions) -> Option<(f64, f64)> {
     let alt_min = options.alt_autoscale || options.alt_autoscale_min;
     let alt_max =
         options.alt_autoscale || (options.alt_autoscale_max && !options.alt_autoscale_min);
@@ -238,10 +247,10 @@ fn alt_autoscale_range(min: f64, max: f64, options: &RangeOptions) -> Option<Val
     } else {
         (max - min) * 0.1
     };
-    Some(ValueRange {
-        min: if alt_min { min - spread } else { min },
-        max: if alt_max { max + spread } else { max },
-    })
+    Some((
+        if alt_min { min - spread } else { min },
+        if alt_max { max + spread } else { max },
+    ))
 }
 
 /// How far `--alt-autoscale` moves each bound (GR-71): a tenth of the
@@ -444,6 +453,37 @@ mod tests {
         change(&mut options);
         let range = value_range(&scale, &options);
         (range.min, range.max)
+    }
+
+    #[test]
+    fn the_extent_is_the_larger_bound_before_rounding() {
+        let extent = |values: &[f64], change: fn(&mut RangeOptions)| {
+            let mut scale = Scale::new();
+            for value in values {
+                scale.add(*value);
+            }
+            let mut options = RangeOptions::default();
+            change(&mut options);
+            let range = value_range(&scale, &options);
+            (range.max, range.extent)
+        };
+        // Data up to 999 give 1000, and the labels follow the 999.
+        assert_eq!(extent(&[0.0, 999.0], |_| {}), (1000.0, 999.0));
+        assert_eq!(extent(&[-999.0, 500.0], |_| {}), (500.0, 999.0));
+        // A limit counts, a bound the range is widened to does not.
+        assert_eq!(
+            extent(&[0.0, 500.0], |o| o.upper = Some(1000.0)),
+            (1000.0, 1000.0)
+        );
+        assert_eq!(extent(&[0.0, 999.0], |o| o.alt_autoscale = true).1, 999.0);
+        assert_eq!(
+            extent(&[0.0, 5.0], |o| {
+                o.rigid = true;
+                o.lower = Some(0.0);
+                o.upper = Some(1000.0);
+            }),
+            (1000.0, 1000.0)
+        );
     }
 
     #[test]
