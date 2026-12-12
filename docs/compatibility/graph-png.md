@@ -133,6 +133,12 @@ without text, and 0.46% and 0.9958 with text; on Linux, with text, at most
 1.21% and SSIM 0.9797. These figures belong to the test's own cases; other
 graphs differ more (Open, below).
 
+On a host that is neither macOS nor the pinned image, RRDtool is built
+against that host's Cairo and its own drawing of some shapes differs (seen on
+a GitHub hosted runner: a 5 px line over a translucent area differs from
+Rondi's in 1.0% of pixels at SSIM 0.983, where the pinned image gives 0.37%
+and 0.9993), so the test applies the whole-graph limits to every case there.
+
 **PN-9** (tolerance). The plan's bar (docs/plans/graph-rendering.md) is SSIM
 0.98 against RRDtool for every image of a corpus. It is not met: 50 of the 53
 graphs below reach it on macOS and 48 on Linux, and the median is 0.99. The

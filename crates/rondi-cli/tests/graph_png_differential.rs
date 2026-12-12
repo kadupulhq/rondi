@@ -160,6 +160,15 @@ fn known_fonts() -> bool {
     cfg!(target_os = "macos") || std::env::var_os("RONDI_REQUIRE_ORACLE").is_some()
 }
 
+/// The tolerance for a case without text on this host. On a host that is
+/// not pinned, RRDtool is built against that host's own Cairo and draws
+/// some shapes differently (a 5 px line over a translucent area: 1.0% of
+/// pixels and SSIM 0.983 against Rondi on a hosted runner, 0.37% and 0.9993
+/// in the pinned image), so the looser whole-graph limits apply there.
+fn on_this_host(pinned: Tolerance) -> Tolerance {
+    if known_fonts() { pinned } else { WHOLE }
+}
+
 fn sides() -> Option<Sides> {
     let mut update = vec!["update".to_owned(), "m.rrd".to_owned()];
     for row in 0..60_u32 {
@@ -274,7 +283,7 @@ fn plots_match_within_edge_coverage() {
     for (options, elements) in cases {
         let mut all: Vec<&str> = only.to_vec();
         all.extend(options);
-        assert_close(&sides, &all, elements, SHAPES);
+        assert_close(&sides, &all, elements, on_this_host(SHAPES));
     }
     // PN-4: data is clipped to the graph area, and the margin stays bare.
     let mut clipped = vec!["--rigid", "--upper-limit", "6", "--lower-limit", "4"];
@@ -283,7 +292,7 @@ fn plots_match_within_edge_coverage() {
         &sides,
         &clipped,
         &["LINE5:x#0000ff", "AREA:x#ff000040"],
-        SHAPES,
+        on_this_host(SHAPES),
     );
     // PN-5: the dashes of the grid at fractional zoom start on a pixel edge;
     // the labels are blank and the grid black so that a shifted dash shows.
@@ -299,11 +308,16 @@ fn plots_match_within_edge_coverage() {
         "--color",
         "MGRID#000000",
     ];
-    assert_close(&sides, &dashed, &["LINE1:x#ff0000"], BLACK_GRID);
+    assert_close(
+        &sides,
+        &dashed,
+        &["LINE1:x#ff0000"],
+        on_this_host(BLACK_GRID),
+    );
     // PN-1: a background with alpha around the whole image.
     let mut around = vec!["--color", "BACK#00000000"];
     around.extend_from_slice(bare);
-    assert_close(&sides, &around, &["LINE1:x#0000ff"], SHAPES);
+    assert_close(&sides, &around, &["LINE1:x#0000ff"], on_this_host(SHAPES));
 }
 
 /// PN-8: whole graphs, text and frame included, stay close to RRDtool's.
