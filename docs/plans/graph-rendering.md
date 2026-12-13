@@ -87,4 +87,4 @@ Each phase is one or more pull requests, specification before code.
 - Hinting: unhinted outlines may match RRDtool's Cairo output better or worse than the font's own hints at small sizes; measure in phase 4.
 - Whether RTL legends occur in real templates, which decides `unicode-bidi`.
 - Whether to read `fonts.conf` at all, or only the standard directories, depending on what the specification shows RRDtool finds on stock systems. Proposed answer: not in phase 4; see "Should Rondi read fonts.conf?" in [graph-svg.md](../compatibility/graph-svg.md).
-- Upgrading to harfrust 0.16 and skrifa 0.50 (eligible from 2026-11-26) before phase 4 starts.
+- Settled: harfrust 0.16.2 and skrifa 0.50.0 are in use since #266; the upgrade review is in [DEPENDENCIES.md](../DEPENDENCIES.md).

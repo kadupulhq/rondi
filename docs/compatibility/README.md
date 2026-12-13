@@ -2,7 +2,7 @@
 
 This directory holds implementation-neutral specifications of RRDtool
 behavior that Rondi reproduces, one file per area (for example `rpn.md`).
-The specifications are being written.
+Each is written before the code that implements it.
 
 | Area | Specification | Tests |
 |---|---|---|
@@ -22,7 +22,7 @@ The specifications are being written.
 | Pipe mode (`rrdtool -`): line reading, quoting, built-in commands, replies | [pipe-mode.md](pipe-mode.md) | `crates/rondi-cli/tests/cli_spec_vectors.rs` |
 | `PRINT`/`GPRINT` formats, SI scaling, `strftime` and duration suffixes, `--imginfo` | [format-strings.md](format-strings.md) | `crates/rondi-cli/tests/cli_spec_vectors.rs` |
 | `graph`, `graphv` and `xport` options, elements, value range, image size, legend layout, output and limits | [graph.md](graph.md) | `crates/rondi-cli/tests/graph_spec_vectors.rs` |
-| `graph --imgformat SVG` document structure, drawing, text, identifiers and normalization; PDF and EPS samples | [graph-svg.md](graph-svg.md) | `crates/rondi-cli/tests/graph_svg_vectors.rs` (pending until SVG is implemented) |
+| `graph --imgformat SVG` document structure, drawing, text, identifiers and normalization; PDF and EPS samples | [graph-svg.md](graph-svg.md) | `crates/rondi-cli/tests/graph_svg_vectors.rs` |
 | `graph` PNG: colour type, chunks, grid fitting and the pixel tolerance against RRDtool | [graph-png.md](graph-png.md) | `crates/rondi-cli/tests/graph_png_differential.rs` |
 | `rrdcached` request protocol and commands | [rrdcached.md](rrdcached.md) | `crates/rondi-cli/tests/rrdcached_spec_vectors.rs` |
 | `rrdcached` options, listeners, pid file, signals, journal and timers | [rrdcached-daemon.md](rrdcached-daemon.md) | `crates/rondi-cli/tests/rrdcached_spec_vectors.rs` |

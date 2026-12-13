@@ -1,6 +1,6 @@
 # Roadmap: drop-in RRDtool 1.11.0 compatibility
 
-Rondi is not a drop-in replacement today. This page lists what is done, what is left, in what order, and how each step is checked. The individual behavior differences are tracked in [COMPATIBILITY_DEFECTS.md](COMPATIBILITY_DEFECTS.md) (RD-001 to RD-024, plus the intentional differences ID-001 to ID-003). This page does not repeat them. Where a milestone closes a defect, the ID is named.
+Rondi is not a drop-in replacement today. This page lists what is done, what is left, in what order, and how each step is checked. The individual behavior differences are tracked in [COMPATIBILITY_DEFECTS.md](COMPATIBILITY_DEFECTS.md) (RD-001 to RD-029, plus the intentional differences ID-001 to ID-009). This page does not repeat them. Where a milestone closes a defect, the ID is named.
 
 ## Goal and decisions
 
@@ -11,7 +11,7 @@ The maintainer has decided the following. The work is in progress.
 - rrdcached writes no journal unless `-j` is given, and the journal uses upstream's format. Done.
 - Rondi adds no syncs beyond the ones upstream performs. Done for `.rrd` updates: no `sync` call remains in `crates/rondi/src/rrd_binary.rs` (EXECUTED: grep).
 - rrdcached implements `-U`, `-G`, and multiple `-l` options as upstream does. Done (#50, #97).
-- After "Unable to connect to rrdcached", the client prints upstream's local-fallback text. Done for `graph`, `graphv` and `xport` `daemon=` (#92); open for `fetch`, `first`, `last`, `info`, `lastupdate` and `dump` (RD-010).
+- After "Unable to connect to rrdcached", the client prints upstream's local-fallback text. Done for `graph`, `graphv` and per-DEF `daemon=` (#92) and for `fetch`, `first`, `last`, `info`, `lastupdate` and `dump` (#214; `compatibility/cli.md` CLI-81, CLI-82).
 - All behavior differences listed in COMPATIBILITY_DEFECTS.md are closed. Documented exceptions are limited to behavior that depends on undefined memory (see Risks).
 - Rondi is licensed `MIT OR Apache-2.0`. RRDtool's notice stays in `COPYRIGHT` as third-party attribution. Author audit, EXECUTED with `git log --format='%an <%ae>%n%(trailers:key=Signed-off-by,valueonly)'`: every human commit and sign-off is Thomas Vincent; the only other author is dependabot[bot], with two workflow SHA bumps (#33, #42).
 - CI runs on GitHub-hosted runners.
@@ -26,11 +26,11 @@ The maintainer has decided the following. The work is in progress.
 
 ## Where Rondi stands
 
-EXECUTED: `RONDI_REQUIRE_ORACLE=1 cargo test --workspace --no-fail-fast` at `204f58a` on macOS arm64 (Rust 1.98.0 from `.mise.toml`, Homebrew rrdtool 1.11.0): 560 passed, 0 failed, 0 ignored. CI run #366 of the Rust workflow on the same commit: 566 passed on Linux x86_64 and 566 on Linux aarch64, with none failed or ignored. The six extra Linux tests are root-only rrdcached privilege tests. Details are in [compatibility.md](compatibility.md#test-evidence).
+EXECUTED: `RONDI_REQUIRE_ORACLE=1 cargo test --workspace --locked` at `0484ce4` on macOS arm64 (Rust 1.98.0 from `.mise.toml`, Homebrew rrdtool 1.11.0): 1,533 passed, 0 failed, 3 ignored. CI run #801 of the Rust workflow on the same commit: 1,539 passed on Linux x86_64 and 1,539 on Linux aarch64, with none failed and three ignored. Linux runs six root-only rrdcached privilege tests and one Linux font test that macOS does not, and macOS runs one text test of its own. Details are in [compatibility.md](compatibility.md#test-evidence).
 
 ### Done in #79 and #86 to #100
 
-Each behavior change below merged to `main` with differential tests against RRDtool 1.11.0. Nothing has been released.
+Each behavior change below merged to `main` with differential tests against RRDtool 1.11.0. The changes merged after #100 are listed per release in [CHANGELOG.md](../CHANGELOG.md); releases 0.1.0 and 0.2.0 were published in November 2026.
 
 - #79: PRINT/GPRINT `%S` scaling and in-place rewrite as RRDtool does (so graphv rescales and format errors quote the rewritten text), VDEF times in UTC under `--utc`, HRULE and VRULE painted after the data elements, all-unknown VDEF results filled with the target's DNAN bits, new differential tests for SHIFT, `%S`, rules and daemon FETCH, and the `rrd_queries` Criterion benchmark (results in [benchmarks.md](benchmarks.md)).
 - #86: socket ancestors another account can replace are refused, daemon RRD parents are walked without following symlinks, rrdcached CREATE is capped at 64 MiB, and native journals are checked before they are modified.
@@ -73,11 +73,11 @@ Each behavior change below merged to `main` with differential tests against RRDt
 
 ### Gaps
 
-1. Holt-Winters family: create and tune (`--alpha`, `--beta`, `--gamma`, `--gamma-deviation`, `--window-length`, `--failure-threshold`, `--deltapos`, `--deltaneg`, `--smoothing-window`, `--aberrant-reset`).
-2. COMPUTE data sources. The RPN engine in `crates/rondi/src/rpn/` can be reused.
-3. Non-64-bit and big-endian layouts (i386, armhf, ppc64el, s390x). This needs a layout descriptor computed for the build target, not fixed offsets.
-4. `resize` for v5. (`create --source` prefill is implemented from create.md section 12, RD-004.)
-5. `update` of a Holt-Winters file with an unknown CF name: the CDP state of the archives before it (RD-021).
+1. Non-64-bit and big-endian layouts (i386, armhf, ppc64el, s390x). This needs a layout descriptor computed for the build target, not fixed offsets. Decided: read-only support, after the graph work.
+2. `update` of the Holt-Winters files it refuses: links outside what Rondi models and archives of 0 rows (ID-006; `holt-winters.md` HW-23, HW-26 to HW-28).
+3. `update` of a Holt-Winters file with an unknown CF name: the CDP state of the archives before it (RD-021).
+
+Done since this section was written: the Holt-Winters family in `create`, `update` and `tune`, COMPUTE data sources, and `create --source` prefill. `resize` of a version 0005 file fails in RRDtool 1.11.0 too, so it is not a gap.
 
 ### Effort
 
@@ -113,7 +113,7 @@ Estimated at `de820e9`: 13 to 17 engineer-weeks, of which locking, sync policy a
 
 ### Gaps
 
-1. Local-fallback output after "Unable to connect to rrdcached" for the commands above (decided; RD-010).
+1. Local-fallback output after "Unable to connect to rrdcached": done (#214).
 2. The pipe-mode chroot argument (not checked).
 3. Option completeness outside graph (RD-002, RD-004) and an error text corpus beyond the tested set (RD-010).
 4. Non-UTF-8 bytes in short options, time messages, pipe mode, rrdcached commands other than `FETCH` and `create` file names (RD-028; the rest of it is done).
@@ -141,7 +141,7 @@ Estimated at `de820e9`: 9 to 12 engineer-weeks, of which pipe mode, the tokenize
 
 ### What Rondi does
 
-- PNG through the `png` crate with its own rasterizer and font; CSV, TSV, SSV, XML and JSON data output. `--imgformat SVG` writes the document [compatibility/graph-svg.md](compatibility/graph-svg.md) specifies, from the same layout, with glyphs drawn from the host's default face through `skrifa` and `harfrust` when installed and from the bitmap face otherwise; font names in `--font` and `RRD_DEFAULT_FONT` select faces from one per-process walk of the host's font directories; 272 of its 275 SVG vectors match on macOS and 265 on Linux x86_64 and Linux aarch64 and `graph_svg_vectors.rs` lists the rest as pending with reasons. `PDF` and `EPS` exit 1 with `RRDtool graph format X is unsupported`; the same file has PDF and EPS samples and a feasibility estimate.
+- PNG drawn from the SVG writer's scene by Rondi's own rasteriser and written through the `png` crate ([compatibility/graph-png.md](compatibility/graph-png.md)); CSV, TSV, SSV, XML and JSON data output. `--imgformat SVG` writes the document [compatibility/graph-svg.md](compatibility/graph-svg.md) specifies, from the same layout, with glyphs drawn from the host's default face through `skrifa` and `harfrust` when installed and from the bitmap face otherwise; font names in `--font` and `RRD_DEFAULT_FONT` select faces from one per-process walk of the host's font directories; 273 of its 275 SVG vectors match on macOS and 266 on Linux x86_64 and Linux aarch64 and `graph_svg_vectors.rs` lists the rest as pending with reasons. `PDF` and `EPS` exit 1 with `RRDtool graph format X is unsupported`; the same file has PDF and EPS samples and a feasibility estimate.
 - Every option in the RRDtool 1.11.0 table is accepted and validated. EXECUTED (macOS probe): `--logarithmic --slope-mode --right-axis 1:0 --watermark w --utc --x-grid none --units-exponent 0 --no-gridfit --legend-position=east --dynamic-labels` succeed for both and print the same `585x126`.
 - `graphv` output for a 400x100 LINE graph is identical to upstream; the PNG has the same size but different bytes. EXECUTED (macOS probe).
 - Elements parse through an implementation compatible with RRDtool 1.11.0; data preparation and PRINT values follow `data_fetch`, `data_calc` and `print_calc` (#92).
@@ -157,9 +157,9 @@ Rondi is pure Rust, so the renderer is a Rust rasterizer and font stack in its o
 
 ### Gaps
 
-EPS and PDF (samples and estimates only); PNG pixels and fonts (tier 2, perceptual); legend `coords` under `--zoom` on Linux (reported in #93); the width of Pango markup strike-through lines on Linux and text in families with many weights; stroke and gradient rendering; the PREDICT last-row difference.
+EPS and PDF (samples and estimates only); PNG pixels and fonts (tier 2, perceptual); legend `coords` under `--zoom` on Linux (reported in #93); the width of Pango markup strike-through lines on Linux and text in families with many weights; text hinting and thin pens at small zoom in PNG.
 
-The clean-room specification of the graph front end is [compatibility/graph.md](compatibility/graph.md), with 2,213 frozen cases in `crates/rondi-cli/tests/data/graph_spec_vectors.json` replayed against the live oracle by `graph_spec_vectors.rs`. Its `KNOWN_DIVERGENCES` list holds 49 defect cases (some on one platform only) and 21 policy cases (READ-ONLY: counted in the test source). The option parser was replaced by the clean-room `graph_args.rs` (#125) and the layout by the `layout` module (#128); `graph.rs`, which parses the elements and prepares the data, is the module still to replace. The specification lists its remaining unsettled questions.
+The clean-room specification of the graph front end is [compatibility/graph.md](compatibility/graph.md), with 2,213 frozen cases in `crates/rondi-cli/tests/data/graph_spec_vectors.json` replayed against the live oracle by `graph_spec_vectors.rs`. Its `KNOWN_DIVERGENCES` list holds 49 defect cases (some on one platform only) and 21 policy cases (READ-ONLY: counted in the test source). The option parser was replaced by the clean-room `graph_args.rs` (#125) and the layout by the `layout` module (#128); `graph.rs`, which parsed the elements and prepared the data, was replaced by the clean-room `graph/` modules. The specification lists its remaining unsettled questions.
 
 ### Effort
 
@@ -178,10 +178,10 @@ RRDtool has 61 named RPN operators plus `+ - * / %` (counted from the `match_op`
 What Rondi does:
 
 - `crates/rondi/src/rpn/` follows RRDtool 1.11.0, including the per-variable data cursors that mixed-resolution `PREV`, `TREND` and `PREDICT` read; `vdef.rs` implements the 12 VDEF functions with the pinned compilers' FMA contraction (#92). The `rpn_diff` and `rpn_xport` fuzz targets exist.
-- RPN is reachable from xport and graph, not from COMPUTE data sources.
+- RPN is reachable from xport, graph and COMPUTE data sources ([compatibility/compute.md](compatibility/compute.md)).
 - SORT, MEDIAN, PERCENT and PREDICTPERC call the host `qsort`, whose order with NaN and infinities is not defined by the comparator. Tested on macOS and Linux glibc.
 
-Gaps: COMPUTE wiring; rows near the ends of a mixed-resolution range where RRDtool reads outside its buffers (undefined, see Risks); `qsort` order emulation if parity beyond glibc and Apple libc is wanted.
+Gaps: rows near the ends of a mixed-resolution range where RRDtool reads outside its buffers (undefined, see Risks); `qsort` order emulation if parity beyond glibc and Apple libc is wanted.
 
 Effort: 2 to 4 engineer-weeks remaining (estimated at `de820e9` as 3 to 5).
 
@@ -291,16 +291,16 @@ Effort: 2 to 3 engineer-weeks.
 
 ## Milestones
 
-Effort is for one engineer with IDE support, estimated at `de820e9` (58 to 82 engineer-weeks in total) and not re-estimated. The status line under each milestone is current at `204f58a`.
+Effort is for one engineer with IDE support, estimated at `de820e9` (58 to 82 engineer-weeks in total) and not re-estimated. The status line under each milestone is current at release 0.3.0.
 
 **M0: harness (1.5 to 2.5 weeks).** Run the upstream `tests/` scripts in the pinned container against Rondi as a CI job. Add the golden-file corpus format (argv, environment, stdin, expected stdout, stderr, exit code, output hashes). Add `cargo-fuzz` targets for the header parser, restore XML, rrdcached line parser, and time parser. Add a macOS job. Exit: the suite runs on every pull request and failures are visible, not skipped.
 Status: partly done. Fuzz targets exist and CI replays their seeds; `RONDI_REQUIRE_ORACLE=1` makes a missing oracle fail. No upstream `tests/` job, no golden corpus, no macOS CI job.
 
-**M1: format, update, fetch byte parity (13 to 17 weeks).** All data source types including COMPUTE; all consolidation functions including Holt-Winters; non-64-bit and big-endian layouts; resize v5. Exit: seeded differential streams for every DS and CF pair give identical bytes on every target in CI; cross-continuation passes; 24 hours of fuzzing per format target without a crash; update throughput within 1.2 times upstream.
-Status: in progress. Done: legacy 0001/0002 reads, `--locking`, no per-update sync, `tune` modify forms (#91), damaged-header handling (#94), COMPUTE sources in `create`, `update` and `tune`. Holt-Winters `create`, `info`, `dump`, `update`, the `tune` options and `tune` structure changes are done. Open: Holt-Winters `update` of the files of `holt-winters.md` section 5, other layouts, resize v5, the Holt-Winters case of RD-021, `tune` of version 0001 and 0002 files.
+**M1: format, update, fetch byte parity (13 to 17 weeks).** All data source types including COMPUTE; all consolidation functions including Holt-Winters; non-64-bit and big-endian layouts. Exit: seeded differential streams for every DS and CF pair give identical bytes on every target in CI; cross-continuation passes; 24 hours of fuzzing per format target without a crash; update throughput within 1.2 times upstream.
+Status: in progress. Done: legacy 0001/0002 reads, `--locking`, no per-update sync, `tune` modify forms (#91), damaged-header handling (#94), COMPUTE sources in `create`, `update` and `tune`. Holt-Winters `create`, `info`, `dump`, `update`, the `tune` options and `tune` structure changes are done. `tune` of version 0001 and 0002 files is done (#226). Open: Holt-Winters `update` of the files of `holt-winters.md` section 5, other layouts, and the Holt-Winters case of RD-021.
 
 **M2: CLI parity (9 to 12 weeks).** Full pipe mode and tokenizer; all non-graph options; `rrdupdate`; `RRDCACHED_STRIPPATH`; local-fallback text; time parser; error corpus. Exit: every upstream `tests/` script that passes with upstream passes with Rondi (graph scripts wait for M5); a golden corpus of at least 2,000 argv cases matches; Cacti poller and maintenance flows pass unchanged in a disposable Kadupul install (closes RD-011 except graphs).
-Status: in progress. Done: pipe mode and tokenizer, `rrdupdate`, `RRDCACHED_STRIPPATH`, daemon address parsing (#96), restore error text (#98). Open: local fallback (RD-010), RD-028, the error corpus, and the exit criteria. Of those, the Cacti poller flow has been run in a disposable Kadupul install with RRDtool and with Rondi (`scripts/smoke-kadupul-behavior.sh`, RD-011) and the two runs' observations were identical; the maintenance flows, the upstream `tests/` scripts and the argv corpus have not been run.
+Status: in progress. Done: pipe mode and tokenizer, `rrdupdate`, `RRDCACHED_STRIPPATH`, daemon address parsing (#96), restore error text (#98). Local fallback is done (#214). Open: the rest of RD-028, the error corpus, and the exit criteria. Of those, the Cacti poller flow has been run in a disposable Kadupul install with RRDtool and with Rondi (`scripts/smoke-kadupul-behavior.sh`, RD-011) and the two runs' observations were identical; the maintenance flows, the upstream `tests/` scripts and the argv corpus have not been run.
 
 **M3: rrdcached (4 to 7 weeks).** TCP and multiple listeners, `-U`/`-G`, daemonizing, socket activation, upstream journal format behind `-j` only, rotation, error parity. Exit: all four client and daemon pairings pass the protocol differential over Unix and TCP; journal handover works both ways; upstream `rrdcached-*` test styles pass.
 Status: mostly done. Done: TCP and multiple listeners, `-U`/`-G`, journal format and handover, handler and signal parity (#95, #97). Open: daemonizing, socket activation, `-V` and `-o`, and the upstream test styles.
@@ -309,19 +309,20 @@ Status: mostly done. Done: TCP and multiple listeners, `-U`/`-G`, journal format
 Status: not started; the license question in the C ABI section is open.
 
 **M5: graph (18 to 26 weeks).** Pure Rust renderer crate, planned in [plans/graph-rendering.md](plans/graph-rendering.md); all elements, options, formats; `graphv` metadata. Exit: `graphv` output identical for the whole corpus; data formats identical; SSIM of at least 0.98 for the corpus in the pinned container; Cacti, Munin, and Smokeping graph pages render with unchanged templates.
-Status: data preparation, options and `graphv` layout match for the tested cases (#92, #93); the front end is specified in [compatibility/graph.md](compatibility/graph.md). The option parser and layout were replaced from it (#125, #128). Open: the clean-room replacement of the element parser and data preparation in `graph.rs`, the pure Rust renderer for PNG, PDF and EPS, RD-020, and the corpus.
+Status: data preparation, options and `graphv` layout match for the tested cases (#92, #93); the front end is specified in [compatibility/graph.md](compatibility/graph.md). The option parser and layout were replaced from it (#125, #128). The element parser and data preparation were replaced by the clean-room `graph/` modules, SVG is written from [compatibility/graph-svg.md](compatibility/graph-svg.md) (#222 and later), PNG is drawn from the same scene by a pure Rust rasteriser (#264), and RD-020 is closed (#245). Open: PDF and EPS, text hinting in PNG, the pending SVG vectors, and the corpus.
 
 **M6: packaging and release (2 to 3 weeks, partly parallel).** Distro packages with alternatives, man pages, tested rollback. Exit: install, run all suites, uninstall, reinstall upstream, in clean containers for four distributions.
-Status: not started; no release exists.
+Status: partly done. Releases publish archives, `.deb` and `.rpm` packages, a container image and the crates. Not started: packages that take the upstream names with alternatives, man pages, and the rollback test.
 
 ### Next steps
 
 In rough order of value against effort:
 
-1. Local-fallback output after a failed daemon connection (RD-010). It is small, decided, and visible to rrdcached users.
-2. The `tune -s`/`-S` version bump (RD-002), the `update` error on unknown DS types and CF names (RD-021), and the `fetch` header bytes (RD-022, done).
-3. M0: an upstream `tests/` CI job, so the M2 exit criterion can be measured.
-4. COMPUTE, then Holt-Winters (M1).
+1. M0: an upstream `tests/` CI job, so the M2 exit criterion can be measured.
+2. PDF and EPS output (M5), specified before it is written, as SVG was.
+3. The open graph text items: hinting in PNG, zoomed text on Linux, and the pending SVG vectors.
+4. A specification of the exported `librrd` functions (M4), before any code.
+5. Read-only support for 32-bit and big-endian layouts (M1).
 
 RRDProxy (RD-008) is a Cacti protocol, not part of RRDtool. Track it outside this roadmap.
 

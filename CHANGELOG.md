@@ -6,6 +6,13 @@ follows [Semantic Versioning](VERSIONING.md).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
+This release adds SVG graphs, a pure Rust renderer that draws PNG and SVG
+from one scene with the host's fonts, `create --source`, and `tune` structure
+changes on files with `COMPUTE` sources and Holt-Winters archives. It has two
+breaking changes in the `rondi` library API, marked below.
+
 ### Added
 
 - SVG graphs draw `--pango-markup` text, in legends, titles, vertical labels and the watermark, as `docs/compatibility/graph-svg.md` SV-133 and SV-136 specify: bold, italic, `<tt>`, font families, weights, styles and whole `font` descriptions select faces; `<big>`, `<small>` and `size` change the size; `<sub>`, `<sup>` and `rise` move the baseline by the figures of the face; `foreground` with a `#` colour sets the fill. Each run is measured in its own face and size, so legend widths and the `graphv` boxes follow. `<u>`, `<s>`, `underline` and `strikethrough` draw their lines, colours can be given by name, and `alpha` or a colour's fourth channel sets the opacity (SV-137).
@@ -36,6 +43,7 @@ follows [Semantic Versioning](VERSIONING.md).
 - `-Z` with a `DEF` whose data source is not in the data it reads is now specified as undefined (`docs/compatibility/graph.md` GR-124): RRDtool's values there come from memory outside the fetched data and change between runs, so `def-073` is no longer a known divergence. Rondi keeps reading unknown values.
 - `create` and `tune` accept the Holt-Winters definitions RRDtool 1.11.0 accepts without checking, which Rondi rejected: links outside the archive list (stored as RRDtool stores them), a seasonal period of 0 (archives of 0 rows) and a sixth field on `SEASONAL`, `DEVSEASONAL` and `FAILURES`; a seventh field fails with `Unknown error` (`create.md` CR-35). `dump` prints archives of 0 rows with an empty `<database>`. On such files `update` matches RRDtool until an argument completes a PDP, which it refuses with the earlier arguments kept, and `fetch` of an empty archive, `tune` structure words and `resize GROW` of an empty archive fail cleanly with the file unchanged, where RRDtool reads outside the file, crashes or hangs (`holt-winters.md` HW-27, HW-28).
 - `tune --daemon` sends its whole command line, including `DS:`, `DEL:`, `DELRRA:`, `RRA#` and `RRA:` words, as RRDtool 1.11.0 does, and rrdcached's `TUNE` applies those words and `--step` to the file instead of refusing them (RD-019; `docs/compatibility/rrdcached.md` RC-92, RC-93). Holt-Winters archives were refused there, as in `tune` (TM-60), until TM-68 to TM-74 were implemented.
+- Graph text is shaped and drawn with `skrifa` 0.50.0 and `harfrust` 0.16.2 (from 0.49.0 and 0.15.0); the upgrade review is in `docs/DEPENDENCIES.md`. Shaping follows HarfBuzz 15.2.0, so text in complex scripts can be placed differently than in a build with the earlier versions.
 - The `rrd_queries` benchmark uses a small standard-library harness instead of Criterion, which compiled C through `alloca`. Baselines and filters still work; HTML reports are gone.
 - System calls go through `rustix` instead of hand-written `libc` calls: descriptor-relative file operations, locks, `statvfs`, the `mmap` probe, directory reading, the rrdcached pid file, journal and Unix socket staging. On Linux these reach the kernel directly. Locale and time formatting, C number formatting and parsing, account lookups, privilege changes, signal masks and `getaddrinfo` stay on the C library (see `docs/DEPENDENCIES.md`). `fs2` is no longer a dependency.
 - Breaking: `rondi::safe_fs::open_at` and `open_file` take `rustix::fs::OFlags` and `Mode` instead of C integers, and `safe_fs::custom_flags` converts flags for `OpenOptionsExt::custom_flags`.
@@ -87,6 +95,16 @@ follows [Semantic Versioning](VERSIONING.md).
 - `serde_json` moves to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (an unvalidated `RawValue` and a stack overflow on deep untrusted input); see the age-rule exception in `docs/DEPENDENCIES.md`.
 - Output paths (graph, export, dump, restore, resize) refuse a character device owned by another user, other than `/dev/null`, so a symbolic link planted at an output path can no longer send RRD data to another user's terminal.
 - The fuzz targets' lock file moves to `rustix` 1.1.6 (RUSTSEC-2026-0486) and `tokio` 1.54.1 (RUSTSEC-2026-0386), the versions the workspace already uses.
+
+### Known limitations
+
+- `graph` and `graphv` refuse `--imgformat PDF` and `EPS`.
+- PNG text is unhinted, so PNG pixels agree with RRDtool only within the tolerance of `docs/compatibility/graph-png.md` PN-8; 2 of 275 SVG vectors are pending on macOS and 9 on Linux (`crates/rondi-cli/tests/graph_svg_vectors.rs`).
+- `update` refuses Holt-Winters files whose archive links it does not model (ID-006 in `docs/COMPATIBILITY_DEFECTS.md`).
+- `.rrd` files are read and written on 64-bit little-endian targets only.
+- rrdcached never forks and has no socket activation; its `-o` log format is Rondi's own.
+- There is no `librrd` C ABI and no RRDProxy daemon.
+- RPM packages are unsigned; verify them with `gh attestation verify`.
 
 ## [0.2.0] - 2026-11-13
 

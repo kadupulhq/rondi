@@ -10,21 +10,21 @@ Rondi is a **pure Rust implementation of RRDtool**: the `.rrd` round-robin datab
 
 Kadupul, like Cacti, drives RRDtool as a child process: its `lib/rrd.php` pipes commands to `rrdtool -`. Rondi exists to replace that dependency with a Rust implementation without changing what Kadupul sees: on every surface it shares with RRDtool (the `.rrd` format, the `rrdtool` and `rrdcached` command lines and protocol) the target is the exact behavior of RRDtool 1.11.0, including file bytes, output, error text and exit status. It reimplements that behavior in Rust rather than wrapping librrd. One Cargo workspace and coordinated release contain the storage library, CLI, and daemon.
 
-The native `.rondi` store implements GAUGE values, fixed sampling steps, AVERAGE consolidation, bounded retention, durable server update journaling, and a versioned local HTTP/JSON API over a Unix socket. Separately, the `rrdtool` compatibility alias can create, inspect, fetch, and update a tested subset of existing `.rrd` binary files in place. `.rondi` files are not binary-compatible `.rrd` files.
+The native `.rondi` store is a separate format with its own durability model: named GAUGE, COUNTER, DERIVE and ABSOLUTE data sources, AVERAGE, MIN, MAX and LAST archives, bounded retention, journaled server updates, and a versioned local HTTP/JSON API over a Unix socket ([native-store.md](docs/compatibility/native-store.md)). The `rondi create` command exposes one GAUGE source with one AVERAGE archive; the library accepts the rest. `.rondi` files are not `.rrd` files and RRDtool cannot read them.
 
 ## Current support
 
-Rondi is pre-alpha and not a drop-in replacement. No release has been published; everything below describes `main`. Compatibility is checked against pinned RRDtool 1.11.0 C behavior, including file bytes, command output, errors, and daemon replies on disposable fixtures. Passing those cases does not establish complete drop-in compatibility.
+Rondi is pre-alpha and not a drop-in replacement. Releases are published to [crates.io](https://crates.io/crates/rondi-cli) and as [GitHub releases](https://github.com/kadupulhq/rondi/releases); the [changelog](CHANGELOG.md) lists what each contains, and this page describes `main`. Compatibility is checked against RRDtool 1.11.0 by running the same commands, sessions and files through both programs and comparing file bytes, output, error text, exit status and daemon replies. The fixtures are bounded, so passing them does not establish complete compatibility.
 
-On `main` at `204f58a`, `RONDI_REQUIRE_ORACLE=1 cargo test --workspace` passes 560 tests on macOS arm64 against Homebrew RRDtool 1.11.0, and CI passes 566 on both Linux x86_64 and Linux aarch64 against RRDtool 1.11.0 built from the release tarball, with none failed or ignored. Most of those tests run the same input through both implementations and compare the results. The [compatibility matrix](docs/compatibility.md#test-evidence) records the runs and the per-platform differences Rondi reproduces.
+On `main` at `0484ce4`, `RONDI_REQUIRE_ORACLE=1 cargo test --workspace` passes 1,533 tests on macOS arm64 against Homebrew RRDtool 1.11.0, and CI passes 1,539 on both Linux x86_64 and Linux aarch64 against RRDtool 1.11.0 built from the release tarball, with none failed and three ignored. Most of those tests run the same input through both implementations and compare the results. The [compatibility matrix](docs/compatibility.md#test-evidence) records the runs and the per-platform differences Rondi reproduces.
 
 | Surface | Implemented scope | Remaining limits |
 | --- | --- | --- |
-| Native `.rondi` storage | GAUGE, fixed steps, heartbeat, AVERAGE, bounded retention, journal recovery, local JSON API | Separate format from `.rrd`; no general RRDtool interchange |
-| `.rrd` storage and CLI | Tested v3-v5 layouts with GAUGE, COUNTER, DERIVE, ABSOLUTE, DCOUNTER and DDERIVE sources and AVERAGE/MIN/MAX/LAST archives, plus `create`, `info`, `dump`, `update` and `tune` options of Holt-Winters archives; create, update/updatev, fetch, info, first/last/lastupdate, dump/restore, list, tune (including `rrd_modify` DS and RRA changes), v3/v4 resize, flushcached, stdin command mode | `tune` structure changes refuse Holt-Winters archives, and `update` refuses Holt-Winters groups it does not model; no local fallback after a failed `--daemon` connection; `tune --daemon` drops DS/RRA changes; complete option and error parity remain incomplete |
-| Graph calculations and exports | DEF/CDEF/VDEF/SHIFT, fetch and mixed-step data preparation, RPN with RRDtool 1.11.0 operator semantics, XML/JSON xport, CSV/TSV/SSV/XML/JSON graph export, numeric PRINT/GPRINT and SI scaling | `--daemon` sends FLUSH where RRDtool sends FETCH; the last row of a PREDICT-family CDEF with shift 0 differs |
-| Graph rendering | Native PNG with LINE/AREA/STACK/TICK and rules; image size, layout keys, legends, colors, `--zoom` and options match for the default font | PNG bytes and fonts differ from RRDtool; SVG, PDF and EPS are refused; complete Cacti graph coverage is unverified |
-| `rrdcached` | Unix and TCP listeners, `-U`/`-G` privilege drop, upstream-format journals, upstream signal handling, tested request handlers including CREATE, UPDATE, FETCH/FETCHBIN, FLUSH, LIST, STATS, TUNE and SUSPEND/RESUME | Rondi never forks; `-o` log format differs; TCP has no authentication; full configuration and lifecycle parity remain incomplete |
+| Native `.rondi` storage | Named GAUGE, COUNTER, DERIVE and ABSOLUTE sources, AVERAGE/MIN/MAX/LAST archives, fixed steps, heartbeat, bounded retention, journal recovery, local JSON API; `rondi create` makes one GAUGE source with one AVERAGE archive | Separate format from `.rrd`; no general RRDtool interchange |
+| `.rrd` storage and CLI | Version 0001 to 0005 files on 64-bit little-endian targets; GAUGE, COUNTER, DERIVE, ABSOLUTE, DCOUNTER, DDERIVE and COMPUTE sources; AVERAGE, MIN, MAX, LAST and the Holt-Winters archives; `create` (with `--template` and `--source` prefill), `update`/`updatev`, `fetch`, `info`, `first`/`last`/`lastupdate`, `dump`/`restore`, `list`, `tune` (header options, Holt-Winters options, and DS and RRA changes), `resize`, `flushcached`, pipe mode (`rrdtool -`), and the local read RRDtool falls back to when `--daemon` cannot be reached | `update` refuses Holt-Winters files whose links it does not model (ID-006); 32-bit and big-endian layouts are not supported; bytes that are not UTF-8 are lost in a few argument positions (RD-028); error text is matched for the tested cases only (RD-010) |
+| Graph calculations and exports | DEF/CDEF/VDEF/SHIFT, Holt-Winters consolidation functions in a DEF, fetch and mixed-step data preparation, RPN with RRDtool 1.11.0 operator semantics, `xport` XML/JSON, CSV/TSV/SSV/XML/JSON graph export, PRINT/GPRINT formats and SI scaling, `graphv` keys, one `FETCH` per DEF through `--daemon` | SORT, MEDIAN and PERCENT order with NaN and infinities follows the host `qsort`; rows where RRDtool reads outside its buffers are undefined and not reproduced |
+| Graph rendering | PNG and SVG drawn from one scene by a pure Rust rasteriser and font stack: LINE/AREA/STACK/TICK, rules, gradients, dashes, the automatic and explicit grids, logarithmic and right axes, `--zoom`, `--font` names and `RRD_DEFAULT_FONT`, and `--pango-markup`. Image size and `graphv` layout keys match; SVG matches 273 of 275 recorded vectors on macOS and 266 on Linux | PNG pixels agree with RRDtool within the tolerance of [graph-png.md](docs/compatibility/graph-png.md) PN-8, but text is unhinted and the bytes differ; PDF and EPS are refused; text in characters the selected font lacks follows RRDtool on Linux only (RD-029); complete Cacti graph template coverage is unverified |
+| `rrdcached` | Unix and TCP listeners, `-U`/`-G` privilege drop, upstream-format journals, upstream signal handling, and the request handlers including CREATE (with `-r` and `-t`), UPDATE, FETCH/FETCHBIN, FLUSH, LIST, STATS, TUNE (options and structure changes) and SUSPEND/RESUME | Rondi never forks and has no socket activation; the `-o` log format differs; FETCH stops at 10 million rows (RD-017); TCP has no authentication, as in RRDtool |
 | RRDProxy | `rrdtool-proxy` and `rrdproxy` names with tested help/version/error behavior | Proxy daemon and wire protocol are unimplemented; no librrd C ABI is provided |
 
 The [compatibility matrix](docs/compatibility.md) and [defect register](docs/COMPATIBILITY_DEFECTS.md) record the detailed boundaries. The [roadmap](docs/ROADMAP.md) tracks the work needed for a drop-in replacement.
@@ -83,7 +83,7 @@ mise exec -- cargo build --release -p rondi-cli --locked
 scripts/install-compat-links.sh "$PWD/target/release/rondi" "$HOME/.local/bin"
 ```
 
-The names are installed for packaging and mode selection; legacy-compatible behavior remains incomplete as listed in the defect register.
+The names select the command line each one provides. The behavior behind them is incomplete where the defect register says so.
 
 Rondi ships no PHP. A service definition that starts Cacti's proxy as `php rrdtool-proxy.php [options]` runs Rondi as `rrdtool-proxy [options]` instead (under the packages, `/usr/lib/rondi/bin/rrdtool-proxy`). Only the help, version and invalid-option responses are implemented; the proxy daemon and its wire protocol are not.
 
@@ -93,7 +93,7 @@ The unauthenticated `rrdcached` adapter refuses to serve as root unless `-B` wit
 
 Graph, export, dump, and restore outputs are opened as RRDtool opens them: new files get mode `0666` less the umask, and symbolic links, hard links, FIFOs and devices are written through. `resize` opens `resize.rrd` the same way, except that a FIFO or device there fails as in RRDtool. `dump` and `resize` refuse an output that is their own input. A failed forced restore preserves a pre-existing destination, although an I/O failure can leave partially written contents. XML restore is limited to 4096 data sources, 4096 archives, and one million rows and values; oversized dumps fail before destination creation. These are deliberate safety differences from RRDtool.
 
-The current `rrdtool` alias supports tested fetch and update paths against version 0003-0005 `.rrd` layouts on 64-bit little-endian targets. Time parsing includes tested RRDtool absolute, relative, and calendar forms. It also accepts RRDtool's stdin command mode (`rrdtool -`), used by Kadupul's poller, with tested `update --template` handling. For example:
+The `rrdtool` name reads and writes version 0001 to 0005 `.rrd` files on 64-bit little-endian targets. Times are parsed with RRDtool's at-style grammar. Pipe mode (`rrdtool -`), which Kadupul's poller uses, runs every command. For example:
 
 ```sh
 rrdtool fetch /tmp/sample.rrd AVERAGE --start 1700000000 --end 1700003600 --resolution 300
@@ -106,33 +106,33 @@ rrdtool tune /tmp/sample.rrd --heartbeat traffic_in:600 --minimum traffic_in:0
 printf 'update /tmp/sample.rrd --template traffic_in:traffic_out 1700003640:100:200\nquit\n' | rrdtool -
 ```
 
-For supported basic data sources, `tune` also accepts `--maximum`, `--data-source-type`, and `--data-source-rename`, and the operations that add, delete or resize data sources and archives:
+`tune` also accepts `--maximum`, `--data-source-type`, `--data-source-rename`, the Holt-Winters options, and the words that add, delete or resize data sources and archives, including on files with `COMPUTE` sources and Holt-Winters archives:
 
 ```sh
 rrdtool tune /tmp/sample.rrd DS:errors:COUNTER:600:0:U RRA#0:+100
 ```
 
-`resize` supports tested v3/v4 archives and follows RRDtool's fixed output filename. Run it from the directory where `resize.rrd` should be written; an existing `resize.rrd` is rewritten in place and a symbolic link there is followed:
+`resize` follows RRDtool's fixed output filename. Run it from the directory where `resize.rrd` should be written; an existing `resize.rrd` is rewritten in place and a symbolic link there is followed:
 
 ```sh
 cd /tmp
 rrdtool resize sample.rrd 0 GROW 10
 ```
 
-The v5 resize path and uncommon archive layouts remain unsupported or unverified.
+A version 0005 file fails with `Do not know how to handle RRD version 0005`, as it does in RRDtool 1.11.0.
 
-The tested `dump`/`restore` subset can also round-trip basic v3/v5 files through RRDtool XML:
+`dump` and `restore` round-trip files through RRDtool's XML, including `COMPUTE` sources and Holt-Winters archives:
 
 ```sh
 rrdtool dump /tmp/sample.rrd /tmp/sample.xml
 rrdtool restore /tmp/sample.xml /tmp/sample-restored.rrd
 ```
 
-Restore stages a new output file and refuses to replace an existing path unless `--force-overwrite` is specified. XML from specialized data-source or archive types remains unsupported.
+Restore stages a new output file and refuses to replace an existing path unless `--force-overwrite` is specified. Its XML reader reproduces the diagnostics of libxml2 2.9.14 as far as black-box runs establish them (RD-018).
 
-Fetch and `xport` use shared RRDtool-compatible locking. Updates use exclusive locking and support one value per basic data source with AVERAGE, MIN, MAX, or LAST archives. The raw-decimal update path preserves COUNTER/DERIVE input precision above 2^53; float-only library callers remain limited to exactly representable integers.
+Fetch and `xport` use shared RRDtool-compatible locking. Updates use exclusive locking and take one value per data source other than `COMPUTE`, whose value is calculated. The raw-decimal update path preserves COUNTER/DERIVE input precision above 2^53; float-only library callers remain limited to exactly representable integers.
 
-Graph data preparation supports per-DEF windows and steps, consolidation, dependent CDEFs, VDEF substitutions, and ordered SHIFT operations. Differential tests exercise RPN numeric parsing, stack operations, unknown handling, trend/prediction calculations, numeric PRINT/GPRINT formatting, and SI scaling. Native PNG rendering supports the primitives and limits listed above, but exact RRDtool images remain a compatibility gap. See the [compatibility matrix](docs/compatibility.md) for the tested subsets.
+Graph data preparation supports per-DEF windows and steps, consolidation, dependent CDEFs, VDEF substitutions, and ordered SHIFT operations. Differential tests exercise RPN numeric parsing, stack operations, unknown handling, trend/prediction calculations, numeric PRINT/GPRINT formatting, and SI scaling. PNG and SVG are drawn by Rondi's own renderer, described in [graph-png.md](docs/compatibility/graph-png.md) and [graph-svg.md](docs/compatibility/graph-svg.md); the images are close to RRDtool's but not identical. See the [compatibility matrix](docs/compatibility.md) for the tested subsets.
 
 ## Localization
 
