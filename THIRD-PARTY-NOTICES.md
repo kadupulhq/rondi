@@ -154,7 +154,7 @@ SPDX-License-Identifier: Unicode-3.0
 
 ## 4. Text shaping tables: Unicode Character Database (Unicode License v3)
 
-Upstream: the `harfrust` 0.15.0 crate, a dependency of the `rondi` crate for
+Upstream: the `harfrust` 0.16.2 crate, a dependency of the `rondi` crate for
 graph text (see `docs/DEPENDENCIES.md`), embeds tables generated from Unicode
 18.0.0 data files: `UnicodeData.txt`, `ArabicShaping.txt`, `Blocks.txt`,
 `DerivedCoreProperties.txt`, `IndicPositionalCategory.txt`,

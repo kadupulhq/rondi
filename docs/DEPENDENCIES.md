@@ -53,7 +53,7 @@ The verdict is **adopt**, **adopt with conditions** (the conditions become rules
 
 These are approved for the graph renderer's text path ([plans/graph-rendering.md](plans/graph-rendering.md)). Reviewed 2026-11-13. Both are dependencies of the `rondi` crate since phase 4a, used only by its font module (`crates/rondi/src/font/`), which applies the conditions below and is fuzzed by `fuzz/fuzz_targets/font_face.rs`. They add 13 crates to the lock file, each published at least 14 days before it was added (checked 2026-12-08): `skrifa`, `harfrust`, `read-fonts`, `font-types`, `bytemuck` and its derive macro, `yoke` and its derive macro, `zerofrom` and its derive macro, `synstructure`, `stable_deref_trait` and `foldhash`; `bitflags`, `smallvec` and the `syn` and `quote` macro crates were already in the tree. Outlines are drawn with `ScalerFont::force_unhinted` in font units, so neither the automatic hinter nor the TrueType interpreter runs; the memory check is `ScalerOutline::required_memory_size`.
 
-**`skrifa` 0.49.0** (with `read-fonts` 0.46.0 and `font-types` 0.12.7; MIT OR Apache-2.0; Google Fonts). Font loading, character maps, metrics, glyph outlines and hinting.
+**`skrifa` 0.50.0** (with `read-fonts` 0.47.0 and `font-types` 0.12.7; MIT OR Apache-2.0; Google Fonts). Font loading, character maps, metrics, glyph outlines and hinting.
 
 - Reasons: `#![forbid(unsafe_code)]` in skrifa and read-fonts; the few `unsafe` blocks in font-types are sound; the TrueType hinting interpreter caps each program at 1,000,000 instructions with a 32-frame call stack, CFF charstrings cap nesting at 10 and operations at 1,000,000 per glyph, and composite glyphs are limited in depth, points and edges; fuzzed by OSS-Fuzz; no ambient authority. 18 crates with `std` only, all pure Rust and allowed licences.
 - Conditions:
@@ -61,18 +61,25 @@ These are approved for the graph renderer's text path ([plans/graph-rendering.md
   - Check the file's first four bytes before `Font::new` and accept only `0x00010000`, `true`, `OTTO` and `ttcf`; this keeps out Type 1 and bare CFF, which skrifa would otherwise parse and which have thinner fuzzing.
   - Before drawing a glyph, read `required_memory_size()`, refuse anything above a fixed cap (1 to 4 MiB), and draw into Rondi's own buffer. A composite glyph that repeats a glyph with many empty contours can otherwise ask for over 100 MiB (found by reading the code, not measured).
   - Do not enable the autohinter. Use unhinted outlines or the font's own hints.
+  - Do not enable the `type1` feature of `skrifa` or `read-fonts` (new in 0.50.0 and 0.47.0, off by default).
   - Expect frequent breaking 0.x releases (about 50 so far).
 
-**`harfrust` 0.15.0** (MIT; the HarfBuzz project's Rust port). Text shaping.
+**`harfrust` 0.16.2** (MIT; the HarfBuzz project's Rust port). Text shaping.
 
 - Reasons: `#![forbid(unsafe_code)]`; HarfBuzz's limits (buffer length and operation factors, lookup nesting and context length of 64, 32 combining marks); uses `read-fonts`, so it adds only `harfrust` and `bitflags` to skrifa's tree; no ambient authority.
 - Conditions:
   - `default-features = false, features = ["std"]`, pinned with skrifa.
   - After every `shape()`, check `Buffer::allocation_successful()`. Running out of its work budget does not return an error, so `false` must be treated as a failed font and the next font tried.
   - Cap title and legend text length before shaping.
-  - Build each font's shaper once and cache it: a hostile font can cost up to 128 MiB and a noticeable delay to prepare.
+  - Build each font's shaper once and cache it: a hostile font can cost up to 128 MiB for the OpenType cache and, since 0.16, up to 128 MiB for the AAT cache, and a noticeable delay to prepare.
+  - Do not enable the `wasm` feature (new in 0.16, off by default), which runs code embedded in a font, and do not select `Shaper::Wasm`.
   - Add the Unicode data notice for its embedded tables to `THIRD-PARTY-NOTICES.md`.
-- Planned: move to harfrust 0.16 and skrifa 0.50 together once both are 14 days old (from 2026-11-26), after reviewing their diffs; 0.16 extends the work budget to AAT tables.
+- Upgrade review, 2026-12-13, of `skrifa` 0.49.0 to 0.50.0, `read-fonts` 0.46.0 to 0.47.0 and `harfrust` 0.15.0 to 0.16.2 (#266, merged 2026-12-12 before this review was recorded). Method: `diff -ru` of the unpacked crates.io sources, whose checksums match `Cargo.lock`; nothing was built or run for the review, and the upstream changelogs were not read.
+  - Unchanged: licences, no build scripts or proc-macros, MSRV 1.85, `#![forbid(unsafe_code)]` in all three, no new crates in the lock file, no new ambient authority. Published 2026-11-10 (`skrifa`, `read-fonts`) and 2026-11-27 (`harfrust`), so rule 5 held on the day of the merge. The limits the first review relies on are unchanged: 1,000,000 hinting instructions and 32 call frames, CFF nesting of 10 and 1,000,000 operations, `required_memory_size()`, lookup nesting and context length of 64, 32 combining marks.
+  - `skrifa` (read in full, 215 changed lines): two fixes on the hinted path, which Rondi does not use. Verdict: adopt.
+  - `read-fonts` (hand-written source read except the Type 1 files; generated code checked by pattern): Type 1 parsing now needs the `type1` feature; offsets in generated code saturate; several bounds fixes. Verdict: adopt.
+  - `harfrust` (shaping core read; the `wasm` module, generated state machines and data tables, and tests not read): AAT tables now have a cache budget and charge the work budget, running out of the work budget now clears `allocation_successful()` in OpenType lookups too, and two unbounded walks in cursive attachment are bounded. The work budget itself is looser: for the 4096 characters Rondi shapes at most, one `shape()` call may spend up to 268,435,456 operations where 0.15 allowed 16,777,216, and hold twice the glyphs (figures from the constants, not measured). Shaping results change in several places (advance rounding, kerning with GPOS, Indic and Khmer details); Rondi's SVG vectors pass with the new versions. Verdict: adopt with the conditions above.
+  - Open: whether 4096 characters is still the right cap under the larger operation budget.
 
 Both crates: wrap font loading, shaping and drawing in `catch_unwind` at Rondi's text boundary and fall back to a built-in font, since neither guarantees it cannot panic; and fuzz the exact load, shape and draw path Rondi uses, with overflow checks on.
 
