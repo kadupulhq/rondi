@@ -1,6 +1,6 @@
 # Architecture and storage format decision
 
-The workspace has three packages: `rondi` owns data-source semantics and storage, `rondi-cli` produces the single `rondi` executable for local and daemon commands, and `rondi-server` hosts the HTTP API and the partial `rrdcached` adapter. GraphQL, graph rendering, and FFI are outside the core dependency graph. The library exposes RRDtool 1.11.0 VDEF aggregate calculations, and graph/graphv can print VDEF numeric results. The CLI handles XML/JSON export for XPORT and basic LINE/AREA series, plus numeric PRINT/GPRINT reductions for AVERAGE/MIN/MAX/LAST. It includes a native PNG renderer for basic LINE/AREA/TICK/HRULE/VRULE elements, cumulative STACK values and AREA baselines, explicit colors and alpha, approximate AREA gradients, plot dimensions, axes, tick labels, title, vertical label, a simple legend, and basic lower/upper bounds. RRDtool PNG canvas dimensions match for tested graph layouts. Text metrics match RRDtool for the default font (graph.md GR-60); other font families, CJK fallback glyphs and legend coordinates under `--zoom` still differ. Grid scaling, pixel output, and broad graph-definition behavior are not yet compatible. Complex stacked sequences, pixel parity, and full format-string support remain incomplete. Symlink invocation selects `rrdtool` and `rrdcached` modes from `argv[0]`; both currently implement only documented subsets. The `rrdtool-proxy` and `rrdproxy` aliases match the pinned help/version responses; Rondi ships no PHP launcher, and the daemon protocol is unsupported.
+The workspace has three packages: `rondi` owns data-source semantics and storage, `rondi-cli` produces the single `rondi` executable for local and daemon commands, and `rondi-server` hosts the HTTP API and the partial `rrdcached` adapter. GraphQL, graph rendering, and FFI are outside the core dependency graph. The library exposes RRDtool 1.11.0 VDEF aggregate calculations, and graph/graphv can print VDEF numeric results. The CLI handles the XML, JSON, CSV, TSV and SSV exports and PRINT/GPRINT, and draws PNG and SVG graphs. Both image formats come from one scene: the layout module places the canvas, axes, grid, labels and legend, the SVG writer serializes the scene, and a pure Rust rasteriser paints the same scene for PNG (`compatibility/graph-svg.md`, `compatibility/graph-png.md`, `plans/graph-rendering.md`). Text is shaped and measured with the host's fonts through `skrifa` and `harfrust`, with a built-in bitmap face when none is found. Image size, `graphv` keys and SVG output are compared with RRDtool; PNG pixels are compared within a tolerance, and PDF and EPS are refused. Symlink invocation selects `rrdtool` and `rrdcached` modes from `argv[0]`; the gaps of each are in `COMPATIBILITY_DEFECTS.md`. The `rrdtool-proxy` and `rrdproxy` aliases match the pinned help/version responses; Rondi ships no PHP launcher, and the daemon protocol is unsupported.
 
 ## First format decision
 
@@ -37,12 +37,14 @@ The trade-off: a retry with the same request ID is deduplicated for at least the
 
 ## Format migration roadmap
 
-1. Continue expanding differential tests for `.rrd` creation, update, fetch, and every exposed command; the common v3-v5 64-bit little-endian codec and basic DS/CF subset already work.
-2. Add unsupported RRDtool data-source and archive semantics, specialized v4/v5 layouts, additional ABIs, remaining tune options, and resize/modify behavior.
-3. Expand dump/restore beyond the basic tested subset, then implement remaining import/export commands and specialized XML fields.
-4. Preserve complete RRDtool CLI parsing, stdin, output, error, environment, and exit behavior; compare commands against the pinned executable.
-5. Add graph expression calculations and output formats needed by existing Cacti definitions.
-6. Implement the pinned rrdcached and Cacti RRDProxy protocols, connection behavior, security, config, and service lifecycle in isolated adapters.
-7. Build and verify the `librrd`-compatible C ABI for discovered native consumers; the standalone executable cannot replace dynamically linked libraries.
+The steps below are the order the `.rrd` work follows; [ROADMAP.md](ROADMAP.md) has the status of each surface.
+
+1. Done for the tested cases: `.rrd` creation, update, fetch and the other commands for version 0001 to 0005 files on 64-bit little-endian targets, with every RRDtool data source type and archive type, compared against the pinned executable.
+2. Open: 32-bit and big-endian layouts, and the Holt-Winters files `update` refuses.
+3. Done for the tested cases: dump and restore, including `COMPUTE` sources and Holt-Winters archives.
+4. Mostly done: RRDtool CLI parsing, pipe mode, output, errors, environment and exit status. Error text outside the tested cases is open.
+5. Done except PDF and EPS: graph expressions and the output formats existing Cacti definitions use.
+6. rrdcached is mostly done (daemonizing and socket activation are open). The Cacti RRDProxy protocol is not started.
+7. Not started: a `librrd`-compatible C ABI for native consumers; the standalone executable cannot replace dynamically linked libraries.
 
 The `rrdtool` compatibility alias updates existing `.rrd` files in place under RRDtool-compatible file locking. Its supported subset is not yet a drop-in replacement; use disposable copies until the compatibility matrix and the workflows you depend on have passed.
