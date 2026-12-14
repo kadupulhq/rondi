@@ -2,7 +2,7 @@
 //! cannot be reached, and when a reachable daemon answers with an error
 //! (docs/compatibility/cli.md CLI-81 to CLI-86), and of `create --source`
 //! and `--template` through upstream and Rondi rrdcached from both clients
-//! (docs/compatibility/rrdcached.md RC-80), and of the FETCH reads of
+//! (docs/compatibility/rrdcached.md RC-80, RC-83), and of the FETCH reads of
 //! `graph`, `graphv` and `xport` (graph.md GR-37, GR-115).
 //!
 //! Each case runs RRDtool 1.11.0 and Rondi in their own copy of the same
@@ -725,12 +725,22 @@ fn run_creates(
 ) -> Vec<Observed> {
     let base = input_tree(directory, template);
     let running = Daemon::start_with(daemon, &base, options, &directory.join("pid"));
+    run_through(client, &running, directory, cases)
+}
+
+/// Runs each case with `client` in `<directory>/b` through `running`.
+fn run_through(
+    client: &Path,
+    running: &Daemon,
+    directory: &Path,
+    cases: &[Vec<&str>],
+) -> Vec<Observed> {
     let root = directory.to_string_lossy().into_owned();
     let side = Side {
         program: client.to_owned(),
-        directory: base.clone(),
+        directory: directory.join("b"),
     };
-    let observed = cases
+    cases
         .iter()
         .map(|args| {
             let mut args: Vec<String> = args
@@ -754,15 +764,13 @@ fn run_creates(
                 ..observed
             }
         })
-        .collect();
-    drop(running);
-    observed
+        .collect()
 }
 
 // Compatibility: `create --source`/`--template` through rrdcached resolve
 // relative names below the daemon's base directory, report missing or
-// invalid inputs as the local command does and leave pending values
-// unflushed (rrdcached.md RC-80). Provenance: black-box compatibility test.
+// invalid inputs as the local command does (rrdcached.md RC-80).
+// Provenance: black-box compatibility test.
 // Rondi policy: under -B the inputs are confined like the new file, and a
 // FIFO is refused instead of blocking the request.
 #[test]
@@ -897,6 +905,170 @@ fn create_inputs_through_rrdcached_match_rrdtool() {
                 assert!(
                     !observed.files.contains_key(name),
                     "{label} {args:?} created {name}"
+                );
+            }
+        }
+    }
+}
+
+/// The daemon's reply to one request line, read until it closes the
+/// connection after `QUIT`.
+fn daemon_answer(daemon: &Daemon, request: &str) -> String {
+    use std::io::Read;
+    let path = daemon.address.strip_prefix("unix:").unwrap();
+    let mut stream = std::os::unix::net::UnixStream::connect(path).unwrap();
+    stream.set_read_timeout(Some(common::io_timeout())).unwrap();
+    stream
+        .write_all(format!("{request}\nQUIT\n").as_bytes())
+        .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply
+}
+
+/// What a client and a daemon leave after `create` runs whose sources and
+/// templates have values pending in the daemon.
+#[derive(Debug, PartialEq)]
+struct PendingInputs {
+    runs: Vec<Observed>,
+    /// The `PENDING` reply for each input file.
+    pending: Vec<String>,
+    flushes_received: u64,
+}
+
+/// The input files of [`pending_inputs`], each with three values pending.
+const PENDING_INPUTS: [&str; 6] = ["s.rrd", "t.rrd", "r.rrd", "q.rrd", "o.rrd", "e.rrd"];
+
+fn pending_inputs(
+    client: &Path,
+    daemon: &Path,
+    directory: &Path,
+    options: &[&str],
+) -> PendingInputs {
+    let base = directory.join("b");
+    std::fs::create_dir_all(&base).unwrap();
+    let running = Daemon::start_with(daemon, &base, options, &directory.join("pid"));
+    const DEFINITIONS: [&str; 2] = ["DS:a:GAUGE:120:0:U", "RRA:AVERAGE:0.5:1:10"];
+    const AT: [&str; 4] = ["--start", "1300000200", "--step", "60"];
+    let mut cases = Vec::new();
+    for name in PENDING_INPUTS.into_iter().chain(["x.rrd"]) {
+        let mut create = vec!["create", name, "--start", "1299999999", "--step", "60"];
+        create.extend(DEFINITIONS);
+        cases.push(create);
+    }
+    for name in PENDING_INPUTS {
+        cases.push(vec![
+            "update",
+            name,
+            "1300000000:10",
+            "1300000060:30",
+            "1300000120:50",
+        ]);
+    }
+    let filled = |name: &'static str, words: &[&'static str]| {
+        let mut args = vec!["create", name];
+        args.extend(AT);
+        args.extend_from_slice(words);
+        args
+    };
+    cases.extend([
+        // Named by their cache entry: written, then read.
+        filled(
+            "b1.rrd",
+            &["--source", "{ROOT}/b/s.rrd", DEFINITIONS[0], DEFINITIONS[1]],
+        ),
+        vec!["create", "b2.rrd", "--template", "{ROOT}/b/t.rrd"],
+        // Relative names are no entry's name: read as they are on disk.
+        filled(
+            "b3.rrd",
+            &["--source", "r.rrd", DEFINITIONS[0], DEFINITIONS[1]],
+        ),
+        vec!["create", "b4.rrd", "--template", "q.rrd"],
+        // Requests that fail after the option was read.
+        filled(
+            "x.rrd",
+            &[
+                "--no-overwrite",
+                "--source",
+                "{ROOT}/b/o.rrd",
+                DEFINITIONS[0],
+                DEFINITIONS[1],
+            ],
+        ),
+        filled("b5.rrd", &["--source", "{ROOT}/b/e.rrd", "DS:bad"]),
+    ]);
+    let runs = run_through(client, &running, directory, &cases);
+    let pending = PENDING_INPUTS
+        .iter()
+        .map(|name| daemon_answer(&running, &format!("PENDING {name}")))
+        .collect();
+    let flushes_received = daemon_stat(&running, "FlushesReceived");
+    PendingInputs {
+        runs,
+        pending,
+        flushes_received,
+    }
+}
+
+// Compatibility: `create --source` and `--template` send one `create`
+// request and no flush (cli.md CLI-86); rrdcached writes the values pending
+// for an input named by its cache entry, the absolute path, when it reads
+// the option, also when the request then fails, and leaves those of a
+// relative name pending (rrdcached.md RC-83).
+// Provenance: black-box compatibility test.
+#[test]
+fn create_inputs_pending_in_the_daemon_match_rrdtool() {
+    if !available(true) {
+        return;
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temporary.path()).unwrap();
+    let rondi_daemon = rondi_alias(&root, "rrdcached");
+    let clients = [PathBuf::from("rrdtool"), rondi_alias(&root, "rrdtool")];
+    for (label, options) in [("u", &[][..]), ("B", &["-B"][..])] {
+        // Rondi's daemon refuses to run as root unconfined (a Rondi
+        // policy), so a root test run compares only the confined daemons.
+        // SAFETY: geteuid has no preconditions.
+        if options.is_empty() && unsafe { libc::geteuid() } == 0 {
+            continue;
+        }
+        let reference = pending_inputs(
+            &clients[0],
+            Path::new("rrdcached"),
+            &root.join(format!("{label}r")),
+            options,
+        );
+        let written = "0 updates pending\n";
+        let kept = "3 updates pending\n1300000000:10\n1300000060:30\n1300000120:50\n";
+        assert_eq!(
+            reference.pending,
+            [written, written, kept, kept, written, written],
+            "{label}"
+        );
+        assert_eq!(reference.flushes_received, 0, "{label}");
+        let known = |observed: &PendingInputs, name: &str| {
+            let bytes = &observed.runs.last().unwrap().files[name];
+            // The archive follows the header as ten rows of one value,
+            // oldest first once masked.
+            let (values, _) = bytes[bytes.len() - 80..].as_chunks::<8>();
+            values
+                .iter()
+                .filter(|value| !f64::from_le_bytes(**value).is_nan())
+                .count()
+        };
+        assert_eq!(known(&reference, "b1.rrd"), 1, "{label}");
+        assert_eq!(known(&reference, "b3.rrd"), 0, "{label}");
+        for (index, client) in clients.iter().enumerate() {
+            for (side, daemon) in [Path::new("rrdcached"), &rondi_daemon].iter().enumerate() {
+                let observed = pending_inputs(
+                    client,
+                    daemon,
+                    &root.join(format!("{label}{index}{side}")),
+                    options,
+                );
+                assert_eq!(
+                    observed, reference,
+                    "{label} client={client:?} daemon={daemon:?}"
                 );
             }
         }

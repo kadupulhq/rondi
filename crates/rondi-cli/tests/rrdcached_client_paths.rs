@@ -208,6 +208,49 @@ fn daemon_file_commands_share_upstream_path_translation() {
     }
 }
 
+// Compatibility: `create` with sources or a template opens with its
+// `create` request, the names as written, and sends no flush for them
+// first (cli.md CLI-86).
+// Provenance: black-box compatibility test.
+#[test]
+fn create_sends_its_inputs_without_flushing_them() {
+    if !available() {
+        return;
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = std::fs::canonicalize(temporary.path()).unwrap();
+    let alias = directory.join("rrdtool");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rondi"), &alias).unwrap();
+    // The client only checks that a source is a regular file.
+    std::fs::write(directory.join("s.rrd"), b"").unwrap();
+    let source = directory.join("s.rrd");
+    let source = source.to_str().unwrap();
+    for arguments in [
+        vec!["create", "n.rrd", "--source", "s.rrd", "DS:v:GAUGE:20:U:U"],
+        vec!["create", "n.rrd", "--source", source, "--source", "s.rrd"],
+        vec!["create", "n.rrd", "--template", "t.rrd"],
+        vec![
+            "create",
+            "n.rrd",
+            "--no-overwrite",
+            "--template",
+            "/client/data/t.rrd",
+            "--source",
+            source,
+            "--start",
+            "1000000000",
+            "--step",
+            "10",
+            "RRA:AVERAGE:0.5:1:8",
+        ],
+    ] {
+        let upstream = tcp_case(Path::new("rrdtool"), &directory, &arguments, None);
+        let actual = tcp_case(&alias, &directory, &arguments, None);
+        assert!(upstream.0.starts_with("CREATE n.rrd "), "{upstream:?}");
+        assert_eq!(actual, upstream, "arguments={arguments:?}");
+    }
+}
+
 /// RRDtool treats an address without a `unix:` prefix or leading slash as
 /// a network address, and reports parse and resolver failures in its own
 /// words.
