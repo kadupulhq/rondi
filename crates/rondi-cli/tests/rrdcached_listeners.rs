@@ -462,6 +462,121 @@ fn rrdcached_refuses_to_start_when_a_later_listener_fails() {
     drop(busy);
 }
 
+/// How many of the addresses the resolver returns for `localhost` repeat an
+/// earlier one, asked as a stream listener asks (RCD-4a).
+fn repeated_localhost_addresses() -> usize {
+    // SAFETY: an all-zero addrinfo is a valid hints value.
+    let mut hints: libc::addrinfo = unsafe { std::mem::zeroed() };
+    hints.ai_family = libc::AF_UNSPEC;
+    hints.ai_socktype = libc::SOCK_STREAM;
+    hints.ai_flags = libc::AI_PASSIVE | libc::AI_ADDRCONFIG;
+    let mut list = std::ptr::null_mut();
+    // SAFETY: the strings are NUL terminated, hints is initialized and
+    // `list` receives the allocation freed below.
+    let status =
+        unsafe { libc::getaddrinfo(c"localhost".as_ptr(), c"1".as_ptr(), &hints, &mut list) };
+    assert_eq!(status, 0, "localhost does not resolve");
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut repeats = 0;
+    // SAFETY: each node of a getaddrinfo list is valid until freeaddrinfo.
+    let nodes = std::iter::successors(unsafe { list.as_ref() }, |node| unsafe {
+        node.ai_next.as_ref()
+    });
+    for node in nodes {
+        // SAFETY: ai_addr points at ai_addrlen bytes.
+        let address = unsafe {
+            std::slice::from_raw_parts(node.ai_addr.cast::<u8>(), node.ai_addrlen as usize)
+        }
+        .to_vec();
+        if seen.contains(&address) {
+            repeats += 1;
+        } else {
+            seen.push(address);
+        }
+    }
+    // SAFETY: the list came from getaddrinfo and is freed once.
+    unsafe { libc::freeaddrinfo(list) };
+    repeats
+}
+
+#[test]
+fn rrdcached_name_resolved_to_one_address_twice_serves_like_upstream() {
+    // Compatibility: glibc returns 127.0.0.1 twice for a `localhost` that
+    // /etc/hosts lists for both loopback addresses when the host has no
+    // other IPv6 address (Docker's default network); macOS returns ::1 and
+    // 127.0.0.1. Each repeat prints one bind line and the daemon serves, so
+    // the expected lines are counted from this host's resolver (RCD-4a).
+    // Provenance: black-box compatibility test.
+    let repeats = repeated_localhost_addresses();
+    let mut names = vec!["rondi"];
+    if upstream_available("the upstream half of the rrdcached repeated-address differential") {
+        names.insert(0, "upstream");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut observed = Vec::new();
+    for name in &names {
+        let run = std::fs::canonicalize(dir.path()).unwrap().join(name);
+        std::fs::create_dir_all(&run).unwrap();
+        let port = free_tcp_port();
+        let mut child = Command::new(daemon(name, &run))
+            .args(["-g", "-B", "-b", run.to_str().unwrap()])
+            .args(["-l", &format!("localhost:{port}"), "-p"])
+            .arg(run.join("rrdcached.pid"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let loopback = Endpoint::Tcp(format!("127.0.0.1:{port}").parse().unwrap());
+        wait_until_serving(&mut child, &loopback);
+        let replies = (
+            loopback.first_line("PING\n"),
+            Endpoint::Tcp(format!("[::1]:{port}").parse().unwrap()).first_line("PING\n"),
+        );
+        let output = stop(child);
+        let stderr = String::from_utf8_lossy(&output.stderr).replace(&port.to_string(), "PORT");
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert_eq!(replies.0.as_deref(), Some("0 PONG\n"), "{name}");
+        assert_eq!(
+            stderr,
+            "rrdcached: bind(localhost:PORT) failed: Address already in use.\n".repeat(repeats),
+            "{name} with {repeats} repeated addresses"
+        );
+        observed.push((replies, stderr));
+    }
+    assert!(observed.iter().all(|outcome| *outcome == observed[0]));
+}
+
+#[test]
+fn rrdcached_refuses_an_address_given_by_two_listen_options() {
+    // Upstream reports the second bind and serves on the first (RCD-4a).
+    // Rondi tolerates a repeat only within one -l, so a listener that was
+    // asked for, with its own -P scope, is never silently missing.
+    let dir = tempfile::tempdir().unwrap();
+    let run = std::fs::canonicalize(dir.path()).unwrap();
+    let address = format!("127.0.0.1:{}", free_tcp_port());
+    let pid_file = run.join("rrdcached.pid");
+    let output = Command::new(daemon("rondi", &run))
+        .args(["-g", "-B", "-b", run.to_str().unwrap()])
+        .args(["-l", &address, "-P", "PING", "-l", &address, "-p"])
+        .arg(&pid_file)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!(
+            "rrdcached: bind({address}) failed: Address already in use.\nrrdcached: daemonize failed, exiting.\n"
+        )
+    );
+    assert!(
+        Endpoint::Tcp(address.parse().unwrap())
+            .first_line("PING\n")
+            .is_none()
+    );
+    assert!(!pid_file.exists());
+}
+
 /// BATCH reply for one command sent inside a batch.
 fn batch_reply(endpoint: &Endpoint, command: &str) -> Option<String> {
     let Endpoint::Unix(path) = endpoint else {
