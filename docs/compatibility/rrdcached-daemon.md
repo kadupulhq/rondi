@@ -188,6 +188,30 @@ FATAL line when no listener is left open) and exits 1. Pinned by
 `rrdcached_refuses_an_address_given_by_two_listen_options`,
 `rrdcached_refuses_to_start_when_a_later_listener_fails`).
 
+**RCD-4b** (black-box; must). A Unix socket address holds a path of at
+most one byte less than the platform's socket path field: 107 bytes on
+Linux, 103 on macOS. A `-l` path longer than that is served at its first
+107 (103) bytes, cut from the path as given (a relative path is cut before
+it is resolved), so the socket file's name ends early or, when the cut
+falls inside a directory name, the socket is a file in an ancestor
+directory named by the cut path. The missing directories of the whole path
+are still created (RCD-4). Clients cut an address the same way (`cli.md`
+CLI-44), so a client given the whole path reaches the daemon. Error lines
+name the whole path. A cut that names an existing file or ends with `/`
+fails like any other bind (the reference: `bind(<path>) failed: Address
+already in use.`). Checked on Linux aarch64 (paths of 105 to 132 bytes,
+absolute and relative) and on macOS arm64 (102 to 110 bytes, absolute and
+relative). RRDtool's `create-with-source-and-mapping-1` test script names
+such a socket when its working directory is deep enough. Pinned by
+`rrdcached_listeners.rs`
+(`rrdcached_serves_an_overlong_socket_path_at_its_cut_like_upstream`).
+
+*Rondi policy (intentional difference)*: the reference leaves a cut socket
+file in place at shutdown, while it removes a socket whose path it served
+whole; Rondi removes every socket it published (RCD-5). A cut that names a
+file that is not a socket fails with RCD-5's `refusing to replace <path>:
+not a socket`, where `<path>` is the whole path.
+
 **RCD-5** (documentation, black-box; must). Without `-m` or `-s` a Unix
 socket gets the mode the umask leaves (0755 under umask 022). `-m <octal>`
 sets the mode; `-s <group>` sets the group and mode 0760 unless `-m`
