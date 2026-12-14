@@ -767,7 +767,12 @@ existence of each `--source`; `template already set`), then sends
 `create <path>`, `-b <start>` only when `--start` was given, `-s <step>`
 with the given step or `0` for the daemon's default, `-O` for
 `--no-overwrite`, `-r <source>` for each source and `-t <template>` as
-written, and the remaining words unchanged. The definitions, the template
+written, and the remaining words unchanged. That request is the whole
+exchange: no `flush` is sent first for a source or for the template, so
+whether values pending for them are written before they are read is the
+daemon's rule (`rrdcached.md` RC-83;
+`create_sends_its_inputs_without_flushing_them` in
+`rrdcached_client_paths.rs`). The definitions, the template
 and the sources are checked by the daemon, whose errors follow CLI-84
 (`rrdcached@<address>: RRD Error: you must define at least one Round Robin
 Archive`). The request words of this section are spelled as shown;

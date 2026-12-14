@@ -929,6 +929,137 @@ fn requests_before_a_half_close_are_answered() {
     daemon.stop();
 }
 
+// Compatibility: `CREATE` writes the pending values of the cache entry a
+// `-r` or `-t` argument names byte for byte as it reads the option, also in
+// a request that fails afterwards; other spellings of the file, a suspended
+// entry and an option after a refused word write nothing, and the write is
+// not a received flush (rrdcached.md RC-83).
+// Provenance: black-box compatibility test.
+#[test]
+fn create_writes_the_entries_its_inputs_name() {
+    let Some(work) = Work::new() else { return };
+    const D: &str = "DS:x:GAUGE:600:U:U RRA:AVERAGE:0.5:1:5";
+    const AT: &str = "-b 1000000900 -s 300";
+    const READ: &str = "AVERAGE 1000000000 1000000600";
+    let base = work.base();
+    let base = base.to_str().unwrap();
+    let pend = |name: &str| format!("UPDATE {name} 1000000300:1:2 1000000600:3:4\n");
+    let sessions = [
+        // The entry's own name: written, then read into the new file.
+        format!(
+            "{}CREATE n0.rrd {AT} -r {base}/p0.rrd {D}\nPENDING p0.rrd\nFETCH n0.rrd {READ}\n",
+            pend("p0.rrd")
+        ),
+        format!(
+            "{}CREATE n1.rrd -t {base}/p1.rrd\nPENDING p1.rrd\nLAST n1.rrd\n",
+            pend("p1.rrd")
+        ),
+        // Other names of the same file leave the values pending.
+        format!(
+            "{}CREATE n2.rrd {AT} -r p2.rrd -r {base}/./p2.rrd -r {base}//p2.rrd {D}\n\
+             CREATE n3.rrd -t p2.rrd\nPENDING p2.rrd\nFETCH n2.rrd {READ}\nLAST n3.rrd\n",
+            pend("p2.rrd")
+        ),
+        // An entry made under an unnormalized name has that name.
+        format!(
+            "{}CREATE n4.rrd {AT} -r {base}/p3.rrd {D}\nPENDING {base}/./p3.rrd\n\
+             CREATE n4.rrd {AT} -r {base}/./p3.rrd {D}\nPENDING {base}/./p3.rrd\n\
+             FETCH n4.rrd {READ}\n",
+            pend(&format!("{base}/./p3.rrd"))
+        ),
+        // Every -r and -t, also a replaced -t and one after the definitions.
+        format!(
+            "{}{}{}CREATE n5.rrd {AT} -t {base}/p4.rrd -t {base}/p5.rrd \
+             DS:z:GAUGE:600:U:U -r {base}/p6.rrd\n\
+             PENDING p4.rrd\nPENDING p5.rrd\nPENDING p6.rrd\n",
+            pend("p4.rrd"),
+            pend("p5.rrd"),
+            pend("p6.rrd")
+        ),
+        // Requests that fail after the option was read.
+        format!(
+            "{}{}CREATE n6.rrd -r {base}/p7.rrd -z 1 -r {base}/p8.rrd {D}\n\
+             PENDING p7.rrd\nPENDING p8.rrd\n",
+            pend("p7.rrd"),
+            pend("p8.rrd")
+        ),
+        format!(
+            "{}CREATE n6.rrd -b 5 -r {base}/p9.rrd {D}\nPENDING p9.rrd\n",
+            pend("p9.rrd")
+        ),
+        format!(
+            "{}CREATE a.rrd -O {AT} -r {base}/p10.rrd {D}\nPENDING p10.rrd\n",
+            pend("p10.rrd")
+        ),
+        format!(
+            "{}CREATE n6.rrd {AT} -r {base}/p11.rrd DS:bad\nPENDING p11.rrd\n",
+            pend("p11.rrd")
+        ),
+        format!(
+            "{}CREATE n6.rrd {AT} -r {base}/p12.rrd -r {base}/missing.rrd {D}\n\
+             PENDING p12.rrd\n",
+            pend("p12.rrd")
+        ),
+        format!(
+            "{}CREATE n6.rrd {AT} -r {base}/p13.rrd -r\nPENDING p13.rrd\n",
+            pend("p13.rrd")
+        ),
+        // A suspended entry stays as it is.
+        format!(
+            "{}SUSPEND p14.rrd\nCREATE n7.rrd {AT} -r {base}/p14.rrd {D}\n\
+             PENDING p14.rrd\nFETCH n7.rrd {READ}\n",
+            pend("p14.rrd")
+        ),
+        "STATS\n".to_owned(),
+    ];
+    const WRITTEN: usize = 12;
+    let stats = sessions.len() - 1;
+    let sessions = sessions.iter().map(String::as_bytes).collect::<Vec<_>>();
+    for options in [&["-B"][..], &[][..]] {
+        let observed = work.differential_with(options, &sessions, |base| {
+            for index in 0..=14 {
+                std::fs::copy(base.join("a.rrd"), base.join(format!("p{index}.rrd"))).unwrap();
+            }
+        });
+        let upstream = &observed[0];
+        assert!(
+            upstream[0].contains("\n0 updates pending\n")
+                && upstream[0].contains("\n1000000200: 1.00000000000000000e+00\n"),
+            "{}",
+            upstream[0]
+        );
+        assert!(
+            upstream[1].contains("\n0 updates pending\n"),
+            "{}",
+            upstream[1]
+        );
+        assert!(
+            upstream[2].contains("\n2 updates pending\n"),
+            "{}",
+            upstream[2]
+        );
+        // The write is no FLUSH request. Upstream can answer STATS before
+        // it has counted its writes (RC-55), so those counters are checked
+        // on Rondi only.
+        for replies in &observed {
+            assert!(
+                replies[stats].contains("\nFlushesReceived: 0\n"),
+                "{}",
+                replies[stats]
+            );
+        }
+        assert!(
+            observed[1][stats].contains(&format!(
+                "\nUpdatesWritten: {WRITTEN}\nDataSetsWritten: {}\n",
+                2 * WRITTEN
+            )),
+            "{}",
+            observed[1][stats]
+        );
+        assert_eq!(observed[1][..stats], upstream[..stats]);
+    }
+}
+
 /// Rules the protocol rewrite settled by black-box runs
 /// (docs/compatibility/rrdcached.md, "Rules settled by black-box runs").
 #[test]
