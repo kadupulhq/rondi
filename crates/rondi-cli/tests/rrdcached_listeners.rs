@@ -900,3 +900,141 @@ fn rrdcached_accepts_non_utf8_argv() {
     assert!(!stderr.contains("panicked"), "{output:?}");
     assert_ne!(output.status.code(), Some(101), "{output:?}");
 }
+
+/// The longest socket path a Unix socket address holds, without its NUL.
+fn socket_path_capacity() -> usize {
+    // SAFETY: an all-zero sockaddr_un is valid; only its size is read.
+    let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    address.sun_path.len() - 1
+}
+
+/// `path` cut to what a Unix socket address holds.
+fn cut_to_socket_address(path: &Path) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = path.as_os_str().as_bytes();
+    let kept = &bytes[..bytes.len().min(socket_path_capacity())];
+    PathBuf::from(std::ffi::OsStr::from_bytes(kept))
+}
+
+/// A daemon killed when dropped, so a failed assertion leaks no process.
+struct Running(Option<Child>);
+
+impl Running {
+    fn child(&mut self) -> &mut Child {
+        self.0.as_mut().unwrap()
+    }
+
+    fn stop(mut self) -> Output {
+        stop(self.0.take().unwrap())
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[test]
+fn rrdcached_serves_an_overlong_socket_path_at_its_cut_like_upstream() {
+    // RCD-4b, CLI-44: a `-l` path longer than a socket address holds is
+    // served at its cut, where a client given the whole path connects.
+    use std::os::unix::fs::FileTypeExt;
+    if !upstream_available("rrdcached overlong socket path differential") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["upstream", "rondi"] {
+        let run = std::fs::canonicalize(dir.path()).unwrap().join(name);
+        let root = run.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let rrdtool = if name == "upstream" {
+            PathBuf::from("rrdtool")
+        } else {
+            let alias = run.join("rrdtool");
+            std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rondi"), &alias).unwrap();
+            alias
+        };
+        let file = root.join("a.rrd");
+        let created = Command::new(&rrdtool)
+            .env_remove("RRDCACHED_ADDRESS")
+            .arg("create")
+            .arg(&file)
+            .args(["--step", "60", "DS:a:GAUGE:120:0:U", "RRA:AVERAGE:0.5:1:10"])
+            .output()
+            .unwrap();
+        assert!(created.status.success(), "{name}: {created:?}");
+        let capacity = socket_path_capacity();
+        let short = run.as_os_str().len() + 1;
+        assert!(
+            short + 8 < capacity,
+            "temporary directory too deep: {run:?}"
+        );
+        // The cut falls inside the socket's own name, inside the name of a
+        // directory that does not exist yet, and inside a relative path,
+        // which is cut before it is resolved.
+        let deep = format!("{}/s.sock", "d".repeat(capacity + 8 - short));
+        let given = [
+            run.join(format!("{}.sock", "n".repeat(capacity + 4 - short))),
+            run.join(&deep),
+            PathBuf::from(format!("{}.sock", "r".repeat(capacity + 2))),
+        ];
+        for socket in given {
+            let cut = run.join(cut_to_socket_address(&socket));
+            let whole = run.join(&socket);
+            let mut daemon = Running(Some(
+                Command::new(daemon(name, &run))
+                    .current_dir(&run)
+                    .args(["-g", "-B", "-b", root.to_str().unwrap(), "-l"])
+                    .arg(format!("unix:{}", socket.display()))
+                    .arg("-p")
+                    .arg(run.join("rrdcached.pid"))
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap(),
+            ));
+            let deadline = Instant::now() + common::io_timeout();
+            let mut serving = false;
+            while daemon.child().try_wait().unwrap().is_none() && Instant::now() < deadline {
+                // The cut of a relative path may be too long to connect to
+                // from here, so the client below is what connects.
+                if std::fs::symlink_metadata(&cut).is_ok_and(|found| found.file_type().is_socket())
+                {
+                    serving = true;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            // The client is given the path as the daemon was.
+            let last = serving.then(|| {
+                Command::new(&rrdtool)
+                    .current_dir(&run)
+                    .env("RRDCACHED_ADDRESS", format!("unix:{}", socket.display()))
+                    .arg("last")
+                    .arg(&file)
+                    .output()
+                    .unwrap()
+            });
+            let whole_exists = whole.exists();
+            let parent_exists = whole.parent().is_some_and(Path::is_dir);
+            let output = daemon.stop();
+            assert!(
+                serving,
+                "{name}: nothing served {cut:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let last = last.unwrap();
+            assert!(last.status.success(), "{name}: client: {last:?}");
+            assert!(!whole_exists, "{name}: served at the whole path {whole:?}");
+            assert!(
+                parent_exists,
+                "{name}: the directory of the whole path is created"
+            );
+        }
+    }
+}
