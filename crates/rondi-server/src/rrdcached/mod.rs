@@ -20,6 +20,7 @@ mod config;
 mod create;
 pub(crate) mod daemon;
 mod depth;
+mod detach;
 pub(crate) mod engine;
 mod fetch;
 mod files;
@@ -132,15 +133,46 @@ const DAEMONIZE_FAILED: &str = "rrdcached: daemonize failed, exiting.";
 
 /// Runs the daemon until a signal stops it and returns the exit status.
 ///
-/// Call before the process starts any other thread: sockets are bound and
-/// the process identity changes before the runtime exists.
+/// Without [`DaemonConfig::foreground`] the daemon runs in a new process and
+/// this returns in the calling one, with the status to exit with, as soon as
+/// the daemon has its pid file and listeners or has failed to get them.
+///
+/// Call before the process starts any other thread: the process forks,
+/// sockets are bound and the process identity changes before the runtime
+/// exists.
 // Compatibility: the startup order (pid file, listeners, identity change,
 // journal replay before connections are accepted) and the
-// `daemonize failed` endings (RCD-4, RCD-10, RCD-11, RCD-31).
+// `daemonize failed` endings (RCD-4, RCD-10, RCD-11, RCD-31); which
+// failures the starting process still reports (RCD-12).
 // Provenance: rrdcached(1) and black-box compatibility test.
 pub fn run(config: DaemonConfig) -> i32 {
     let mut config = config;
-    let log = Arc::new(log::Log::start(config.log_level, config.log_file.take()));
+    let foreground = config.foreground;
+    let mut attached = None;
+    if !foreground {
+        match detach::fork() {
+            Ok(detach::Side::Launcher(status)) => return status,
+            Ok(detach::Side::Daemon(hold)) => attached = Some(hold),
+            Err(error) => {
+                let _ = writeln!(std::io::stderr(), "rrdcached: cannot fork: {error}");
+                return 1;
+            }
+        }
+    }
+    let log = Arc::new(log::Log::start(
+        config.log_level,
+        config.log_file.take(),
+        foreground,
+    ));
+    // Once in the background the daemon has no standard error, so the
+    // reason it stops goes to the log.
+    let stop = |text: &str| {
+        if foreground {
+            let _ = writeln!(std::io::stderr(), "{text}");
+        } else {
+            log.failure(text);
+        }
+    };
     let blocked = signals::BlockedSignals::block();
     log.event(Level::Info, "rrdcached_started", "starting up");
     let mut stderr = std::io::stderr();
@@ -173,8 +205,21 @@ pub fn run(config: DaemonConfig) -> i32 {
         let _ = writeln!(stderr, "{DAEMONIZE_FAILED}");
         return 1;
     };
+    if let Some(hold) = attached.take()
+        && let Err(error) = hold.detach()
+    {
+        let _ = writeln!(stderr, "rrdcached: cannot leave the foreground: {error}");
+        return 1;
+    }
     if let Err(message) = accounts::change_identity(config.user.as_ref(), config.group) {
-        let _ = writeln!(stderr, "{message}\n{DAEMONIZE_FAILED}");
+        // Compatibility: in the background only the reason is logged; the
+        // process that started the daemon has already exited 0 (RCD-12).
+        // Provenance: black-box compatibility test.
+        if foreground {
+            stop(&format!("{message}\n{DAEMONIZE_FAILED}"));
+        } else {
+            stop(&message);
+        }
         return 1;
     }
     // Rondi policy: one daemon owns a base directory at a time; the lock is
@@ -183,11 +228,10 @@ pub fn run(config: DaemonConfig) -> i32 {
         Some(base) => match rondi::Store::open(base) {
             Ok(store) => Some(store),
             Err(error) => {
-                let _ = writeln!(
-                    stderr,
+                stop(&format!(
                     "rrdcached: cannot lock base directory '{}': {error}",
                     base.display()
-                );
+                ));
                 return 1;
             }
         },
@@ -213,7 +257,7 @@ pub fn run(config: DaemonConfig) -> i32 {
     let (engine, replayed) = match opened {
         Ok(opened) => opened,
         Err(error) => {
-            let _ = writeln!(stderr, "rrdcached: {error}");
+            stop(&format!("rrdcached: {error}"));
             return 1;
         }
     };
@@ -239,7 +283,7 @@ pub fn run(config: DaemonConfig) -> i32 {
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            let _ = writeln!(stderr, "rrdcached: cannot start runtime: {error}");
+            stop(&format!("rrdcached: cannot start runtime: {error}"));
             return 1;
         }
     };
@@ -276,7 +320,7 @@ pub fn run(config: DaemonConfig) -> i32 {
             0
         }
         Err(error) => {
-            let _ = writeln!(stderr, "rrdcached: cannot handle signals: {error}");
+            stop(&format!("rrdcached: cannot handle signals: {error}"));
             1
         }
     }

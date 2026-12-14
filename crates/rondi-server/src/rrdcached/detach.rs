@@ -1,0 +1,101 @@
+//! Going to the background when `-g` is absent (RCD-12).
+//!
+//! The process that was started forks at once and waits; the new process
+//! does all of the startup. When its pid file and listeners exist it leaves
+//! the session and the standard streams it was started with and tells the
+//! waiting process, which then exits 0. A startup that fails before that
+//! point has printed its reason on the inherited standard error, and the
+//! waiting process exits with the same status.
+
+use std::io::{PipeWriter, Read, Write};
+
+/// Which side of the fork this process is.
+pub(crate) enum Side {
+    /// The process that was started. It has nothing left to do but exit
+    /// with this status.
+    Launcher(i32),
+    /// The process that becomes the daemon.
+    Daemon(Attached),
+}
+
+/// The daemon's hold on the process that started it, which waits until
+/// [`Attached::detach`] is called or this value is dropped.
+pub(crate) struct Attached {
+    ready: PipeWriter,
+}
+
+/// Forks. Call while the process has a single thread.
+pub(crate) fn fork() -> std::io::Result<Side> {
+    // Text still buffered here would be written by both processes.
+    std::io::stdout().flush()?;
+    let (mut signal, ready) = std::io::pipe()?;
+    // SAFETY: the caller has started no other thread, so the child is a
+    // full copy of a process in which no lock is held.
+    let child = unsafe { libc::fork() };
+    if child < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if child == 0 {
+        return Ok(Side::Daemon(Attached { ready }));
+    }
+    drop(ready);
+    let mut byte = [0];
+    let detached = loop {
+        match signal.read(&mut byte) {
+            Ok(count) => break count == 1,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    };
+    if detached {
+        return Ok(Side::Launcher(0));
+    }
+    // The pipe closed without the byte: the child ended during startup.
+    let mut status = 0;
+    loop {
+        // SAFETY: `status` is a valid place for the result.
+        let waited = unsafe { libc::waitpid(child, &mut status, 0) };
+        if waited == child {
+            break;
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    let code = if libc::WIFEXITED(status) {
+        libc::WEXITSTATUS(status)
+    } else {
+        1
+    };
+    Ok(Side::Launcher(code))
+}
+
+impl Attached {
+    /// Starts a session of its own, points standard input, output and error
+    /// at `/dev/null` and releases the waiting process, which exits 0.
+    // Compatibility: the daemon leads a new session and process group; its
+    // three standard streams are `/dev/null`; other inherited descriptors,
+    // the umask and the working directory are left alone (RCD-12).
+    // Provenance: black-box compatibility test.
+    pub(crate) fn detach(mut self) -> std::io::Result<()> {
+        // SAFETY: no arguments; fails only for a process group leader,
+        // which a freshly forked process is not.
+        if unsafe { libc::setsid() } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let null = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/null")?;
+        for stream in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+            use std::os::fd::AsRawFd;
+            // SAFETY: both descriptors are open; `dup2` closes the old
+            // standard stream and leaves `null` untouched.
+            if unsafe { libc::dup2(null.as_raw_fd(), stream) } < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        self.ready.write_all(&[1])
+    }
+}
