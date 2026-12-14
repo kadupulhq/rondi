@@ -4,34 +4,3 @@
 # that passes, so remove a line when its difference is fixed.
 direct graph4  # requests --imgformat PDF, which Rondi does not implement
 direct graph5  # requests --imgformat PDF, which Rondi does not implement
-rrdcached-unix create-with-source-1  # create --source/--template does not flush the daemon's pending updates of that file first
-rrdcached-unix create-with-source-2  # create --source/--template does not flush the daemon's pending updates of that file first
-rrdcached-unix create-with-source-3  # create --source/--template does not flush the daemon's pending updates of that file first
-rrdcached-unix create-with-source-4  # create --source/--template does not flush the daemon's pending updates of that file first
-rrdcached-unix create-with-source-and-mapping-1  # create --source/--template does not flush the daemon's pending updates of that file first
-rrdcached-unix create-from-template-1  # create --source/--template does not flush the daemon's pending updates of that file first
-rrdcached-tcp modify1  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp modify2  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp modify3  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp modify4  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp modify5  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp tune1  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp tune2  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp graph1  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp graph2  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp rpn1  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp rpn2  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp dump-restore  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp create-with-source-1  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp create-with-source-2  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp create-with-source-3  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp create-with-source-4  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp create-with-source-and-mapping-1  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp create-from-template-1  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp dcounter1  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp vformatter1  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp xport1  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp xport2  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp xport3  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp list1  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on
-rrdcached-tcp pdp-calc1  # Rondi's rrdcached exits when one address of localhost:PORT is already bound; RRDtool's carries on

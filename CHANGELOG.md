@@ -8,7 +8,7 @@ follows [Semantic Versioning](VERSIONING.md).
 
 ### Added
 
-- The Linux test image (`docker/Dockerfile.test`, built by the Rust workflow on x86_64 and aarch64) runs the test scripts from RRDtool 1.11.0's `tests/` directory once with RRDtool and once with Rondi under the same names, directly and through `rrdcached` on a Unix socket and on TCP (`scripts/upstream-tests.sh`). A script that passes with RRDtool and fails with Rondi must be listed with its reason in `scripts/upstream-tests.expected`; a listed script that passes also fails the build. Of the 87 pairs of script and style that RRDtool passes here, 33 differ: `graph4` and `graph5` (PDF output), six `rrdcached` Unix-socket scripts (`create --source` and `create --template` do not flush the daemon's pending updates of the named file first), and 25 TCP scripts (Rondi's `rrdcached` exits when one address that `localhost` resolves to is already bound). The image also installs `dc`, `poppler-utils`, `procps` and `python3`, which the scripts use.
+- The Linux test image (`docker/Dockerfile.test`, built by the Rust workflow on x86_64 and aarch64) runs the test scripts from RRDtool 1.11.0's `tests/` directory once with RRDtool and once with Rondi under the same names, directly and through `rrdcached` on a Unix socket and on TCP (`scripts/upstream-tests.sh`). A script that passes with RRDtool and fails with Rondi must be listed with its reason in `scripts/upstream-tests.expected`; a listed script that passes also fails the build. Of the 87 pairs of script and style that RRDtool passes here, Rondi passes 85; the two listed are `graph4` and `graph5`, which ask for PDF output. The image also installs `dc`, `poppler-utils`, `procps` and `python3`, which the scripts use.
 
 ### Changed
 
