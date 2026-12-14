@@ -1,5 +1,5 @@
 # Expectations for scripts/upstream-tests.sh. Two kinds of line, each with a
-# reason after `#`; STYLE is direct, rrdcached-unix or rrdcached-tcp:
+# reason after `#`, which is required; STYLE is direct, rrdcached-unix or rrdcached-tcp:
 #
 #   STYLE SCRIPT               Rondi fails a script RRDtool passes.
 #   oracle-fails STYLE SCRIPT  RRDtool itself does not pass the script here.
@@ -8,7 +8,7 @@
 # one that passes, so remove a line when its difference is fixed. It also fails
 # when RRDtool fails a script not listed as oracle-fails, or passes one that
 # is, so that a broken environment cannot turn scripts into uncompared ones.
-# A line that does not parse, names an unknown style or script, or repeats
+# A line that does not parse, lacks its reason, names an unknown style or script, or repeats
 # another is an error.
 direct graph4  # requests --imgformat PDF, which Rondi does not implement
 direct graph5  # requests --imgformat PDF, which Rondi does not implement

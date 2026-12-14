@@ -103,7 +103,7 @@ done
 
 styles=(direct rrdcached-unix rrdcached-tcp)
 
-# Expectations, two kinds of line, each with a reason after `#`:
+# Expectations, two kinds of line, each with a reason after `#` (required):
 #   STYLE SCRIPT               Rondi is expected to fail a script RRDtool passes
 #   oracle-fails STYLE SCRIPT  RRDtool is expected not to pass a script here
 # Parsed before anything runs, so a mistake is found at once.
@@ -115,9 +115,14 @@ parse_error() {
 line_no=0
 while IFS= read -r line || [[ -n "$line" ]]; do
 	line_no=$((line_no + 1))
+	line="${line%$'\r'}"
 	raw="$line"
 	read -r -a field <<<"${line%%#*}"
 	[[ ${#field[@]} -eq 0 ]] && continue
+	reason="${line#*#}"
+	if [[ "$line" != *'#'* || "$reason" != *[![:space:]]* ]]; then
+		parse_error "$line_no" "a reason after '#' is required" "$raw"
+	fi
 	kind=rondi
 	if [[ "${field[0]}" == oracle-fails ]]; then
 		kind=oracle
@@ -167,7 +172,8 @@ pid=$$
 while [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 0 && -z "${protected[$pid]:-}" ]]; do
 	protected[$pid]=1
 	# Field 4 of /proc/PID/stat, after the command name, which may hold spaces.
-	stat="$(<"/proc/$pid/stat")" || break
+	# A failed read ends the walk; it must not end the runner (set -e).
+	read -r stat 2>/dev/null <"/proc/$pid/stat" || break
 	stat="${stat##*) }"
 	read -r _ pid _ <<<"$stat"
 done
