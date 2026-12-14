@@ -3,13 +3,13 @@ FROM rust@sha256:17d1ba895198f9934c6314ec5346a0d5115372f3243390c3d731e242f35c2f2
 
 RUN rustup component add rustfmt clippy
 
-# dc, poppler-utils (pdftotext), procps and python3 are used by RRDtool's own
-# test scripts and by scripts/upstream-tests.sh, which runs them.
+# dc, poppler-utils (pdftotext) and python3 are used by RRDtool's own test
+# scripts and by scripts/upstream-tests.sh, which runs them.
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
         autoconf automake build-essential ca-certificates curl dc groff-base \
         libfreetype6-dev libglib2.0-dev libpango1.0-dev libpng-dev libtool \
-        libxml2-dev locales pkg-config poppler-utils procps python3 \
+        libxml2-dev locales pkg-config poppler-utils python3 \
     && sed -i 's/^# de_DE.UTF-8 UTF-8/de_DE.UTF-8 UTF-8/' /etc/locale.gen \
     && locale-gen \
     && rm -rf /var/lib/apt/lists/*
