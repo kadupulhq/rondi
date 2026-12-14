@@ -4066,9 +4066,10 @@ fn open_rrdcached_stream(
     Ok(Box::new(connect_rrdcached_network(&host, &port)?))
 }
 
-/// Unix socket connect. The path is truncated to `sun_path` and the
-/// whole structure goes to connect(2), so an empty or overlong path fails
-/// the way the kernel reports it rather than being rejected here.
+/// Unix socket connect. The path is cut to what `sun_path` holds, where
+/// the daemon serves an overlong `-l` path (CLI-44, RCD-4b), and the whole
+/// structure goes to connect(2), so an empty path fails the way the kernel
+/// reports it rather than being rejected here.
 #[cfg(unix)]
 fn connect_rrdcached_unix(path: &[u8]) -> std::io::Result<std::os::unix::net::UnixStream> {
     use std::os::fd::FromRawFd;
