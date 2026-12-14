@@ -167,7 +167,7 @@ Run the same checks locally in a disposable Linux container with:
 docker build --progress=plain -f docker/Dockerfile.test -t rondi-test .
 ```
 
-The test image builds RRDtool 1.11.0 from the upstream release tarball and verifies its SHA-256 before compiling it as the differential oracle.
+The test image builds RRDtool 1.11.0 from the upstream release tarball and verifies its SHA-256 before compiling it as the differential oracle. It then runs the test scripts from that tarball's `tests/` directory once with RRDtool and once with Rondi under the same names, directly and through `rrdcached` on a Unix socket and on TCP (`scripts/upstream-tests.sh`). A script that passes with RRDtool and fails with Rondi must be listed with its reason in `scripts/upstream-tests.expected`, and a listed script that passes also fails the build.
 
 To run the checked-in Kadupul poller stream smoke against disposable files (with the Kadupul checkout next to this repository by default):
 

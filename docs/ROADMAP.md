@@ -293,7 +293,7 @@ Effort: 2 to 3 engineer-weeks.
 Effort is for one engineer with IDE support, estimated at `de820e9` (58 to 82 engineer-weeks in total) and not re-estimated. The status line under each milestone is current at release 0.3.0.
 
 **M0: harness (1.5 to 2.5 weeks).** Run the upstream `tests/` scripts in the pinned container against Rondi as a CI job. Add the golden-file corpus format (argv, environment, stdin, expected stdout, stderr, exit code, output hashes). Add `cargo-fuzz` targets for the header parser, restore XML, rrdcached line parser, and time parser. Add a macOS job. Exit: the suite runs on every pull request and failures are visible, not skipped.
-Status: partly done. Fuzz targets exist and CI replays their seeds; `RONDI_REQUIRE_ORACLE=1` makes a missing oracle fail. No upstream `tests/` job, no golden corpus, no macOS CI job.
+Status: partly done. Fuzz targets exist and CI replays their seeds; `RONDI_REQUIRE_ORACLE=1` makes a missing oracle fail. The upstream `tests/` scripts run in the Linux test image on x86_64 and aarch64 in three styles (direct, rrdcached on a Unix socket, rrdcached on TCP), and `scripts/upstream-tests.expected` lists the 33 style and script pairs where RRDtool passes and Rondi does not. No golden corpus, no macOS CI job.
 
 **M1: format, update, fetch byte parity (13 to 17 weeks).** All data source types including COMPUTE; all consolidation functions including Holt-Winters; non-64-bit and big-endian layouts. Exit: seeded differential streams for every DS and CF pair give identical bytes on every target in CI; cross-continuation passes; 24 hours of fuzzing per format target without a crash; update throughput within 1.2 times upstream.
 Status: in progress. Done: legacy 0001/0002 reads, `--locking`, no per-update sync, `tune` modify forms (#91), damaged-header handling (#94), COMPUTE sources in `create`, `update` and `tune`. Holt-Winters `create`, `info`, `dump`, `update`, the `tune` options and `tune` structure changes are done. `tune` of version 0001 and 0002 files is done (#226). Open: Holt-Winters `update` of the files of `holt-winters.md` section 5, other layouts, and the Holt-Winters case of RD-021.
@@ -317,7 +317,7 @@ Status: partly done. Releases publish archives, `.deb` and `.rpm` packages, a co
 
 In rough order of value against effort:
 
-1. M0: an upstream `tests/` CI job, so the M2 exit criterion can be measured.
+1. Clear `scripts/upstream-tests.expected`: `create --source` and `create --template` must flush the daemon's pending updates of the named file, Rondi's `rrdcached` must start when one address of `localhost` is already bound, and `graph4` and `graph5` need PDF output. Then M0's golden corpus and macOS job.
 2. PDF and EPS output (M5), specified before it is written, as SVG was.
 3. The open graph text items: hinting in PNG, zoomed text on Linux, and the pending SVG vectors.
 4. A specification of the exported `librrd` functions (M4), before any code.
