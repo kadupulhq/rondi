@@ -438,7 +438,8 @@ fn a_locked_base_directory_is_reported_to_the_caller() {
 fn a_background_daemon_logs_to_its_dash_o_file() {
     let fixture = Fixture::new(true);
     let file = fixture.work.join("events.log");
-    let started = fixture.start(&["-o", file.to_str().unwrap()], None);
+    // With messages to log, which then go to the file alone.
+    let started = fixture.start(&["-V", "LOG_INFO", "-o", file.to_str().unwrap()], None);
     assert_eq!(started.report(), (Some(0), "", ""));
     let events = std::fs::read_to_string(&file).unwrap();
     fixture.stop(&started);
@@ -475,33 +476,89 @@ fn a_failure_in_the_background_is_not_reported_to_the_caller() {
     assert_eq!(observed, refused_account(false));
 }
 
-/// The syslog lines one daemon sends between start and stop, without their
-/// time stamps, as `<priority>rrdcached: text`.
+/// Stands in for the syslog daemon: owns `/dev/log` and keeps every
+/// message sent to it.
 #[cfg(target_os = "linux")]
-fn syslog_lines(rondi: bool, log: &std::os::unix::net::UnixDatagram) -> Vec<String> {
-    let fixture = Fixture::new(rondi);
-    let started = fixture.start(&["-V", "LOG_INFO"], None);
-    assert_eq!(started.report(), (Some(0), "", ""));
-    let daemon = started.daemon.unwrap();
-    fixture.stop(&started);
-    let tag = format!("rrdcached[{daemon}]: ");
-    let mut lines = Vec::new();
-    let mut buffer = [0; 4096];
-    // Other daemons of this test run log to the same socket; keep this
-    // daemon's lines, up to its last one.
-    while lines
-        .last()
-        .is_none_or(|line: &String| !line.ends_with("goodbye"))
-    {
-        let length = log
-            .recv(&mut buffer)
-            .expect("the daemon's last syslog line");
-        let line = String::from_utf8_lossy(&buffer[..length]).into_owned();
-        if let (Some(priority), Some((_, text))) = (line.find('>'), line.split_once(&tag)) {
-            lines.push(format!("{}rrdcached: {text}", &line[..=priority]));
+struct SyslogCapture {
+    messages: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+#[cfg(target_os = "linux")]
+impl SyslogCapture {
+    const DEVICE: &str = "/dev/log";
+
+    /// Takes `/dev/log`, or returns `None` on a host that has a syslog
+    /// daemon or does not let the test create the socket.
+    fn start() -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        if Path::new(Self::DEVICE).exists() || unsafe { libc::geteuid() } != 0 {
+            return None;
+        }
+        let socket = std::os::unix::net::UnixDatagram::bind(Self::DEVICE).unwrap();
+        std::fs::set_permissions(Self::DEVICE, std::fs::Permissions::from_mode(0o666)).unwrap();
+        let messages = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let collected = std::sync::Arc::clone(&messages);
+        // Every daemon of this test run that finds the socket logs to it,
+        // and a sender waits once a few messages are unread (ten, in a
+        // container), so the socket is read all the time. A daemon that
+        // connected keeps sending after the path is removed, so the thread
+        // reads for as long as the test process lives.
+        thread::spawn(move || {
+            let mut buffer = [0; 4096];
+            loop {
+                match socket.recv(&mut buffer) {
+                    Ok(length) => {
+                        let message = String::from_utf8_lossy(&buffer[..length]).into_owned();
+                        collected.lock().unwrap().push(message);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        });
+        Some(Self { messages })
+    }
+
+    /// The lines one daemon sends between start and stop, without their
+    /// time stamps, as `<priority>rrdcached: text`.
+    fn lines_of(&self, rondi: bool) -> Vec<String> {
+        let fixture = Fixture::new(rondi);
+        let started = fixture.start(&["-V", "LOG_INFO"], None);
+        assert_eq!(started.report(), (Some(0), "", ""));
+        fixture.stop(&started);
+        let tag = format!("rrdcached[{}]: ", started.daemon.unwrap());
+        let deadline = Instant::now() + common::io_timeout();
+        // The last line is sent after the pid file has gone.
+        loop {
+            let lines = self
+                .messages
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|message| {
+                    let priority = message.find('>')?;
+                    let (_, text) = message.split_once(&tag)?;
+                    Some(format!("{}rrdcached: {text}", &message[..=priority]))
+                })
+                .collect::<Vec<_>>();
+            if lines.last().is_some_and(|line| line.ends_with("goodbye")) {
+                return lines;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no last syslog line from the daemon: {lines:?}"
+            );
+            thread::sleep(Duration::from_millis(20));
         }
     }
-    lines
+}
+
+/// A test that fails must not leave `/dev/log` behind.
+#[cfg(target_os = "linux")]
+impl Drop for SyslogCapture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(Self::DEVICE);
+    }
 }
 
 /// Needs a host without a syslog daemon and the right to stand in for one,
@@ -509,18 +566,13 @@ fn syslog_lines(rondi: bool, log: &std::os::unix::net::UnixDatagram) -> Vec<Stri
 #[cfg(target_os = "linux")]
 #[test]
 fn background_messages_go_to_syslog() {
-    use std::os::unix::fs::PermissionsExt;
-    let device = Path::new("/dev/log");
-    if device.exists() || unsafe { libc::geteuid() } != 0 {
+    let Some(log) = SyslogCapture::start() else {
         eprintln!("skipping the syslog check: /dev/log is in use or cannot be created");
         return;
-    }
-    let log = std::os::unix::net::UnixDatagram::bind(device).unwrap();
-    std::fs::set_permissions(device, std::fs::Permissions::from_mode(0o666)).unwrap();
-    log.set_read_timeout(Some(common::io_timeout())).unwrap();
-    let observed = syslog_lines(true, &log);
-    let upstream = upstream_rrdcached_available().then(|| syslog_lines(false, &log));
-    std::fs::remove_file(device).unwrap();
+    };
+    let observed = log.lines_of(true);
+    let upstream = upstream_rrdcached_available().then(|| log.lines_of(false));
+    drop(log);
     // Priority 30 is daemon.info, 29 daemon.notice.
     assert_eq!(
         observed,
