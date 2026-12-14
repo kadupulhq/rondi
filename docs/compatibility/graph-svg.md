@@ -2543,6 +2543,14 @@ on each host. The vectors record these per host.
 
 ## 10. PDF and EPS samples
 
+Superseded: [graph-pdf.md](graph-pdf.md) specifies PDF and EPS output. The
+four rules below are the earlier samples and stay for their identifiers
+only. Where they differ from graph-pdf.md, that document is right; in
+particular SV-92's "PostScript Level 3" holds only for a drawing with
+images or gradients (graph-pdf.md PD-52), and SV-64's summaries of PDF and
+EPS files are replaced by the facts of
+`crates/rondi-cli/tests/data/graph_pdf_vectors.json`.
+
 **SV-90** (bb; platform-specific). `--imgformat PDF` writes a PDF 1.7
 file: one page with a `/MediaBox [ 0 0 W H ]`, content and object streams
 compressed with Flate and a cross-reference stream, a `/Producer` naming
