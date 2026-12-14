@@ -1,11 +1,11 @@
 //! Going to the background when `-g` is absent (RCD-12).
 //!
 //! The process that was started forks at once and waits; the new process
-//! does all of the startup. When its pid file and listeners exist it leaves
-//! the session and the standard streams it was started with and tells the
-//! waiting process, which then exits 0. A startup that fails before that
-//! point has printed its reason on the inherited standard error, and the
-//! waiting process exits with the same status.
+//! does all of the startup. When it is ready to serve it leaves the session
+//! and the standard streams it was started with and tells the waiting
+//! process, which then exits 0. A startup that fails before that point has
+//! printed its reason on the inherited standard error, and the waiting
+//! process exits with the same status.
 
 use std::io::{PipeWriter, Read, Write};
 
@@ -25,6 +25,9 @@ pub(crate) struct Attached {
 }
 
 /// Forks. Call while the process has a single thread.
+///
+/// An error is a failure to flush standard output, create the pipe, fork,
+/// read the pipe or wait for the new process.
 pub(crate) fn fork() -> std::io::Result<Side> {
     // Text still buffered here would be written by both processes.
     std::io::stdout().flush()?;
@@ -59,8 +62,12 @@ pub(crate) fn fork() -> std::io::Result<Side> {
             break;
         }
         let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::Interrupted {
-            return Err(error);
+        match error.raw_os_error() {
+            Some(libc::EINTR) => {}
+            // Started with SIGCHLD ignored, the system keeps no status for
+            // the child. It ended without detaching and has printed why.
+            Some(libc::ECHILD) => return Ok(Side::Launcher(1)),
+            _ => return Err(error),
         }
     }
     let code = if libc::WIFEXITED(status) {
@@ -74,10 +81,16 @@ pub(crate) fn fork() -> std::io::Result<Side> {
 impl Attached {
     /// Starts a session of its own, points standard input, output and error
     /// at `/dev/null` and releases the waiting process, which exits 0.
+    ///
+    /// An error leaves standard error as it was, so the caller can still
+    /// report it there; the waiting process then exits with the status this
+    /// process ends with.
     // Compatibility: the daemon leads a new session and process group; its
-    // three standard streams are `/dev/null`; other inherited descriptors,
-    // the umask and the working directory are left alone (RCD-12).
+    // three standard streams are `/dev/null`; other inherited descriptors
+    // and the umask are left alone (RCD-12).
     // Provenance: black-box compatibility test.
+    // Rondi difference: Rondi never changes its working directory; the
+    // reference changes it, with and without `-g`.
     pub(crate) fn detach(mut self) -> std::io::Result<()> {
         // SAFETY: no arguments; fails only for a process group leader,
         // which a freshly forked process is not.
@@ -88,6 +101,8 @@ impl Attached {
             .read(true)
             .write(true)
             .open("/dev/null")?;
+        // Standard error is replaced last: a failure before it is reported
+        // on the stream the process was started with.
         for stream in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
             use std::os::fd::AsRawFd;
             // SAFETY: both descriptors are open; `dup2` closes the old
@@ -96,6 +111,9 @@ impl Attached {
                 return Err(std::io::Error::last_os_error());
             }
         }
-        self.ready.write_all(&[1])
+        // A process that started the daemon and has since gone cannot be
+        // told, and the daemon serves all the same.
+        let _ = self.ready.write_all(&[1]);
+        Ok(())
     }
 }

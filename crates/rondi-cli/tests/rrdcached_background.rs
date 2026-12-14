@@ -25,7 +25,9 @@ fn upstream_rrdcached_available() -> bool {
 struct Fixture {
     _dir: tempfile::TempDir,
     work: PathBuf,
+    base: PathBuf,
     program: std::ffi::OsString,
+    ignore_sigchld: bool,
 }
 
 impl Fixture {
@@ -42,8 +44,10 @@ impl Fixture {
         };
         Self {
             _dir: dir,
+            base: work.join("b"),
             work,
             program,
+            ignore_sigchld: false,
         }
     }
 
@@ -65,7 +69,7 @@ impl Fixture {
             .arg(self.pid_file())
             .arg("-B")
             .arg("-b")
-            .arg(self.work.join("b"))
+            .arg(&self.base)
             .args(options)
             .arg("-l")
             .arg(listen.map_or_else(
@@ -84,6 +88,17 @@ impl Fixture {
             use std::os::unix::process::CommandExt;
             own_by_nobody(&self.work);
             command.uid(65534).gid(65534);
+        }
+        if self.ignore_sigchld {
+            use std::os::unix::process::CommandExt;
+            // An ignored signal stays ignored in the program that is run,
+            // which then cannot collect the status of its own children.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+                    Ok(())
+                });
+            }
         }
         let mut child = command.spawn().unwrap();
         let started_pid = child.id();
@@ -141,6 +156,13 @@ impl Fixture {
             assert!(Instant::now() < deadline, "the daemon did not stop");
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// Stops a daemon that went to the background.
+    fn stop(&self, started: &Started) {
+        let daemon = started.daemon.unwrap() as libc::pid_t;
+        assert_eq!(unsafe { libc::kill(daemon, libc::SIGTERM) }, 0);
+        self.wait_until_stopped();
     }
 }
 
@@ -202,6 +224,23 @@ struct Background {
     socket_after_stop: bool,
 }
 
+/// Checks that standard input, output and error of `pid` are `/dev/null`,
+/// where the system shows another process's descriptors.
+fn assert_streams_are_dev_null(pid: u32) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    for stream in 0..3 {
+        match std::fs::read_link(format!("/proc/{pid}/fd/{stream}")) {
+            Ok(target) => assert_eq!(target, Path::new("/dev/null"), "descriptor {stream}"),
+            // Root without the right to trace a process of another account,
+            // as in a container, may not read its descriptors.
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
+            Err(error) => panic!("descriptor {stream} of the daemon: {error}"),
+        }
+    }
+}
+
 fn exchange(socket: &Path, request: &str) -> String {
     let mut stream = UnixStream::connect(socket).unwrap();
     stream.set_read_timeout(Some(common::io_timeout())).unwrap();
@@ -221,6 +260,7 @@ fn background(rondi: bool, options: &[&str]) -> Background {
     // No waiting here: the socket takes connections once the started
     // process has exited.
     let ping = exchange(&fixture.socket(), "PING\nQUIT\n");
+    assert_streams_are_dev_null(daemon);
     let observed = Background {
         report: (started.status, started.stdout, started.stderr),
         is_the_started_process: daemon == started.started_pid,
@@ -267,7 +307,14 @@ fn failed_start(
     listen: Option<&str>,
     pid_file: Option<&str>,
 ) -> (Option<i32>, String, String, Option<String>, bool) {
-    let fixture = Fixture::new(rondi);
+    failed_start_of(Fixture::new(rondi), listen, pid_file)
+}
+
+fn failed_start_of(
+    fixture: Fixture,
+    listen: Option<&str>,
+    pid_file: Option<&str>,
+) -> (Option<i32>, String, String, Option<String>, bool) {
     if let Some(content) = pid_file {
         std::fs::write(fixture.pid_file(), content).unwrap();
     }
@@ -320,6 +367,84 @@ fn startup_failures_before_the_background_reach_the_caller() {
     assert_eq!(malformed, failed_start(false, Some("[::1"), None));
 }
 
+/// A corrupt pid file met by a process started with SIGCHLD ignored.
+fn failed_start_without_child_status(
+    rondi: bool,
+) -> (Option<i32>, String, String, Option<String>, bool) {
+    let mut fixture = Fixture::new(rondi);
+    fixture.ignore_sigchld = true;
+    failed_start_of(fixture, None, Some("garbage\n"))
+}
+
+#[test]
+fn a_startup_failure_is_reported_once_when_sigchld_is_ignored() {
+    let observed = failed_start_without_child_status(true);
+    assert_eq!(
+        observed,
+        (
+            Some(1),
+            String::new(),
+            "rrdcached: can't create pid file '{WORK}/rrdcached.pid' (File exists)\n\
+             FATAL: PID file is corrupted\n\
+             rrdcached: daemonize failed, exiting.\n"
+                .to_owned(),
+            Some("garbage\n".to_owned()),
+            false,
+        )
+    );
+    if !upstream_rrdcached_available() {
+        oracle_skip!("skipping the rrdcached SIGCHLD differential: no upstream rrdcached");
+        return;
+    }
+    common::require_oracle();
+    assert_eq!(observed, failed_start_without_child_status(false));
+}
+
+/// Rondi only: the reference has no base-directory lock.
+#[test]
+fn a_locked_base_directory_is_reported_to_the_caller() {
+    let owner = Fixture::new(true);
+    let running = owner.start(&[], None);
+    assert_eq!(running.report(), (Some(0), "", ""));
+    let second = |options: &[&str]| {
+        let mut fixture = Fixture::new(true);
+        fixture.base.clone_from(&owner.base);
+        let started = fixture.start(options, None);
+        (
+            started.status,
+            started.stdout,
+            started.stderr,
+            fixture.pid_file().exists(),
+            fixture.socket().exists(),
+        )
+    };
+    let background = second(&[]);
+    let foreground = second(&["-g"]);
+    owner.stop(&running);
+    assert_eq!(background.0, Some(1));
+    assert_eq!(background.1, "");
+    let expected = format!(
+        "rrdcached: cannot lock base directory '{}': ",
+        owner.base.display()
+    );
+    assert!(background.2.starts_with(&expected), "{:?}", background.2);
+    assert_eq!(background.2.lines().count(), 1, "{:?}", background.2);
+    assert_eq!((background.3, background.4), (false, false));
+    assert_eq!(background, foreground);
+}
+
+/// Rondi only: the reference writes its own text to the `-o` file (RD-007).
+#[test]
+fn a_background_daemon_logs_to_its_dash_o_file() {
+    let fixture = Fixture::new(true);
+    let file = fixture.work.join("events.log");
+    let started = fixture.start(&["-o", file.to_str().unwrap()], None);
+    assert_eq!(started.report(), (Some(0), "", ""));
+    let events = std::fs::read_to_string(&file).unwrap();
+    fixture.stop(&started);
+    assert!(events.contains("rrdcached_started"), "{events:?}");
+}
+
 /// A start whose daemon cannot take the `-U` account: the report, and
 /// whether a daemon or a pid file is left once things have settled.
 fn refused_account(rondi: bool) -> ((Option<i32>, String, String), bool) {
@@ -358,11 +483,7 @@ fn syslog_lines(rondi: bool, log: &std::os::unix::net::UnixDatagram) -> Vec<Stri
     let started = fixture.start(&["-V", "LOG_INFO"], None);
     assert_eq!(started.report(), (Some(0), "", ""));
     let daemon = started.daemon.unwrap();
-    assert_eq!(
-        unsafe { libc::kill(daemon as libc::pid_t, libc::SIGTERM) },
-        0
-    );
-    fixture.wait_until_stopped();
+    fixture.stop(&started);
     let tag = format!("rrdcached[{daemon}]: ");
     let mut lines = Vec::new();
     let mut buffer = [0; 4096];
