@@ -1,4 +1,4 @@
-//! `CREATE <file> [options] <DS...> <RRA...>` (RC-80 to RC-82).
+//! `CREATE <file> [options] <DS...> <RRA...>` (RC-80 to RC-83).
 
 use super::files::{Access, Denied, Target, denied, file_type};
 use super::service::{Answer, Shared};
@@ -15,6 +15,7 @@ const EARLIEST_START: i64 = 315_360_000;
 /// File names in the base directory that belong to Rondi's own store.
 const RESERVED: [&[u8]; 2] = [b".rondi.lock", b"rondi.journal"];
 
+#[derive(Debug, Default)]
 struct Options {
     start: Option<i64>,
     step: i64,
@@ -23,6 +24,8 @@ struct Options {
     sources: Vec<Vec<u8>>,
     /// The last `-t`.
     template: Option<Vec<u8>>,
+    /// Every `-r` and `-t` name, in request order.
+    inputs: Vec<Vec<u8>>,
     definitions: Vec<String>,
     /// Whether a definition holds bytes mapped by [`definition`].
     mapped: bool,
@@ -34,21 +37,30 @@ fn atol(text: &[u8]) -> i64 {
     rondi::c_strtol(&String::from_utf8_lossy(text), 10).0
 }
 
+/// A request whose words are not those of `CREATE`.
+#[derive(Debug)]
+struct Usage {
+    /// The `-r` and `-t` names read before the word that was refused.
+    inputs: Vec<Vec<u8>>,
+}
+
 // Compatibility: words starting with `-` are options anywhere on the line,
 // recognized by their second byte; `-b`, `-s`, `-r` and `-t` take the next
 // word, which must not be empty; `DS:` and `RRA:` words are definitions in
 // any order; anything else is a usage error (RC-80). Provenance:
 // black-box compatibility test.
-fn parse(words: &[Vec<u8>]) -> Option<Options> {
-    let mut options = Options {
-        start: None,
-        step: 0,
-        no_overwrite: false,
-        sources: Vec::new(),
-        template: None,
-        definitions: Vec::new(),
-        mapped: false,
-    };
+fn parse(words: &[Vec<u8>]) -> Result<Options, Usage> {
+    let mut options = Options::default();
+    match read_words(&mut options, words) {
+        Some(()) => Ok(options),
+        None => Err(Usage {
+            inputs: options.inputs,
+        }),
+    }
+}
+
+/// Reads `words` into `options` up to the first word that is refused.
+fn read_words(options: &mut Options, words: &[Vec<u8>]) -> Option<()> {
     let mut words = words.iter();
     while let Some(word) = words.next() {
         if word.starts_with(b"DS:") || word.starts_with(b"RRA:") {
@@ -68,14 +80,20 @@ fn parse(words: &[Vec<u8>]) -> Option<Options> {
                 match letter {
                     b'b' => options.start = Some(atol(argument)),
                     b's' => options.step = atol(argument),
-                    b'r' => options.sources.push(argument.clone()),
-                    _ => options.template = Some(argument.clone()),
+                    b'r' => {
+                        options.sources.push(argument.clone());
+                        options.inputs.push(argument.clone());
+                    }
+                    _ => {
+                        options.template = Some(argument.clone());
+                        options.inputs.push(argument.clone());
+                    }
                 }
             }
             _ => return None,
         }
     }
-    Some(options)
+    Some(())
 }
 
 /// The first of the private-use characters that stand for the bytes
@@ -131,7 +149,19 @@ pub(crate) fn create(shared: &Shared, name: &[u8], words: &[Vec<u8>]) -> Answer 
     if name.is_empty() || RESERVED.contains(&last) {
         return Answer::Failed(denied(&joined));
     }
-    let Some(options) = parse(words) else {
+    let options = parse(words);
+    // Compatibility: reading `-r` or `-t` writes the pending values of the
+    // cache entry whose name is the option's argument as sent, also in a
+    // request that fails afterwards (RC-83).
+    // Provenance: black-box compatibility test.
+    let inputs = match &options {
+        Ok(options) => &options.inputs,
+        Err(usage) => &usage.inputs,
+    };
+    for name in inputs {
+        shared.write_entry(name);
+    }
+    let Ok(options) = options else {
         return usage();
     };
     // Compatibility: `-b -1` and a missing `-b` take the start from the
@@ -443,6 +473,10 @@ mod tests {
         let inputs = parse(&words("-r a.rrd -t t.rrd -r b.rrd -t u.rrd DS:a")).unwrap();
         assert_eq!(inputs.sources, [b"a.rrd", b"b.rrd"]);
         assert_eq!(inputs.template.as_deref(), Some(&b"u.rrd"[..]));
+        assert_eq!(inputs.inputs, [b"a.rrd", b"t.rrd", b"b.rrd", b"u.rrd"]);
+        // RC-83: the names read before a refused word are still known.
+        let refused = parse(&words("-r a.rrd -t t.rrd -z -r b.rrd")).unwrap_err();
+        assert_eq!(refused.inputs, [b"a.rrd", b"t.rrd"]);
         assert!(reads_inputs(&words("-b 1 -tx DS:a")));
         assert!(!reads_inputs(&words("-b 1 -s 2 -O DS:a RRA:b")));
         for refused in [
@@ -454,9 +488,9 @@ mod tests {
             "- DS:a",
             "DS:a ",
         ] {
-            assert!(parse(&words(refused)).is_none(), "{refused}");
+            assert!(parse(&words(refused)).is_err(), "{refused}");
         }
-        assert!(parse(&[]).is_some());
+        assert!(parse(&[]).is_ok());
     }
 
     #[test]
