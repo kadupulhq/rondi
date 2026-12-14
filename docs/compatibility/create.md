@@ -984,7 +984,13 @@ seen from the client's working directory (`error checking for source RRD
 <name>: <system error>`, `Not a regular file: <name>`); the definitions,
 `--template` and the `--source` contents are left to the daemon, and the request carries `-b` only for a given
 start, `-s 0` when no step was given, and `-r`/`-t` with the names as
-written (`cli.md` CLI-86). Errors reported by the daemon are
+written (`cli.md` CLI-86). The create request is the only one sent: the
+client asks for no flush of a source or of the template, over a Unix
+socket or TCP, with `--daemon` or the environment variable. Values the
+daemon still holds for such a file reach the new file only when the
+daemon writes them on reading the option, which it does for a name that
+is the file's cache entry: the absolute path, not a relative name
+(`rrdcached.md` RC-83). Errors reported by the daemon are
 printed as `rrdcached@<address>: <daemon message>`, for example
 `rrdcached@unix:/run/s.sock: RRD Error: invalid DS format` or
 `rrdcached@<address>: Too many DS/RRA definitions (max 128)`. The daemon

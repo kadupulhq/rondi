@@ -619,9 +619,9 @@ invalid file gives `-1 RRD Error: Cannot open template RRD <name>` or
 `-1 RRD Error: Cannot open source RRD <name>`, with *name* as sent; the
 template is opened before the definitions are checked and the sources
 after them, so a bad template is reported before a bad source whatever
-their order. Values pending for a source or template are not flushed
-first (`PENDING` still lists them). With `-O` an existing target is
-reported before the inputs are opened. (`createsrc-*`,
+their order. Values pending for a source or template are written first
+only when the option names their cache entry (RC-83). With `-O` an
+existing target is reported before the inputs are opened. (`createsrc-*`,
 `create_inputs_through_rrdcached_match_rrdtool`.)
 
 *Rondi policy (intentional difference)*: under `-B`, source and template
@@ -661,6 +661,51 @@ path. With the daemon option `-R`, missing parent directories are created
 (mode 0755 under umask 022). `-R` works with or without `-B`; the manual
 says it requires `-B` (doc conflict), and the daemon prints a warning at
 startup without `-B` (rrdcached-daemon.md).
+
+**RC-83** (black-box; must). When `CREATE` reads a `-r` or `-t` option, the
+pending values of the cache entry whose name is the option's argument,
+byte for byte, are written to that entry's file before the request goes
+on, so the new file is filled from them. An entry is named by its joined
+path (RC-30), which is not normalized, and the argument is compared as
+sent, without joining it to the base directory. So after `UPDATE a.rrd
+<values>`, `-r <base>/a.rrd` and `-t <base>/a.rrd` write the values and
+use them, while `-r a.rrd`, `-r <base>/./a.rrd`, `-r <base>//a.rrd` and
+the name of a symbolic link to the file leave them pending (`PENDING`
+still lists them) and read the file as it is on disk; after
+`UPDATE <base>/./a.rrd <values>` it is `-r <base>/./a.rrd` that writes
+them. This holds with and without `-B`. Every `-r` and every `-t` is
+treated so, in request order, also a `-t` that a later one replaces and an
+option that follows the definitions.
+
+The write belongs to the reading of the option, not to the creation: it
+also happens in a request that fails afterwards, with the usage reply for
+a later word, with `The first entry must be after 1980.`, with `-O` and an
+existing file, with definitions that are refused, or with a template or
+source that cannot be opened. An option after the word that causes the
+usage reply is not read, and its entry is not written. A request that is
+answered before its options are read writes nothing: a name refused under
+`-B` (RC-31) and a missing parent directory without `-R` (RC-82), which
+the reference reports before any usage or start error; with `-R` it
+creates the directories before the options are read, so they stay behind
+a usage reply. A suspended entry is not written (RC-110), and a name
+without an entry changes nothing: whether the file can be read is found
+when it is opened. Values the file refuses are dropped as in any write
+(RC-45). Each entry written counts once in `UpdatesWritten` and with its
+values in `DataSetsWritten`; `FlushesReceived` does not change. Observed
+on RRDtool 1.11.0 on macOS arm64 and Linux; pinned by
+`create_writes_the_entries_its_inputs_name` in
+`rrdcached_protocol_parity.rs` and, through both clients, by
+`create_inputs_pending_in_the_daemon_match_rrdtool` in
+`rrdcached_fallback.rs`. Observed but not pinned by a test: the name of a
+symbolic link (Rondi refuses links under `-B`, RC-31), the request
+refused under `-B`, the order of the directory check and the options
+with and without `-R`, and values the file refuses.
+
+*Rondi today (defect)*: Rondi reads the options before it looks at the
+parent directory. For a missing parent directory it therefore writes the
+entries the options name, answers a usage or start error where the
+reference reports the directory, and with `-R` creates no directories for
+a request that ends in a usage or start error.
 
 ## 10. TUNE
 
@@ -1079,7 +1124,8 @@ Verification of these rules is in `rrdcached_protocol_parity.rs`
   `FIRST` requires the index (RC-62), `-R` works without `-B` (RC-82).
 - Everything else is black-box: field splitting, escapes, CR and NUL
   handling, line limit, every error text, the cache key, `LAST` rounding,
-  the timestamp grammar, `CREATE` option handling, `TUNE`'s argument count,
+  the timestamp grammar, `CREATE` option handling and the write of its
+  inputs' entries (RC-83), `TUNE`'s argument count,
   structure words and the `tune --daemon` request (RC-92, RC-93),
   `LIST` output, `SUSPEND` closing the connection, batch error numbering
   and the `-P` list syntax.
