@@ -74,7 +74,8 @@ impl Drop for SocketFile {
 // line (RCD-4). Provenance: black-box compatibility test.
 // Rondi policy: a listener that fails stops startup even when others
 // opened, and the sockets already published are removed (RCD-5), so a
-// configured listener and its `-P` scope are never silently missing.
+// configured listener and its `-P` scope are never silently missing. An
+// address one `-l` resolves to twice is no failure (RCD-4a).
 ///
 /// `before_threads` says the process has a single thread yet (see
 /// `open_unix`).
@@ -90,22 +91,26 @@ pub(crate) fn open_all(
         let sockets = match &spec.address {
             ListenAddress::Unix(path) => {
                 { open_unix(path, spec.access.mode(), spec.access.group, before_threads) }
-                    .map(|(listener, file)| vec![BoundSocket::Unix(listener, file)])
+                    .map(|(listener, file)| (vec![BoundSocket::Unix(listener, file)], Vec::new()))
                     .map_err(|reason| vec![reason])
             }
             ListenAddress::Network(text) => open_network(text),
         };
-        match sockets {
-            Ok(sockets) => opened.extend(sockets.into_iter().map(|socket| Listener {
-                socket,
-                permissions: permissions.clone(),
-            })),
+        let reasons = match sockets {
+            Ok((sockets, repeats)) => {
+                opened.extend(sockets.into_iter().map(|socket| Listener {
+                    socket,
+                    permissions: permissions.clone(),
+                }));
+                repeats
+            }
             Err(reasons) => {
                 failed = true;
-                for reason in reasons {
-                    let _ = writeln!(notes, "rrdcached: {reason}");
-                }
+                reasons
             }
+        };
+        for reason in reasons {
+            let _ = writeln!(notes, "rrdcached: {reason}");
         }
     }
     if opened.is_empty() {
@@ -486,8 +491,12 @@ fn split_network_address(text: &str) -> Result<(&str, &str), String> {
     })
 }
 
+/// The sockets one `-l` opened, and the reasons for the addresses it
+/// skipped as repeats.
+type Opened = (Vec<BoundSocket>, Vec<String>);
+
 /// Binds every address `getaddrinfo` returns for a network listener.
-fn open_network(text: &str) -> Result<Vec<BoundSocket>, Vec<String>> {
+fn open_network(text: &str) -> Result<Opened, Vec<String>> {
     let (host, port) = split_network_address(text).map_err(|reason| vec![reason])?;
     let port = if port.is_empty() { DEFAULT_PORT } else { port };
     let unresolvable = |reason: String| vec![format!("getaddrinfo({host}) failed: {reason}")];
@@ -498,19 +507,58 @@ fn open_network(text: &str) -> Result<Vec<BoundSocket>, Vec<String>> {
     };
     let service = CString::new(port).map_err(|_| unresolvable(errno_text(Errno::INVAL)))?;
     let addresses = AddressList::resolve(host_name.as_deref(), &service).map_err(unresolvable)?;
+    bind_each(addresses.iter(), text)
+}
+
+/// Binds each resolved address of the `-l` argument `text`. Fails with
+/// every reason, in order, unless each address was bound or repeats one
+/// that was.
+fn bind_each<'a>(
+    addresses: impl Iterator<Item = &'a libc::addrinfo>,
+    text: &str,
+) -> Result<Opened, Vec<String>> {
     let mut sockets = Vec::new();
+    let mut bound = Vec::new();
     let mut reasons = Vec::new();
-    for address in addresses.iter() {
+    let mut failed = false;
+    for address in addresses {
         match bind_tcp(address, text) {
-            Ok(listener) => sockets.push(BoundSocket::Tcp(listener)),
-            Err(reason) => reasons.push(reason),
+            Ok(listener) => {
+                sockets.push(BoundSocket::Tcp(listener));
+                bound.push(address_bytes(address));
+            }
+            Err(failure) => {
+                // Compatibility: the resolver can return one address twice
+                // (glibc does for a `localhost` that /etc/hosts lists for
+                // both loopback addresses when the host has no other IPv6
+                // address). RRDtool reports the second bind and serves on
+                // the first (RCD-4a).
+                // Provenance: black-box compatibility test.
+                failed |= !(failure.in_use && bound.contains(&address_bytes(address)));
+                reasons.push(failure.reason);
+            }
         }
     }
-    if reasons.is_empty() {
-        Ok(sockets)
-    } else {
+    if failed {
         Err(reasons)
+    } else {
+        Ok((sockets, reasons))
     }
+}
+
+/// The socket address of a resolved entry as bytes; two entries with equal
+/// bytes name the same family, address and port.
+fn address_bytes(address: &libc::addrinfo) -> &[u8] {
+    // SAFETY: ai_addr points at ai_addrlen bytes that live as long as the
+    // list the entry belongs to.
+    unsafe { std::slice::from_raw_parts(address.ai_addr.cast(), address.ai_addrlen as usize) }
+}
+
+/// Why one resolved address was not opened.
+struct BindFailure {
+    reason: String,
+    /// `bind` found the address in use.
+    in_use: bool,
 }
 
 /// A `getaddrinfo` result list, freed on drop.
@@ -562,14 +610,17 @@ impl Drop for AddressList {
     }
 }
 
-fn bind_tcp(address: &libc::addrinfo, text: &str) -> Result<std::net::TcpListener, String> {
+fn bind_tcp(address: &libc::addrinfo, text: &str) -> Result<std::net::TcpListener, BindFailure> {
     // SAFETY: socket has no memory preconditions.
     let fd = unsafe { libc::socket(address.ai_family, address.ai_socktype, address.ai_protocol) };
     if fd < 0 {
-        return Err(format!(
-            "socket() failed: {}",
-            error_text(&std::io::Error::last_os_error())
-        ));
+        return Err(BindFailure {
+            reason: format!(
+                "socket() failed: {}",
+                error_text(&std::io::Error::last_os_error())
+            ),
+            in_use: false,
+        });
     }
     // SAFETY: fd is a new descriptor owned by nothing else.
     let socket = unsafe { OwnedFd::from_raw_fd(fd) };
@@ -595,17 +646,21 @@ fn bind_tcp(address: &libc::addrinfo, text: &str) -> Result<std::net::TcpListene
     }
     // SAFETY: ai_addr points at ai_addrlen bytes of a valid address.
     if unsafe { libc::bind(socket.as_raw_fd(), address.ai_addr, address.ai_addrlen) } != 0 {
-        return Err(format!(
-            "bind({text}) failed: {}.",
-            error_text(&std::io::Error::last_os_error())
-        ));
+        let error = std::io::Error::last_os_error();
+        return Err(BindFailure {
+            reason: format!("bind({text}) failed: {}.", error_text(&error)),
+            in_use: error.kind() == std::io::ErrorKind::AddrInUse,
+        });
     }
     // SAFETY: listen on a bound, owned descriptor.
     if unsafe { libc::listen(socket.as_raw_fd(), libc::SOMAXCONN) } != 0 {
-        return Err(format!(
-            "listen({text}) failed: {}.",
-            error_text(&std::io::Error::last_os_error())
-        ));
+        return Err(BindFailure {
+            reason: format!(
+                "listen({text}) failed: {}.",
+                error_text(&std::io::Error::last_os_error())
+            ),
+            in_use: false,
+        });
     }
     Ok(std::net::TcpListener::from(socket))
 }
@@ -793,13 +848,46 @@ mod tests {
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = probe.local_addr().unwrap().port();
         drop(probe);
-        let sockets = open_network(&format!("127.0.0.1:{port}")).unwrap();
-        assert_eq!(sockets.len(), 1);
+        let (sockets, repeats) = open_network(&format!("127.0.0.1:{port}")).unwrap();
+        assert_eq!((sockets.len(), repeats.len()), (1, 0));
         std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         let reasons = open_network("[::1").unwrap_err();
         assert_eq!(reasons, ["Malformed address: [::1"]);
         let reasons = open_network("rondi-no-such-host.invalid:1").unwrap_err();
         assert!(reasons[0].starts_with("getaddrinfo(rondi-no-such-host.invalid) failed: "));
+    }
+
+    #[test]
+    fn an_address_resolved_twice_is_reported_and_skipped() {
+        let resolve = |port: u16| {
+            let service = CString::new(port.to_string()).unwrap();
+            AddressList::resolve(Some(c"127.0.0.1"), &service).unwrap()
+        };
+        let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let busy_port = busy.local_addr().unwrap().port();
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let in_use = |text: &str| format!("bind({text}) failed: Address already in use.");
+
+        let text = format!("127.0.0.1:{port}");
+        let list = resolve(port);
+        let (sockets, repeats) = bind_each(list.iter().chain(list.iter()), &text).unwrap();
+        assert_eq!(sockets.len(), 1);
+        assert_eq!(repeats, [in_use(&text)]);
+        std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+
+        // An address someone else holds is a failure however often it is
+        // listed, and so is a repeat next to one.
+        let busy_text = format!("127.0.0.1:{busy_port}");
+        let busy_list = resolve(busy_port);
+        let reasons = bind_each(busy_list.iter().chain(busy_list.iter()), &busy_text).unwrap_err();
+        assert_eq!(reasons, [in_use(&busy_text), in_use(&busy_text)]);
+        drop(sockets);
+        let mixed = list.iter().chain(list.iter()).chain(busy_list.iter());
+        let reasons = bind_each(mixed, &text).unwrap_err();
+        assert_eq!(reasons, [in_use(&text), in_use(&text)]);
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
     }
 
     /// Another process keeps replacing the staged socket with a link to a

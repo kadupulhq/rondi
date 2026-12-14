@@ -139,6 +139,55 @@ which differs between platforms) and, when no listener opened,
 `rrdcached: daemonize failed, exiting.`, exit 1. A missing directory for a
 Unix socket is created (mode 0755 under umask 022) (`opt-050`).
 
+**RCD-4a** (black-box; must). A network `-l` is tried on every address the
+resolver returns for it, in the resolver's order. Each address that cannot
+be bound prints `rrdcached: bind(<address as given>) failed: <reason>.` on
+standard error at once and the next one is tried; the daemon serves when at
+least one listener of any `-l` opened, and those lines are the only trace
+of the others (exit status 0 at shutdown). So the reference serves in each
+of these cases, checked on Linux aarch64 and x86-64 and on macOS arm64:
+
+- The resolver returns one address more than once. With glibc, a
+  `localhost` that `/etc/hosts` lists for both `127.0.0.1` and `::1`
+  resolves to `127.0.0.1` twice when the host has no IPv6 address other
+  than loopback, as in a container on Docker's default network. `-l
+  localhost:<port>` then prints `bind(localhost:<port>) failed: Address
+  already in use.` once (`bind(localhost) failed: ...` for `-l localhost`)
+  and serves on `127.0.0.1`. With IPv6 disabled the name resolves once;
+  on a host with an IPv6 address, and on macOS, it resolves to `::1` and
+  `127.0.0.1`, both are bound, and nothing is printed. `-L` binds the
+  wildcard address of each configured family and prints nothing.
+- One of a name's addresses cannot be bound: held by another process
+  (`Address already in use`), or not assigned to the host (`Cannot assign
+  requested address`, checked on Linux only). The other addresses are
+  served.
+- An address is given by two `-l` options (`-l 127.0.0.1:<port>` twice,
+  or after `-l localhost:<port>`): one line for each repeat.
+- One of several `-l` options fails altogether, for example a port held by
+  another process next to a Unix socket.
+
+When every address of every `-l` fails, each attempt prints its line (two
+for the `localhost` above when another process holds the port) and the
+FATAL lines of RCD-4 follow, exit 1. On Linux `-l 0.0.0.0:<port>` followed
+by `-l 127.0.0.1:<port>` reports the second as in use; on macOS both bind.
+A literal `[::1]` is refused by the resolver on a Linux host without an
+IPv6 address other than loopback (`getaddrinfo(::1) failed: Address family
+for hostname not supported`), which Rondi matches.
+
+*Rondi policy (intentional difference)*: Rondi follows the reference only
+for the first case. An address that the same `-l` option has already bound
+is reported with the reference's line and skipped, so `-l localhost:<port>`
+serves wherever the reference does. Every other failure still stops
+startup as RCD-5 describes: an address of the name that is held by another
+process or cannot be assigned, an address already bound for an earlier
+`-l`, and a `-l` that fails next to others that opened. Rondi prints the
+same `bind` lines, then `rrdcached: daemonize failed, exiting.` (after the
+FATAL line when no listener is left open) and exits 1. Pinned by
+`rrdcached_listeners.rs`
+(`rrdcached_name_resolved_to_one_address_twice_serves_like_upstream`,
+`rrdcached_refuses_an_address_given_by_two_listen_options`,
+`rrdcached_refuses_to_start_when_a_later_listener_fails`).
+
 **RCD-5** (documentation, black-box; must). Without `-m` or `-s` a Unix
 socket gets the mode the umask leaves (0755 under umask 022). `-m <octal>`
 sets the mode; `-s <group>` sets the group and mode 0760 unless `-m`
@@ -147,7 +196,8 @@ overrides it. Socket files are removed at shutdown.
 *Rondi policy (intentional difference)*: a Unix socket is created with mode
 0600 unless `-m` or `-s` is given; it is bound inside a private directory
 and renamed into place; a daemon running as root requires `-B` with `-b`;
-any listener failure stops startup and removes the sockets already made;
+any listener failure other than a repeated address within one `-l`
+(RCD-4a) stops startup and removes the sockets already made;
 a missing socket directory is created 0755. These are recorded in the
 `opt-*` divergences and in `docs/COMPATIBILITY_DEFECTS.md` (RD-007).
 
@@ -368,6 +418,7 @@ connection or stop answering signals (RC-91).
   `-s` mode 0760, `-P` per listener, the pid file, signal effects, journal
   rotation with `-f`, fast shutdown with `-j` and `-F`.
 - Everything else is black-box: exit statuses and texts, `-V` fallback,
-  directory creation modes, stale and corrupted pid handling, SIGHUP being
+  directory creation modes, which listener failures are tolerated (RCD-4a),
+  stale and corrupted pid handling, SIGHUP being
   ignored, journal line format, replay order and skipping rules, and timer
   behavior.
