@@ -6,6 +6,10 @@ follows [Semantic Versioning](VERSIONING.md).
 
 ## [Unreleased]
 
+### Added
+
+- The Linux test image (`docker/Dockerfile.test`, built by the Rust workflow on x86_64 and aarch64) runs the test scripts from RRDtool 1.11.0's `tests/` directory once with RRDtool and once with Rondi under the same names, directly and through `rrdcached` on a Unix socket and on TCP (`scripts/upstream-tests.sh`). A script that passes with RRDtool and fails with Rondi must be listed with its reason in `scripts/upstream-tests.expected`; a listed script that passes also fails the build. Of the 87 pairs of script and style that RRDtool passes here, 33 differ: `graph4` and `graph5` (PDF output), six `rrdcached` Unix-socket scripts (`create --source` and `create --template` do not flush the daemon's pending updates of the named file first), and 25 TCP scripts (Rondi's `rrdcached` exits when one address that `localhost` resolves to is already bound). The image also installs `dc`, `poppler-utils`, `procps` and `python3`, which the scripts use.
+
 ### Changed
 
 - `rrdcached` without `-g` goes to the background, as RRDtool 1.11.0's does (`docs/compatibility/rrdcached-daemon.md` RCD-12): the command returns 0 once the daemon is ready to serve (pid file, listeners, `-U`/`-G` identity, Rondi's base-directory lock and journal replay done), and the daemon runs on in a session of its own with its standard input, output and error on `/dev/null`. Option, pid-file, listener, base-directory lock and journal errors are printed by the command, with its exit status; only a failed `-U` or `-G` identity change is logged after the command has returned 0, as with RRDtool. That failure and the messages within `-V` go to syslog as `rrdcached[<pid>]` with the `daemon` facility, or to the `-o` file (RCD-50). Rondi used to stay in the foreground whatever the options: a supervisor that runs it without `-g` and expects it to stay must now pass `-g`, as the packaged systemd unit and the container example already do. Breaking for the `rondi-server` library: `rrdcached::DaemonConfig` has a `foreground` field, and `rrdcached::run` forks unless it is set.
