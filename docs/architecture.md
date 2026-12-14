@@ -44,7 +44,7 @@ The steps below are the order the `.rrd` work follows; [ROADMAP.md](ROADMAP.md) 
 3. Done for the tested cases: dump and restore, including `COMPUTE` sources and Holt-Winters archives.
 4. Mostly done: RRDtool CLI parsing, pipe mode, output, errors, environment and exit status. Error text outside the tested cases is open.
 5. Done except PDF and EPS: graph expressions and the output formats existing Cacti definitions use.
-6. rrdcached is mostly done (daemonizing and socket activation are open). The Cacti RRDProxy protocol is not started.
+6. rrdcached is mostly done (socket activation is open). The Cacti RRDProxy protocol is not started.
 7. Not started: a `librrd`-compatible C ABI for native consumers; the standalone executable cannot replace dynamically linked libraries.
 
 The `rrdtool` compatibility alias updates existing `.rrd` files in place under RRDtool-compatible file locking. Its supported subset is not yet a drop-in replacement; use disposable copies until the compatibility matrix and the workflows you depend on have passed.

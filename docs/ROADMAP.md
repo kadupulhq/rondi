@@ -238,12 +238,12 @@ Nothing. No `crate-type` in `crates/*/Cargo.toml`; no FFI, no headers (READ-ONLY
 - Unix and TCP listeners, several `-l` and `-L`, each with the `-m`, `-s` and `-P` given before it; `-U` and `-G` drop privileges after binding (#50). Root container tests run in CI.
 - SIGUSR1, SIGUSR2 and SIGHUP behave as upstream; `-b`, `-P`, `-p` and default logging match (#97).
 - Journal: upstream format and file layout, written only with `-j`, buffered with no sync, replayed in both directions between upstream and Rondi.
-- Never forks and has no socket activation (EXECUTED: no `fork` or `LISTEN_FDS` in `crates/`). `-z` delays queued writes and `-V` sets the standard error level, but `-o` writes Rondi's own log format (RD-007).
+- Goes to the background without `-g` as upstream does, logging to syslog from then on (rrdcached-daemon.md RCD-12, RCD-50). No socket activation (EXECUTED: no `LISTEN_FDS` in `crates/`). `-z` delays queued writes and `-V` sets the log level, but `-o` writes Rondi's own log format (RD-007).
 - Pending queue limit of 64 MiB (`DEFAULT_RRDCACHED_QUEUE_BYTES`), FETCH limit of 10 million rows (RD-017), and the safety deviations listed under RD-007.
 
 ### Gaps
 
-Daemonizing without `-g`; socket activation; `-V` log levels through syslog and the `-o` format; FLUSH/FLUSHALL worker-queue scheduling; the half-close race (RD-015, platform-dependent, kept as a documented difference); the queue-limit decision.
+Socket activation; the `-o` format; FLUSH/FLUSHALL worker-queue scheduling; the half-close race (RD-015, platform-dependent, kept as a documented difference); the queue-limit decision.
 
 ### Effort
 
@@ -303,7 +303,7 @@ Status: in progress. Done: legacy 0001/0002 reads, `--locking`, no per-update sy
 Status: in progress. Done: pipe mode and tokenizer, `rrdupdate`, `RRDCACHED_STRIPPATH`, daemon address parsing (#96), restore error text (#98). Local fallback is done (#214). Open: the rest of RD-028, the error corpus, and the exit criteria. Of those, the Cacti poller flow has been run in a disposable Kadupul install with RRDtool and with Rondi (`scripts/smoke-kadupul-behavior.sh`, RD-011) and the two runs' observations were identical; the maintenance flows, the upstream `tests/` scripts and the argv corpus have not been run.
 
 **M3: rrdcached (4 to 7 weeks).** TCP and multiple listeners, `-U`/`-G`, daemonizing, socket activation, upstream journal format behind `-j` only, rotation, error parity. Exit: all four client and daemon pairings pass the protocol differential over Unix and TCP; journal handover works both ways; upstream `rrdcached-*` test styles pass.
-Status: mostly done. Done: TCP and multiple listeners, `-U`/`-G`, journal format and handover, handler and signal parity (#95, #97). Open: daemonizing, socket activation, `-V` and `-o`, and the upstream test styles.
+Status: mostly done. Done: TCP and multiple listeners, `-U`/`-G`, journal format and handover, handler and signal parity (#95, #97). Daemonizing and syslog are done (RCD-12, RCD-50). Open: socket activation, the `-o` format, and the upstream test styles.
 
 **M4: librrd ABI (10 to 14 weeks, graph symbols stubbed until M5).** `rondi-ffi`, headers, `.pc`. Prerequisites, in order: (1) argv command implementations move from `rondi-cli` into the library so the CLI and `rrd_*_r` entry points share them; (2) one `rrdc` client module for rrdcached connection, path and escaping rules; (3) a `rondi-graph` crate for graph and xport; (4) RPN parsed once into an expression tree instead of re-tokenized per row; (5) lock down the public Rust API to what the shim needs. Exit: 97 symbols exported without versions; struct layout checks pass; upstream binding tests pass; pecl `rrd` and collectd suites pass against the shim; `abidiff` reports no incompatible change.
 Status: not started; the license question in the C ABI section is open.

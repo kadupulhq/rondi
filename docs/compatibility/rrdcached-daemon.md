@@ -178,11 +178,49 @@ replaced by rename; pid and `-o` files that are symbolic links or have
 more than one link are refused. Rondi does not use the reference's default
 pid path when `-p` is absent.
 
-**RCD-12** (documentation, black-box; should). Without `-g` the reference
-forks: the parent exits 0 once the child is set up, and later errors go to
-syslog. Rondi never forks and stays in the foreground, so startup errors
-always reach standard error with their exit status. The vectors always pass
-`-g`.
+**RCD-12** (documentation, black-box; must). Without `-g` the daemon goes
+to the background. The process that was started exits 0 once the pid file
+exists and the listeners take connections, so a client can connect as soon
+as it has exited. It prints what `-g` prints before serving (the RCD-2
+warnings, the fallback line for an unknown `-V` level, the lines about a
+stale pid file of RCD-10) and nothing more; without those, standard output
+and standard error are empty. The daemon is another process: the pid file names it, it leads a
+session and a process group of its own, and its standard input, output and
+error are `/dev/null`. Other descriptors it was started with stay open, and
+the umask and the effect of each signal (RCD-20) are as with `-g`.
+
+Option errors (section 1) and failures of the pid file and of the listeners
+(RCD-4, RCD-10, RCD-11) are reported as with `-g`: on the standard error of
+the process that was started, and by its exit status. A failure after that
+is not (Rondi's own later checks are described below). If the daemon cannot take the `-U` or `-G` identity, the process
+that was started has already exited 0; the daemon logs
+`daemonize: failed to setuid(<uid>)` or `daemonize: failed to setgid(<gid>)`
+at `LOG_ERR` (RCD-50), removes the pid file and exits.
+
+The vectors always pass `-g`; this rule is pinned by
+`rrdcached_background.rs`, which compares both daemons.
+
+*Rondi differences*: the reference can leave the pid file empty for a
+moment after the process that was started has exited; Rondi has written it
+by then. The reference leaves the socket file of a daemon that failed in
+the background; Rondi removes it, as on every exit (RCD-5).
+
+Rondi takes its base-directory lock (RCD-3), opens the journal and replays
+it (RCD-31) after the identity change and before the daemon leaves the
+foreground. A failure there is reported like a pid-file or listener
+failure: the text `-g` prints, on the standard error of the process that
+was started, which exits 1
+(`a_locked_base_directory_is_reported_to_the_caller`). The process that
+was started therefore also waits for the journal replay; the reference's
+was not seen to. On these failures Rondi removes its pid file and sockets
+when the account it then runs as may remove them. A daemon started as root
+that has changed to a `-U` account cannot remove them from a directory
+that account may not write to, and they stay, with or without `-g`.
+
+A process started with SIGCHLD ignored cannot read the daemon's exit
+status; after a failed startup it exits 1 and prints nothing of its own
+(`a_startup_failure_is_reported_once_when_sigchld_is_ignored`, compared
+with the reference).
 
 **RCD-13** (black-box; rondi-policy). The reference creates the pid file,
 the `-o` file and missing pid or socket directories with the mode the umask
@@ -241,6 +279,11 @@ request field would, so a name holding a space replays as itself (the
 reference writes it raw); values accepted while an entry was being written
 are journaled again after its `wrote` line.
 
+*Rondi difference (known defect)*: an existing `-j` directory that is not
+writable makes the reference exit 6 while it reads its options, with
+`Must specify a writable directory with -j! (<reason>)`; Rondi exits 1 at
+startup with `rrdcached: cannot start a journal file: ...`.
+
 **RCD-31** (documentation, black-box; must). At startup every file in the
 journal directory whose name starts with `rrd.journal` is replayed in name
 order before the daemon accepts connections; other files are ignored
@@ -286,8 +329,15 @@ tag `timing` and are retried once by the replay test.
 **RCD-50** (documentation, black-box; should). In the foreground the
 reference logs at `LOG_ERR` and above to standard error by default; `-V`
 raises or lowers the level; `-o <file>` logs to that file instead of
-syslog (created 0644). Without `-g` messages go to syslog after the fork.
-Log text is not part of the contract.
+syslog (created 0644). Without `-g` every message within `-V`, from
+`starting up` on, goes to syslog and none to standard error: facility
+`daemon`, the message's own level, tag `rrdcached[<pid>]` with the daemon's
+pid; with `-o` they go to the file alone. Log text is not part of the
+contract.
+
+*Rondi difference*: with `-g` the reference was seen to send a startup
+error (the identity failure of RCD-12) to syslog as well as to standard
+error; Rondi in the foreground writes to standard error only.
 
 *Rondi difference (known defect)*: `-o` writes Rondi's structured log
 format, JSON lines whose message names the event (`rrdcached_started`,

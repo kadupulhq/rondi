@@ -499,7 +499,7 @@ mod tests {
             engine: Arc::clone(engine),
             listeners,
             timing: timing(),
-            log: Arc::new(Log::start(LogLevel::Err, None)),
+            log: Arc::new(Log::start(LogLevel::Err, None, true)),
         }
     }
 

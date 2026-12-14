@@ -375,9 +375,7 @@ impl<E: Environment> Reader<'_, E> {
                 };
                 self.config.group = Some(gid);
             }
-            Opt::Foreground => {
-                // Rondi never forks: it always runs in the foreground (RCD-12).
-            }
+            Opt::Foreground => self.config.foreground = true,
             Opt::Help => {
                 self.status = 1;
                 self.usage += 1;
@@ -774,6 +772,13 @@ mod tests {
             (0, 1, "option requires an argument -- 'w'\n".to_owned())
         );
         assert_eq!(exit(&["--h"]), (0, 1, "invalid option -- 'h'\n".to_owned()));
+    }
+
+    #[test]
+    fn only_dash_g_keeps_the_daemon_in_the_foreground() {
+        assert!(!parsed(&[]).0.foreground);
+        assert!(parsed(&["-g"]).0.foreground);
+        assert!(parsed(&["-F", "-g", "-w", "5"]).0.foreground);
     }
 
     #[test]

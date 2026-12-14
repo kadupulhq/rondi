@@ -371,6 +371,7 @@ fn rrdcached_warns_when_flush_interval_is_less_than_twice_write_interval() {
         let root = std::fs::canonicalize(root).unwrap();
         Command::new(executable)
             .args([
+                "-g",
                 "-b",
                 root.to_str().unwrap(),
                 "-l",
@@ -724,7 +725,7 @@ fn rrdtool_xport_daemon_flushes_pending_values_like_upstream() {
     let journal = dir.path().join("journal");
     std::fs::create_dir_all(&journal).unwrap();
     let mut daemon = Command::new(&daemon_alias)
-        .args(["-B", "-b"])
+        .args(["-g", "-B", "-b"])
         .arg(&root)
         .args(["-l"])
         .arg(format!("unix:{}", socket.display()))
@@ -1121,7 +1122,7 @@ fn rrdcached_recursive_create_requires_and_honors_dash_r() {
         let alias = run_dir.join("rrdcached");
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rondi"), &alias).unwrap();
         let mut command = Command::new(&alias);
-        command.args(["-B", "-b", root.to_str().unwrap()]);
+        command.args(["-g", "-B", "-b", root.to_str().unwrap()]);
         if recursive {
             command.arg("-R");
         }
@@ -1561,6 +1562,7 @@ fn rrdcached_pid_file_tracks_owner_and_prevents_a_second_instance() {
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rondi"), &alias).unwrap();
     let arguments = |listen: &std::path::Path| {
         vec![
+            "-g".to_owned(),
             "-B".to_owned(),
             "-b".to_owned(),
             root.to_string_lossy().into_owned(),
@@ -1658,6 +1660,7 @@ fn rrdcached_log_option_appends_structured_lifecycle_events() {
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rondi"), &alias).unwrap();
     let mut child = Command::new(&alias)
         .args([
+            "-g",
             "-B",
             "-b",
             root.to_str().unwrap(),
@@ -1955,7 +1958,7 @@ fn rrdtool_fetch_daemon_resolution_matches_upstream_protocol_behavior() {
     let journal = dir.path().join("journal");
     std::fs::create_dir_all(&journal).unwrap();
     let mut daemon = Command::new(&daemon_alias)
-        .args(["-B", "-b"])
+        .args(["-g", "-B", "-b"])
         .arg(&root)
         .args(["-l"])
         .arg(format!("unix:{}", socket.display()))
@@ -3121,7 +3124,7 @@ fn rrdtool_update_daemon_and_environment_route_writes_through_rrdcached() {
     std::fs::copy(&file, &oracle_file).unwrap();
 
     let mut daemon = Command::new(&rrdcached)
-        .args(["-B", "-b", root.to_str().unwrap(), "-l"])
+        .args(["-g", "-B", "-b", root.to_str().unwrap(), "-l"])
         .arg(format!("unix:{}", socket.display()))
         .args(["-w", "3600"])
         .stdin(Stdio::null())
@@ -4016,7 +4019,7 @@ fn rrdcached_update_waiting_on_an_rrd_lock_does_not_stall_other_clients() {
     std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rondi"), &alias).unwrap();
     let mut child = Command::new(&alias)
-        .args(["-B", "-b", root.to_str().unwrap(), "-l"])
+        .args(["-g", "-B", "-b", root.to_str().unwrap(), "-l"])
         .arg(format!("unix:{}", socket.display()))
         .env("RRD_LOCKING", "block")
         .stdin(Stdio::null())
@@ -4092,7 +4095,7 @@ fn rrdcached_idle_client_does_not_block_shutdown_flush() {
     std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rondi"), &alias).unwrap();
     let mut child = Command::new(&alias)
-        .args(["-B", "-b", root.to_str().unwrap(), "-w", "3600", "-l"])
+        .args(["-g", "-B", "-b", root.to_str().unwrap(), "-w", "3600", "-l"])
         .arg(format!("unix:{}", socket.display()))
         .stdin(Stdio::null())
         .stdout(Stdio::null())

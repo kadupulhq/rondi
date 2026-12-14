@@ -20,6 +20,7 @@ mod config;
 mod create;
 pub(crate) mod daemon;
 mod depth;
+mod detach;
 pub(crate) mod engine;
 mod fetch;
 mod files;
@@ -129,18 +130,47 @@ pub(crate) fn create_directories(path: &std::path::Path) -> std::io::Result<()> 
 }
 
 const DAEMONIZE_FAILED: &str = "rrdcached: daemonize failed, exiting.";
+const CANNOT_DETACH: &str = "rrdcached: cannot leave the foreground";
 
 /// Runs the daemon until a signal stops it and returns the exit status.
 ///
-/// Call before the process starts any other thread: sockets are bound and
-/// the process identity changes before the runtime exists.
+/// Without [`DaemonConfig::foreground`] the daemon runs in a new process and
+/// this returns in the calling one, with the status to exit with, as soon as
+/// the daemon is ready to serve or its startup has failed.
+///
+/// Call before the process starts any other thread: the process forks,
+/// sockets are bound and the process identity changes before the runtime
+/// exists.
 // Compatibility: the startup order (pid file, listeners, identity change,
 // journal replay before connections are accepted) and the
-// `daemonize failed` endings (RCD-4, RCD-10, RCD-11, RCD-31).
+// `daemonize failed` endings (RCD-4, RCD-10, RCD-11, RCD-31); which
+// failures the starting process still reports (RCD-12).
 // Provenance: rrdcached(1) and black-box compatibility test.
+// Rondi difference (RCD-12): the base-directory lock, the journal and the
+// runtime are set up before the daemon leaves the foreground, so the
+// starting process reports their failures too.
 pub fn run(config: DaemonConfig) -> i32 {
     let mut config = config;
-    let log = Arc::new(log::Log::start(config.log_level, config.log_file.take()));
+    let foreground = config.foreground;
+    let mut attached = None;
+    if !foreground {
+        match detach::fork() {
+            Ok(detach::Side::Launcher(status)) => return status,
+            Ok(detach::Side::Daemon(hold)) => attached = Some(hold),
+            Err(error) => {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "rrdcached: cannot start in the background: {error}"
+                );
+                return 1;
+            }
+        }
+    }
+    let log = Arc::new(log::Log::start(
+        config.log_level,
+        config.log_file.take(),
+        foreground,
+    ));
     let blocked = signals::BlockedSignals::block();
     log.event(Level::Info, "rrdcached_started", "starting up");
     let mut stderr = std::io::stderr();
@@ -174,7 +204,18 @@ pub fn run(config: DaemonConfig) -> i32 {
         return 1;
     };
     if let Err(message) = accounts::change_identity(config.user.as_ref(), config.group) {
-        let _ = writeln!(stderr, "{message}\n{DAEMONIZE_FAILED}");
+        // Compatibility: in the background the process that started the
+        // daemon exits 0 and only the log has the reason (RCD-12).
+        // Provenance: black-box compatibility test.
+        match attached.take().map(detach::Attached::detach) {
+            Some(Ok(())) => log.failure(&message),
+            Some(Err(error)) => {
+                let _ = writeln!(stderr, "{message}\n{CANNOT_DETACH}: {error}");
+            }
+            None => {
+                let _ = writeln!(stderr, "{message}\n{DAEMONIZE_FAILED}");
+            }
+        }
         return 1;
     }
     // Rondi policy: one daemon owns a base directory at a time; the lock is
@@ -243,6 +284,14 @@ pub fn run(config: DaemonConfig) -> i32 {
             return 1;
         }
     };
+    // The runtime's threads take no part in leaving the foreground, which
+    // changes the session and the standard streams of the whole process.
+    if let Some(hold) = attached.take()
+        && let Err(error) = hold.detach()
+    {
+        let _ = writeln!(stderr, "{CANNOT_DETACH}: {error}");
+        return 1;
+    }
     let timing = Timing {
         write_threads: config.write_threads as usize,
         flush_interval: Duration::from_secs(config.flush_interval.timer_seconds()),
@@ -276,7 +325,13 @@ pub fn run(config: DaemonConfig) -> i32 {
             0
         }
         Err(error) => {
-            let _ = writeln!(stderr, "rrdcached: cannot handle signals: {error}");
+            let text = format!("rrdcached: cannot handle signals: {error}");
+            // A daemon in the background has no standard error.
+            if foreground {
+                let _ = writeln!(stderr, "{text}");
+            } else {
+                log.failure(&text);
+            }
             1
         }
     }

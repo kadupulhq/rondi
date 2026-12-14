@@ -161,6 +161,8 @@ pub struct DaemonConfig {
     pub no_overwrite: bool,
     /// `-F`.
     pub flush_at_shutdown: bool,
+    /// `-g`: stay attached to the process that started the daemon.
+    pub foreground: bool,
     pub write_interval: Interval,
     pub flush_interval: Interval,
     pub write_jitter: Interval,
@@ -188,6 +190,7 @@ impl Default for DaemonConfig {
             recursive_create: false,
             no_overwrite: false,
             flush_at_shutdown: false,
+            foreground: false,
             write_interval: Interval::from_seconds(300),
             flush_interval: Interval::from_seconds(3600),
             write_jitter: Interval::from_seconds(0),
