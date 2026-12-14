@@ -9,9 +9,11 @@ follows [Semantic Versioning](VERSIONING.md).
 ### Changed
 
 - `rrdcached` without `-g` goes to the background, as RRDtool 1.11.0's does (`docs/compatibility/rrdcached-daemon.md` RCD-12): the command returns 0 once the daemon is ready to serve (pid file, listeners, `-U`/`-G` identity, Rondi's base-directory lock and journal replay done), and the daemon runs on in a session of its own with its standard input, output and error on `/dev/null`. Option, pid-file, listener, base-directory lock and journal errors are printed by the command, with its exit status; only a failed `-U` or `-G` identity change is logged after the command has returned 0, as with RRDtool. That failure and the messages within `-V` go to syslog as `rrdcached[<pid>]` with the `daemon` facility, or to the `-o` file (RCD-50). Rondi used to stay in the foreground whatever the options: a supervisor that runs it without `-g` and expects it to stay must now pass `-g`, as the packaged systemd unit and the container example already do. Breaking for the `rondi-server` library: `rrdcached::DaemonConfig` has a `foreground` field, and `rrdcached::run` forks unless it is set.
+
 ### Fixed
 
 - `rrdcached -l localhost:<port>` and `-l localhost` start where the resolver returns one address twice, as glibc does for `localhost` on a host whose only IPv6 address is loopback (a container on Docker's default network). Rondi counted the second bind of `127.0.0.1` as a failed listener and exited 1; it now prints `rrdcached: bind(localhost:<port>) failed: Address already in use.` and serves, as RRDtool 1.11.0 does (`docs/compatibility/rrdcached-daemon.md` RCD-4a). Every other listener failure still stops startup.
+- rrdcached `CREATE` writes the values the daemon holds for a `-r` or `-t` file before reading it, when the option names the file's cache entry (its absolute path), as RRDtool 1.11.0's rrdcached does and `docs/compatibility/rrdcached.md` RC-83 specifies. `create --source` and `create --template` through a Rondi daemon used to miss updates that were not yet written, so a file filled from `--source /data/a.rrd` lacked the latest values and one made with `--template /data/a.rrd` started at the old last update. The write also happens when the request then fails, and a relative name leaves the values pending, as in RRDtool.
 
 ## [0.3.0] - 2026-12-13
 
