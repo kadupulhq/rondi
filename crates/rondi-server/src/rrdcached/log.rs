@@ -11,11 +11,22 @@ pub(crate) struct Log {
 }
 
 /// Where the plain-text messages go.
+#[derive(Debug, PartialEq)]
 enum Text {
     StandardError,
     Syslog,
     /// A background daemon with a `-o` file has only the file.
     Nowhere,
+}
+
+impl Text {
+    fn choose(foreground: bool, has_file: bool) -> Self {
+        match (foreground, has_file) {
+            (true, _) => Self::StandardError,
+            (false, true) => Self::Nowhere,
+            (false, false) => Self::Syslog,
+        }
+    }
 }
 
 impl Log {
@@ -29,16 +40,12 @@ impl Log {
     // Rondi difference (RD-007): `-o` holds Rondi's structured events, not
     // the reference's text.
     pub(crate) fn start(level: LogLevel, file: Option<LogFile>, foreground: bool) -> Self {
-        let text = match (foreground, &file) {
-            (true, _) => Text::StandardError,
-            (false, Some(_)) => Text::Nowhere,
-            (false, None) => {
-                // SAFETY: the identifier is a static string, which `openlog`
-                // keeps a pointer to.
-                unsafe { libc::openlog(c"rrdcached".as_ptr(), libc::LOG_PID, libc::LOG_DAEMON) };
-                Text::Syslog
-            }
-        };
+        let text = Text::choose(foreground, file.is_some());
+        if text == Text::Syslog {
+            // SAFETY: the identifier is a static string, which `openlog`
+            // keeps a pointer to.
+            unsafe { libc::openlog(c"rrdcached".as_ptr(), libc::LOG_PID, libc::LOG_DAEMON) };
+        }
         if let Some(file) = file {
             let verbosity = if level >= LogLevel::Debug {
                 tracing::Level::DEBUG
@@ -102,5 +109,36 @@ fn priority(level: LogLevel) -> libc::c_int {
         LogLevel::Notice => libc::LOG_NOTICE,
         LogLevel::Info => libc::LOG_INFO,
         LogLevel::Debug => libc::LOG_DEBUG,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_text_goes_to_one_place() {
+        assert_eq!(Text::choose(true, false), Text::StandardError);
+        assert_eq!(Text::choose(true, true), Text::StandardError);
+        assert_eq!(Text::choose(false, false), Text::Syslog);
+        assert_eq!(Text::choose(false, true), Text::Nowhere);
+    }
+
+    #[test]
+    fn levels_map_to_the_syslog_severities() {
+        // The severity numbers of syslog(3), most severe first.
+        let levels = [
+            LogLevel::Emerg,
+            LogLevel::Alert,
+            LogLevel::Crit,
+            LogLevel::Err,
+            LogLevel::Warning,
+            LogLevel::Notice,
+            LogLevel::Info,
+            LogLevel::Debug,
+        ];
+        for (severity, level) in (0..).zip(levels) {
+            assert_eq!(priority(level), severity, "{level:?}");
+        }
     }
 }

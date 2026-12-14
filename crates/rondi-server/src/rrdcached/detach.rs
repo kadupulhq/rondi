@@ -31,7 +31,7 @@ pub(crate) struct Attached {
 pub(crate) fn fork() -> std::io::Result<Side> {
     // Text still buffered here would be written by both processes.
     std::io::stdout().flush()?;
-    let (mut signal, ready) = std::io::pipe()?;
+    let (signal, ready) = std::io::pipe()?;
     // SAFETY: the caller has started no other thread, so the child is a
     // full copy of a process in which no lock is held.
     let child = unsafe { libc::fork() };
@@ -42,6 +42,12 @@ pub(crate) fn fork() -> std::io::Result<Side> {
         return Ok(Side::Daemon(Attached { ready }));
     }
     drop(ready);
+    wait_for_daemon(signal, child).map(Side::Launcher)
+}
+
+/// Waits for the daemon `child` to detach or end, reading the pipe it holds
+/// the other end of, and returns the status to exit with.
+fn wait_for_daemon(mut signal: impl Read, child: libc::pid_t) -> std::io::Result<i32> {
     let mut byte = [0];
     let detached = loop {
         match signal.read(&mut byte) {
@@ -51,7 +57,7 @@ pub(crate) fn fork() -> std::io::Result<Side> {
         }
     };
     if detached {
-        return Ok(Side::Launcher(0));
+        return Ok(0);
     }
     // The pipe closed without the byte: the child ended during startup.
     let mut status = 0;
@@ -66,7 +72,7 @@ pub(crate) fn fork() -> std::io::Result<Side> {
             Some(libc::EINTR) => {}
             // Started with SIGCHLD ignored, the system keeps no status for
             // the child. It ended without detaching and has printed why.
-            Some(libc::ECHILD) => return Ok(Side::Launcher(1)),
+            Some(libc::ECHILD) => return Ok(1),
             _ => return Err(error),
         }
     }
@@ -75,7 +81,7 @@ pub(crate) fn fork() -> std::io::Result<Side> {
     } else {
         1
     };
-    Ok(Side::Launcher(code))
+    Ok(code)
 }
 
 impl Attached {
@@ -115,5 +121,56 @@ impl Attached {
         // told, and the daemon serves all the same.
         let _ = self.ready.write_all(&[1]);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    /// Starts `sh -c script` and returns its pid; the caller collects it.
+    #[expect(
+        clippy::zombie_processes,
+        reason = "the function under test waits for it"
+    )]
+    fn child(script: &str) -> libc::pid_t {
+        let child = Command::new("sh").args(["-c", script]).spawn().unwrap();
+        libc::pid_t::try_from(child.id()).unwrap()
+    }
+
+    /// A pipe whose writing end is closed with `sent` in it.
+    fn pipe_holding(sent: &[u8]) -> std::io::PipeReader {
+        let (signal, mut ready) = std::io::pipe().unwrap();
+        ready.write_all(sent).unwrap();
+        signal
+    }
+
+    #[test]
+    fn a_daemon_that_detached_gives_status_zero() {
+        let daemon = child("exit 0");
+        assert_eq!(wait_for_daemon(pipe_holding(&[1]), daemon).unwrap(), 0);
+        // The daemon was not waited for; collect it here.
+        assert_eq!(wait_for_daemon(pipe_holding(&[]), daemon).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_daemon_that_ended_first_gives_its_status() {
+        let failed = child("exit 7");
+        assert_eq!(wait_for_daemon(pipe_holding(&[]), failed).unwrap(), 7);
+    }
+
+    #[test]
+    fn a_daemon_killed_by_a_signal_gives_status_one() {
+        let killed = child("kill -KILL $$");
+        assert_eq!(wait_for_daemon(pipe_holding(&[]), killed).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_daemon_whose_status_is_not_kept_gives_status_one() {
+        // Waiting for a process that is not a child, here this one, gets
+        // the answer a process with SIGCHLD ignored gets for its child.
+        let own = libc::pid_t::try_from(std::process::id()).unwrap();
+        assert_eq!(wait_for_daemon(pipe_holding(&[]), own).unwrap(), 1);
     }
 }
