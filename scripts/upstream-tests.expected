@@ -1,6 +1,17 @@
-# Scripts that RRDtool passes and Rondi does not, one per line:
-#   STYLE SCRIPT  # reason
-# The runner fails on a script missing here that differs, and on a listed one
-# that passes, so remove a line when its difference is fixed.
+# Expectations for scripts/upstream-tests.sh. Two kinds of line, each with a
+# reason after `#`; STYLE is direct, rrdcached-unix or rrdcached-tcp:
+#
+#   STYLE SCRIPT               Rondi fails a script RRDtool passes.
+#   oracle-fails STYLE SCRIPT  RRDtool itself does not pass the script here.
+#
+# The runner fails on a script that differs and is not listed, and on a listed
+# one that passes, so remove a line when its difference is fixed. It also fails
+# when RRDtool fails a script not listed as oracle-fails, or passes one that
+# is, so that a broken environment cannot turn scripts into uncompared ones.
+# A line that does not parse, names an unknown style or script, or repeats
+# another is an error.
 direct graph4  # requests --imgformat PDF, which Rondi does not implement
 direct graph5  # requests --imgformat PDF, which Rondi does not implement
+oracle-fails direct compat-cloexec  # a prebuilt x86-64 ELF in the tarball, not a script
+oracle-fails rrdcached-unix compat-cloexec  # a prebuilt x86-64 ELF in the tarball, not a script
+oracle-fails rrdcached-tcp compat-cloexec  # a prebuilt x86-64 ELF in the tarball, not a script

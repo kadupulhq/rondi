@@ -11,8 +11,10 @@
 # A script counts against Rondi when it passes with RRDtool and fails with
 # Rondi. Such a script must be listed in the expectations file with its
 # reason, and a listed script that passes is an error too, so the list cannot
-# go stale. A script RRDtool itself fails here says nothing about Rondi and
-# is only reported.
+# go stale. The file also lists the scripts RRDtool itself is expected not to
+# pass here (`oracle-fails`): they say nothing about Rondi, but RRDtool failing
+# any other script, or passing a listed one, is an error, because a broken
+# environment would otherwise turn scripts into silently uncompared ones.
 #
 # usage: upstream-tests.sh TESTS_DIR
 #
@@ -22,11 +24,12 @@
 #                default: where `rrdtool` is found on PATH
 # EXPECTATIONS   default: upstream-tests.expected next to this script
 # TEST_TIMEOUT   seconds allowed for one script; default 300
-# KEEP_WORK      a directory to leave the logs and files in; default: a
-#                temporary directory removed on exit
+# KEEP_WORK      a directory to leave the logs and files in, in a fresh
+#                subdirectory of it; default: a temporary directory removed on
+#                exit
 #
-# Needs GNU coreutils (`readlink -f`, `timeout`), perl and python3, which the
-# scripts themselves use.
+# Needs GNU coreutils (`readlink -f`, `timeout`, `od`) and /proc, and perl and
+# python3, which the scripts themselves use.
 set -euo pipefail
 
 if [[ $# -ne 1 ]]; then
@@ -100,29 +103,89 @@ done
 
 styles=(direct rrdcached-unix rrdcached-tcp)
 
+# Expectations, two kinds of line, each with a reason after `#`:
+#   STYLE SCRIPT               Rondi is expected to fail a script RRDtool passes
+#   oracle-fails STYLE SCRIPT  RRDtool is expected not to pass a script here
+# Parsed before anything runs, so a mistake is found at once.
+declare -A expected=() oracle_expected=()
+parse_error() {
+	printf '%s:%d: %s: %s\n' "$expectations" "$1" "$2" "$3" >&2
+	exit 2
+}
+line_no=0
+while IFS= read -r line || [[ -n "$line" ]]; do
+	line_no=$((line_no + 1))
+	raw="$line"
+	read -r -a field <<<"${line%%#*}"
+	[[ ${#field[@]} -eq 0 ]] && continue
+	kind=rondi
+	if [[ "${field[0]}" == oracle-fails ]]; then
+		kind=oracle
+		field=("${field[@]:1}")
+	fi
+	if [[ ${#field[@]} -ne 2 ]]; then
+		parse_error "$line_no" "expected 'STYLE SCRIPT' or 'oracle-fails STYLE SCRIPT', then an optional '# reason'" "$raw"
+	fi
+	style="${field[0]}" name="${field[1]}"
+	if [[ " ${styles[*]} " != *" $style "* ]]; then
+		parse_error "$line_no" "unknown style '$style' (one of: ${styles[*]})" "$raw"
+	fi
+	if [[ " ${tests[*]} " != *" $name "* ]]; then
+		parse_error "$line_no" "unknown script '$name' (not in TESTS)" "$raw"
+	fi
+	key="$style $name"
+	if [[ -n "${expected[$key]:-}${oracle_expected[$key]:-}" ]]; then
+		parse_error "$line_no" "listed twice" "$raw"
+	fi
+	if [[ "$kind" == oracle ]]; then oracle_expected[$key]=1; else expected[$key]=1; fi
+done <"$expectations"
+
 if [[ -n "${KEEP_WORK:-}" ]]; then
 	mkdir -p "$KEEP_WORK"
-	work="$(cd "$KEEP_WORK" && pwd)"
+	# Always a fresh subdirectory, so that nothing of the caller's is removed
+	# or replaced, wherever KEEP_WORK points.
+	work="$(mktemp -d "$(cd "$KEEP_WORK" && pwd)/rondi-upstream-tests.XXXXXX")"
+	printf 'Logs and files are kept in %s\n' "$work" >&2
 else
 	work="$(mktemp -d "${TMPDIR:-/tmp}/rondi-upstream-tests.XXXXXX")"
 fi
 trap 'reap; if [[ -z "${KEEP_WORK:-}" ]]; then rm -rf "$work"; fi' EXIT
 
-# Kills every process that was started under the work directory: a daemon a
-# script left behind would hold the next script's socket or port. A process
-# counts when its command line names the directory or its working directory
-# is inside it. Needs /proc.
+# Every script runs with this variable in its environment, and so do the
+# daemons it starts, which keep their environment when they fork. It is not in
+# the runner's own environment.
+run_var=RONDI_UPSTREAM_TESTS_RUN
+run_token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+if [[ ${#run_token} -ne 32 ]]; then
+	printf 'Could not make a run token.\n' >&2
+	exit 2
+fi
+
+# The runner and its ancestors, which the sweep never touches.
+declare -A protected=()
+pid=$$
+while [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 0 && -z "${protected[$pid]:-}" ]]; do
+	protected[$pid]=1
+	# Field 4 of /proc/PID/stat, after the command name, which may hold spaces.
+	stat="$(<"/proc/$pid/stat")" || break
+	stat="${stat##*) }"
+	read -r _ pid _ <<<"$stat"
+done
+protected[$BASHPID]=1
+
+# Kills every process that carries this run's marker: a daemon a script left
+# behind would hold the next script's socket or port. Processes are chosen by
+# the marker alone, never by a path, so nothing outside this run is touched,
+# whatever KEEP_WORK points at. Needs /proc.
 reap() {
-	local dir pid cmd cwd
+	local dir pid
 	for dir in /proc/[0-9]*; do
 		pid="${dir#/proc/}"
-		[[ "$pid" == "$$" ]] && continue
-		# The process may exit while it is being looked at.
-		cmd="$({ tr '\0' ' ' <"$dir/cmdline"; } 2>/dev/null)" || continue
-		cwd="$(readlink "$dir/cwd" 2>/dev/null)" || cwd=
-		if [[ "$cmd" == *"$work/"* || "$cwd" == "$work"/* ]]; then
-			kill -KILL "$pid" 2>/dev/null || true
-		fi
+		[[ -n "${protected[$pid]:-}" ]] && continue
+		# The process may exit, or not be readable, while it is looked at.
+		# -z: the entries of the environment are separated by NUL, not newline.
+		grep -qazxF "$run_var=$run_token" "$dir/environ" 2>/dev/null || continue
+		kill -KILL "$pid" 2>/dev/null || true
 	done
 }
 
@@ -150,6 +213,7 @@ run_suite() {
 			cd "$root/tests"
 			env -u RRDTOOL -u RRDCACHED -u RRDCACHED_ADDRESS -u RRDCACHED_STRIPPATH \
 				-u VERBOSE -u INTERACTIVE -u CONTINUE \
+				"$run_var=$run_token" \
 				BASEDIR="$root/tests" BUILDDIR="$root/tests" TOP_BUILDDIR="$root" \
 				TESTS_STYLE="$tests_style" \
 				timeout --kill-after=10 "$test_timeout" bash "./$name"
@@ -169,13 +233,7 @@ for style in "${styles[@]}"; do
 	run_suite rondi "$style" "$rondi_bin" "$rondi_bin"
 done
 
-# Expectations: `STYLE SCRIPT` then a reason after `#`.
-declare -A expected=()
-while read -r style name _; do
-	[[ -z "$style" || "$style" == \#* ]] && continue
-	expected["$style $name"]=1
-done <"$expectations"
-
+# Each failure is "SUBJECT STYLE SCRIPT": the subject's log is shown.
 failures=()
 compared=0
 printf '%-16s %-34s %-9s %-9s %s\n' STYLE SCRIPT RRDTOOL RONDI VERDICT
@@ -185,17 +243,25 @@ for style in "${styles[@]}"; do
 		rondi_result="$(<"$work/rondi/$style/logs/$name.result")"
 		key="$style $name"
 		if [[ "$oracle_result" != pass ]]; then
-			verdict='not compared'
+			if [[ -n "${oracle_expected[$key]:-}" ]]; then
+				verdict='not compared: RRDtool is expected not to pass it'
+			else
+				verdict='RRDTOOL FAILS: not listed as oracle-fails'
+				failures+=("rrdtool $key")
+			fi
 			if [[ -n "${expected[$key]:-}" ]]; then
 				verdict='STALE: listed, but RRDtool does not pass it'
-				failures+=("$key")
+				failures+=("rondi $key")
 			fi
+		elif [[ -n "${oracle_expected[$key]:-}" ]]; then
+			verdict='STALE: listed as oracle-fails, but RRDtool passes it'
+			failures+=("rrdtool $key")
 		elif [[ "$rondi_result" == pass ]]; then
 			compared=$((compared + 1))
 			verdict=ok
 			if [[ -n "${expected[$key]:-}" ]]; then
 				verdict='STALE: listed, but Rondi passes it'
-				failures+=("$key")
+				failures+=("rondi $key")
 			fi
 		else
 			compared=$((compared + 1))
@@ -203,16 +269,11 @@ for style in "${styles[@]}"; do
 				verdict='known difference'
 			else
 				verdict=DIFFERENT
-				failures+=("$key")
+				failures+=("rondi $key")
 			fi
 		fi
-		unset "expected[$key]"
 		printf '%-16s %-34s %-9s %-9s %s\n' "$style" "$name" "$oracle_result" "$rondi_result" "$verdict"
 	done
-done
-for key in "${!expected[@]}"; do
-	printf 'STALE: listed, but not a script that was run: %s\n' "$key"
-	failures+=("$key")
 done
 
 # A run in which RRDtool passes nothing would compare nothing and still end
@@ -222,15 +283,15 @@ if [[ "$compared" -eq 0 ]]; then
 	exit 1
 fi
 if [[ ${#failures[@]} -gt 0 ]]; then
-	for key in "${failures[@]}"; do
-		read -r style name <<<"$key"
-		log="$work/rondi/$style/logs/$name.log"
+	for entry in "${failures[@]}"; do
+		read -r subject style name <<<"$entry"
+		log="$work/$subject/$style/logs/$name.log"
 		if [[ -f "$log" ]]; then
-			printf '\n===== %s, Rondi: last lines of the log =====\n' "$key"
+			printf '\n===== %s %s, %s: last lines of the log =====\n' "$style" "$name" "$subject"
 			tail -n 60 "$log"
 		fi
 	done
-	printf '\n%d of %d compared scripts need attention.\n' "${#failures[@]}" "$compared" >&2
+	printf '\n%d problems; %d scripts were compared.\n' "${#failures[@]}" "$compared" >&2
 	exit 1
 fi
 printf '\n%d scripts compared; all as expected.\n' "$compared"
