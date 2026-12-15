@@ -415,7 +415,10 @@ empty path (macOS `No such file or directory`, glibc
 `Connection refused`). These are recorded per platform.
 
 **CLI-44** (doc, bb; must). An address is a socket path, `unix:<path>`, or
-`<host>[:<port>]`; the default port is 42217.
+`<host>[:<port>]`; the default port is 42217. A socket path longer than a
+socket address holds (107 bytes on Linux, 103 on macOS) is cut to that
+length, which is where the daemon serves it (`rrdcached-daemon.md`
+RCD-4b).
 
 **CLI-45** (bb; must). `--daemon <address>` (or `-d`) overrides
 `RRDCACHED_ADDRESS` for that command.

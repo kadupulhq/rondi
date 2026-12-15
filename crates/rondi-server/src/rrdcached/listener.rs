@@ -90,7 +90,7 @@ pub(crate) fn open_all(
         let permissions: Option<Arc<[String]>> = spec.permissions.as_deref().map(Arc::from);
         let sockets = match &spec.address {
             ListenAddress::Unix(path) => {
-                { open_unix(path, spec.access.mode(), spec.access.group, before_threads) }
+                { open_listen_path(path, spec.access.mode(), spec.access.group, before_threads) }
                     .map(|(listener, file)| (vec![BoundSocket::Unix(listener, file)], Vec::new()))
                     .map_err(|reason| vec![reason])
             }
@@ -125,11 +125,48 @@ pub(crate) fn open_all(
 
 /// The JSON daemon's socket: mode 0600, published like an rrdcached Unix
 /// listener and left in place for the caller to remove. Called before the
-/// JSON daemon starts any thread.
+/// JSON daemon starts any thread. Its path is not an rrdcached `-l` path,
+/// so it is bound whole (see [`open_listen_path`]).
 pub(crate) fn open_json_listener(path: &Path) -> std::io::Result<UnixListener> {
     let (listener, file) = open_unix(path, 0o600, None, true).map_err(std::io::Error::other)?;
     file.keep();
     Ok(listener)
+}
+
+/// The longest path a Unix socket address holds, without its NUL.
+fn socket_path_capacity() -> usize {
+    // SAFETY: an all-zero sockaddr_un is valid; only its size is read.
+    let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    address.sun_path.len() - 1
+}
+
+/// Opens the Unix socket of a `-l` path.
+// Compatibility: a path longer than a socket address holds is served at its
+// first 107 bytes on Linux (103 on macOS), cut from the path as given, where
+// clients given the whole path connect; the missing directories of the whole
+// path are still created and errors name the whole path (RCD-4b).
+// Provenance: black-box compatibility test.
+fn open_listen_path(
+    path: &Path,
+    mode: u32,
+    group: Option<u32>,
+    before_threads: bool,
+) -> Result<(UnixListener, SocketFile), String> {
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = path.as_os_str().as_bytes();
+    let capacity = socket_path_capacity();
+    if bytes.len() <= capacity {
+        return open_unix(path, mode, group, before_threads);
+    }
+    if let Some(directory) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        super::create_directories(directory)
+            .map_err(|error| format!("bind({}) failed: {}.", path.display(), error_text(&error)))?;
+    }
+    let cut = Path::new(std::ffi::OsStr::from_bytes(&bytes[..capacity]));
+    publish_unix(cut, path, mode, group, before_threads)
 }
 
 /// Binds a Unix socket and publishes it at `path` with its final mode and
@@ -151,7 +188,18 @@ fn open_unix(
     group: Option<u32>,
     before_threads: bool,
 ) -> Result<(UnixListener, SocketFile), String> {
-    let shown = path.display();
+    publish_unix(path, path, mode, group, before_threads)
+}
+
+/// [`open_unix`] for the socket at `path`, with errors naming `shown`.
+fn publish_unix(
+    path: &Path,
+    shown: &Path,
+    mode: u32,
+    group: Option<u32>,
+    before_threads: bool,
+) -> Result<(UnixListener, SocketFile), String> {
+    let shown = shown.display();
     let bind_failed = |reason: String| format!("bind({shown}) failed: {reason}.");
     let io_failed = |error: std::io::Error| bind_failed(error_text(&error));
     if path.as_os_str().is_empty() {
@@ -745,6 +793,50 @@ mod tests {
         drop(listeners);
         assert!(!path.exists());
         assert!(!root.join("t.sock").exists());
+    }
+
+    #[test]
+    fn an_overlong_path_is_served_at_its_cut() {
+        use std::os::unix::ffi::OsStrExt;
+        let (_dir, root) = private_dir();
+        let capacity = socket_path_capacity();
+        let short = root.as_os_str().len() + 1;
+        // The cut falls inside the name of a directory that is created whole.
+        let deep = root.join("d".repeat(capacity + 4 - short));
+        let path = deep.join("s.sock");
+        let cut = PathBuf::from(std::ffi::OsStr::from_bytes(
+            &path.as_os_str().as_bytes()[..capacity],
+        ));
+        let mut notes = Vec::new();
+        let listeners = open_all(&[unix_spec(&path, SocketAccess::default())], &mut notes).unwrap();
+        assert!(notes.is_empty());
+        assert!(deep.is_dir());
+        assert!(!path.exists());
+        assert_eq!(cut.parent(), Some(root.as_path()));
+        UnixStream::connect(&cut).unwrap();
+        drop(listeners);
+        assert!(!cut.exists());
+    }
+
+    #[test]
+    fn a_cut_that_names_a_directory_fails_with_the_whole_path() {
+        let (_dir, root) = private_dir();
+        let capacity = socket_path_capacity();
+        // The cut ends with the slash after a directory that is created.
+        let deep = root.join("d".repeat(capacity - root.as_os_str().len() - 2));
+        let path = deep.join("s.sock");
+        let mut notes = Vec::new();
+        assert!(open_all(&[unix_spec(&path, SocketAccess::default())], &mut notes).is_err());
+        let notes = String::from_utf8(notes).unwrap();
+        assert!(
+            notes.starts_with(&format!(
+                "rrdcached: refusing to replace {}: not a socket\n",
+                path.display()
+            )),
+            "{notes}"
+        );
+        assert!(deep.is_dir());
+        assert_eq!(std::fs::read_dir(&deep).unwrap().count(), 0);
     }
 
     #[test]
