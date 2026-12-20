@@ -3,11 +3,13 @@ FROM rust@sha256:17d1ba895198f9934c6314ec5346a0d5115372f3243390c3d731e242f35c2f2
 
 RUN rustup component add rustfmt clippy
 
+# dc, poppler-utils (pdftotext) and python3 are used by RRDtool's own test
+# scripts and by scripts/upstream-tests.sh, which runs them.
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
-        autoconf automake build-essential ca-certificates curl groff-base \
+        autoconf automake build-essential ca-certificates curl dc groff-base \
         libfreetype6-dev libglib2.0-dev libpango1.0-dev libpng-dev libtool \
-        libxml2-dev locales pkg-config \
+        libxml2-dev locales pkg-config poppler-utils python3 \
     && sed -i 's/^# de_DE.UTF-8 UTF-8/de_DE.UTF-8 UTF-8/' /etc/locale.gen \
     && locale-gen \
     && rm -rf /var/lib/apt/lists/*
@@ -23,6 +25,7 @@ RUN curl --fail --location --silent --show-error \
         --output /tmp/rrdtool-1.11.0.tar.gz \
     && echo '24c345b5c077c1b2b2fcbc1a364f1da051650fb6743ad5213096adc04c862ed4  /tmp/rrdtool-1.11.0.tar.gz' | sha256sum --check \
     && tar -xzf /tmp/rrdtool-1.11.0.tar.gz --directory /tmp \
+    && cp -R /tmp/rrdtool-1.11.0/tests /opt/rrdtool-tests \
     && cd /tmp/rrdtool-1.11.0 \
     && ./configure --prefix=/usr/local --disable-perl --disable-python --disable-ruby --disable-lua \
     && make -j2 \
@@ -44,3 +47,8 @@ RUN rustc --version \
     && cargo test --workspace --locked \
     && cargo doc --workspace --no-deps --locked \
     && cargo build --release --workspace --locked
+
+# RRDtool's own test scripts, run with RRDtool and with Rondi; a script that
+# RRDtool passes and Rondi fails must be listed in
+# scripts/upstream-tests.expected.
+RUN RONDI_BIN=target/release/rondi scripts/upstream-tests.sh /opt/rrdtool-tests
