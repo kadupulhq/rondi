@@ -305,12 +305,10 @@ fn rrd_qsort_compatible(values: &mut [f64]) {
     // infinity compares by the libc's isinf sign.
     // Provenance: black-box compatibility test, see graph.md GR-101
     // (vdef_percentiles_with_infinities_match_pinned_rrdtool_qsort).
-    unsafe extern "C" fn compare(
-        left: *const libc::c_void,
-        right: *const libc::c_void,
-    ) -> libc::c_int {
-        let left = unsafe { *left.cast::<f64>() };
-        let right = unsafe { *right.cast::<f64>() };
+    extern "C" fn compare(left: *const libc::c_void, right: *const libc::c_void) -> libc::c_int {
+        // SAFETY: qsort passes pointers to f64 elements inside `values`,
+        // which are aligned and initialized for the duration of the sort.
+        let (left, right) = unsafe { (*left.cast::<f64>(), *right.cast::<f64>()) };
         if left.is_nan() {
             return -1;
         }
@@ -334,6 +332,8 @@ fn rrd_qsort_compatible(values: &mut [f64]) {
             1
         }
     }
+    // SAFETY: `values` is a valid mutable slice of `values.len()` `f64`
+    // elements, and `compare` does not unwind or mutate elements.
     unsafe {
         libc::qsort(
             values.as_mut_ptr().cast(),

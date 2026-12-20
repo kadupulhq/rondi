@@ -20,11 +20,13 @@ RUN set -eu; \
         arm64) triple=aarch64-unknown-linux-gnu; gnu=aarch64-linux-gnu; gcc=gcc-aarch64-linux-gnu; deb=arm64 ;; \
         *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
+    apt-get update; \
     if [ "$TARGETARCH" != "$BUILDARCH" ]; then \
-        apt-get update; \
-        apt-get install --yes --no-install-recommends "$gcc" "libc6-dev-$deb-cross"; \
-        rm -rf /var/lib/apt/lists/*; \
+        apt-get install --yes --no-install-recommends fonts-dejavu-core "$gcc" "libc6-dev-$deb-cross"; \
+    else \
+        apt-get install --yes --no-install-recommends fonts-dejavu-core; \
     fi; \
+    rm -rf /var/lib/apt/lists/*; \
     rustup target add "$triple"; \
     printf '%s\n%s\n' "$triple" "$gnu" > /target
 
@@ -44,9 +46,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 
 # Lay out the final tree here because the runtime image has no shell.
 RUN set -eu; \
-    mkdir -p /out/usr/local/bin /out/data; \
+    mkdir -p /out/usr/local/bin /out/usr/share/fonts/truetype /out/usr/share/doc/fonts-dejavu-core /out/usr/share/licenses/rondi /out/data; \
     sh scripts/install-compat-links.sh /usr/local/bin/rondi /out/usr/local/bin; \
     cp /usr/local/bin/rondi /out/usr/local/bin/rondi; \
+    cp -R /usr/share/fonts/truetype/dejavu /out/usr/share/fonts/truetype/dejavu; \
+    cp /usr/share/doc/fonts-dejavu-core/copyright /out/usr/share/doc/fonts-dejavu-core/copyright; \
+    cp LICENSE-MIT LICENSE-APACHE COPYRIGHT LICENSE-GPL-2.0 THIRD-PARTY-NOTICES.md /out/usr/share/licenses/rondi/; \
     chown 65532:65532 /out/data
 
 # gcr.io/distroless/cc-debian13:nonroot (multi-arch index). Debian 13 matches

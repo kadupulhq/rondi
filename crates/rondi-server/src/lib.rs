@@ -11,15 +11,22 @@ use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::net::UnixListener;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::{Duration, timeout};
 
+#[cfg_attr(not(test), warn(clippy::undocumented_unsafe_blocks))]
 pub mod rrdcached;
 
 /// Default bound on the memory held by values the `rrdcached` cache has
 /// accepted but not yet written.
 pub const DEFAULT_RRDCACHED_QUEUE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Maximum concurrent HTTP/JSON client connections served at once.
+const MAX_HTTP_CONNECTIONS: usize = 1024;
+
+/// Maximum wall-clock time allowed for one non-keep-alive HTTP/JSON request.
+const HTTP_CONNECTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -52,6 +59,7 @@ pub struct PreparedServer {
     args: ServerConfig,
     store: Store,
     listener: std::os::unix::net::UnixListener,
+    socket_file: rrdcached::SocketFile,
 }
 
 /// Recover the store and publish a mode-0600 socket using a private staging
@@ -75,12 +83,13 @@ pub fn prepare_server(args: ServerConfig) -> Result<PreparedServer, Box<dyn std:
         );
     }
     tracing::info!(root = %args.root.display(), recovered = replayed, "server_started");
-    let listener = rrdcached::open_json_listener(&args.socket)?;
+    let (listener, socket_file) = rrdcached::open_json_listener(&args.socket)?;
     listener.set_nonblocking(true)?;
     Ok(PreparedServer {
         args,
         store,
         listener,
+        socket_file,
     })
 }
 
@@ -90,6 +99,7 @@ pub async fn run(prepared: PreparedServer) -> Result<(), Box<dyn std::error::Err
         args,
         store,
         listener,
+        socket_file,
     } = prepared;
     let listener = UnixListener::from_std(listener)?;
     let (tx, mut rx) = mpsc::channel::<Pending>(args.queue_capacity);
@@ -111,6 +121,7 @@ pub async fn run(prepared: PreparedServer) -> Result<(), Box<dyn std::error::Err
         }
     });
 
+    let semaphore = Arc::new(Semaphore::new(MAX_HTTP_CONNECTIONS));
     let mut connections = JoinSet::new();
     let mut shutdown_signals = {
         use tokio::signal::unix::{SignalKind, signal};
@@ -120,39 +131,59 @@ pub async fn run(prepared: PreparedServer) -> Result<(), Box<dyn std::error::Err
         )
     };
     loop {
-        tokio::select! {
-            accepted = listener.accept() => {
-                let (stream, _) = match accepted {
-                    Ok(accepted) => accepted,
-                    // rrdcached logs a failed accept(2) and keeps
-                    // listening. The pause stops an
-                    // exhausted descriptor table from spinning the loop.
-                    Err(error) => {
-                        tracing::error!(error = %error, "server_accept_failed");
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                        continue;
-                    }
-                };
-                let sender = tx.clone();
-                let request_store = Arc::clone(&store);
-                connections.spawn(async move {
-                    let service = service_fn(move |request| {
-                        let sender = sender.clone();
-                        let store = Arc::clone(&request_store);
-                        async move { Ok::<_, Infallible>(handle(request, sender, store).await) }
-                    });
-                    if let Err(error) = http1::Builder::new()
-                        .keep_alive(false)
-                        .serve_connection(TokioIo::new(stream), service)
-                        .await
-                    {
-                        tracing::warn!(error = %error, "request_failed");
-                    }
-                });
+        while connections.try_join_next().is_some() {}
+        let permit = tokio::select! {
+            _ = connections.join_next(), if !connections.is_empty() => continue,
+            _ = shutdown_signals.0.recv() => break,
+            _ = shutdown_signals.1.recv() => break,
+            permit = Arc::clone(&semaphore).acquire_owned() => match permit {
+                Ok(permit) => permit,
+                Err(_) => break,
+            },
+        };
+        let accepted = tokio::select! {
+            _ = connections.join_next(), if !connections.is_empty() => {
+                drop(permit);
+                continue;
             }
-            _ = shutdown_signals.0.recv() => { break; },
-            _ = shutdown_signals.1.recv() => { break; },
-        }
+            _ = shutdown_signals.0.recv() => break,
+            _ = shutdown_signals.1.recv() => break,
+            accepted = listener.accept() => accepted,
+        };
+        let (stream, _) = match accepted {
+            Ok(accepted) => accepted,
+            // rrdcached logs a failed accept(2) and keeps
+            // listening. The pause stops an
+            // exhausted descriptor table from spinning the loop.
+            Err(error) => {
+                tracing::error!(error = %error, "server_accept_failed");
+                drop(permit);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let sender = tx.clone();
+        let request_store = Arc::clone(&store);
+        connections.spawn(async move {
+            let _permit = permit;
+            let service = service_fn(move |request| {
+                let sender = sender.clone();
+                let store = Arc::clone(&request_store);
+                async move { Ok::<_, Infallible>(handle(request, sender, store).await) }
+            });
+            match timeout(
+                HTTP_CONNECTION_TIMEOUT,
+                http1::Builder::new()
+                    .keep_alive(false)
+                    .serve_connection(TokioIo::new(stream), service),
+            )
+            .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => tracing::warn!(error = %error, "request_failed"),
+                Err(_) => tracing::warn!("request_timed_out"),
+            }
+        });
     }
     drop(tx);
     let drained = timeout(Duration::from_secs(30), async {
@@ -165,9 +196,16 @@ pub async fn run(prepared: PreparedServer) -> Result<(), Box<dyn std::error::Err
         tracing::warn!("shutdown_drain_timeout");
     }
     worker.await?;
-    let _ = std::fs::remove_file(args.socket);
+    drop(listener);
+    drop(socket_file);
     tracing::info!("server_stopped");
     Ok(())
+}
+
+fn subresource_name<'a>(path: &'a str, suffix: &str) -> Option<&'a str> {
+    let rest = path.strip_prefix("/v1/databases/")?;
+    let name = rest.strip_suffix(suffix)?;
+    (!name.contains('/')).then_some(name)
 }
 
 async fn handle(
@@ -186,8 +224,17 @@ async fn handle(
             );
         }
     };
-    let path = parts.uri.path();
-    match (parts.method.as_str(), path) {
+    handle_request(parts.method.as_str(), parts.uri.path(), body, sender, store).await
+}
+
+async fn handle_request(
+    method: &str,
+    path: &str,
+    body: Bytes,
+    sender: mpsc::Sender<Pending>,
+    store: Arc<Store>,
+) -> Response<Full<Bytes>> {
+    match (method, path) {
         ("GET", "/v1/health") => response(
             StatusCode::OK,
             serde_json::json!({"status":"ok","api_version":1}),
@@ -199,16 +246,25 @@ async fn handle(
                     return api_error(StatusCode::BAD_REQUEST, "invalid_json", &error.to_string());
                 }
             };
-            match store.create(&request.name, request.config) {
-                Ok(()) => response(StatusCode::CREATED, serde_json::json!({"status":"created"})),
-                Err(error) => store_error(error),
+            let create_store = Arc::clone(&store);
+            match tokio::task::spawn_blocking(move || {
+                create_store.create(&request.name, request.config)
+            })
+            .await
+            {
+                Ok(Ok(())) => {
+                    response(StatusCode::CREATED, serde_json::json!({"status":"created"}))
+                }
+                Ok(Err(error)) => store_error(error),
+                Err(_) => api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "storage_unavailable",
+                    "database creation worker failed",
+                ),
             }
         }
-        ("POST", _) if path.starts_with("/v1/databases/") && path.ends_with("/updates") => {
-            let name = path
-                .trim_start_matches("/v1/databases/")
-                .trim_end_matches("/updates")
-                .trim_end_matches('/');
+        ("POST", _) if subresource_name(path, "/updates").is_some() => {
+            let name = subresource_name(path, "/updates").unwrap_or_default();
             let request: UpdateBody = match serde_json::from_slice(&body) {
                 Ok(request) => request,
                 Err(error) => {
@@ -246,17 +302,22 @@ async fn handle(
                 ),
             }
         }
-        ("GET", _) if path.starts_with("/v1/databases/") && path.ends_with("/points") => {
-            let name = path
-                .trim_start_matches("/v1/databases/")
-                .trim_end_matches("/points")
-                .trim_end_matches('/');
-            match store.fetch(name) {
-                Ok(result) => response(
+        ("GET", _) if subresource_name(path, "/points").is_some() => {
+            let name = subresource_name(path, "/points")
+                .unwrap_or_default()
+                .to_owned();
+            let fetch_store = Arc::clone(&store);
+            match tokio::task::spawn_blocking(move || fetch_store.fetch(&name)).await {
+                Ok(Ok(result)) => response(
                     StatusCode::OK,
                     serde_json::to_value(result).unwrap_or_default(),
                 ),
-                Err(error) => store_error(error),
+                Ok(Err(error)) => store_error(error),
+                Err(_) => api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "storage_unavailable",
+                    "database fetch worker failed",
+                ),
             }
         }
         _ => response(
@@ -295,7 +356,9 @@ fn store_error(error: StoreError) -> Response<Full<Bytes>> {
         | StoreError::InvalidConfig(_)
         | StoreError::InvalidValue
         | StoreError::RrdExpression(_)
-        | StoreError::Rrd(_) => (StatusCode::BAD_REQUEST, "invalid_request"),
+        | StoreError::RrdExpressionBytes(_)
+        | StoreError::Rrd(_)
+        | StoreError::RrdBytes(_) => (StatusCode::BAD_REQUEST, "invalid_request"),
         StoreError::Io(_) => (StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable"),
         StoreError::FormatVersion(_)
         | StoreError::RrdFormat(_)
@@ -307,4 +370,119 @@ fn store_error(error: StoreError) -> Response<Full<Bytes>> {
         status,
         serde_json::json!({"error":{"code":code,"message":error.to_string()}}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subresource_name_rejects_ambiguous_or_nested_paths() {
+        assert_eq!(
+            subresource_name("/v1/databases/cpu_0-1/updates", "/updates"),
+            Some("cpu_0-1")
+        );
+        assert_eq!(
+            subresource_name("/v1/databases/cpu_0-1/points", "/points"),
+            Some("cpu_0-1")
+        );
+        for bad in [
+            "/v1/databases/updates",
+            "/v1/databases/points",
+            "/v1/databases//updates",
+            "/v1/databases/foo/updates/updates",
+            "/v1/databases/foo/points/points",
+            "/v1/databases/foo/bar/updates",
+            "/v1/databases/foo///points",
+            "/v2/databases/foo/updates",
+        ] {
+            if bad == "/v1/databases//updates" {
+                // Empty database name reaches Store::InvalidName (400), not a traversal.
+                assert_eq!(subresource_name(bad, "/updates"), Some(""));
+            } else {
+                assert_eq!(subresource_name(bad, "/updates"), None, "{bad}");
+                assert_eq!(subresource_name(bad, "/points"), None, "{bad}");
+            }
+        }
+    }
+
+    #[test]
+    fn socket_file_unlinks_only_matching_socket_inode() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock_path = dir.path().join("first.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock_path).unwrap();
+        let guard = rrdcached::tests_socket_file(&sock_path);
+        drop(listener);
+        drop(guard);
+        assert!(!sock_path.exists());
+
+        // Replacing the socket with a regular file or another socket must not
+        // cause the stale guard to unlink the replacement.
+        let replaced_path = dir.path().join("replaced.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&replaced_path).unwrap();
+        let guard = rrdcached::tests_socket_file(&replaced_path);
+        drop(listener);
+        std::fs::remove_file(&replaced_path).unwrap();
+        std::fs::write(&replaced_path, b"not a socket").unwrap();
+        drop(guard);
+        assert_eq!(std::fs::read(&replaced_path).unwrap(), b"not a socket");
+
+        let rebound_path = dir.path().join("rebound.sock");
+        let first = std::os::unix::net::UnixListener::bind(&rebound_path).unwrap();
+        let guard = rrdcached::tests_socket_file(&rebound_path);
+        drop(first);
+        std::fs::remove_file(&rebound_path).unwrap();
+        let _second = std::os::unix::net::UnixListener::bind(&rebound_path).unwrap();
+        drop(guard);
+        assert!(rebound_path.exists());
+    }
+
+    #[test]
+    fn queue_full_and_closed_worker_return_expected_status_codes() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(Store::open(dir.path().join("store")).unwrap());
+            let (tx, rx) = mpsc::channel::<Pending>(1);
+            let (dummy_tx, _dummy_rx) = oneshot::channel();
+            tx.try_send(Pending {
+                name: "demo".into(),
+                update: Update {
+                    timestamp: 1,
+                    value: Some(1.0),
+                },
+                id: "pre".into(),
+                reply: dummy_tx,
+            })
+            .unwrap();
+
+            let body = Bytes::from_static(br#"{"id":"r1","timestamp":2,"value":1.0}"#);
+            let full_resp = handle_request(
+                "POST",
+                "/v1/databases/demo/updates",
+                body.clone(),
+                tx.clone(),
+                Arc::clone(&store),
+            )
+            .await;
+            assert_eq!(full_resp.status(), StatusCode::TOO_MANY_REQUESTS);
+            let full_json: serde_json::Value =
+                serde_json::from_slice(&full_resp.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
+            assert_eq!(full_json["error"]["code"], "queue_full");
+
+            drop(rx);
+            let closed_resp =
+                handle_request("POST", "/v1/databases/demo/updates", body, tx, store).await;
+            assert_eq!(closed_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let closed_json: serde_json::Value = serde_json::from_slice(
+                &closed_resp.into_body().collect().await.unwrap().to_bytes(),
+            )
+            .unwrap();
+            assert_eq!(closed_json["error"]["code"], "worker_unavailable");
+        });
+    }
 }

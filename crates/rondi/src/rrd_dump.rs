@@ -232,7 +232,11 @@ impl RrdDump {
         // without data sources a row count above the file length is
         // refused instead of printing up to 2^64 empty rows.
         // Provenance: specification; open.md OP-9, dump.md DU-16.
-        if ds == 0 && info.archives.iter().any(|archive| archive.rows > file_len) {
+        let total_rows = info
+            .archives
+            .iter()
+            .try_fold(0_u64, |sum, archive| sum.checked_add(archive.rows));
+        if ds == 0 && total_rows.is_none_or(|rows| rows > file_len) {
             return Err(StoreError::RrdUnsupported(
                 "RRD has more rows than bytes but no data sources".into(),
             ));

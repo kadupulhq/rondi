@@ -18,6 +18,10 @@ unused_must_use = "deny"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+
 [workspace.dependencies]
 # Keep these versions equal to workspace.package.version; crates.io needs
 # them because it drops the path when publishing.

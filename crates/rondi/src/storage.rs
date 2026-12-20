@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
@@ -48,10 +48,15 @@ pub enum StoreError {
     /// An RPN expression error reported with RRDtool's own wording.
     #[error("{0}")]
     RrdExpression(String),
-    /// An `.rrd` error carrying the exact text RRDtool passes to
+    /// Raw byte counterpart of `RrdExpression` when an `.rrd` header field is not UTF-8.
+    #[error("{}", String::from_utf8_lossy(.0))]
+    RrdExpressionBytes(Vec<u8>),
     /// An RRDtool error message, with no Rondi prefix.
     #[error("{0}")]
     Rrd(String),
+    /// Raw byte counterpart of `Rrd` when an `.rrd` header field is not UTF-8.
+    #[error("{}", String::from_utf8_lossy(.0))]
+    RrdBytes(Vec<u8>),
     /// An `.rrd` file that could not open, map or read, with
     /// RRDtool's exact text.
     #[error("{0}")]
@@ -64,6 +69,22 @@ pub enum StoreError {
     Io(#[from] std::io::Error),
     #[error("storage format error: {0}")]
     Json(#[from] serde_json::Error),
+}
+
+impl StoreError {
+    pub(crate) fn rrd_from_bytes(bytes: Vec<u8>) -> Self {
+        match String::from_utf8(bytes) {
+            Ok(text) => Self::Rrd(text),
+            Err(error) => Self::RrdBytes(error.into_bytes()),
+        }
+    }
+
+    pub(crate) fn rrd_expression_from_bytes(bytes: Vec<u8>) -> Self {
+        match String::from_utf8(bytes) {
+            Ok(text) => Self::RrdExpression(text),
+            Err(error) => Self::RrdExpressionBytes(error.into_bytes()),
+        }
+    }
 }
 
 /// Every update rewrites the whole snapshot and a long gap materializes up to
@@ -134,7 +155,7 @@ pub struct Store {
     root: PathBuf,
     _lock: File,
     options: StoreOptions,
-    mutations: Mutex<()>,
+    mutations: RwLock<()>,
     /// Journal records by request ID, loaded on first use so durable updates
     /// do not re-read the whole journal. Only touched while `mutations` is held.
     journal_ids: Mutex<Option<JournalIndex>>,
@@ -182,7 +203,7 @@ impl Store {
             root,
             _lock: lock,
             options,
-            mutations: Mutex::new(()),
+            mutations: RwLock::new(()),
             journal_ids: Mutex::new(None),
         })
     }
@@ -415,7 +436,7 @@ impl Store {
         let mut replayed = 0;
         let mut skipped = 0;
         for record in &records {
-            let db = match self.read_db(&record.database) {
+            let db = match self.read_db_unlocked(&record.database) {
                 Ok(db) => db,
                 Err(StoreError::NotFound(_) | StoreError::InvalidName) => {
                     skipped += 1;
@@ -462,7 +483,7 @@ impl Store {
             let last_update = match last_updates.get(&record.database) {
                 Some(last_update) => *last_update,
                 None => {
-                    let last_update = match self.read_db(&record.database) {
+                    let last_update = match self.read_db_unlocked(&record.database) {
                         Ok(db) => Some(db.last_update),
                         Err(StoreError::NotFound(_) | StoreError::InvalidName) => None,
                         Err(error) => return Err(error),
@@ -556,8 +577,7 @@ impl Store {
             Err(error) => return Err(error.into()),
         };
         check_native_journal_handle(&journal)?;
-        let mut input = Vec::new();
-        journal.read_to_end(&mut input)?;
+        let input = read_bounded(&mut journal, 512 * 1024 * 1024, "journal")?;
         let complete_length = input
             .iter()
             .rposition(|byte| *byte == b'\n')
@@ -699,13 +719,40 @@ impl Store {
         self.root.join(format!("{name}.rondi"))
     }
 
-    fn mutation_guard(&self) -> Result<MutexGuard<'_, ()>, StoreError> {
+    fn mutation_guard(&self) -> Result<RwLockWriteGuard<'_, ()>, StoreError> {
         self.mutations
-            .lock()
+            .write()
             .map_err(|_| StoreError::InvalidConfig("store mutation lock is poisoned".into()))
     }
 
+    fn read_guard(&self) -> Result<RwLockReadGuard<'_, ()>, StoreError> {
+        self.mutations
+            .read()
+            .map_err(|_| StoreError::InvalidConfig("store mutation lock is poisoned".into()))
+    }
+
+    fn max_db_bytes(&self) -> u64 {
+        (64 * 1024 * 1024_u64)
+            .max((self.options.max_rows as u64).saturating_mul(600))
+            .min(1 << 30)
+    }
+
     fn read_db(&self, name: &str) -> Result<DatabaseFile, StoreError> {
+        validate_name(name)?;
+        let path = self.path(name);
+        let bytes = {
+            let _read = self.read_guard()?;
+            let mut file = match open_nofollow(&path, false) {
+                Ok(file) => file,
+                Err(_) if !path.exists() => return Err(StoreError::NotFound(name.into())),
+                Err(error) => return Err(error.into()),
+            };
+            read_bounded(&mut file, self.max_db_bytes(), "database")?
+        };
+        native_log::decode(&bytes).map(|loaded| loaded.db)
+    }
+
+    fn read_db_unlocked(&self, name: &str) -> Result<DatabaseFile, StoreError> {
         self.load_db(name).map(|loaded| loaded.db)
     }
 
@@ -724,8 +771,7 @@ impl Store {
             Err(_) if !path.exists() => return Err(StoreError::NotFound(name.into())),
             Err(error) => return Err(error.into()),
         };
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
+        let bytes = read_bounded(&mut file, self.max_db_bytes(), "database")?;
         let loaded = native_log::decode(&bytes)?;
         Ok((file, loaded))
     }
@@ -789,6 +835,17 @@ fn unix_now() -> i64 {
         .map_or(0, |elapsed| {
             i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
         })
+}
+
+fn read_bounded(file: &mut File, max_bytes: u64, what: &str) -> Result<Vec<u8>, StoreError> {
+    let mut bytes = Vec::new();
+    file.take(max_bytes + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(StoreError::InvalidConfig(format!(
+            "{what} exceeds {max_bytes} byte limit"
+        )));
+    }
+    Ok(bytes)
 }
 
 fn index_journal(records: Vec<JournalRecord>) -> HashMap<String, JournalRecord> {

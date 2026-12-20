@@ -41,7 +41,8 @@ LEGACY: dict[str, str] = {
 
 C_FILE = re.compile(r"\b[A-Za-z0-9_]+\.[ch]\b(?![A-Za-z0-9_])")
 C_LINE = re.compile(
-    r"\.[ch]:\d+|\blines? \d+(?:\s*(?:-|to)\s*\d+)? (?:of|in)\b", re.IGNORECASE
+    r"\.[ch]:\d+|\blines? \d+(?:\s*(?:-|to)\s*\d+)? (?:of|in)\b|(?:^|[\s(]):\d+\b",
+    re.IGNORECASE,
 )
 PROVENANCE = re.compile(r"\bProvenance:\s*(.*)")
 ACCEPTED_SOURCE = re.compile(

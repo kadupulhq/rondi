@@ -53,6 +53,19 @@ jobs:
       - name: Check provenance comments
         run: python3 -I scripts/check-provenance.py
 
+  msrv:
+    # Verify the workspace and all targets build under the declared MSRV (Cargo.toml).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install MSRV toolchain (1.88.0)
+        run: rustup toolchain install 1.88.0 --profile minimal --no-self-update
+      - name: Check workspace at MSRV
+        run: cargo +1.88.0 check --workspace --all-targets --locked
+
   fuzz-build:
     # fuzz/src/lib.rs compiles the CLI and rrdcached sources a second time, so
     # it breaks whenever their private functions change. Build every target

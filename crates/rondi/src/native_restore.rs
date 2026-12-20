@@ -152,7 +152,11 @@ fn held_rows(
     if Some(values.len()) != rows.checked_mul(width) {
         return Err(invalid());
     }
-    let newest = dump.last_update.div_euclid(row_seconds) * row_seconds;
+    let newest = dump
+        .last_update
+        .div_euclid(row_seconds)
+        .checked_mul(row_seconds)
+        .ok_or_else(invalid)?;
     let cells: Vec<Option<f64>> = values.iter().map(|&value| known(value)).collect();
     let first = cells
         .chunks_exact(width.max(1))
