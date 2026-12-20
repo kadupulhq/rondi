@@ -58,7 +58,7 @@ Each behavior change below merged to `main` with differential tests against RRDt
 - Data source types: COUNTER, ABSOLUTE, GAUGE, DERIVE, COMPUTE, DCOUNTER, DDERIVE. Consolidation functions: AVERAGE, MIN, MAX, LAST, plus the Holt-Winters family HWPREDICT, MHWPREDICT, SEASONAL, DEVSEASONAL, DEVPREDICT, FAILURES (`src/rrd_hw*.c`).
 - COMPUTE values are never supplied by the caller (RRDtool 1.11.0).
 - The initial ring row is random (RRDtool 1.11.0).
-- Writers `mmap` the file. No `fsync`, `fdatasync`, or `msync` appears in RRDtool 1.11.0, RRDtool 1.11.0, or RRDtool 1.11.0.
+- Writers `mmap` the file. No `fsync`, `fdatasync`, or `msync` appears in RRDtool 1.11.0's create, update, or modify paths.
 - Locking is a whole-file `fcntl` lock. Default `try` (`F_SETLK`); `$RRD_LOCKING` and `update --locking` select `try`, `block`, or `none`.
 
 ### What Rondi does
@@ -75,9 +75,8 @@ Each behavior change below merged to `main` with differential tests against RRDt
 
 1. Non-64-bit and big-endian layouts (i386, armhf, ppc64el, s390x). This needs a layout descriptor computed for the build target, not fixed offsets. Decided: read-only support, after the graph work.
 2. `update` of the Holt-Winters files it refuses: links outside what Rondi models and archives of 0 rows (ID-006; `holt-winters.md` HW-23, HW-26 to HW-28).
-3. `update` of a Holt-Winters file with an unknown CF name: the CDP state of the archives before it (RD-021).
 
-Done since this section was written: the Holt-Winters family in `create`, `update` and `tune`, COMPUTE data sources, and `create --source` prefill. `resize` of a version 0005 file fails in RRDtool 1.11.0 too, so it is not a gap.
+Done since this section was written: the Holt-Winters family in `create`, `update` and `tune` (including UP-41 partial CDP writes before an unknown CF, closing RD-021), COMPUTE data sources, and `create --source` prefill. `resize` of a version 0005 file fails in RRDtool 1.11.0 too, so it is not a gap.
 
 ### Effort
 
@@ -107,7 +106,7 @@ Estimated at `de820e9`: 13 to 17 engineer-weeks, of which locking, sync policy a
 - Pipe mode runs every command through an implementation compatible with RRDtool 1.11.0 dispatch and `CreateArgs`. EXECUTED (macOS probe): a session of `cd /tmp`, `pwd`, `xport ...` and `quit` gives the same output as upstream once the timing digits are masked, and `info no\:such.rrd` prints `opening 'no\:such.rrd'` from both.
 - No-argument help for `create`, `last`, `flushcached`, `first` and `lastupdate` matches upstream byte for byte apart from the `Compiled` line. EXECUTED (macOS probe).
 - `--daemon` and `RRDCACHED_ADDRESS` parse as RRDtool 1.11.0 does; `RRDCACHED_STRIPPATH` follows `get_path` (#76, #96). `RRD_DEFAULT_FONT` selects the default face of every text (graph.md GR-114, graph-svg.md SV-127).
-- After a failed daemon connection, `fetch`, `first`, `last`, `info`, `lastupdate` and `dump` print only the error where RRDtool also prints a local read (RD-010). EXECUTED (macOS probe).
+- After a failed daemon connection, `fetch`, `first`, `last`, `info`, `lastupdate` and `dump` fall back to the local file and report the connection error afterwards, as RRDtool does (#214; `compatibility/cli.md` CLI-81, CLI-82).
 - `tune --daemon` sends its command line, structure words included, as RRDtool does, and Rondi's rrdcached applies it (`rrdcached.md` RC-92, RC-93). EXECUTED (macOS probe, all four client and daemon pairings).
 - The upstream `tests/` shell suite has not been run against `main`; there is no CI job for it.
 
@@ -116,7 +115,7 @@ Estimated at `de820e9`: 13 to 17 engineer-weeks, of which locking, sync policy a
 1. Local-fallback output after "Unable to connect to rrdcached": done (#214).
 2. The pipe-mode chroot argument (not checked).
 3. Option completeness outside graph (RD-002, RD-004) and an error text corpus beyond the tested set (RD-010).
-4. Non-UTF-8 bytes in short options, time messages, pipe mode, rrdcached commands other than `FETCH` and `create` file names (RD-028; the rest of it is done).
+4. Non-UTF-8 bytes in short options, time messages, `create` `DS:`/`RRA:` definitions, `update` sample readings and `--template` DS names, and client-to-rrdcached commands other than `FETCH` (RD-028; pipe mode and local file-path and option bytes now preserve raw bytes).
 5. `rrdcgi` only if a consumer needs it.
 7. TLS does not exist in RRDtool 1.11.0 and should not be added under the compatibility names.
 
@@ -159,7 +158,7 @@ Rondi is pure Rust, so the renderer is a Rust rasterizer and font stack in its o
 
 EPS and PDF (samples and estimates only); PNG pixels and fonts (tier 2, perceptual); legend `coords` under `--zoom` on Linux (reported in #93); the width of Pango markup strike-through lines on Linux and text in families with many weights; text hinting and thin pens at small zoom in PNG.
 
-The clean-room specification of the graph front end is [compatibility/graph.md](compatibility/graph.md), with 2,213 frozen cases in `crates/rondi-cli/tests/data/graph_spec_vectors.json` replayed against the live oracle by `graph_spec_vectors.rs`. Its `KNOWN_DIVERGENCES` list holds 49 defect cases (some on one platform only) and 21 policy cases (READ-ONLY: counted in the test source). The option parser was replaced by the clean-room `graph_args.rs` (#125) and the layout by the `layout` module (#128); `graph.rs`, which parsed the elements and prepared the data, was replaced by the clean-room `graph/` modules. The specification lists its remaining unsettled questions.
+The clean-room specification of the graph front end is [compatibility/graph.md](compatibility/graph.md), with 2,213 frozen cases in `crates/rondi-cli/tests/data/graph_spec_vectors.json` replayed against the live oracle by `graph_spec_vectors.rs`. Its `KNOWN_DIVERGENCES` list holds 4 defect cases (`graph-layout-026` to `-028` on Linux and `graph-legend-030` on macOS) and 4 policy cases for PDF and EPS (READ-ONLY: counted in `crates/rondi-cli/tests/graph_spec_vectors.rs`). The option parser was replaced by the clean-room `graph_args.rs` (#125) and the layout by the `layout` module (#128); `graph.rs`, which parsed the elements and prepared the data, was replaced by the clean-room `graph/` modules. The specification lists its remaining unsettled questions.
 
 ### Effort
 

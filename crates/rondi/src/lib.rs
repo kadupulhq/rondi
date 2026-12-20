@@ -1,4 +1,5 @@
 //! Rondi's storage and time-series semantics.
+#![cfg_attr(not(test), warn(clippy::undocumented_unsafe_blocks))]
 mod archive;
 pub mod arg_text;
 pub use arg_text::ArgText;
@@ -58,11 +59,10 @@ pub use rrd_binary::{
     inspect_rrd_open_file, is_rrd_locking_mode, open_output_file, parse_rrd_scaled_duration,
     rrd_name_error, with_rrd_locking,
 };
-pub use rrd_create::{CreateOptions, create_rrd};
+pub use rrd_create::{CreateOptions, OpenInput, create_rrd, create_rrd_with_open};
 #[cfg(unix)]
 pub use rrd_create::{
-    DAEMON_CREATE_MAX_BYTES, DAEMON_CREATE_MAX_INPUT_BYTES, OpenInput, create_rrd_at,
-    create_rrd_at_with,
+    DAEMON_CREATE_MAX_BYTES, DAEMON_CREATE_MAX_INPUT_BYTES, create_rrd_at, create_rrd_at_with,
 };
 pub use rrd_number::{c_strtol, c_strtoll_errno, parse_rrd_number};
 pub use rrd_resize::resize_rrd_file;

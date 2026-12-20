@@ -83,48 +83,6 @@ const KNOWN_DIVERGENCES: &[Divergence] = &[
     div("graph-out-017", ALL, RD006, "PDF is refused"),
     div("graph-out-018", ALL, RD006, "EPS is refused"),
     div(
-        "graph-grid-dash-011",
-        ALL,
-        DEFECT,
-        "GR-24: no Cairo dash warning",
-    ),
-    div(
-        "graph-line-044",
-        ALL,
-        DEFECT,
-        "GR-50: no Cairo dash warning",
-    ),
-    div(
-        "graph-line-045",
-        ALL,
-        DEFECT,
-        "GR-50: no Cairo dash warning",
-    ),
-    div(
-        "graph-hrule-027",
-        ALL,
-        DEFECT,
-        "GR-54: no Cairo dash warning",
-    ),
-    div(
-        "graph-hrule-028",
-        ALL,
-        DEFECT,
-        "GR-54: no Cairo dash warning",
-    ),
-    div(
-        "graph-vrule-027",
-        ALL,
-        DEFECT,
-        "GR-54: no Cairo dash warning",
-    ),
-    div(
-        "graph-vrule-028",
-        ALL,
-        DEFECT,
-        "GR-54: no Cairo dash warning",
-    ),
-    div(
         "graph-layout-026",
         LINUX,
         DEFECT,

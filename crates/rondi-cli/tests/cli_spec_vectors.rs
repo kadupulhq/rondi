@@ -40,21 +40,6 @@ const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 /// sections.
 const KNOWN_DIVERGENCES: &[(&str, &[&str], &str)] = &[
     (
-        "pipe-session-117",
-        ALL,
-        "non-UTF-8 bytes in error messages are replaced by U+FFFD",
-    ),
-    (
-        "pipe-session-145",
-        ALL,
-        "non-UTF-8 bytes in error messages are replaced by U+FFFD",
-    ),
-    (
-        "pipe-session-144",
-        &["linux-aarch64"],
-        "non-UTF-8 bytes in error messages are replaced by U+FFFD",
-    ),
-    (
         "format-bounds-033",
         &["linux-x86_64", "linux-aarch64"],
         "glibc strftime overflow: RRDtool prints bytes past the formatted text",
@@ -67,6 +52,7 @@ const KNOWN_DIVERGENCES: &[(&str, &[&str], &str)] = &[
 ];
 
 /// Platform list of a divergence seen on every platform.
+#[allow(dead_code)]
 const ALL: &[&str] = &[];
 
 struct Vector {

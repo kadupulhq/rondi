@@ -5,7 +5,6 @@ use super::holt_winters::{Group, GroupRows, Seasons, consolidate_group, count_se
 use super::pdp::Run;
 use crate::holt_winters::Role;
 use crate::rrd_binary::{RrdArchiveInfo, RrdCdpPrepInfo, cf_conv_error, rrd_mul_add, rrd_nan};
-use crate::storage::StoreError;
 
 /// A classic consolidation function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +28,7 @@ pub(crate) enum ArchiveKind {
 
 impl ArchiveKind {
     /// The kind behind an archive's on-disk consolidation function name.
-    pub(crate) fn from_raw(raw_consolidation: &[u8]) -> Result<ArchiveKind, StoreError> {
+    pub(crate) fn from_raw(raw_consolidation: &[u8]) -> Result<ArchiveKind, Vec<u8>> {
         let cf = match raw_consolidation {
             b"AVERAGE" => Cf::Average,
             b"MIN" => Cf::Min,
@@ -39,10 +38,7 @@ impl ArchiveKind {
                 if let Some(role) = Role::from_cf(raw) {
                     return Ok(ArchiveKind::HoltWinters(role));
                 }
-                let message = cf_conv_error(raw).unwrap_or_default();
-                return Err(StoreError::Rrd(
-                    String::from_utf8_lossy(&message).into_owned(),
-                ));
+                return Err(cf_conv_error(raw).unwrap_or_default());
             }
         };
         Ok(ArchiveKind::Classic(cf))

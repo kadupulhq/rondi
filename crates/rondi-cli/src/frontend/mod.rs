@@ -56,11 +56,11 @@ impl Error for RawMessage {}
 /// (docs/compatibility/cli.md CLI-81). `first` and `last` print no `-1`
 /// before it.
 #[derive(Debug)]
-pub(crate) struct AfterOutput(pub(crate) String);
+pub(crate) struct AfterOutput(pub(crate) Vec<u8>);
 
 impl std::fmt::Display for AfterOutput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&String::from_utf8_lossy(&self.0))
     }
 }
 
@@ -151,17 +151,17 @@ const fn byte_command(
 }
 
 static COMMANDS: &[Command] = &[
-    command(
+    byte_command(
         "create",
         super::rrdtool_create,
         include_str!("../help/create.txt"),
     ),
-    command(
+    byte_command(
         "update",
         super::rrdtool_update,
         include_str!("../help/update.txt"),
     ),
-    command(
+    byte_command(
         "updatev",
         super::rrdtool_updatev,
         include_str!("../help/updatev.txt"),
@@ -176,7 +176,7 @@ static COMMANDS: &[Command] = &[
         |args| super::rrdtool_graph(args, true),
         include_str!("../help/graphv.txt"),
     ),
-    command(
+    byte_command(
         "dump",
         super::rrdtool_dump,
         include_str!("../help/dump.txt"),
@@ -188,36 +188,36 @@ static COMMANDS: &[Command] = &[
     ),
     Command {
         minus_one_on_error: true,
-        ..command(
+        ..byte_command(
             "last",
             super::rrdtool_last,
             include_str!("../help/last.txt"),
         )
     },
-    command(
+    byte_command(
         "lastupdate",
         super::rrdtool_lastupdate,
         include_str!("../help/lastupdate.txt"),
     ),
     Command {
         minus_one_on_error: true,
-        ..command(
+        ..byte_command(
             "first",
             super::rrdtool_first,
             include_str!("../help/first.txt"),
         )
     },
-    command(
+    byte_command(
         "info",
         super::rrdtool_info,
         include_str!("../help/info.txt"),
     ),
-    command(
+    byte_command(
         "list",
         super::rrdtool_list,
         include_str!("../help/list.txt"),
     ),
-    command(
+    byte_command(
         "fetch",
         super::rrdtool_fetch,
         include_str!("../help/fetch.txt"),
@@ -303,6 +303,8 @@ fn message_bytes_for(
         }
     } else if let Some(raw) = error.downcast_ref::<RawMessage>() {
         raw.0.clone()
+    } else if let Some(after) = error.downcast_ref::<AfterOutput>() {
+        after.0.clone()
     } else {
         text(error.to_string().into_bytes())
     };
@@ -401,48 +403,75 @@ pub(crate) fn run_rrdtool(os_argv: &[OsString]) -> i32 {
                 write_stdout(VERSION_LINE.as_bytes());
                 0
             }
-            "-" if rest.len() == 1 => run_pipe_mode(Some(&rest[0]), locale),
-            name => match find_command(name.as_bytes()) {
-                Some(command) => match execute(command, args, os_argv.get(1..), locale) {
-                    Ok(()) => 0,
-                    Err(message) => {
+            "-" if rest.len() == 1 => {
+                run_pipe_mode(os_argv.get(2).map(OsString::as_os_str), locale)
+            }
+            name => {
+                let raw_name = os_argv
+                    .get(1)
+                    .map(|word| path_bytes(std::path::Path::new(word)));
+                match find_command(raw_name.as_deref().unwrap_or(name.as_bytes())) {
+                    Some(command) => match execute(command, args, os_argv.get(1..), locale) {
+                        Ok(()) => 0,
+                        Err(message) => {
+                            write_stderr(&error_line(&message));
+                            1
+                        }
+                    },
+                    None => {
+                        let mut message = if locale == rondi::Locale::En {
+                            let raw = raw_name.as_deref().unwrap_or(name.as_bytes());
+                            [b"unknown function '", raw, b"'"].concat()
+                        } else {
+                            let cat = super::i18n::catalog(locale);
+                            super::i18n::fmt1(cat.rrdtool_unknown_function, name).into_bytes()
+                        };
+                        message.truncate(ERROR_MESSAGE_LIMIT);
                         write_stderr(&error_line(&message));
                         1
                     }
-                },
-                None => {
-                    let mut message = if locale == rondi::Locale::En {
-                        [b"unknown function '", name.as_bytes(), b"'"].concat()
-                    } else {
-                        let cat = super::i18n::catalog(locale);
-                        super::i18n::fmt1(cat.rrdtool_unknown_function, name).into_bytes()
-                    };
-                    message.truncate(ERROR_MESSAGE_LIMIT);
-                    write_stderr(&error_line(&message));
-                    1
                 }
-            },
+            }
         },
     };
     let _ = io::stdout().flush();
     status
 }
 
-fn run_pipe_mode(directory: Option<&String>, locale: rondi::Locale) -> i32 {
-    if let Some(directory) = directory.filter(|directory| !directory.is_empty())
-        && let Err(errno) = pipe::change_dir(directory.as_bytes())
-    {
-        let text = system_error_text(errno);
-        write_stderr(format!("ERROR: chdir {directory} {text}\n").as_bytes());
-        return errno;
+fn run_pipe_mode(directory: Option<&std::ffi::OsStr>, locale: rondi::Locale) -> i32 {
+    if let Some(directory) = directory.filter(|directory| !directory.is_empty()) {
+        let dir_bytes = path_bytes(std::path::Path::new(directory));
+        if let Err(errno) = pipe::change_dir(&dir_bytes) {
+            let text = system_error_text(errno);
+            let line = [
+                b"ERROR: chdir ".as_slice(),
+                &dir_bytes,
+                b" ",
+                text.as_bytes(),
+                b"\n",
+            ]
+            .concat();
+            write_stderr(&line);
+            return errno;
+        }
     }
     let mut input = io::stdin().lock();
     pipe::run_session(
         &mut input,
         locale,
         |name| find_command(name).is_some(),
-        |args| match find_command(args[0].as_bytes()) {
-            Some(command) => execute(command, args, None, locale),
+        |words| match find_command(&words[0]) {
+            Some(command) => {
+                let args: Vec<String> = words
+                    .iter()
+                    .map(|word| String::from_utf8_lossy(word).into_owned())
+                    .collect();
+                let os: Vec<OsString> = words
+                    .iter()
+                    .map(|word| os_path(word).into_os_string())
+                    .collect();
+                execute(command, &args, Some(&os), locale)
+            }
             None => Err(super::i18n::catalog(locale)
                 .rrdtool_unknown_function_bare
                 .as_bytes()
@@ -499,16 +528,32 @@ impl Alias {
     }
 }
 
-/// `rrdupdate`, `rrdcreate` or `rrdinfo`. `argv` includes the program
+/// `rrdupdate`, `rrdcreate` or `rrdinfo`. `os_argv` includes the program
 /// name, which the command sees in place of its own name.
-pub(crate) fn run_alias(alias: Alias, argv: &[String]) -> i32 {
+pub(crate) fn run_alias(alias: Alias, os_argv: &[OsString]) -> i32 {
     let locale = super::i18n::messages_locale();
+    let argv: Vec<String> = os_argv
+        .iter()
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
     let program = argv.first().map_or("", String::as_str);
-    let outcome = if argv.len() <= 1 {
-        Err(alias.no_arguments_for(program, locale))
+    let outcome = if os_argv.len() <= 1 {
+        if alias == Alias::Info && locale == rondi::Locale::En {
+            let raw_prog = os_argv
+                .first()
+                .map_or_else(Vec::new, |word| path_bytes(std::path::Path::new(word)));
+            Err([
+                b"Usage: rrdtool ".as_slice(),
+                &raw_prog,
+                b" [--daemon |-d <addr> [--noflush|-F]] <file>",
+            ]
+            .concat())
+        } else {
+            Err(alias.no_arguments_for(program, locale))
+        }
     } else {
         match alias.command() {
-            Some(command) => execute(command, argv, None, locale),
+            Some(command) => execute(command, &argv, Some(os_argv), locale),
             None => Err(super::i18n::catalog(locale)
                 .rrdtool_unknown_function_bare
                 .as_bytes()
@@ -534,10 +579,9 @@ pub(crate) fn run_alias(alias: Alias, argv: &[String]) -> i32 {
 
 /// The C library's text for an error number.
 pub(crate) fn system_error_text(errno: libc::c_int) -> String {
-    // SAFETY: strerror returns a pointer to a NUL-terminated string that
-    // stays valid until the next call; it is copied before returning.
-    let text = unsafe { std::ffi::CStr::from_ptr(libc::strerror(errno)) };
-    text.to_string_lossy().into_owned()
+    let text = io::Error::from_raw_os_error(errno).to_string();
+    text.strip_suffix(&format!(" (os error {errno})"))
+        .map_or(text.clone(), str::to_owned)
 }
 
 #[cfg(unix)]

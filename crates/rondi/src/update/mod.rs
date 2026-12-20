@@ -805,10 +805,10 @@ fn apply(
     for (index, archive) in info.archives.iter().enumerate() {
         match ArchiveKind::from_raw(&archive.raw_consolidation) {
             Ok(kind) => archive_kinds.push(kind),
-            Err(error) => {
+            Err(message) => {
                 unknown_cf = Some(UnknownCf {
                     archive: index,
-                    message: error.to_string(),
+                    message,
                     holt_winters: info.archives.iter().any(|archive| {
                         matches!(
                             ArchiveKind::from_raw(&archive.raw_consolidation),
@@ -884,6 +884,7 @@ fn apply(
     let row_len = source_count * VALUE_LEN;
     let mut command = Command {
         file: &mut file,
+        file_len,
         writes: Writes {
             header: None,
             rows: RowQueue::default(),
@@ -976,6 +977,7 @@ fn encode_archives(header: &mut [u8], layout: &Layout, info: &RrdInfo) {
 /// The state of one `update` command, read once before its arguments.
 struct Command<'a> {
     file: &'a mut File,
+    file_len: u64,
     info: RrdInfo,
     header: Vec<u8>,
     layout: Layout,
@@ -989,7 +991,7 @@ struct Command<'a> {
     /// The error of an unknown DS type that fails a later step of the
     /// command (UP-40): the last such type's at the start, then that of
     /// the last one met with a skipped reading.
-    pending: Option<String>,
+    pending: Option<Vec<u8>>,
     /// The Holt-Winters groups; empty without Holt-Winters archives.
     groups: Vec<Group>,
     rows_in_file: Vec<u64>,
@@ -1011,9 +1013,9 @@ struct Command<'a> {
 struct UnknownCf {
     archive: usize,
     /// `unknown consolidation function '<cf>'`.
-    message: String,
-    /// Whether the file has Holt-Winters archives, whose partial state
-    /// Rondi does not reproduce (UP-41).
+    message: Vec<u8>,
+    /// Whether the file has Holt-Winters archives, so 0-row or unlinked
+    /// Holt-Winters archives do not mask UP-41's error (HW-28).
     holt_winters: bool,
 }
 
@@ -1022,7 +1024,7 @@ enum Stopped {
     /// A row lies past the end of the file (UP-38).
     PastEnd,
     /// The first run failed with this error (UP-40, UP-41).
-    Failed(String),
+    Failed(Vec<u8>),
     /// The file is blocked (HW-27, HW-28); not reached in practice.
     Blocked,
 }
@@ -1043,7 +1045,7 @@ fn apply_arguments(
     // fails the command after its last argument, without the file name.
     // Provenance: black-box; docs/compatibility/update.md UP-40.
     match command.pending.take() {
-        Some(message) => Err(StoreError::Rrd(message)),
+        Some(message) => Err(StoreError::rrd_from_bytes(message)),
         None => Ok(()),
     }
 }
@@ -1112,9 +1114,8 @@ fn encode_source(
 }
 
 /// `unknown data acquisition function '<type>'`.
-fn unknown_type_message(raw_kind: &[u8]) -> String {
-    let message = crate::rrd_binary::dst_conv_error(raw_kind).unwrap_or_default();
-    String::from_utf8_lossy(&message).into_owned()
+fn unknown_type_message(raw_kind: &[u8]) -> Vec<u8> {
+    crate::rrd_binary::dst_conv_error(raw_kind).unwrap_or_default()
 }
 
 /// Restores the PDP state of every source of a split update whose first run
@@ -1242,7 +1243,9 @@ impl Command<'_> {
                     rrd_strerror(&unwritten)
                 )));
             }
-            Some(Stopped::Failed(message)) => return Err(StoreError::RrdExpression(message)),
+            Some(Stopped::Failed(message)) => {
+                return Err(StoreError::rrd_expression_from_bytes(message));
+            }
             Some(Stopped::Blocked) => {
                 return Err(self.blocked.map_or_else(divides_by_zero, Blocked::error));
             }
@@ -1272,15 +1275,17 @@ impl Command<'_> {
             let source = &self.info.data_sources[ds];
             let skipped =
                 self.computed[ds] || reading_skipped(reading, plan.interval, source.heartbeat);
-            let found = match self.kinds[ds] {
+            let found: Result<Option<f64>, Vec<u8>> = match self.kinds[ds] {
                 None if skipped => {
                     self.pending = Some(unknown_type_message(&source.raw_kind));
                     Ok(None)
                 }
-                None => {
-                    let name = String::from_utf8_lossy(&source.raw_kind);
-                    Err(format!("rrd contains unknown DS type : '{name}'"))
-                }
+                None => Err([
+                    b"rrd contains unknown DS type : '".as_slice(),
+                    &source.raw_kind,
+                    b"'",
+                ]
+                .concat()),
                 Some(kind) => amount(
                     kind,
                     reading,
@@ -1290,6 +1295,7 @@ impl Command<'_> {
                     source.minimum,
                     source.maximum,
                 )
+                .map_err(String::into_bytes)
                 .and_then(|value| match self.pending.take() {
                     Some(message) if !skipped => Err(message),
                     unused => {
@@ -1306,7 +1312,7 @@ impl Command<'_> {
                         self.header[offset..offset + 30].copy_from_slice(&stored_text(text));
                     }
                     self.writes.header(self.layout.pdp, self.layout.cdp);
-                    return Err(StoreError::RrdExpression(message));
+                    return Err(StoreError::rrd_expression_from_bytes(message));
                 }
             }
         }
@@ -1392,10 +1398,9 @@ impl Command<'_> {
     // Compatibility: in a file whose update is blocked (HW-27, HW-28), a
     // pending DS type error and an unknown consolidation function are
     // still reported, with the state UP-40 and UP-41 leave, wherever the
-    // unknown function lies; Rondi consolidates no archive of a file with
-    // Holt-Winters archives before that error (UP-41's known divergence).
-    // In a file without them, the archives before the unknown function
-    // are consolidated, so an archive of 0 rows among them blocks first.
+    // unknown function lies. In a file without Holt-Winters archives, the
+    // archives before the unknown function are consolidated, so an archive
+    // of 0 rows among them blocks first.
     // Provenance: black-box; docs/compatibility/holt-winters.md HW-28.
     fn first_run_fails_in_bounds(&self) -> bool {
         if self.pending.is_some() {
@@ -1416,10 +1421,10 @@ impl Command<'_> {
     // Compatibility: archive 0's consolidation function is checked before
     // a pending DS type error, the other archives' after it. Archives
     // before the first unknown function change their CDP state for the
-    // run, except that a run of one or two PDPs leaves one-PDP-per-row
-    // archives alone; no row or current row is written.
+    // run, including Holt-Winters Phase-1 updates; no row or current row
+    // is written.
     // Provenance: black-box; docs/compatibility/update.md UP-40, UP-41.
-    fn first_run_error(&mut self, run: &pdp::Run) -> Option<String> {
+    fn first_run_error(&mut self, run: &pdp::Run) -> Option<Vec<u8>> {
         if let Some(unknown) = &self.unknown_cf
             && unknown.archive == 0
         {
@@ -1429,29 +1434,40 @@ impl Command<'_> {
             return Some(message);
         }
         let unknown = self.unknown_cf.as_ref()?;
-        if !unknown.holt_winters {
-            let mut discarded = RowQueue::default();
-            let archives = &mut self.info.archives[..unknown.archive];
-            for (index, (archive, &kind)) in
-                archives.iter_mut().zip(&self.archive_kinds).enumerate()
-            {
-                if archive.pdp_per_row == 1 && run.len <= 2 {
-                    continue;
+        let mut discarded = RowQueue::default();
+        let archives = &mut self.info.archives[..unknown.archive];
+        for (index, (archive, &kind)) in archives.iter_mut().zip(&self.archive_kinds).enumerate() {
+            match kind {
+                ArchiveKind::Classic(_) => {
+                    if archive.pdp_per_row == 1 && run.len <= 2 {
+                        continue;
+                    }
+                    let current_row = archive.current_row;
+                    // Rows are not written, so none can lie past the end.
+                    let _ = consolidate_run(
+                        index,
+                        archive,
+                        kind,
+                        run,
+                        self.info.step,
+                        false,
+                        u64::MAX,
+                        &mut discarded,
+                        None,
+                    );
+                    archive.current_row = current_row;
                 }
-                let current_row = archive.current_row;
-                // Rows are not written, so none can lie past the end.
-                let _ = consolidate_run(
-                    index,
-                    archive,
-                    kind,
-                    run,
-                    self.info.step,
-                    false,
-                    u64::MAX,
-                    &mut discarded,
-                    None,
-                );
-                archive.current_row = current_row;
+                ArchiveKind::HoltWinters(role) => {
+                    holt_winters::update_cdp_before_unknown_cf(
+                        self.file,
+                        self.file_len,
+                        index,
+                        archive,
+                        role,
+                        run,
+                        self.info.step,
+                    );
+                }
             }
         }
         Some(unknown.message.clone())

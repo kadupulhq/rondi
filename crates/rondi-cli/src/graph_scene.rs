@@ -273,8 +273,9 @@ struct Builder<'a> {
     /// The room of the right axis (graph.md GR-61), 0 without one.
     right_axis_width: f64,
     items: Vec<Item>,
-    /// How many items were drawn when drawing stopped (SV-118).
-    halted_at: Option<usize>,
+    /// How many items were drawn when drawing stopped, and the message it
+    /// latched (SV-118, GR-24, GR-50, GR-54).
+    halted_at: Option<(usize, &'static str)>,
     /// With `--pango-markup`, the text the one layout shows: a text that
     /// does not parse as markup is drawn as this instead (SV-138).
     held: rondi::layout::markup::Held,
@@ -384,9 +385,10 @@ pub(crate) fn build(
     }
     builder.rules();
     let mut items = builder.items;
-    if let Some(drawn) = builder.halted_at {
+    let cairo_error = builder.halted_at.map(|(drawn, error)| {
         items.truncate(drawn);
-    }
+        error
+    });
     Scene {
         width,
         height,
@@ -394,9 +396,16 @@ pub(crate) fn build(
         gridfit: options.gridfit,
         clip: (plot.left, plot.top - 1.0, plot.right, plot.bottom + 1.0),
         items,
-        invalid_matrix: builder.halted_at.is_some(),
+        cairo_error,
         legend_boxes: builder.legend_boxes,
     }
+}
+
+/// Whether a non-empty dash list is rejected: any length is negative or
+/// NaN, or every length is zero (GR-24, GR-50, GR-54).
+fn is_invalid_dash(dashes: &[f64]) -> bool {
+    !dashes.is_empty()
+        && (dashes.iter().any(|&d| d.is_nan() || d < 0.0) || dashes.iter().all(|&d| d == 0.0))
 }
 
 fn polygon(points: &[(f64, f64)]) -> Path {
@@ -608,6 +617,10 @@ fn gradient_quads(outline: &[(f64, f64)], gradient: f64, zoom: f64) -> Vec<Quad>
 }
 
 impl Builder<'_> {
+    fn halt(&mut self, error: &'static str) {
+        self.halted_at.get_or_insert((self.items.len(), error));
+    }
+
     fn text_font(&self, face: &Face, size: f64, orientation: Orientation) -> Font {
         Font {
             face: face.clone(),
@@ -1014,6 +1027,14 @@ impl Builder<'_> {
     fn line(&mut self, index: usize, values: &[Option<f64>]) {
         let element = &self.im.elements[index];
         let Some(color) = element.color else { return };
+        // Compatibility: an invalid dash pattern on a coloured LINE stops
+        // drawing before the width or data check and reports Cairo's dash
+        // message once on standard error while exiting 0.
+        // Provenance: black-box; docs/compatibility/graph.md GR-50.
+        if is_invalid_dash(&element.dashes) {
+            self.halt("invalid value for a dash setting");
+            return;
+        }
         if element.line_width <= 0.0 {
             return;
         }
@@ -1185,8 +1206,16 @@ impl Builder<'_> {
         for tick in ticks {
             self.stroke(tick, width, color);
         }
+        let dashes = self.grid_dash();
+        // Compatibility: an invalid `--grid-dash` stops drawing after the
+        // first grid line's two outer ticks and reports Cairo's dash message.
+        // Provenance: black-box; docs/compatibility/graph.md GR-24.
+        if is_invalid_dash(&dashes) {
+            self.halt("invalid value for a dash setting");
+            return;
+        }
         let mut pen = Pen::thin(width, color);
-        pen.dashes = self.grid_dash();
+        pen.dashes = dashes;
         self.items.push(Item::Stroke {
             path: dashed,
             pen,
@@ -1480,7 +1509,7 @@ impl Builder<'_> {
         // command reports an invalid matrix and succeeds.
         // Provenance: black-box; docs/compatibility/graph-svg.md SV-118.
         if !degrees.is_finite() {
-            self.halted_at.get_or_insert(self.items.len());
+            self.halt("invalid matrix (not invertible)");
             return;
         }
         let size = self.sizes.unit;
@@ -2036,6 +2065,14 @@ impl Builder<'_> {
                 _ => continue,
             };
             let mut pen = Pen::thin(1.0, Rgba::from_bytes(color));
+            // Compatibility: an invalid dash pattern on an in-range coloured
+            // HRULE or VRULE stops drawing there and reports Cairo's dash
+            // message once on standard error.
+            // Provenance: black-box; docs/compatibility/graph.md GR-54.
+            if is_invalid_dash(&element.dashes) {
+                self.halt("invalid value for a dash setting");
+                continue;
+            }
             pen.dashes = element.dashes.clone();
             pen.dash_offset = element.dash_offset;
             self.items.push(Item::Stroke {

@@ -252,8 +252,9 @@ pub(crate) struct Scene {
     /// The rectangle data elements are clipped to, unzoomed (SV-13).
     pub(crate) clip: (f64, f64, f64, f64),
     pub(crate) items: Vec<Item>,
-    /// Drawing stopped at a text turned by a non-finite angle (SV-118).
-    pub(crate) invalid_matrix: bool,
+    /// The first drawing error that stopped the scene (SV-118, GR-24,
+    /// GR-50, GR-54).
+    pub(crate) cairo_error: Option<&'static str>,
     /// Width and height of each legend text as it was drawn, in the order
     /// of the frame's legend (SV-138).
     pub(crate) legend_boxes: Vec<(f64, f64)>,

@@ -1,5 +1,6 @@
 /// C library conversions RRDtool's command parsers call, either through
 /// libc itself or as Rust implementations that match RRDtool 1.11.0.
+#[cfg_attr(not(test), warn(clippy::undocumented_unsafe_blocks))]
 mod cparse;
 /// The data export documents of `xport` and `graph --imgformat`, written
 /// from docs/compatibility/graph.md.
@@ -8,6 +9,7 @@ mod export_document;
 mod fetch_format;
 /// The `rrdtool` front end: command selection, option scanning, error
 /// reporting, pipe mode and the single-command programs.
+#[cfg_attr(not(test), warn(clippy::undocumented_unsafe_blocks))]
 mod frontend;
 /// The command lines of `graph`, `graphv` and `xport`, written from
 /// docs/compatibility/graph.md. Options that only change pixels are
@@ -20,6 +22,7 @@ mod graph_daemon;
 /// built-in bitmap face.
 mod graph_glyphs;
 /// The automatic grid of time graphs, from docs/compatibility/graph-svg.md.
+#[cfg_attr(not(test), warn(clippy::undocumented_unsafe_blocks))]
 mod graph_grid;
 /// What `graph` and `graphv` print once a graph is done, written from
 /// docs/compatibility/graph.md.
@@ -213,48 +216,12 @@ fn lossy_args(skip: usize) -> Vec<String> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if invoked_name() == "rrdcached" {
+    let invoked_as = invoked_name();
+    if invoked_as == "rrdcached" {
         // rrdcached binds its sockets and drops privileges before any runtime
         // thread exists, so it starts its own runtime afterwards.
         return rrdcached::rrdcached_mode(&lossy_args(1));
     }
-    let native = !matches!(
-        invoked_name().as_str(),
-        "rrdtool" | "rrdupdate" | "rrdcreate" | "rrdinfo" | "rrdtool-proxy" | "rrdproxy"
-    );
-    let parsed_native = native.then(parse_native_args);
-    let (args, native_locale) = match parsed_native {
-        Some((args, locale)) => (Some(args), locale),
-        None => (None, rondi::Locale::En),
-    };
-    let prepared = match args.as_ref() {
-        Some(args) if args.socket.is_none() => match &args.command {
-            Command::Server {
-                listen,
-                queue_capacity,
-            } => Some(rondi_server::prepare_server(rondi_server::ServerConfig {
-                root: args.root.clone(),
-                socket: listen.clone(),
-                queue_capacity: *queue_capacity,
-                store: StoreOptions {
-                    max_rows: args.max_rows,
-                    idempotency_window: std::time::Duration::from_secs(args.idempotency_window),
-                },
-            })?),
-            _ => None,
-        },
-        _ => None,
-    };
-    async_main(args, native_locale, prepared)
-}
-
-#[tokio::main]
-async fn async_main(
-    parsed: Option<Args>,
-    native_locale: rondi::Locale,
-    prepared: Option<rondi_server::PreparedServer>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let invoked_as = invoked_name();
     if invoked_as == "rrdtool" {
         initialize_rrdtool_locale();
         // RRDtool passes argv bytes through. `graph`, `graphv` and `xport`
@@ -265,30 +232,34 @@ async fn async_main(
         std::process::exit(status);
     }
     if let Some(alias) = frontend::Alias::from_program(&invoked_as) {
-        let args = std::env::args_os()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        let status = frontend::run_alias(alias, &args);
+        let status = frontend::run_alias(alias, &std::env::args_os().collect::<Vec<_>>());
         let _ = std::io::stdout().flush();
         std::process::exit(status);
     }
     if invoked_as == "rrdtool-proxy" || invoked_as == "rrdproxy" {
         return rrdproxy_mode(&lossy_args(1));
     }
-    if let Some(prepared) = prepared {
-        return rondi_server::run(prepared).await;
-    }
-    let (args, locale) = match parsed {
-        Some(args) => (args, native_locale),
-        None => parse_native_args(),
-    };
+    let (args, locale) = parse_native_args();
     if let Some(socket) = args.socket {
-        return server_mode(socket, args.command, locale).await;
+        return run_async(server_mode(socket, args.command, locale));
     }
     let options = StoreOptions {
         max_rows: args.max_rows,
         idempotency_window: std::time::Duration::from_secs(args.idempotency_window),
     };
+    if let Command::Server {
+        listen,
+        queue_capacity,
+    } = args.command
+    {
+        let prepared = rondi_server::prepare_server(rondi_server::ServerConfig {
+            root: args.root,
+            socket: listen,
+            queue_capacity,
+            store: options,
+        })?;
+        return run_async(rondi_server::run(prepared));
+    }
     let store = Store::open_with(&args.root, options)?;
     let cat = i18n::catalog(locale);
     match args.command {
@@ -332,6 +303,16 @@ async fn async_main(
     Ok(())
 }
 
+fn run_async<F>(future: F) -> Result<(), Box<dyn std::error::Error>>
+where
+    F: std::future::Future<Output = Result<(), Box<dyn std::error::Error>>>,
+{
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(future)
+}
+
 #[cfg(unix)]
 fn initialize_rrdtool_locale() {
     // The upstream rrdtool executable calls setlocale(LC_ALL, "") before
@@ -340,6 +321,8 @@ fn initialize_rrdtool_locale() {
     // fall back to loading each installed category individually so numeric
     // and ctype behavior still follow installed host locales while pure-Rust
     // LC_TIME handles uninstalled time locales.
+    // SAFETY: called once on the main thread before any worker threads exist,
+    // and `c""` is a static NUL-terminated string.
     unsafe {
         if libc::setlocale(libc::LC_ALL, c"".as_ptr()).is_null() {
             for category in [
@@ -414,28 +397,34 @@ fn print_rrdtool_help(topic: &str) {
     }
 }
 
-fn rrdtool_create(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+fn rrdtool_create(args: &[ArgText]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help("create");
         return Ok(());
     }
+    let words = parse_words(args);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs() as i64;
-    let (mut request, mut positional) = parse_create_options(args, now)?;
+    let (mut request, mut positional) = parse_create_options(&words, now)?;
     if positional.is_empty() {
         return Err("need name of an rrd file to create".into());
     }
-    let filename = positional.remove(0);
+    let filename_piece = positional.remove(0);
+    let filename_arg = ArgText::from_pieces(filename_piece);
+    let definitions: Vec<String> = positional
+        .into_iter()
+        .map(|word| ArgText::from_pieces(word).drawn().into_owned())
+        .collect();
     // Compatibility: a daemon that cannot be reached is ignored and the
     // file is created here (create.md CR-73).
     // Provenance: black-box compatibility test.
     if let Some(address) = daemon_address(request.daemon_address.take())
         && let DaemonReply::Answered(()) = daemon_reply(create_through_daemon(
             &address,
-            &filename,
+            &filename_arg.drawn(),
             &request,
-            &positional,
+            &definitions,
         ))?
     {
         return Ok(());
@@ -447,7 +436,13 @@ fn rrdtool_create(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         template: request.template_file.as_deref(),
         sources: &request.source_files,
     };
-    rondi::create_rrd(&filename, &options, &positional)?;
+    rondi::create_rrd_with_open(
+        filename_arg.to_path(),
+        &options,
+        &definitions,
+        &mut |name| std::fs::File::open(ArgText::from_pieces(name.to_owned()).to_path()),
+    )
+    .map_err(|error| named_rrd_error(error, &filename_arg.to_bytes()))?;
     Ok(())
 }
 
@@ -476,10 +471,16 @@ fn create_through_daemon(
         fields.push("-O".to_owned());
     }
     for source in &request.source_files {
-        fields.extend(["-r".to_owned(), source.clone()]);
+        fields.extend([
+            "-r".to_owned(),
+            ArgText::from_pieces(source.clone()).drawn().into_owned(),
+        ]);
     }
     if let Some(template) = &request.template_file {
-        fields.extend(["-t".to_owned(), template.clone()]);
+        fields.extend([
+            "-t".to_owned(),
+            ArgText::from_pieces(template.clone()).drawn().into_owned(),
+        ]);
     }
     fields.extend_from_slice(definitions);
     let command = fields
@@ -529,7 +530,9 @@ fn parse_create_options(
         let found = found?;
         let value = found.text().to_owned();
         match found.key {
-            'd' => request.daemon_address = Some(value),
+            'd' => {
+                request.daemon_address = Some(ArgText::from_pieces(value).drawn().into_owned());
+            }
             'b' => {
                 request.start = parse_create_start(&value, now)?;
                 request.start_was_set = true;
@@ -567,7 +570,8 @@ fn parse_create_start(value: &str, now: i64) -> Result<i64, Box<dyn std::error::
 }
 
 fn check_create_source_file(value: &str) -> Result<(), Box<dyn std::error::Error>> {
-    match std::fs::metadata(value) {
+    let path = ArgText::from_pieces(value.to_owned()).to_path();
+    match std::fs::metadata(&path) {
         Err(error) => {
             let errno = error.raw_os_error().unwrap_or(libc::EIO);
             Err(format!(
@@ -581,11 +585,12 @@ fn check_create_source_file(value: &str) -> Result<(), Box<dyn std::error::Error
     }
 }
 
-fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+fn rrdtool_fetch(args: &[ArgText]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help("fetch");
         return Ok(());
     }
+    let words = parse_words(args);
     const LONGOPTS: &[OptionSpec<char>] = &[
         OptionSpec::value("resolution", Some('r'), 'r'),
         OptionSpec::value("start", Some('s'), 's'),
@@ -601,7 +606,7 @@ fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let mut resolution = 1_u64;
     let mut align_start = false;
     let mut daemon = None::<String>;
-    let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
+    let mut options = OptionScanner::new(words.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let found = found?;
         match found.key {
@@ -615,7 +620,13 @@ fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             }
             'a' => align_start = true,
             'r' => resolution = parse_rrd_resolution(found.text())?,
-            'd' => daemon = Some(found.text().to_owned()),
+            'd' => {
+                daemon = Some(
+                    ArgText::from_pieces(found.text().to_owned())
+                        .drawn()
+                        .into_owned(),
+                )
+            }
             _ => {}
         }
     }
@@ -636,7 +647,7 @@ fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let [filename, cf, ..] = options.operands() else {
         return Err("Usage: rrdtool fetch <file> <CF> [options]".into());
     };
-    let filename = PathBuf::from(filename);
+    let filename_arg = ArgText::from_pieces(filename.clone());
     if !matches!(
         cf.as_str(),
         "AVERAGE"
@@ -655,7 +666,7 @@ fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut unreachable = None;
     if let Some(address) = daemon_address(daemon) {
-        let escaped = escape_rrdcached_field(&filename.to_string_lossy());
+        let escaped = escape_rrdcached_field(&filename_arg.drawn());
         let command = format!("FETCH {escaped} {cf} {start} {end}");
         match daemon_reply(send_rrdcached_multiline_bytes(&address, &command))? {
             DaemonReply::Answered(reply) => {
@@ -667,13 +678,13 @@ fn rrdtool_fetch(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     after_fallback(
         unreachable,
-        fetch_local(&filename, cf, start, end, resolution),
+        fetch_local(&filename_arg, cf, start, end, resolution),
     )
 }
 
 /// Prints the rows `fetch` reads from the file itself.
 fn fetch_local(
-    filename: &Path,
+    filename: &ArgText,
     cf: &str,
     start: i64,
     end: i64,
@@ -681,7 +692,8 @@ fn fetch_local(
 ) -> Result<(), Box<dyn std::error::Error>> {
     // RRDtool allocates the whole range; streaming keeps memory bounded
     // by the archive while printing the same rows.
-    let fetch = fetch_rrd_rows(filename, cf, start, end, resolution)?;
+    let fetch = fetch_rrd_rows(filename.to_path(), cf, start, end, resolution)
+        .map_err(|error| named_rrd_error(error, &filename.to_bytes()))?;
     // Fetch checks the consolidation function name of every RRA while it looks for a
     // match and keeps going past a name it rejects, so the data prints
     // and rrdtool still exits with that error.
@@ -772,6 +784,63 @@ fn ensure_rrd_file_exists(filename: &std::path::Path) -> Result<(), Box<dyn std:
     Ok(())
 }
 
+fn ensure_rrd_arg_exists(filename: &ArgText) -> Result<(), Box<dyn std::error::Error>> {
+    let path = filename.to_path();
+    if let Err(error) = std::fs::metadata(&path) {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            let raw = filename.to_bytes();
+            return Err(RawMessage(
+                [
+                    b"opening '".as_slice(),
+                    &raw,
+                    b"': No such file or directory",
+                ]
+                .concat(),
+            )
+            .into());
+        }
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+/// Restores raw filename bytes in a `StoreError` formatted through
+/// `Path::display`, decodes any `ArgText` pieces embedded in the error text,
+/// and passes raw-byte RRD errors straight through.
+fn named_rrd_error(error: rondi::StoreError, raw_name: &[u8]) -> Box<dyn std::error::Error> {
+    match error {
+        rondi::StoreError::RrdBytes(bytes) | rondi::StoreError::RrdExpressionBytes(bytes) => {
+            RawMessage(bytes).into()
+        }
+        error => {
+            let raw_text = error.to_string();
+            let decoded = ArgText::from_pieces(raw_text.clone())
+                .to_bytes()
+                .into_owned();
+            if std::str::from_utf8(raw_name).is_ok() && decoded == raw_text.as_bytes() {
+                return error.into();
+            }
+            if std::str::from_utf8(raw_name).is_ok() {
+                return RawMessage(decoded).into();
+            }
+            let shown = String::from_utf8_lossy(raw_name);
+            let needle = shown.as_bytes();
+            let mut out = Vec::with_capacity(decoded.len());
+            let mut i = 0;
+            while i < decoded.len() {
+                if !needle.is_empty() && decoded[i..].starts_with(needle) {
+                    out.extend_from_slice(raw_name);
+                    i += needle.len();
+                } else {
+                    out.push(decoded[i]);
+                    i += 1;
+                }
+            }
+            RawMessage(out).into()
+        }
+    }
+}
+
 /// A daemon's `FETCH` reply.
 struct DaemonFetch {
     /// The data source names, as the daemon sent them.
@@ -832,9 +901,8 @@ fn parse_rrdcached_fetch(response: &[u8]) -> Result<DaemonFetch, Box<dyn std::er
         let values = values
             .split_whitespace()
             .map(|value| {
-                // RRDtool uses its number parser, whose NaN conversion
-                // differs from Rust's parser. Reuse the existing C port and
-                // retain the converted value for printf-compatible output.
+                // RRDtool's number parser handles platform NaN sign bits
+                // differently from Rust's standard float parser (numbers.md NM-1).
                 rondi::parse_rrd_number(value)
                     .map(Some)
                     .ok_or("invalid rrdcached FETCH value")
@@ -851,6 +919,7 @@ fn parse_rrdcached_fetch(response: &[u8]) -> Result<DaemonFetch, Box<dyn std::er
     Ok(DaemonFetch { names, rows })
 }
 
+#[cfg(test)]
 #[test]
 fn daemon_fetch_uses_rrd_numeric_conversion() {
     let reply = "FlushVersion: 1\nStart: 1000000000\nEnd: 1000000010\nStep: 10\nDSCount: 4\nDSName: a b c d\n1000000010: nan -nan inf -inf\n";
@@ -870,6 +939,7 @@ fn daemon_fetch_uses_rrd_numeric_conversion() {
     assert_eq!(values[3], Some(f64::NEG_INFINITY));
 }
 
+#[cfg(test)]
 #[test]
 fn daemon_fetch_keeps_name_bytes() {
     let reply = b"FlushVersion: 1\nStart: 0\nEnd: 10\nStep: 10\nDSCount: 2\nDSName: \xff\xfe\ta\xc2\xa0\x0b\xc3\r\n10: 1 2\n";
@@ -1133,12 +1203,13 @@ fn graph_image_output(
     let scene = graph_scene::build(im, options, &layout, &frame, &range);
     let boxes = (svg || unparsed).then_some(scene.legend_boxes.as_slice());
     report_legends(&frame, boxes, &mut output.report);
-    if scene.invalid_matrix {
+    if let Some(error) = scene.cairo_error {
         // Compatibility: reported once, and the command still succeeds; the
-        // image holds what was drawn before the label.
-        // Provenance: black-box; docs/compatibility/graph-svg.md SV-118 and
-        // docs/compatibility/graph-png.md PN-4.
-        eprintln!("OOPS: Cairo has issues it can't even die: invalid matrix (not invertible)");
+        // image holds what was drawn before the error.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-118,
+        // docs/compatibility/graph-png.md PN-4, and
+        // docs/compatibility/graph.md GR-24, GR-50, GR-54.
+        eprintln!("OOPS: Cairo has issues it can't even die: {error}");
     }
     if svg {
         save_graph_svg(graph_svg::write_document(&scene), output);
@@ -2087,20 +2158,21 @@ fn format_imginfo(
     Ok(ArgText::from_bytes(&output))
 }
 
-fn rrdtool_update(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+fn rrdtool_update(args: &[ArgText]) -> Result<(), Box<dyn std::error::Error>> {
     rrdtool_update_impl(args, false)
 }
 
-fn rrdtool_updatev(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+fn rrdtool_updatev(args: &[ArgText]) -> Result<(), Box<dyn std::error::Error>> {
     rrdtool_update_impl(args, true)
 }
 
-fn rrdtool_update_impl(args: &[String], verbose: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn rrdtool_update_impl(args: &[ArgText], verbose: bool) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help(if verbose { "updatev" } else { "update" });
         return Ok(());
     }
-    // RRDtool (updatev) and :679 (update).
+    let words = parse_words(args);
+    // Option tables for update and updatev (cli.md CLI-26).
     const UPDATE_LONGOPTS: &[OptionSpec<char>] = &[
         OptionSpec::value("template", Some('t'), 't'),
         OptionSpec::value("daemon", Some('d'), 'd'),
@@ -2117,15 +2189,22 @@ fn rrdtool_update_impl(args: &[String], verbose: bool) -> Result<(), Box<dyn std
     } else {
         UPDATE_LONGOPTS
     };
-    let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), table);
+    let mut options = OptionScanner::new(words.get(1..).unwrap_or_default(), table);
     let mut parsed = parse_update_options(&mut options)?;
-    let [filename_text, samples @ ..] = options.operands() else {
+    let [filename_piece, raw_samples @ ..] = options.operands() else {
         return Err("Not enough arguments".into());
     };
-    if samples.is_empty() {
+    if raw_samples.is_empty() {
         return Err("Not enough arguments".into());
     }
-    let filename = PathBuf::from(filename_text);
+    let filename_arg = ArgText::from_pieces(filename_piece.clone());
+    let filename = filename_arg.to_path();
+    // Samples are decoded to drawn text so `pdp_prep.last_ds` never stores
+    // internal ArgText private-use spellings on disk.
+    let samples: Vec<String> = raw_samples
+        .iter()
+        .map(|sample| ArgText::from_pieces(sample.clone()).drawn().into_owned())
+        .collect();
     let daemon_address = parsed.daemon_address.take().or_else(|| {
         std::env::var("RRDCACHED_ADDRESS")
             .ok()
@@ -2139,8 +2218,8 @@ fn rrdtool_update_impl(args: &[String], verbose: bool) -> Result<(), Box<dyn std
     let daemon_address = if verbose { None } else { daemon_address };
     let target = UpdateTarget {
         filename: &filename,
-        filename_text,
-        samples,
+        filename_arg: &filename_arg,
+        samples: &samples,
     };
     // Local RRD writes use RRDtool's per-file fcntl lock in the library, which
     // tries once unless $RRD_LOCKING says otherwise. A directory-wide Rondi
@@ -2161,7 +2240,7 @@ struct UpdateOptions {
 /// The RRD file an update names and the samples to write to it.
 struct UpdateTarget<'a> {
     filename: &'a Path,
-    filename_text: &'a str,
+    filename_arg: &'a ArgText,
     samples: &'a [String],
 }
 
@@ -2182,12 +2261,18 @@ fn parse_update_options(
                     found
                         .text()
                         .split(':')
-                        .map(str::to_owned)
+                        .map(|part| ArgText::from_pieces(part.to_owned()).drawn().into_owned())
                         .collect::<Vec<_>>(),
                 );
             }
             's' => parsed.skip_past_updates = true,
-            'd' => parsed.daemon_address = Some(found.text().to_owned()),
+            'd' => {
+                parsed.daemon_address = Some(
+                    ArgText::from_pieces(found.text().to_owned())
+                        .drawn()
+                        .into_owned(),
+                );
+            }
             'L' => {
                 if !rondi::is_rrd_locking_mode(found.text()) {
                     return Err(format!("unsupported locking mode '{}'\n", found.text()).into());
@@ -2206,7 +2291,7 @@ fn update_local_rrd(
     verbose: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let filename = target.filename;
-    if let Err(error) = ensure_rrd_file_exists(filename) {
+    if let Err(error) = ensure_rrd_arg_exists(target.filename_arg) {
         // RRDtool prints the return value before it opens the
         // file, so the open failure still prints it.
         if verbose {
@@ -2229,7 +2314,7 @@ fn update_local_rrd(
                 parsed.skip_past_updates,
             )
         })
-        .map_err(|error| rrd_update_error(filename, error));
+        .map_err(|error| rrd_update_error(target.filename_arg, error));
     }
     let (summaries, result) = rondi::with_rrd_locking(&parsed.locking, || {
         update_rrd_text(
@@ -2240,23 +2325,28 @@ fn update_local_rrd(
         )
     });
     // RRDtool's update reports the rows written before a failure too.
-    println!("return_value = {}", if result.is_ok() { 0 } else { -1 });
-    let names = inspect_rrd(target.filename_text)
+    let mut out = Vec::new();
+    writeln!(
+        out,
+        "return_value = {}",
+        if result.is_ok() { 0 } else { -1 }
+    )?;
+    let names = inspect_rrd(filename)
         .map(|info| info.data_sources)
         .unwrap_or_default();
     for summary in summaries {
         for (source, value) in names.iter().zip(summary.values) {
-            println!(
-                "[{}]RRA[{}][{}]DS[{}] = {}",
-                summary.timestamp,
-                summary.consolidation,
-                summary.pdp_per_row,
-                source.name,
-                format_rrd_scientific(value)
-            );
+            write!(
+                out,
+                "[{}]RRA[{}][{}]DS[",
+                summary.timestamp, summary.consolidation, summary.pdp_per_row
+            )?;
+            out.extend_from_slice(&source.raw_name);
+            writeln!(out, "] = {}", format_rrd_scientific(value))?;
         }
     }
-    result.map_err(|error| rrd_update_error(filename, error))
+    std::io::stdout().write_all(&out)?;
+    result.map_err(|error| rrd_update_error(target.filename_arg, error))
 }
 
 fn update_through_daemon(
@@ -2264,7 +2354,7 @@ fn update_through_daemon(
     template: Option<&[String]>,
     address: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let source_names = template_source_indices(template, target.filename_text)?;
+    let source_names = template_source_indices(template, target.filename_arg)?;
     let mut daemon_samples = Vec::new();
     for sample in target.samples {
         daemon_samples.push(daemon_update_sample(
@@ -2277,7 +2367,7 @@ fn update_through_daemon(
     if !daemon_samples.is_empty() {
         #[cfg(unix)]
         {
-            let stream = connect_rrdcached(address)?;
+            let stream = connect_rrdcached(address).map_err(unwrap_connect_raw)?;
             let path = rrdcached_client_path(address, &target.filename.to_string_lossy())?;
             send_rrdcached_update_on_stream(stream, address, Path::new(&path), &daemon_samples)?;
         }
@@ -2296,12 +2386,12 @@ struct TemplateSources {
 
 fn template_source_indices(
     template: Option<&[String]>,
-    filename_text: &str,
+    filename_arg: &ArgText,
 ) -> Result<Option<TemplateSources>, Box<dyn std::error::Error>> {
     let Some(template) = template else {
         return Ok(None);
     };
-    let info = inspect_rrd(filename_text)?;
+    let info = inspect_rrd_arg(filename_arg)?;
     let mut indices = Vec::with_capacity(template.len());
     for name in template {
         indices.push(
@@ -2403,7 +2493,7 @@ fn daemon_numeric_value(
     if let Some(parsed) = parse_rrd_update_value(value) {
         return Ok(parsed);
     }
-    let data_sources = inspect_rrd(target.filename_text)
+    let data_sources = inspect_rrd(target.filename)
         .map(|info| info.data_sources)
         .unwrap_or_default();
     let source_index = template
@@ -2465,20 +2555,23 @@ fn expand_template_values(
 }
 
 /// RRDtool prefixes per-sample update failures with the file name.
-fn rrd_update_error(filename: &Path, error: rondi::StoreError) -> Box<dyn std::error::Error> {
+fn rrd_update_error(filename: &ArgText, error: rondi::StoreError) -> Box<dyn std::error::Error> {
+    let raw_name = filename.to_bytes();
     match error {
         rondi::StoreError::RrdTimestamp(message) | rondi::StoreError::RrdExpression(message) => {
-            format!("{}: {message}", filename.display()).into()
+            RawMessage([&*raw_name, b": ", message.as_bytes()].concat()).into()
         }
-        error => error.into(),
+        rondi::StoreError::RrdExpressionBytes(message) => {
+            RawMessage([&*raw_name, b": ", &message].concat()).into()
+        }
+        rondi::StoreError::RrdBytes(message) => RawMessage(message).into(),
+        error => named_rrd_error(error, &raw_name),
     }
 }
 
 fn rrdtool_flushcached(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!(
-            "RRDtool 1.11.0  Copyright by Tobias Oetiker <tobi@oetiker.ch>\n               Compiled \n\nUsage: rrdtool [options] command command_options\n* flushcached - flush cached data out to an RRD file\n\n\trrdtool flushcached filename.rrd\n\t\t[-d|--daemon <address>]\n\nRRDtool is distributed under the Terms of the GNU General\nPublic License Version 2. (www.gnu.org/copyleft/gpl.html)\n\nFor more information read the RRD manpages\n\n"
-        );
+        print_rrdtool_help("flushcached");
         return Ok(());
     }
     const LONGOPTS: &[OptionSpec<char>] = &[OptionSpec::value("daemon", Some('d'), 'd')];
@@ -2663,26 +2756,32 @@ fn format_rrd_scientific(value: f64) -> String {
     )
 }
 
-fn rrdtool_last(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+fn rrdtool_last(args: &[ArgText]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
-        print!("{}", rrdtool_last_help());
+        print_rrdtool_help("last");
         return Ok(());
     }
+    let words = parse_words(args);
     const LONGOPTS: &[OptionSpec<char>] = &[OptionSpec::value("daemon", Some('d'), 'd')];
     let mut daemon = None::<String>;
-    let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
+    let mut options = OptionScanner::new(words.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let found = found?;
         if found.key == 'd' {
-            daemon = Some(found.text().to_owned());
+            daemon = Some(
+                ArgText::from_pieces(found.text().to_owned())
+                    .drawn()
+                    .into_owned(),
+            );
         }
     }
     let [filename] = options.operands() else {
-        return Err(format!("Usage: rrdtool {} [--daemon|-d <addr>] <file>", args[0]).into());
+        return Err(format!("Usage: rrdtool {} [--daemon|-d <addr>] <file>", words[0]).into());
     };
+    let filename_arg = ArgText::from_pieces(filename.clone());
     let mut unreachable = None;
     if let Some(address) = daemon_address(daemon) {
-        let command = format!("last {}", escape_rrdcached_field(filename));
+        let command = format!("last {}", escape_rrdcached_field(&filename_arg.drawn()));
         match daemon_reply(rrdcached_time_value(&address, &command))? {
             DaemonReply::Answered(timestamp) => {
                 println!("{timestamp}");
@@ -2691,45 +2790,47 @@ fn rrdtool_last(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             DaemonReply::Unreachable(message) => unreachable = Some(message),
         }
     }
-    let local = inspect_rrd(filename).map(|info| println!("{}", info.last_update));
+    let local = inspect_rrd_arg(&filename_arg).map(|info| println!("{}", info.last_update));
     after_fallback(unreachable, local)
 }
 
-fn rrdtool_last_help() -> &'static str {
-    "RRDtool 1.11.0  Copyright by Tobias Oetiker <tobi@oetiker.ch>\n               Compiled \n\nUsage: rrdtool [options] command command_options\n* last - show last update time for RRD\n\n\trrdtool last filename.rrd\n\t\t[--daemon|-d address]\n\nRRDtool is distributed under the Terms of the GNU General\nPublic License Version 2. (www.gnu.org/copyleft/gpl.html)\n\nFor more information read the RRD manpages\n\n"
-}
-
-fn rrdtool_lastupdate(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+fn rrdtool_lastupdate(args: &[ArgText]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help("lastupdate");
         return Ok(());
     }
+    let words = parse_words(args);
     const LONGOPTS: &[OptionSpec<char>] = &[OptionSpec::value("daemon", Some('d'), 'd')];
     let mut daemon = None::<String>;
-    let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
+    let mut options = OptionScanner::new(words.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let found = found?;
         if found.key == 'd' {
-            daemon = Some(found.text().to_owned());
+            daemon = Some(
+                ArgText::from_pieces(found.text().to_owned())
+                    .drawn()
+                    .into_owned(),
+            );
         }
     }
     let [filename] = options.operands() else {
-        return Err(format!("Usage: rrdtool {} [--daemon|-d <addr>] <file>", args[0]).into());
+        return Err(format!("Usage: rrdtool {} [--daemon|-d <addr>] <file>", words[0]).into());
     };
+    let filename_arg = ArgText::from_pieces(filename.clone());
     let mut unreachable = None;
     if let Some(address) = daemon_address(daemon)
         && let DaemonReply::Unreachable(message) =
-            daemon_reply(send_rrdcached_flush(&address, filename))?
+            daemon_reply(send_rrdcached_flush(&address, &filename_arg.drawn()))?
     {
         unreachable = Some(message);
     }
-    after_fallback(unreachable, print_lastupdate(filename))
+    after_fallback(unreachable, print_lastupdate(&filename_arg))
 }
 
 /// Prints the `lastupdate` lines of a file.
-fn print_lastupdate(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
-    ensure_rrd_file_exists(std::path::Path::new(filename))?;
-    let info = inspect_rrd(filename)?;
+fn print_lastupdate(filename: &ArgText) -> Result<(), Box<dyn std::error::Error>> {
+    ensure_rrd_arg_exists(filename)?;
+    let info = inspect_rrd_arg(filename)?;
     // RRDtool prints the names and last_ds text with %s, byte for byte.
     let mut out = Vec::new();
     for source in &info.data_sources {
@@ -2746,18 +2847,19 @@ fn print_lastupdate(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn rrdtool_first(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+fn rrdtool_first(args: &[ArgText]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help("first");
         return Ok(());
     }
+    let words = parse_words(args);
     const LONGOPTS: &[OptionSpec<char>] = &[
         OptionSpec::value("rraindex", None, 'i'),
         OptionSpec::value("daemon", Some('d'), 'd'),
     ];
     let mut archive_index = 0_i32;
     let mut daemon = None::<String>;
-    let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
+    let mut options = OptionScanner::new(words.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let found = found?;
         match found.key {
@@ -2768,20 +2870,30 @@ fn rrdtool_first(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                     return Err("invalid rraindex number".into());
                 }
             }
-            'd' => daemon = Some(found.text().to_owned()),
+            'd' => {
+                daemon = Some(
+                    ArgText::from_pieces(found.text().to_owned())
+                        .drawn()
+                        .into_owned(),
+                );
+            }
             _ => {}
         }
     }
     let Some(filename) = options.operands().first() else {
         return Err(format!(
             "usage rrdtool {} [--rraindex number] [--daemon|-d <addr>] file.rrd",
-            args[0]
+            words[0]
         )
         .into());
     };
+    let filename_arg = ArgText::from_pieces(filename.clone());
     let mut unreachable = None;
     if let Some(address) = daemon_address(daemon) {
-        let command = format!("first {} {archive_index}", escape_rrdcached_field(filename));
+        let command = format!(
+            "first {} {archive_index}",
+            escape_rrdcached_field(&filename_arg.drawn())
+        );
         match daemon_reply(rrdcached_time_value(&address, &command))? {
             DaemonReply::Answered(timestamp) => {
                 println!("{timestamp}");
@@ -2790,28 +2902,35 @@ fn rrdtool_first(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             DaemonReply::Unreachable(message) => unreachable = Some(message),
         }
     }
-    let local = first_rrd_time(filename, archive_index as usize)
+    let local = first_rrd_time(filename_arg.to_path(), archive_index as usize)
         .map(|time| println!("{time}"))
-        .map_err(Into::into);
+        .map_err(|error| named_rrd_error(error, &filename_arg.to_bytes()));
     after_fallback(unreachable, local)
 }
 
-fn rrdtool_info(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+fn rrdtool_info(args: &[ArgText]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help("info");
         return Ok(());
     }
+    let words = parse_words(args);
     const LONGOPTS: &[OptionSpec<char>] = &[
         OptionSpec::value("daemon", Some('d'), 'd'),
         OptionSpec::flag("noflush", Some('F'), 'F'),
     ];
     let mut daemon = None::<String>;
     let mut noflush = false;
-    let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
+    let mut options = OptionScanner::new(words.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let found = found?;
         match found.key {
-            'd' => daemon = Some(found.text().to_owned()),
+            'd' => {
+                daemon = Some(
+                    ArgText::from_pieces(found.text().to_owned())
+                        .drawn()
+                        .into_owned(),
+                );
+            }
             'F' => noflush = true,
             _ => {}
         }
@@ -2819,22 +2938,24 @@ fn rrdtool_info(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let [filename] = options.operands() else {
         return Err(format!(
             "Usage: rrdtool {} [--daemon |-d <addr> [--noflush|-F]] <file>",
-            args[0]
+            words[0]
         )
         .into());
     };
+    let filename_arg = ArgText::from_pieces(filename.clone());
     let mut unreachable = None;
     if let Some(address) = daemon_address(daemon) {
         // Compatibility: the daemon flushes the file unless --noflush is
         // given and then answers INFO, whose fields are printed.
         // Provenance: black-box compatibility test (cli.md CLI-83).
+        let drawn = filename_arg.drawn();
         let flushed = if noflush {
             Ok(())
         } else {
-            send_rrdcached_flush(&address, filename)
+            send_rrdcached_flush(&address, &drawn)
         };
         let info = flushed.and_then(|()| {
-            let command = format!("info {}", escape_rrdcached_field(filename));
+            let command = format!("info {}", escape_rrdcached_field(&drawn));
             send_rrdcached_multiline_command(&address, &command)
         });
         match daemon_reply(info)? {
@@ -2842,7 +2963,7 @@ fn rrdtool_info(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             DaemonReply::Unreachable(message) => unreachable = Some(message),
         }
     }
-    after_fallback(unreachable, print_info(filename))
+    after_fallback(unreachable, print_info(&filename_arg))
 }
 
 /// Prints an INFO reply's `<key> <type> <value>` lines as `info` prints a
@@ -2913,9 +3034,9 @@ fn c_strtod(text: &str) -> f64 {
 }
 
 /// Prints the `info` listing of a file.
-fn print_info(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
-    ensure_rrd_file_exists(std::path::Path::new(filename))?;
-    let info = inspect_rrd(filename)?;
+fn print_info(filename: &ArgText) -> Result<(), Box<dyn std::error::Error>> {
+    ensure_rrd_arg_exists(filename)?;
+    let info = inspect_rrd_arg(filename)?;
     // info prints a DS or RRA whose name the type or consolidation function check
     // rejects through its default branch and reports the error afterwards.
     if info.archives.iter().any(|archive| {
@@ -2932,7 +3053,9 @@ fn print_info(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
     // Compatibility: floating point values use the numeric locale's decimal
     // separator. Provenance: black-box; docs/compatibility/cli.md CLI-49.
     let point = print_format::locale_decimal_point();
-    writeln!(out, "filename = \"{filename}\"")?;
+    out.extend_from_slice(b"filename = \"");
+    out.extend_from_slice(&filename.to_bytes());
+    out.extend_from_slice(b"\"\n");
     writeln!(out, "rrd_version = \"{}\"", info.version)?;
     writeln!(out, "step = {}", info.step)?;
     writeln!(out, "last_update = {}", info.last_update)?;
@@ -3026,11 +3149,12 @@ fn print_info(filename: &str) -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+fn rrdtool_dump(args: &[ArgText]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help("dump");
         return Ok(());
     }
+    let words = parse_words(args);
     const LONGOPTS: &[OptionSpec<char>] = &[
         OptionSpec::value("daemon", Some('d'), 'd'),
         OptionSpec::value("header", Some('h'), 'h'),
@@ -3038,17 +3162,23 @@ fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     ];
     let usage = format!(
         "usage rrdtool {} [--header|-h {{none,xsd,dtd}}]\n[--no-header|-n]\n[--daemon|-d address]\nfile.rrd [file.xml]",
-        args[0]
+        words[0]
     );
     let mut header = RrdDumpHeader::Dtd;
     let mut daemon = None::<String>;
-    let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
+    let mut options = OptionScanner::new(words.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let Ok(found) = found else {
             return Err(usage.into());
         };
         match found.key {
-            'd' => daemon = Some(found.text().to_owned()),
+            'd' => {
+                daemon = Some(
+                    ArgText::from_pieces(found.text().to_owned())
+                        .drawn()
+                        .into_owned(),
+                );
+            }
             'n' => header = RrdDumpHeader::None,
             // parse_opt_xmlheader returns -1 for other words, which
             // RRDtool's dump writes like "none".
@@ -3062,14 +3192,22 @@ fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(usage.into()),
         }
     }
-    let positional = options.operands().to_vec();
+    let positional: Vec<ArgText> = options
+        .operands()
+        .iter()
+        .map(|operand| ArgText::from_pieces(operand.clone()))
+        .collect();
     if !(1..=2).contains(&positional.len()) {
         return Err(usage.into());
     }
     let mut unreachable = None;
     if let Some(address) = daemon_address(daemon) {
-        let dumped = send_rrdcached_flush(&address, &positional[0])
-            .and_then(|()| dump_through_daemon(&address, &positional, header));
+        let drawn: Vec<String> = positional
+            .iter()
+            .map(|arg| arg.drawn().into_owned())
+            .collect();
+        let dumped = send_rrdcached_flush(&address, &drawn[0])
+            .and_then(|()| dump_through_daemon(&address, &drawn, &positional, header));
         match daemon_reply(dumped)? {
             DaemonReply::Answered(()) => return Ok(()),
             DaemonReply::Unreachable(message) => unreachable = Some(message),
@@ -3088,6 +3226,7 @@ fn rrdtool_dump(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 fn dump_through_daemon(
     address: &str,
     positional: &[String],
+    raw_positional: &[ArgText],
     header: RrdDumpHeader,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let word = match header {
@@ -3112,22 +3251,23 @@ fn dump_through_daemon(
         }
         return Err(format!("rrdc_dump: failed to dump: {first_text}").into());
     }
-    let Some(output) = positional.get(1) else {
+    let Some(output) = raw_positional.get(1) else {
         let mut out = std::io::BufWriter::new(std::io::stdout().lock());
         out.write_all(&first)?;
         std::io::copy(&mut reader, &mut out)?;
         out.flush()?;
         return Ok(());
     };
-    let Ok(file) = open_output(output) else {
+    let output_path = output.to_path();
+    let Ok(file) = open_output(&output_path) else {
         // As for a local dump, a failed open reports nothing (DU-13).
         return Ok(());
     };
     // Rondi policy (COMPATIBILITY_DEFECTS.md ID-004), as for a local dump.
-    if is_same_regular_file(std::path::Path::new(&positional[0]), &file) {
+    if is_same_regular_file(&raw_positional[0].to_path(), &file) {
         return Err(format!(
             "refusing to write the dump over its input '{}'",
-            positional[0]
+            raw_positional[0].parse_str()
         )
         .into());
     }
@@ -3150,15 +3290,17 @@ fn dump_through_daemon(
 
 /// Writes the dump of `positional[0]` to `positional[1]` or standard output.
 fn dump_file(
-    positional: &[String],
+    positional: &[ArgText],
     header: RrdDumpHeader,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let input = std::path::Path::new(&positional[0]);
-    let dump = if let Some(output) = positional.get(1) {
+    let input_arg = &positional[0];
+    let input = input_arg.to_path();
+    let dump = if let Some(output_arg) = positional.get(1) {
+        let output = output_arg.to_path();
         // Compatibility: the output file is opened and emptied before the
         // input is read, and removed again when the input cannot be read.
         // Provenance: black-box; dump.md DU-13.
-        let Ok(file) = open_output(output) else {
+        let Ok(file) = open_output(&output) else {
             // RRDtool's dump returns -1 from a failed fopen without setting
             // an error, so rrdtool reports nothing and exits 0.
             return Ok(());
@@ -3166,23 +3308,23 @@ fn dump_file(
         // Rondi policy: the dump is streamed from the input, so an output
         // that is the input file itself, under any name, is refused before
         // it is emptied (COMPATIBILITY_DEFECTS.md ID-004).
-        if is_same_regular_file(input, &file) {
+        if is_same_regular_file(&input, &file) {
             return Err(format!(
                 "refusing to write the dump over its input '{}'",
-                positional[0]
+                input_arg.parse_str()
             )
             .into());
         }
         let file =
             truncate_output(file).map_err(|error| format!("error writing output file: {error}"))?;
-        let mut dump = match open_dump_input(input) {
+        let mut dump = match open_dump_input(input_arg) {
             Ok(dump) => dump,
             Err(error) => {
                 // Rondi policy: a device such as /dev/null is never removed,
                 // even by root; a link to one is (COMPATIBILITY_DEFECTS.md
                 // ID-004).
-                if !names_device(std::path::Path::new(output)) {
-                    let _ = std::fs::remove_file(output);
+                if !names_device(&output) {
+                    let _ = std::fs::remove_file(&output);
                 }
                 return Err(error);
             }
@@ -3198,7 +3340,7 @@ fn dump_file(
         written?;
         dump
     } else {
-        let mut dump = open_dump_input(input)?;
+        let mut dump = open_dump_input(input_arg)?;
         let mut out = std::io::BufWriter::new(std::io::stdout().lock());
         dump.write_to(header, &mut out)?;
         dump
@@ -3212,9 +3354,10 @@ fn dump_file(
 }
 
 /// Opens and checks the input of `dump` (open.md).
-fn open_dump_input(input: &std::path::Path) -> Result<rondi::RrdDump, Box<dyn std::error::Error>> {
-    ensure_rrd_file_exists(input)?;
-    Ok(rondi::RrdDump::open_path(input)?)
+fn open_dump_input(input: &ArgText) -> Result<rondi::RrdDump, Box<dyn std::error::Error>> {
+    ensure_rrd_arg_exists(input)?;
+    rondi::RrdDump::open_path(input.to_path())
+        .map_err(|error| named_rrd_error(error, &input.to_bytes()))
 }
 
 /// Whether `path` itself, not what a symbolic link there points to, is a
@@ -3259,8 +3402,9 @@ fn rrdtool_restore(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         print_rrdtool_help("restore");
         return Ok(());
     }
-    // Upstream keeps both flags in file statics that
-    // nothing resets, so in pipe mode they stay set for later restores.
+    // Compatibility: `-r` and `-f` persist across later restore commands in a
+    // pipe-mode session.
+    // Provenance: black-box compatibility test (docs/compatibility/restore.md RS-7).
     static RANGE_CHECK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static FORCE_OVERWRITE: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
@@ -3291,9 +3435,9 @@ fn rrdtool_restore(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     let range_check = RANGE_CHECK.load(std::sync::atomic::Ordering::Relaxed);
     let force_overwrite = FORCE_OVERWRITE.load(std::sync::atomic::Ordering::Relaxed);
-    // Stdin ends at the first ctrl-Z and silences
-    // libxml2's error printing for the rest of the process, as
-    // xmlSetGenericErrorFunc does upstream.
+    // Compatibility: reading from stdin ends at the first Ctrl-Z and silences
+    // XML parser error lines for the rest of the process.
+    // Provenance: black-box compatibility test (docs/compatibility/restore.md RS-7, RS-9, RS-10).
     static XML_ERRORS_SILENCED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
     let xml = if positional[0] == "-" {
@@ -3621,11 +3765,12 @@ fn rrdtool_resize(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn rrdtool_list(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+fn rrdtool_list(args: &[ArgText]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 {
         print_rrdtool_help("list");
         return Ok(());
     }
+    let words = parse_words(args);
     const LONGOPTS: &[OptionSpec<char>] = &[
         OptionSpec::value("daemon", Some('d'), 'd'),
         OptionSpec::flag("noflush", Some('F'), 'F'),
@@ -3634,17 +3779,23 @@ fn rrdtool_list(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let mut recursive = false;
     let mut daemon = None;
     let mut noflush = false;
-    let mut options = OptionScanner::new(args.get(1..).unwrap_or_default(), LONGOPTS);
+    let mut options = OptionScanner::new(words.get(1..).unwrap_or_default(), LONGOPTS);
     for found in options.by_ref() {
         let found = found?;
         match found.key {
-            'd' => daemon = Some(found.text().to_owned()),
+            'd' => {
+                daemon = Some(
+                    ArgText::from_pieces(found.text().to_owned())
+                        .drawn()
+                        .into_owned(),
+                );
+            }
             'F' => noflush = true,
             'r' => recursive = true,
             _ => {
                 return Err(format!(
                     "Usage: rrdtool {} [--daemon <addr> [--noflush]] <file>",
-                    args[0]
+                    words[0]
                 )
                 .into());
             }
@@ -3653,18 +3804,18 @@ fn rrdtool_list(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let [directory] = options.operands() else {
         return Err(format!(
             "Usage: rrdtool {} [--daemon <addr> [--noflush]] [--recursive] <directory>",
-            args[0]
+            words[0]
         )
         .into());
     };
-    let directory = PathBuf::from(directory);
+    let directory_arg = ArgText::from_pieces(directory.clone());
     // An empty address means no daemon (cli.md CLI-30).
     let mut unreachable = None;
     if let Some(address) = daemon_address(daemon.clone()) {
         // Compatibility: the directory is sent as given; the daemon refuses
         // a relative one without RECURSIVE.
         // Provenance: black-box compatibility test (cli.md CLI-85).
-        let path = escape_rrdcached_field(&directory.to_string_lossy());
+        let path = escape_rrdcached_field(&directory_arg.drawn());
         let command = if recursive {
             format!("list RECURSIVE {path}")
         } else {
@@ -3686,8 +3837,11 @@ fn rrdtool_list(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             // RRDCACHED_ADDRESS is reported after the local listing.
             // Provenance: black-box compatibility test (cli.md CLI-85).
             DaemonReply::Unreachable(message) if daemon.is_some() => {
-                eprintln!("Error connecting to rrdcached: {message}");
-                return Err(message.into());
+                let mut err = std::io::stderr().lock();
+                let _ = err.write_all(b"Error connecting to rrdcached: ");
+                let _ = err.write_all(&message);
+                let _ = err.write_all(b"\n");
+                return Err(RawMessage(message).into());
             }
             DaemonReply::Unreachable(message) => unreachable = Some(message),
         }
@@ -3701,7 +3855,7 @@ fn rrdtool_list(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     // A failed listing prints the system error text without a newline and
     // the command still succeeds.
-    match frontend::list::list_local(recursive, directory.as_os_str()) {
+    match frontend::list::list_local(recursive, &directory_arg.to_os_string()) {
         Ok(bytes) => std::io::Write::write_all(&mut std::io::stdout(), &bytes)?,
         Err(errno) => eprint!("{}", system_error_text(errno)),
     }
@@ -4014,12 +4168,19 @@ fn daemon_address(option: Option<String>) -> Option<String> {
         .filter(|address| !address.is_empty())
 }
 
+fn unwrap_connect_raw(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    match error.downcast_ref::<RrdcachedConnectError>() {
+        Some(connect) => RawMessage(connect.0.clone()).into(),
+        None => error,
+    }
+}
+
 /// How a daemon request ended for a command that can use the file instead.
 enum DaemonReply<T> {
     Answered(T),
     /// The connection failed; the message is reported after the command
     /// has worked on the file itself (cli.md CLI-81).
-    Unreachable(String),
+    Unreachable(Vec<u8>),
 }
 
 /// Sorts a request's result: a failed connection is not an error yet.
@@ -4028,10 +4189,10 @@ fn daemon_reply<T>(
 ) -> Result<DaemonReply<T>, Box<dyn std::error::Error>> {
     match result {
         Ok(value) => Ok(DaemonReply::Answered(value)),
-        Err(error) if error.is::<RrdcachedConnectError>() => {
-            Ok(DaemonReply::Unreachable(error.to_string()))
-        }
-        Err(error) => Err(error),
+        Err(error) => match error.downcast_ref::<RrdcachedConnectError>() {
+            Some(connect) => Ok(DaemonReply::Unreachable(connect.0.clone())),
+            None => Err(error),
+        },
     }
 }
 
@@ -4039,7 +4200,7 @@ fn daemon_reply<T>(
 /// reached: its own error wins, else the connection error follows the
 /// output (cli.md CLI-81, CLI-82).
 fn after_fallback(
-    unreachable: Option<String>,
+    unreachable: Option<Vec<u8>>,
     local: Result<(), Box<dyn std::error::Error>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     local?;
@@ -4227,19 +4388,27 @@ fn format_info_value(value: Option<f64>, point: &str) -> String {
     format_info_float(value.unwrap_or(f64::NAN), point)
 }
 
-fn inspect_rrd(path: &str) -> Result<rondi::RrdInfo, Box<dyn std::error::Error>> {
+fn inspect_rrd(path: impl AsRef<Path>) -> Result<rondi::RrdInfo, Box<dyn std::error::Error>> {
     // Metadata inspection takes RRDtool's shared file lock and bounds reads to its header.
     Ok(rondi::inspect_rrd_file(path)?)
+}
+
+fn inspect_rrd_arg(filename: &ArgText) -> Result<rondi::RrdInfo, Box<dyn std::error::Error>> {
+    rondi::inspect_rrd_file(filename.to_path())
+        .map_err(|error| named_rrd_error(error, &filename.to_bytes()))
 }
 
 // The C library's `%0.10e`. Fetch uses it for NaN, whose spelling depends
 // on the C library, and the fetch formatter is tested against it.
 fn format_fetch_value(value: f64) -> String {
     let mut buffer = [0 as libc::c_char; 64];
+    // SAFETY: `buffer` is writable for `buffer.len()` bytes and `c"%0.10e"`
+    // is a static NUL-terminated format string matching the single `f64` argument.
     let length =
         unsafe { libc::snprintf(buffer.as_mut_ptr(), buffer.len(), c"%0.10e".as_ptr(), value) };
     match usize::try_from(length) {
         Ok(length) if length < buffer.len() => {
+            // SAFETY: `snprintf` wrote `length < buffer.len()` initialized bytes into `buffer`.
             let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), length) };
             String::from_utf8_lossy(bytes).into_owned()
         }
