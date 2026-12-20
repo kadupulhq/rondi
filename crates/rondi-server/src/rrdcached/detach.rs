@@ -51,7 +51,7 @@ pub(crate) fn fork() -> std::io::Result<Side> {
 /// background detachment never overwrites an active internal descriptor with
 /// `/dev/null`.
 pub fn ensure_standard_streams() -> std::io::Result<()> {
-    use std::os::fd::AsRawFd;
+    use std::os::fd::{AsRawFd, IntoRawFd};
     let mut null = None;
     for stream in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
         // SAFETY: `F_GETFD` reads the descriptor table slot without extra arguments.
@@ -86,12 +86,12 @@ pub fn ensure_standard_streams() -> std::io::Result<()> {
             }
         }
     }
-    // If `open("/dev/null")` itself took one of 0..=2, forget `null` so
-    // dropping `File` does not close that standard stream slot again.
+    // If `open("/dev/null")` itself took one of 0..=2, release ownership of
+    // the raw fd so dropping `File` does not close that standard stream slot.
     if let Some(file) = null
         && (0..=2).contains(&file.as_raw_fd())
     {
-        std::mem::forget(file);
+        let _ = file.into_raw_fd();
     }
     Ok(())
 }
