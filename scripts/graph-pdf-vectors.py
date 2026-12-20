@@ -256,11 +256,12 @@ def cases() -> list[dict]:
     pdf('draw', 'PD-20', LINE, '--slope-mode')
     pdf('draw', 'PD-20', 'LINE1:x#ff0000:x', '-o', '-l', '1', '-u', '100',
         '-r', lim=False)
-    pdf('draw', 'PD-20 PD-30', LINE, '--right-axis', '2:5',
-        '--right-axis-label', 'right', '-v', 'left')
-    pdf('draw', 'PD-30', LINE, '--right-axis', '1:0', '--right-axis-label',
-        'right', '-v', 'left', '--vertical-label-angle', '90',
-        '--right-axis-label-angle', '270')
+    pdf('draw', 'PD-20 PD-30', LINE, '-v', 'rate', '--right-axis', '2:5',
+        '--right-axis-label', 'count')
+    # Both labels turned the other way from their defaults.
+    pdf('draw', 'PD-30', LINE, '--right-axis-label-angle', '90',
+        '--right-axis', '0.5:3', '-v', 'down', '--vertical-label-angle',
+        '270', '--right-axis-label', 'up')
     pdf('draw', 'PD-20', LINE, '--x-grid',
         'MINUTE:5:MINUTE:10:MINUTE:10:0:%H\\:%M')
     pdf('draw', 'PD-20', LINE, '--x-grid', 'none', '--y-grid', 'none')
@@ -313,8 +314,10 @@ def cases() -> list[dict]:
     pdf(more, 'PD-30', LINE, '--left-axis-format', '%.1lf')
     pdf(more, 'PD-30', LINE, '--right-axis', '1:0', '--right-axis-format',
         '%.0lf u')
-    pdf(more, 'PD-30 PD-71', LINE, '--right-axis', '1:1000',
-        '--right-axis-format', '%.0lf', '--right-axis-range', ':1010')
+    # The right axis maps the left's 0, 10 and 20 to 2.0, 7.0 and 12.0;
+    # the range drops the first.
+    pdf(more, 'PD-30 PD-71', LINE, '--right-axis-range', '4:',
+        '--right-axis-format', '%.1lf', '--right-axis', '0.5:2')
     pdf(more, 'PD-30', 'LINE1:x#ff0000:a\\tb\\tc', '--tabwidth', '20')
     case('pdf-more', 'PD-30',
          {'args': ['graph', 'o.pdf', '--imgformat', 'PDF'] + SMALL + LIM
@@ -398,6 +401,12 @@ def cases() -> list[dict]:
          {'args': ['graphv', 'o.eps', '--imgformat', 'EPS']
           + body(LINE, '--zoom', '20', '-w', '400', '-h', '100', size=[],
                  lim=False), 'inspect': ['o.eps']})
+    # At --zoom 0.5 the band of a grid line ends between whole points, so
+    # growing it outward adds a point: (15724 + 4) x 0.5 = 7864 fails.
+    eps('size', 'PD-56', LINE, '-w', '15723', '-h', '10', '--zoom', '0.5',
+        size=[])
+    eps('size', 'PD-56', LINE, '-w', '15724', '-h', '10', '--zoom', '0.5',
+        size=[])
 
     # ---- command behaviour, both formats
     for fmt in ('PDF', 'EPS'):
@@ -468,6 +477,12 @@ class Op(str):
 
 class Hex(bytes):
     """A hexadecimal string (kept apart from a literal one)."""
+
+
+class Proc(list):
+    """A PostScript procedure body, `{ ... }`. An array `[ ... ]` is a
+    plain list: PostScript runs what lies between its brackets, and does
+    not run a procedure body until it is called."""
 
 
 def tokens(data: bytes, position: int = 0):
@@ -557,13 +572,13 @@ def tokens(data: bytes, position: int = 0):
             result = emit(Hex(bytes.fromhex(digits.decode('ascii'))), end + 1)
             position = end + 1
         elif byte in (b'[', b'{'):
-            stack.append(('array', [], position))
+            stack.append(('proc' if byte == b'{' else 'array', [], position))
             position += 1
             continue
         elif byte in (b']', b'}'):
-            items = stack.pop()[1]
+            kind, items, _ = stack.pop()
             position += 1
-            result = emit(items, position)
+            result = emit(Proc(items) if kind == 'proc' else items, position)
         else:
             end = position
             while end < size and data[end] not in WS and data[end] not in DELIM:
@@ -606,7 +621,10 @@ def unfilter(dictionary: dict, raw: bytes) -> bytes:
 
 
 class Pdf:
-    """The objects of a PDF file, found by scanning for `N G obj`."""
+    """The objects of a PDF file. Each object is the one its
+    cross-reference entry names, as a viewer reads it; objects the
+    cross-reference does not list are found by scanning the file for
+    `N G obj` (outside stream data) and are a fault (xref_problems)."""
 
     def __init__(self, data: bytes):
         self.data = data
@@ -617,7 +635,20 @@ class Pdf:
         self.xref_kind = 'none'
         self.object_streams = 0
         self.stream_filters: list[str] = []
+        # Where each object number is defined: file offsets, and
+        # ('c', stream, index) for a member of an object stream.
+        self.definitions: dict[int, list] = {}
+        # References the reader followed and could not resolve, and the
+        # offsets of the top-level objects the scan found.
+        self.unresolved: set[int] = set()
+        self.top_offsets: set[int] = set()
+        (self.entries, xref_trailer, self.xref_errors,
+         xref_kinds) = cross_reference(data)
         self._scan()
+        if xref_trailer and not self.xref_errors:
+            self.trailer = dict(xref_trailer)
+            self.xref_kind = ('hybrid' if len(xref_kinds) > 1
+                              else next(iter(xref_kinds), 'none'))
 
     def _length(self, value) -> int | None:
         if isinstance(value, int):
@@ -631,41 +662,89 @@ class Pdf:
 
     def _scan(self) -> None:
         data = self.data
-        for match in re.finditer(rb'(?<![0-9])(\d+) (\d+) obj\b', data):
+        # Every top-level `N G obj` in the file, in order. Stream data is
+        # skipped, so that bytes inside a stream are not taken for an
+        # object.
+        found: dict[int, tuple] = {}
+        pattern = re.compile(rb'(?<![0-9])(\d+) (\d+) obj\b')
+        position = 0
+        while True:
+            match = pattern.search(data, position)
+            if not match:
+                break
             number = int(match.group(1))
+            position = match.end()
             try:
                 value, end = next(tokens(data, match.end()))
             except (StopIteration, ValueError, IndexError):
                 continue
-            self.objects[number] = value
+            position = end
+            stream = None
             rest = re.match(rb'\s*stream\r?\n', data[end:end + 20])
             if rest and isinstance(value, dict):
                 start = end + rest.end()
                 length = self._length(value.get('Length'))
                 if length is None:
-                    length = data.index(b'endstream', start) - start
-                raw = data[start:start + length]
-                self.raw_streams[number] = raw
-                filters = value.get('Filter', [])
-                if isinstance(filters, Name):
-                    filters = [filters]
-                self.stream_filters.append('+'.join(filters) or 'none')
-                try:
-                    self.streams[number] = unfilter(value, raw)
-                except (ValueError, zlib.error):
-                    self.streams[number] = b''
+                    stop = data.find(b'endstream', start)
+                    length = (len(data) if stop < 0 else stop) - start
+                stream = data[start:start + length]
+                position = start + length
+            self.definitions.setdefault(number, []).append(match.start())
+            self.top_offsets.add(match.start())
+            found[match.start()] = (number, value, stream)
+        chosen: dict[int, tuple] = {}
+        for offset, (number, value, stream) in found.items():
+            entry = self.entries.get(number)
+            if entry and entry[0] == 'n':
+                if entry[1] != offset:
+                    continue
+            elif number in chosen:
+                # Not listed: the last definition, as a fallback.
+                pass
+            chosen[number] = (value, stream)
+        for number, (value, stream) in chosen.items():
+            self.objects[number] = value
+            if stream is None:
+                continue
+            self.raw_streams[number] = stream
+            filters = value.get('Filter', [])
+            if isinstance(filters, Name):
+                filters = [filters]
+            self.stream_filters.append('+'.join(filters) or 'none')
+            try:
+                self.streams[number] = unfilter(value, stream)
+            except (ValueError, zlib.error):
+                self.streams[number] = b''
+        members: dict[int, object] = {}
         for number, value in list(self.objects.items()):
             if isinstance(value, dict) and value.get('Type') == 'ObjStm':
                 self.object_streams += 1
-                body = self.streams[number]
-                first = value['First']
-                head = [int(x) for x in body[:first].split()]
-                for index in range(0, len(head), 2):
+                body = self.streams.get(number, b'')
+                first = value.get('First', 0)
+                try:
+                    head = [int(x) for x in body[:first].split()]
+                except ValueError:
+                    head = []
+                for index in range(0, len(head) - 1, 2):
+                    member = head[index]
+                    self.definitions.setdefault(member, []).append(
+                        ('c', number, index // 2))
+                    entry = self.entries.get(member)
+                    if entry and entry[0] == 'c' and (
+                            entry[1], entry[2]) != (number, index // 2):
+                        continue
                     try:
-                        self.objects[head[index]] = next(
+                        members[member] = next(
                             tokens(body, first + head[index + 1]))[0]
-                    except StopIteration:
+                    except (StopIteration, ValueError, IndexError):
                         pass
+        for member, value in members.items():
+            if self.entries.get(member, ('c',))[0] == 'c' or \
+                    member not in self.objects:
+                self.objects[member] = value
+        # Without a readable cross-reference: the trailer as a scan finds
+        # it (xref_problems fails such a file).
+        for value in self.objects.values():
             if isinstance(value, dict) and value.get('Type') == 'XRef':
                 self.xref_kind = 'stream'
                 self.trailer.update(value)
@@ -674,17 +753,24 @@ class Pdf:
             pass
         if match:
             self.xref_kind = 'table' if self.xref_kind == 'none' else 'hybrid'
-            self.trailer.update(next(tokens(data, match.end() - 2))[0])
+            try:
+                self.trailer.update(next(tokens(data, match.end() - 2))[0])
+            except (StopIteration, ValueError, IndexError):
+                pass
 
     def get(self, value):
         seen = 0
         while isinstance(value, Ref) and seen < 20:
+            if value[0] not in self.objects:
+                self.unresolved.add(value[0])
             value = self.objects.get(value[0])
             seen += 1
         return value
 
     def stream_of(self, value) -> bytes:
         if isinstance(value, Ref):
+            if value[0] not in self.streams:
+                self.unresolved.add(value[0])
             return self.streams.get(value[0], b'')
         return b''
 
@@ -827,6 +913,124 @@ PDF_ONLY = {'gs', 'G', 'RG', 's', 'b', 'b*', 'B', 'B*', 'F', 'cs', 'CS',
 ISO_SINGLE = {pdf: ps for ps, pdf in POSTSCRIPT_NAMES.items()}
 ISO_SINGLE.update({'W': 'clip', 'W*': 'eoclip'})
 
+# The operator names of the PostScript language (PostScript Language
+# Reference, third edition, chapter 8), as far as the reader knows them. No
+# EPS may define one of these names; a procedure the reader checks
+# (prolog_procedures) may use one only where the tables below allow it.
+POSTSCRIPT_OPERATORS = frozenset('''
+pop exch dup copy index roll clear count mark cleartomark counttomark
+add div idiv mod mul sub abs neg ceiling floor round truncate sqrt atan cos
+sin exp ln log rand srand rrand
+array packedarray setpacking currentpacking length get put getinterval
+putinterval astore aload forall
+dict maxlength begin end def load store undef known where currentdict
+countdictstack dictstack cleardictstack
+string anchorsearch search token
+eq ne ge gt le lt and not or xor true false bitshift null
+exec if ifelse for repeat loop exit stop stopped countexecstack execstack
+quit start
+type cvlit cvx xcheck executeonly noaccess readonly rcheck wcheck cvi cvn
+cvr cvrs cvs
+file filter closefile read write readhexstring writehexstring readstring
+writestring readline bytesavailable flush flushfile resetfile status run
+currentfile deletefile renamefile filenameforall setfileposition
+fileposition print = == stack pstack printobject writeobject
+setobjectformat currentobjectformat
+defineresource undefineresource findresource findcolorrendering
+resourcestatus resourceforall
+save restore setglobal currentglobal gcheck startjob defineuserobject
+execuserobject undefineuserobject
+bind version realtime usertime languagelevel product revision
+serialnumber executive echo prompt
+gsave grestore clipsave cliprestore grestoreall initgraphics gstate
+setgstate currentgstate setlinewidth currentlinewidth setlinecap
+currentlinecap setlinejoin currentlinejoin setmiterlimit currentmiterlimit
+setstrokeadjust currentstrokeadjust setdash currentdash setcolorspace
+currentcolorspace setcolor currentcolor setgray currentgray sethsbcolor
+currenthsbcolor setrgbcolor currentrgbcolor setcmykcolor currentcmykcolor
+sethalftone currenthalftone setscreen currentscreen setcolorscreen
+currentcolorscreen settransfer currenttransfer setcolortransfer
+currentcolortransfer setblackgeneration currentblackgeneration
+setundercolorremoval currentundercolorremoval setcolorrendering
+currentcolorrendering setflat currentflat setoverprint currentoverprint
+setsmoothness currentsmoothness setpattern makepattern
+matrix initmatrix identmatrix defaultmatrix currentmatrix setmatrix
+translate scale rotate concat concatmatrix transform dtransform itransform
+idtransform invertmatrix
+newpath currentpoint moveto rmoveto lineto rlineto arc arcn arct arcto
+curveto rcurveto closepath flattenpath reversepath strokepath ustrokepath
+charpath uappend clippath setbbox pathbbox pathforall upath initclip clip
+eoclip rectclip ucache
+erasepage stroke fill eofill rectstroke rectfill ustroke ufill ueofill
+shfill image colorimage imagemask infill ineofill inufill inueofill
+instroke inustroke execform
+showpage copypage setpagedevice currentpagedevice nulldevice banddevice
+framedevice renderbands
+definefont composefont undefinefont findfont scalefont makefont setfont
+rootfont currentfont selectfont show ashow widthshow awidthshow xshow
+xyshow yshow glyphshow stringwidth cshow kshow findencoding setcachedevice
+setcachedevice2 setcharwidth
+setsystemparams currentsystemparams setuserparams currentuserparams
+setdevparams currentdevparams vmreclaim setvmthreshold vmstatus
+cachestatus setcachelimit setcacheparams currentcacheparams
+setucacheparams ucachestatus handleerror
+userdict systemdict globaldict errordict statusdict FontDirectory
+GlobalFontDirectory
+'''.split())
+
+# Operators that paint nothing, leave the graphics state alone and only
+# compute or look up: what any procedure the reader checks may use.
+# `translate`, `scale` and `rotate` count here only right after `matrix`,
+# where they return a matrix instead of changing the CTM.
+NEUTRAL_OPERATORS = frozenset('''
+pop exch dup copy index roll clear count mark cleartomark counttomark
+add div idiv mod mul sub abs neg ceiling floor round truncate sqrt atan cos
+sin exp ln log
+array length get put getinterval putinterval astore aload forall
+dict maxlength begin end def known where currentdict string
+eq ne ge gt le lt and not or xor true false bitshift null
+if ifelse for repeat loop exit
+type cvlit xcheck executeonly noaccess readonly cvi cvr cvrs cvs
+bind matrix identmatrix currentmatrix concatmatrix transform dtransform
+itransform idtransform invertmatrix currentpoint
+'''.split())
+
+# Neutral control operators and how many procedure bodies they take, which
+# must be written just before them in a procedure the reader checks.
+CONTROL_OPERATORS = {'if': 1, 'ifelse': 2, 'for': 1, 'repeat': 1,
+                     'loop': 1, 'forall': 1}
+
+FONT_OPERATORS = frozenset({'findfont', 'scalefont', 'makefont', 'setfont',
+                            'selectfont'})
+
+# ISO 32000-1 names whose meaning takes several PostScript operators. A
+# prolog may define them as procedures; the reader then trusts their ISO
+# meaning when every operator the procedure reaches, through the prolog's
+# other procedures, is neutral or one of the first set, and it reaches one
+# of each set in the list.
+ISO_PROCEDURES = {
+    'cm': ({'concat'}, [{'concat'}]),
+    're': ({'moveto', 'lineto', 'rlineto', 'closepath'},
+           [{'moveto'}, {'closepath'}]),
+    'BT': (set(), []),
+    'ET': (set(), []),
+    'Tf': (FONT_OPERATORS | {'moveto'}, [{'setfont', 'selectfont'}]),
+    'Tm': (FONT_OPERATORS | {'moveto'}, [{'moveto'}]),
+    'Td': (FONT_OPERATORS | {'moveto'}, [{'moveto'}]),
+    'Tj': ({'show'}, [{'show'}]),
+    'TJ': ({'show', 'rmoveto'}, [{'show'}]),
+}
+ISO_NAMES = frozenset(ISO_SINGLE) | frozenset(ISO_PROCEDURES)
+
+# What a prolog procedure that paints an image may reach, and what a
+# procedure called in the setup or page setup sections may reach.
+IMAGE_PROCEDURE_OPERATORS = (set(IMAGE_OPERATORS), [set(IMAGE_OPERATORS)])
+IMAGE_PROCEDURE_OPERATORS[0].update({'status', 'flushfile'})
+SETUP_PROCEDURE_OPERATORS = ({'setpagedevice', 'currentpagedevice'}, [])
+
+# Stands for `currentfile` among an operator's operands on an EPS page.
+CURRENT_FILE = Op('currentfile')
+
 
 def sample_mean(samples: bytes, pixels: list, components: int, bits,
                 decode) -> list[float] | None:
@@ -903,6 +1107,10 @@ class Interpreter:
         # space, and where the last image's data ended.
         self.aliases: dict[str, str] = {}
         self.image_procs: set[str] = set()
+        # EPS only: the names the prolog defines, and the names nothing
+        # after the prolog may define (Prolog.protected).
+        self.defined: set[str] = set()
+        self.protected: set[str] = set()
         self.cp: tuple[float, float] | None = None
         self.pending_font: dict | None = None
         self.image_space = 'DeviceGray'
@@ -977,11 +1185,48 @@ class Interpreter:
         self.ops.append(entry)
 
     # ---- text
+    def glyph_matrix(self, font_matrix) -> tuple:
+        """The matrix from a glyph's em space (1 unit to the em) to the
+        page's default space: the font matrix (identity except for a Type 3
+        font), the font size, the text matrix and the CTM."""
+        size = self.state['size']
+        return mul(mul(font_matrix, (size, 0, 0, size, 0, 0)),
+                   mul(self.tm, self.state['ctm']))
+
+    @staticmethod
+    def geometry(m) -> dict:
+        """What PD-63 compares of a run's matrix: the em's height and
+        width, whether it is mirrored or sheared, and the angle."""
+        # m maps em space to the page's default space (y up), where text
+        # that reads normally has a positive determinant.
+        cross = m[0] * m[3] - m[1] * m[2]
+        dot = m[0] * m[2] + m[1] * m[3]
+        return {'size': rnd(math.hypot(m[2], m[3])),
+                'xsize': rnd(math.hypot(m[0], m[1])),
+                'mirrored': cross < 0,
+                # How far the em's axes are from square, in degrees.
+                'skew': rnd(90 - math.degrees(math.atan2(abs(cross), dot)), 1),
+                # Angle of the baseline in image coordinates (y down),
+                # counter-clockwise positive as on screen.
+                'angle': rnd(math.degrees(math.atan2(m[1], m[0])), 1)}
+
     def show(self, items) -> None:
         font = self.fonts.get(self.state['font'], {})
         decode = font.get('decode', {})
         widths = font.get('widths', {})
+        type3 = 'glyphs' in font
+        if type3 and font.get('matrix') is None:
+            self.note('Type 3 font without a usable /FontMatrix')
+        # Numbers next to each other in an array move the text as their
+        # sum does.
+        merged: list = []
         for item in items:
+            if isinstance(item, (int, float)) and merged and isinstance(
+                    merged[-1], (int, float)):
+                merged[-1] += item
+            else:
+                merged.append(item)
+        for item in merged:
             if isinstance(item, (int, float)):
                 # A displacement of more than half an em starts a new run:
                 # the writer joined two runs of one font in one array.
@@ -991,50 +1236,73 @@ class Interpreter:
                 self.tm = mul((1, 0, 0, 1, -item / 1000 * self.state['size'],
                                0), self.tm)
                 continue
+            if not isinstance(item, (bytes, bytearray)):
+                self.note('text operand that is not a string')
+                continue
             if not item:
                 continue
-            if self.run is None:
-                unknown = self.after_gap
-                self.after_gap = False
-                m = mul(self.tm, self.state['ctm'])
-                size = math.hypot(m[2], m[3]) * self.state['size']
-                xsize = math.hypot(m[0], m[1]) * self.state['size']
-                # m maps text space to the page's default space (y up),
-                # where text that reads normally has a positive determinant.
-                mirrored = (m[0] * m[3] - m[1] * m[2]) < 0
-                # Angle of the baseline in image coordinates (y down),
-                # counter-clockwise positive as on screen.
-                angle = math.degrees(math.atan2(m[1], m[0]))
-                x, y = m[4], self.height - m[5]
-                self.known = True
-                self.run = {'op': 'text', 'text': '', 'x': rnd(x), 'y': rnd(y),
-                            'size': rnd(size), 'xsize': rnd(xsize),
-                            'mirrored': mirrored, 'angle': rnd(angle, 1),
-                            'color': self.state['fill'],
-                            'alpha': self.state['fa'], 'fonts': [],
-                            'glyphs': 0, 'offsets': [],
-                            '_origin': (m[4], m[5])}
-                if unknown:
-                    # No glyph widths (EPS): the start of a run that follows
-                    # a gap in one array cannot be computed.
-                    self.run['x'] = self.run['y'] = None
-            name = font.get('name', '?')
-            if name not in self.run['fonts']:
-                self.run['fonts'].append(name)
             raw = bytes(item)
             step = font.get('code_bytes', 1)
             for start in range(0, len(raw), step):
                 key = raw[start:start + step]
                 byte = int.from_bytes(key, 'big')
-                self.run['text'] += decode.get(key, UNKNOWN)
+                char = decode.get(key, UNKNOWN)
+                # A Type 3 glyph is drawn by its procedure: one has to
+                # exist, and one that paints nothing stands only for a
+                # blank. A blank's matrix does not show, so it does not
+                # set the run's geometry.
+                inked = True
+                font_matrix = IDENTITY
+                if type3:
+                    status = font['glyphs'].get(byte, 'missing')
+                    if status == 'missing':
+                        self.note('Type 3 glyph without a procedure')
+                    elif status == 'blank':
+                        inked = False
+                        if not char.isspace():
+                            self.note('Type 3 glyph that paints nothing for '
+                                      'a visible character')
+                    if inked and font.get('matrix'):
+                        font_matrix = font['matrix']
+                m = self.glyph_matrix(font_matrix)
+                if self.run is None:
+                    unknown = self.after_gap
+                    self.after_gap = False
+                    self.known = True
+                    self.run = {'op': 'text', 'text': '',
+                                'x': rnd(m[4]), 'y': rnd(self.height - m[5]),
+                                **self.geometry(m),
+                                'color': self.state['fill'],
+                                'alpha': self.state['fa'], 'fonts': [],
+                                'glyphs': 0, 'offsets': [],
+                                '_origin': (m[4], m[5]), '_inked': inked}
+                    if unknown:
+                        # No glyph widths (EPS): the start of a run that
+                        # follows a gap in one array cannot be computed.
+                        self.run['x'] = self.run['y'] = None
+                elif inked and not self.run['_inked']:
+                    # The first glyph that paints sets the geometry of a
+                    # run that started with blanks.
+                    self.run.update(self.geometry(m), _inked=True)
+                elif inked and any(
+                        self.geometry(m)[k] != self.run[k]
+                        for k in ('size', 'xsize', 'mirrored', 'skew',
+                                  'angle')):
+                    self.end_run()
+                    self.after_gap = False
+                    self.show([key])
+                    continue
+                name = font.get('name', '?')
+                if name not in self.run['fonts']:
+                    self.run['fonts'].append(name)
+                self.run['text'] += char
                 self.run['glyphs'] += 1
                 if self.known:
                     # Where this glyph starts, as a distance along the
                     # baseline from the run's origin.
-                    here = mul(self.tm, self.state['ctm'])
                     origin = self.run['_origin']
                     self.run['offsets'].append(rnd(math.hypot(
-                        here[4] - origin[0], here[5] - origin[1])))
+                        m[4] - origin[0], m[5] - origin[1])))
                 else:
                     self.run['offsets'] = None
                 advance = widths.get(byte)
@@ -1048,6 +1316,7 @@ class Interpreter:
     def end_run(self) -> None:
         if self.run is not None:
             self.run.pop('_origin', None)
+            self.run.pop('_inked', None)
             if self.known:
                 m = mul(self.tm, self.state['ctm'])
                 self.run['end'] = [rnd(m[4]), rnd(self.height - m[5])]
@@ -1062,6 +1331,8 @@ class Interpreter:
             restart = None
             for value, end in tokens(data, position):
                 if not isinstance(value, Op):
+                    if self.postscript:
+                        self.page_operand(value)
                     operands.append(value)
                     continue
                 op = str(value)
@@ -1069,14 +1340,21 @@ class Interpreter:
                     operands.append(op)
                     continue
                 if self.postscript:
+                    if op in ISO_NAMES and op not in self.defined:
+                        self.note(f'{op} on the page without a definition '
+                                  f'in the prolog')
                     op = self.aliases.get(op, op)
                     if op in PDF_ONLY:
                         self.note(f'PDF operator {op} on an EPS page')
                         operands = []
                         continue
-                    if op in ('currentfile', 'filter'):
-                        # Part of an image's data source: the operands
-                        # before it still belong to the image operator.
+                    if op == 'currentfile':
+                        # Part of an image's data source, or of a name
+                        # defined as one: the operands before it still
+                        # belong to the operator that follows.
+                        operands.append(CURRENT_FILE)
+                        continue
+                    if op == 'filter':
                         continue
                 if op == 'BI' and not self.postscript:
                     self.note('inline image')
@@ -1092,6 +1370,20 @@ class Interpreter:
                     break
             position = restart
 
+    def page_operand(self, value) -> None:
+        """EPS: an operand on the page. PostScript runs what an array or a
+        dictionary holds while building it, so only names the page defined
+        may be there (and the data source operators); a procedure body
+        has no place on the page."""
+        if isinstance(value, Proc):
+            self.note('procedure body on the page')
+            return
+        for word in executed(value):
+            if word not in self.defs and word not in (
+                    'true', 'false', 'null', 'currentfile', 'filter'):
+                self.note(f'{word} inside an array or dictionary on the '
+                          f'page')
+
     def image(self, operands: list, data: bytes, end: int) -> int:
         """EPS: record an image and return where to read on. The sample
         data may follow the operator in the file, as ASCII85 or hexadecimal
@@ -1106,13 +1398,22 @@ class Interpreter:
                           'DeviceCMYK': 4}.get(self.image_space, 1)
             bits = description.get('BitsPerComponent', 8)
             decode = description.get('Decode')
+            matrix = description.get('ImageMatrix')
         else:
             pixels = [int(v) for v in numbers[:2]] or [None, None]
             components = int(numbers[-1]) if len(numbers) >= 4 else 1
             bits = numbers[2] if len(numbers) >= 3 else 8
+            matrix = next((v for v in operands if isinstance(v, list)
+                           and not isinstance(v, Proc) and len(v) == 6),
+                          None)
         window = data[max(self.last_image_end, end - 2000):end]
-        entry = {'op': 'image', 'box': self.unit_box(), 'pixels': pixels,
-                 'mean': None}
+        place = self.image_place(pixels, matrix)
+        if place is None:
+            self.note('image without a usable size and /ImageMatrix, or '
+                      'whose samples do not fill an upright rectangle')
+            place = (self.unit_box(), None)
+        entry = {'op': 'image', 'box': place[0], 'orient': place[1],
+                 'pixels': pixels, 'mean': None}
         stop = end
         if b'currentfile' in window:
             samples = None
@@ -1153,6 +1454,46 @@ class Interpreter:
         self.images += 1
         self.add(entry)
         return stop
+
+    def image_place(self, pixels, matrix):
+        """EPS: where an image's samples land, from its size in samples,
+        its /ImageMatrix (user space to sample space) and the CTM: the box
+        in image coordinates, and the orientation, as the corner where the
+        first sample of the first row lies (`tl` is top left) and whether
+        rows run across (`x`) or down (`y`). None when the size or the
+        matrix cannot be used."""
+        width, height = pixels
+        if not (isinstance(width, int) and isinstance(height, int)
+                and width > 0 and height > 0 and isinstance(matrix, list)
+                and len(matrix) == 6
+                and all(isinstance(v, (int, float)) for v in matrix)):
+            return None
+        a, b, c, d, e, f = (float(v) for v in matrix)
+        det = a * d - b * c
+        if abs(det) < 1e-12:
+            return None
+        inverse = (d / det, -b / det, -c / det, a / det,
+                   (c * f - d * e) / det, (b * e - a * f) / det)
+        corners = [self.point(*apply(inverse, x, y)) for x, y in
+                   ((0, 0), (width, 0), (width, height), (0, height))]
+        xs = [p[0] for p in corners]
+        ys = [p[1] for p in corners]
+        box = [min(xs), min(ys), max(xs), max(ys)]
+        if not all(min(abs(p[0] - box[0]), abs(p[0] - box[2]))
+                   <= PATH_TOLERANCE
+                   and min(abs(p[1] - box[1]), abs(p[1] - box[3]))
+                   <= PATH_TOLERANCE for p in corners):
+            # Sheared or turned by other than a quarter turn: the samples
+            # do not fill their box.
+            return None
+        first, row_end = corners[0], corners[1]
+        orient = (('t' if abs(first[1] - box[1]) <= abs(first[1] - box[3])
+                   else 'b')
+                  + ('l' if abs(first[0] - box[0]) <= abs(first[0] - box[2])
+                     else 'r')
+                  + ('x' if abs(row_end[0] - first[0])
+                     >= abs(row_end[1] - first[1]) else 'y'))
+        return box, orient
 
     def unit_box(self):
         corners = [self.point(0, 0), self.point(1, 0), self.point(1, 1),
@@ -1306,11 +1647,21 @@ class Interpreter:
             if isinstance(s['smask'], list):
                 entry['alpha_stops'] = s['smask']
             self.add(entry)
-        elif op == 'def':
-            # EPS: a named dictionary (a shading's function) or a named
-            # data source for an image.
-            if len(a) >= 2 and isinstance(a[-2], Name):
-                self.defs[str(a[-2])] = a[-1]
+        elif op == 'def' and self.postscript:
+            # EPS: the page may name a dictionary (a shading's function)
+            # or a data source read from the file for an image, under a
+            # name nothing else uses; it may define nothing else (PD-64).
+            key = a[0] if a and isinstance(a[0], Name) else None
+            rest = a[1:]
+            if key is None or not (
+                    (len(rest) == 1 and isinstance(rest[0], dict))
+                    or (rest and rest[0] is CURRENT_FILE)):
+                self.note('definition on the page that is not a '
+                          'dictionary or a data source')
+            elif str(key) in self.protected:
+                self.note(f'page defines {key}')
+            else:
+                self.defs[str(key)] = rest[-1]
         elif op == 'shfill':
             shading = a[-1] if a and isinstance(a[-1], dict) else {}
             function = shading.get('Function')
@@ -1497,8 +1848,19 @@ def load_resources(pdf: Pdf, resources: dict):
         widths = pdf.get(font.get('Widths')) or []
         scale = 1.0
         if font.get('Subtype') == 'Type3':
-            matrix = pdf.get(font.get('FontMatrix')) or [0.001]
-            scale = float(matrix[0]) * 1000
+            matrix = pdf.get(font.get('FontMatrix'))
+            if (isinstance(matrix, list) and len(matrix) == 6
+                    and all(isinstance(v, (int, float)) for v in matrix)):
+                # Read as every other font kind is read, with 1000 glyph
+                # units to the em: the matrix from that em space to text
+                # space (graph-pdf.md PD-63).
+                entry['matrix'] = tuple(
+                    [float(v) * 1000 for v in matrix[:4]]
+                    + [float(v) for v in matrix[4:]])
+                scale = float(matrix[0]) * 1000
+            else:
+                entry['matrix'] = None
+            entry['glyphs'] = type3_glyphs(pdf, font)
         for index, width in enumerate(widths):
             entry['widths'][first + index] = float(width) * scale
         fonts[str(key)] = entry
@@ -1517,6 +1879,45 @@ def load_resources(pdf: Pdf, resources: dict):
     xobjects = {str(k): v for k, v in
                 (pdf.get(resources.get('XObject')) or {}).items()}
     return fonts, extgstates, shadings, xobjects, patterns
+
+
+# Content operators that put marks on the page (in a glyph procedure: the
+# operators that draw the glyph).
+PDF_PAINTING = {'f', 'F', 'f*', 'B', 'B*', 'b', 'b*', 'S', 's', 'sh', 'Do',
+                'BI', 'Tj', 'TJ', "'", '"'}
+
+
+def type3_glyphs(pdf: Pdf, font: dict) -> dict[int, str]:
+    """For each character code a Type 3 font's /Encoding names: 'ink'
+    when /CharProcs has a procedure for the glyph that paints, 'blank'
+    when the procedure paints nothing, 'missing' when there is none."""
+    encoding = pdf.get(font.get('Encoding'))
+    names: dict[int, str] = {}
+    if isinstance(encoding, dict):
+        code = 0
+        for item in pdf.get(encoding.get('Differences')) or []:
+            if isinstance(item, int):
+                code = item
+            elif isinstance(item, Name):
+                names[code] = str(item)
+                code += 1
+    procedures = pdf.get(font.get('CharProcs'))
+    procedures = procedures if isinstance(procedures, dict) else {}
+    glyphs = {}
+    for code, name in names.items():
+        reference = procedures.get(name)
+        if not (isinstance(reference, Ref)
+                and isinstance(pdf.get(reference), dict)
+                and reference[0] in pdf.streams):
+            glyphs[code] = 'missing'
+            continue
+        try:
+            ops = {str(value) for value, _ in tokens(pdf.stream_of(reference))
+                   if isinstance(value, Op)}
+        except (ValueError, IndexError):
+            ops = set()
+        glyphs[code] = 'ink' if ops & PDF_PAINTING else 'blank'
+    return glyphs
 
 
 def describe_shading(pdf: Pdf, shading) -> dict:
@@ -1582,17 +1983,21 @@ def predictor(raw: bytes, parameters) -> bytes:
     return bytes(out)
 
 
-def xref_problems(data: bytes) -> list[str]:
-    """Check the cross-reference of a PDF (ISO 32000-1 7.5.4, 7.5.8):
-    `startxref` points at a table or a cross-reference stream, every entry
-    in use points at the object it names, and every object in the file is
-    listed. A reader that repairs files hides these faults."""
+def cross_reference(data: bytes) -> tuple[dict, dict, list[str], set]:
+    """Read the cross-reference of a PDF (ISO 32000-1 7.5.4, 7.5.8) from
+    `startxref` back through each section's /Prev. Return the entries in
+    use, newest section first: object number to ('n', offset) for an
+    object in the file or ('c', stream, index) for one in an object
+    stream; the trailer (the newest section's keys win); the problems
+    found; and the kinds of section read ('table', 'stream')."""
     found = re.search(rb'startxref\s+(\d+)\s+%%EOF\s*$', data)
     if not found:
-        return ['no startxref before %%EOF']
+        return {}, {}, ['no startxref before %%EOF'], set()
     offset = int(found.group(1))
     problems: list[str] = []
-    entries: dict[int, tuple[str, int]] = {}
+    entries: dict[int, tuple] = {}
+    merged: dict = {}
+    kinds: set = set()
     seen: set[int] = set()
     try:
         while True:
@@ -1625,6 +2030,7 @@ def xref_problems(data: bytes) -> list[str]:
                                     'table')
                     break
                 trailer = next(tokens(data, position + mark.end()))[0]
+                kinds.add('table')
             else:
                 head = re.match(rb'(\d+) (\d+) obj\b', data[offset:offset + 30])
                 trailer, end = (next(tokens(data, offset + head.end()))
@@ -1654,7 +2060,13 @@ def xref_problems(data: bytes) -> list[str]:
                         if kind == 1:
                             entries.setdefault(number, ('n', fields[1]))
                         elif kind == 2:
-                            entries.setdefault(number, ('c', fields[1]))
+                            entries.setdefault(number, (
+                                'c', fields[1],
+                                fields[2] if len(fields) > 2 else 0))
+                kinds.add('stream')
+            if isinstance(trailer, dict):
+                for key, value in trailer.items():
+                    merged.setdefault(key, value)
             previous = trailer.get('Prev') if isinstance(trailer, dict) else None
             if not isinstance(previous, int):
                 break
@@ -1662,17 +2074,35 @@ def xref_problems(data: bytes) -> list[str]:
     except (StopIteration, KeyError, IndexError, ValueError, TypeError,
             AttributeError, zlib.error):
         problems.append('the cross-reference cannot be read')
-    for number, (kind, value) in sorted(entries.items()):
-        if kind == 'n':
-            if not re.match(rb'%d \d+ obj\b' % number, data[value:value + 30]):
+    return entries, merged, problems, kinds
+
+
+def xref_problems(pdf: Pdf) -> list[str]:
+    """Check the cross-reference of a PDF (ISO 32000-1 7.5.4, 7.5.8):
+    `startxref` points at a table or a cross-reference stream, every entry
+    in use points at the object it names, every object in the file is
+    listed, and no object number is defined twice (a viewer shows the
+    object the cross-reference names, and a reader that scans the file
+    may find the other). A reader that repairs files hides these faults."""
+    data = pdf.data
+    entries = pdf.entries
+    problems = list(pdf.xref_errors)
+    for number, entry in sorted(entries.items()):
+        if entry[0] == 'n':
+            # The entry must point at an object the file holds at the top
+            # level, not at bytes inside another object's stream.
+            if entry[1] not in pdf.top_offsets or not re.match(
+                    rb'%d \d+ obj\b' % number, data[entry[1]:entry[1] + 30]):
                 problems.append(f'object {number} is not at its '
                                 f'cross-reference offset')
-        elif entries.get(value, ('', 0))[0] != 'n':
+        elif entries.get(entry[1], ('',))[0] != 'n':
             problems.append(f'object {number} is in an object stream that '
                             f'is not listed')
+    for number, places in sorted(pdf.definitions.items()):
+        if len(places) > 1:
+            problems.append(f'object {number} is defined {len(places)} times')
     if not problems:
-        for found in re.finditer(rb'(?<![0-9])(\d+) (\d+) obj\b', data):
-            number = int(found.group(1))
+        for number in sorted(pdf.definitions):
             if number not in entries:
                 problems.append(f'object {number} is not in the '
                                 f'cross-reference')
@@ -1692,7 +2122,7 @@ def read_pdf(data: bytes) -> dict:
         'binary_comment': len(lines) > 1 and lines[1].startswith(b'%')
         and sum(byte > 127 for byte in lines[1]) >= 4,
         'eof': data.rstrip(b'\r\n').endswith(b'%%EOF'),
-        'xref_problems': xref_problems(data),
+        'xref_problems': xref_problems(pdf),
         'xref': pdf.xref_kind,
         'object_streams': pdf.object_streams,
         'stream_filters': sorted(set(pdf.stream_filters)),
@@ -1747,6 +2177,9 @@ def read_pdf(data: bytes) -> dict:
     interp.execute(body)
     interp.end_run()
     facts['content_head'] = body[:60].split(b'\n')[0].decode('latin-1')
+    facts['xref_problems'] = (facts['xref_problems'] + [
+        f'object {number} is referenced and cannot be read'
+        for number in sorted(pdf.unresolved)])[:5]
     facts['ops'] = interp.ops
     facts['patterns'] = patterns
     facts['unknown_operators'] = interp.unknown
@@ -1754,51 +2187,263 @@ def read_pdf(data: bytes) -> dict:
     return facts
 
 
-# Operators that put marks on the page, under their PostScript and PDF
-# names. None of them may run outside the page (PD-64).
-PAINTING = {'fill', 'eofill', 'stroke', 'show', 'shfill', 'rectfill',
-            'rectstroke', 'f', 'F', 'f*', 'S', 's', 'B', 'B*', 'b', 'b*',
-            'sh', 'Tj', 'TJ', 'ashow', 'widthshow', 'awidthshow', 'xshow',
-            'xyshow', 'yshow', 'kshow', 'glyphshow', *IMAGE_OPERATORS}
+def executed(value):
+    """The operator names that run when PostScript reads `value`: the
+    value itself if it is one, and those inside an array or a dictionary
+    (which PostScript runs while building it), not those in a procedure
+    body, which runs only when called."""
+    if isinstance(value, Op):
+        yield str(value)
+    elif isinstance(value, dict):
+        for item in [*value.keys(), *value.values()]:
+            yield from executed(item)
+    elif isinstance(value, list) and not isinstance(value, Proc):
+        for item in value:
+            yield from executed(item)
 
 
-def prolog_procedures(prolog: bytes) -> tuple[dict[str, str], set[str],
-                                               list[str]]:
-    """What the reader takes from an EPS prolog without running it: the
-    procedures whose body is one operator (`/m { moveto } bind def`), as a
-    map from name to that operator, the names of the procedures whose
-    body paints an image, and problems: painting outside a procedure, and
-    an ISO 32000-1 name defined as something other than its meaning."""
-    aliases: dict[str, str] = {}
-    images: set[str] = set()
-    problems: list[str] = []
-    try:
-        items = [value for value, _ in tokens(prolog)]
-    except (ValueError, IndexError):
-        return aliases, images, ['prolog the reader cannot read']
-    for value in items:
-        if isinstance(value, Op) and (str(value) in PAINTING
-                                      or str(value) in IMAGE_OPERATORS):
-            problems.append('painting in the prolog')
-    for index, value in enumerate(items[:-2]):
-        body = items[index + 1]
-        if (isinstance(value, Name) and str(value) in ISO_SINGLE
-                and isinstance(body, list)
-                and [str(v) for v in body] != [ISO_SINGLE[str(value)]]):
-            problems.append(f'prolog redefines {value}')
-        body = items[index + 1]
-        if not (isinstance(value, Name) and isinstance(body, list)):
-            continue
-        after = [str(v) for v in items[index + 2:index + 4]
-                 if isinstance(v, Op)]
-        if after[:1] != ['def'] and after[:2] != ['bind', 'def']:
-            continue
-        if len(body) == 1 and isinstance(body[0], Op):
-            aliases[str(value)] = str(body[0])
-        if any(isinstance(v, Op) and str(v) in IMAGE_OPERATORS
-               for v in body):
-            images.add(str(value))
-    return aliases, images, problems
+def language_test(items: list, index: int, level: int) -> int:
+    """The length of the language level test at `index`, or 0. It is the
+    usual way to stop a job on an interpreter of a lower language level:
+    `/languagelevel where { pop languagelevel } { 1 } ifelse N lt { ...
+    quit } if`, with N at most the file's %%LanguageLevel, so that it never
+    runs where the file's level is supported."""
+    words = items[index:index + 9]
+    if len(words) < 9:
+        return 0
+    name, where, known, unknown, ifelse, needed, less, stop, run = words
+    plain = [str(v) for v in (where, ifelse, less, run)]
+    if not (isinstance(name, Name) and str(name) == 'languagelevel'
+            and plain == ['where', 'ifelse', 'lt', 'if']
+            and all(isinstance(v, Op) for v in (where, ifelse, less, run))
+            and isinstance(known, Proc)
+            and [str(v) for v in known] == ['pop', 'languagelevel']
+            and isinstance(unknown, Proc) and unknown == [1]
+            and isinstance(needed, int) and needed <= level
+            and isinstance(stop, Proc) and stop
+            and isinstance(stop[-1], Op) and str(stop[-1]) == 'quit'):
+        return 0
+    return 9
+
+
+class Prolog:
+    """What the reader takes from an EPS prolog without running it
+    (graph-pdf.md PD-64): the procedures it defines, the one-operator
+    aliases among them, the names of the procedures that paint an image,
+    and the problems that fail the file."""
+
+    def __init__(self, prolog: bytes, level: int):
+        self.procedures: dict[str, Proc] = {}
+        self.aliases: dict[str, str] = {}
+        self.images: set[str] = set()
+        self.problems: list[str] = []
+        try:
+            items = [value for value, _ in tokens(prolog)]
+        except (ValueError, IndexError):
+            self.problems.append('prolog the reader cannot read')
+            return
+        index = 0
+        while index < len(items):
+            skip = language_test(items, index, level)
+            if skip:
+                index += skip
+                continue
+            value = items[index]
+            body = items[index + 1] if index + 1 < len(items) else None
+            after = [str(v) for v in items[index + 2:index + 4]
+                     if isinstance(v, Op)]
+            span = 3 if after[:1] == ['def'] else \
+                4 if after[:2] == ['bind', 'def'] else 0
+            if not (isinstance(value, Name) and isinstance(body, Proc)
+                    and span):
+                self.problems.append('prolog code that is not a procedure '
+                                     'definition')
+                index += 1
+                continue
+            name = str(value)
+            if name in self.procedures:
+                self.problems.append(f'prolog defines {name} twice')
+            if name in POSTSCRIPT_OPERATORS:
+                self.problems.append(f'prolog redefines the operator {name}')
+            self.procedures[name] = body
+            index += span
+        for name, body in self.procedures.items():
+            if (len(body) == 1 and isinstance(body[0], Op)
+                    and str(body[0]) in POSTSCRIPT_OPERATORS):
+                self.aliases[name] = str(body[0])
+            if name in ISO_SINGLE and [str(v) for v in body] != [
+                    ISO_SINGLE[name]]:
+                self.problems.append(f'prolog redefines {name}')
+            if any(isinstance(v, Op) and str(v) in IMAGE_OPERATORS
+                   for v in body):
+                self.images.add(name)
+        for name, rule in ISO_PROCEDURES.items():
+            if name in self.procedures and name not in self.aliases:
+                self.problems += self.reach(name, rule, constants=False)
+        for name in sorted(self.images):
+            # The image operator comes first, on the operands the page
+            # gave, and only cleanup may follow.
+            body = self.procedures[name]
+            if not (isinstance(body[0], Op)
+                    and str(body[0]) in IMAGE_OPERATORS):
+                self.problems.append(f'{name} does something before '
+                                     f'painting its image')
+            self.problems += self.reach(name, IMAGE_PROCEDURE_OPERATORS,
+                                        constants=False,
+                                        banned={'put', 'def', 'astore',
+                                                'putinterval'})
+
+    def protected(self) -> set[str]:
+        """Names no other part of the file may define."""
+        return set(POSTSCRIPT_OPERATORS) | set(ISO_NAMES) | set(
+            self.procedures)
+
+    def reach(self, name: str, rule, constants: bool = True,
+              banned: set | None = None) -> list[str]:
+        """Check what the procedure `name` does when called: every operator
+        it reaches through the prolog's procedures is neutral or allowed
+        by `rule` (and not `banned`), it reaches each required set, and it
+        defines none of the protected names. Other names are taken for
+        data. Without `constants`, no string or array constant may appear
+        in what it reaches: an ISO procedure has no text or numbers of its
+        own to show."""
+        allowed, required = rule
+        banned = banned or set()
+        protected = self.protected()
+        used: set[str] = set()
+        problems: list[str] = []
+        seen = {name}
+
+        def walk(body: list) -> None:
+            defines = any(isinstance(v, Op) and str(v) in ('def', 'store',
+                                                           'put')
+                          for v in body)
+            previous = None
+            for position, item in enumerate(body):
+                if not constants and (
+                        isinstance(item, (bytes, dict))
+                        or (isinstance(item, list)
+                            and not isinstance(item, Proc))):
+                    problems.append(f'{name} holds a constant')
+                if isinstance(item, dict):
+                    walk([*item.keys(), *item.values()])
+                elif isinstance(item, list):
+                    walk(item)
+                elif isinstance(item, Name) and str(item) in protected:
+                    nxt = body[position + 1:position + 4]
+                    words = [str(v) for v in nxt if isinstance(v, Op)]
+                    if defines and words[:1] not in (['where'], ['known']):
+                        problems.append(f'{name} may define {item}')
+                    if 'get' in words or 'load' in words:
+                        # `/rg where pop /rg get` fetches code to run.
+                        problems.append(f'{name} fetches {item}')
+                elif isinstance(item, Op):
+                    word = str(item)
+                    if word in ('translate', 'scale', 'rotate') \
+                            and previous == 'matrix':
+                        pass
+                    elif word in banned:
+                        problems.append(f'{name} uses {word}')
+                    elif word in CONTROL_OPERATORS and not all(
+                            isinstance(v, Proc) for v in body[
+                                max(position - CONTROL_OPERATORS[word], 0):
+                                position]) or (
+                            word in CONTROL_OPERATORS
+                            and position < CONTROL_OPERATORS[word]):
+                        # Control operators run only bodies written just
+                        # before them, not code fetched or made.
+                        problems.append(f'{name} runs {word} on a body it '
+                                        f'did not write')
+                    elif word in NEUTRAL_OPERATORS or word in allowed:
+                        used.add(word)
+                    elif word in self.procedures:
+                        if word not in seen:
+                            seen.add(word)
+                            walk(self.procedures[word])
+                    elif word in POSTSCRIPT_OPERATORS or word in ISO_NAMES:
+                        problems.append(f'{name} uses {word}')
+                previous = str(item) if isinstance(item, Op) else None
+
+        walk(self.procedures[name])
+        for group in required:
+            if not used & group:
+                problems.append(f'{name} uses none of {sorted(group)}')
+        return problems
+
+    def setup_problems(self, section: bytes) -> list[str]:
+        """The setup and page setup sections, without font resources,
+        may only call prolog procedures that reach nothing but neutral
+        operators and page device ones, with numbers as operands; no
+        definition and no other operator."""
+        problems: list[str] = []
+        try:
+            items = [value for value, _ in tokens(section)]
+        except (ValueError, IndexError):
+            return ['setup section the reader cannot read']
+        for item in items:
+            if not isinstance(item, (Op, int, float)):
+                # Only numbers: a dictionary could carry a page device
+                # hook (/EndPage) that paints over the page.
+                problems.append('an operand other than a number in the '
+                                'setup')
+                continue
+            for word in executed(item):
+                if word in self.procedures:
+                    problems += self.reach(word, SETUP_PROCEDURE_OPERATORS)
+                else:
+                    problems.append(f'{word} in the setup')
+        return problems
+
+    def resource_problems(self, resource: bytes) -> list[str]:
+        """A font resource builds a font: it runs nothing but neutral
+        operators, `definefont` and `findfont`, and it defines or puts
+        names only inside a dictionary it made (`N dict begin`, or
+        `N dict dup begin`), so it cannot change the dictionaries the page
+        reads. Procedures it hands to a control operator (`for`, `if` and
+        the like) run there and are checked the same way; the others (a
+        Type 3 font's glyphs, its BuildChar) are glyph programs, taken on
+        trust as in PDF."""
+        problems: list[str] = []
+        allowed = (NEUTRAL_OPERATORS - {'where'}) | {'definefont',
+                                                       'findfont'}
+        control = {'if', 'ifelse', 'for', 'repeat', 'loop', 'forall'}
+        try:
+            items = [value for value, _ in tokens(resource)]
+        except (ValueError, IndexError):
+            return ['font resource the reader cannot read']
+
+        def run(items: list, depth: int) -> int:
+            words: list[str] = []
+            for index, item in enumerate(items):
+                if isinstance(item, Proc):
+                    after = next((v for v in items[index + 1:]
+                                  if not isinstance(v, Proc)), None)
+                    if isinstance(after, Op) and str(after) in control:
+                        run(item, depth)
+                    continue
+                for word in executed(item):
+                    if word == 'begin':
+                        if words[-1:] != ['dict'] and words[-2:] != [
+                                'dict', 'dup']:
+                            problems.append('a font resource begins a '
+                                            'dictionary it did not make')
+                        depth += 1
+                    elif word == 'end':
+                        depth -= 1
+                    elif word in ('def', 'put', 'store', 'undef',
+                                  'currentdict') and depth <= 0:
+                        problems.append(f'{word} outside the font in a font '
+                                        f'resource')
+                    elif word in allowed:
+                        pass
+                    elif (word in POSTSCRIPT_OPERATORS or word in ISO_NAMES
+                          or word in self.procedures):
+                        problems.append(f'{word} in a font resource')
+                    words.append(word)
+            return depth
+
+        run(items, 0)
+        return problems
 
 
 def eps_fonts(text: str) -> tuple[dict[str, dict], list[dict]]:
@@ -1862,27 +2507,46 @@ def read_eps(data: bytes) -> dict:
         facts['unknown_operators'] = {'no page between %%EndPageSetup and '
                                       'showpage': 1}
         return facts
+    try:
+        level = int(comments.get('LanguageLevel', '0'))
+    except ValueError:
+        level = 0
+    head_end = text.find('%%EndComments')
     prolog_start = text.find('%%BeginProlog')
     prolog_end = text.find('%%EndProlog')
     interp = Interpreter(box[2], box[3], fonts)
     if 0 <= prolog_start < prolog_end:
-        interp.aliases, interp.image_procs, problems = prolog_procedures(
-            data[prolog_start:prolog_end])
-        for problem in problems:
+        prolog = Prolog(data[prolog_start:prolog_end], level)
+        prolog_end += len('%%EndProlog')
+    else:
+        prolog = Prolog(b'', level)
+        prolog_start = prolog_end = max(head_end, 0)
+    interp.aliases, interp.image_procs = prolog.aliases, prolog.images
+    interp.defined = set(prolog.procedures)
+    interp.protected = prolog.protected()
+    for problem in prolog.problems:
+        interp.note(problem)
+    # Nothing runs outside the prolog, the setup and page setup sections
+    # and the page but comments.
+    page_start = start + len('%%EndPageSetup')
+    for part in (text[:max(prolog_start, 0)], text[end + len('showpage'):]):
+        try:
+            if next(tokens(part.encode('latin-1')), None) is not None:
+                interp.note('PostScript outside the prolog, setup and page')
+        except (ValueError, IndexError):
+            interp.note('a part of the file the reader cannot read')
+    # The setup and page setup sections: font resources, and calls of
+    # page device procedures (PD-64).
+    setup = text[prolog_end:start]
+    for resource in re.findall(r'%%BeginResource.*?%%EndResource', setup,
+                               flags=re.DOTALL):
+        for problem in prolog.resource_problems(resource.encode('latin-1')):
             interp.note(problem)
-    # Nothing may paint before the page: the setup and page setup
-    # sections, without the font resources, hold no painting operator.
-    setup = re.sub(r'%%BeginResource.*?%%EndResource', '',
-                   text[max(prolog_end, 0):start], flags=re.DOTALL)
-    try:
-        for value, _ in tokens(setup.encode('latin-1')):
-            if isinstance(value, Op):
-                name = interp.aliases.get(str(value), str(value))
-                if name in PAINTING or str(value) in interp.image_procs:
-                    interp.note('painting before the page')
-    except (ValueError, IndexError):
-        interp.note('setup section the reader cannot read')
-    interp.execute(data[start + len('%%EndPageSetup'):end])
+    setup = re.sub(r'%%BeginResource.*?%%EndResource', '', setup,
+                   flags=re.DOTALL)
+    for problem in prolog.setup_problems(setup.encode('latin-1')):
+        interp.note(problem)
+    interp.execute(data[page_start:end])
     interp.end_run()
     facts['ops'] = interp.ops
     facts['unknown_operators'] = interp.unknown
@@ -1959,7 +2623,8 @@ def scene(ops: list) -> list:
                     and abs(last['_end'][0] - entry['x']) <= TEXT_JOIN
                     and abs(last['_end'][1] - entry['y']) <= TEXT_JOIN
                     and all(last[key] == entry[key] for key in
-                            ('size', 'angle', 'color', 'alpha'))):
+                            ('size', 'xsize', 'mirrored', 'skew', 'angle',
+                             'color', 'alpha'))):
                 gap = math.hypot(entry['x'] - last['x'],
                                  entry['y'] - last['y'])
                 if last['offsets'] is None or entry['offsets'] is None:
@@ -2020,6 +2685,7 @@ def compact(entries: list) -> list:
             item = {'op': 'text', 'text': entry['text'],
                     'at': [entry['x'], entry['y']], 'size': entry['size'],
                     'xsize': entry['xsize'], 'mirrored': entry['mirrored'],
+                    'skew': entry['skew'],
                     'angle': entry['angle'], 'color': entry['color'],
                     'alpha': round(entry['alpha'], 4)}
             if entry.get('offsets') is not None:
@@ -2029,6 +2695,7 @@ def compact(entries: list) -> list:
                     item[key] = entry[key]
         elif kind == 'image':
             item = {'op': 'image', 'box': entry['box'],
+                    'orient': entry.get('orient'),
                     'pixels': entry.get('pixels'), 'mean': entry.get('mean')}
         elif kind in ('fill', 'stroke'):
             item = {'op': kind}
@@ -2345,6 +3012,64 @@ def run_case(binary: str, fixture: Path, entry: dict,
         return results
 
 
+def pdf_twin(binary: str, fixture: Path, entry: dict, index: int,
+             name: str) -> bytes | None:
+    """The PDF of step `index` of an EPS case: the same command with the
+    image format PDF, in a fresh copy of the fixture; `name` is the file
+    the document is in, or '-' for standard output."""
+    args = ['PDF' if arg == 'EPS' else arg
+            for arg in entry['steps'][index]['args']]
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp) / 'w'
+        shutil.copytree(fixture, work, symlinks=True)
+        env = base_env()
+        env.update(entry.get('env', {}))
+        proc = subprocess.run([binary] + args, cwd=work, env=env,
+                              capture_output=True, timeout=900,
+                              stdin=subprocess.DEVNULL, check=False)
+        if name == '-':
+            data = proc.stdout
+            blob = BLOB.search(data)
+            if blob:
+                data = data[blob.end():]
+        else:
+            data = (work / name).read_bytes() if (work / name).is_file() \
+                else b''
+    return data if data.startswith(b'%PDF') else None
+
+
+def mark_text_images(binary: str, fixture: Path, entry: dict,
+                     results: list[dict]) -> None:
+    """Capture only: mark `text` each EPS image whose place depends on
+    translucent text (PD-54 step 1): every image that is not where the
+    rule puts one when only the translucent shapes count. The shapes come
+    from the PDF of the same command (pdf_twin). The bar compares such
+    images as a group (text_image_differences)."""
+    for index, result in enumerate(results):
+        documents = list(result.get('files', {}).items())
+        if 'document' in result:
+            documents.append(('-', result['document']))
+        for name, facts in documents:
+            if not (isinstance(facts, dict) and facts.get('format') == 'EPS'
+                    and any(e['op'] == 'image' for e in facts['scene'])):
+                continue
+            # With --lazy the file may be the one an earlier step wrote.
+            writer = index
+            while writer > 0 and '--lazy' in entry['steps'][writer]['args']:
+                writer -= 1
+            pdf = pdf_twin(binary, fixture, entry, writer, name)
+            if pdf is None:
+                raise ValueError(f'{entry["id"]}: no PDF for step {writer}')
+            twin = pdf_facts(pdf)
+            regions = [image_box(region) for region in bands(
+                translucent_boxes(twin['scene'], twin['box']))]
+            for image in facts['scene']:
+                if image['op'] == 'image' and not any(
+                        same_image(image['box'], region)
+                        for region in regions):
+                    image['text'] = True
+
+
 # ----------------------------------------------------- compatibility bar
 
 # Tolerances of the bar (graph-pdf.md PD-62 to PD-64), in points.
@@ -2357,6 +3082,33 @@ ANGLE_TOLERANCE = 0.1
 IMAGE_EDGE_TOLERANCE = 0.25
 # The mean color of an image, per channel of 0 to 1.
 IMAGE_MEAN_TOLERANCE = 0.03
+# How far, in points, the images that depend on translucent text may lie
+# from the marked images (PD-64): a text box may differ by a point, and
+# growing it to whole points can add one more.
+TEXT_IMAGE_MARGIN = 2.0
+# Text origins and glyph positions in a case run with a --zoom other than
+# 1. The reference writes each glyph adjustment as a whole number of
+# thousandths of the text size, and at such zooms its glyphs drift from
+# the layout positions by up to 0.039 in the vectors (PD-63).
+ZOOM_TEXT_TOLERANCE = 0.05
+
+
+def case_text_tolerance(entry: dict) -> float:
+    """The tolerance for text origins and glyph positions in a case."""
+    for step in entry['steps']:
+        args = step['args']
+        for index, arg in enumerate(args):
+            value = None
+            if arg in ('--zoom', '-m') and index + 1 < len(args):
+                value = args[index + 1]
+            elif arg.startswith('--zoom='):
+                value = arg.split('=', 1)[1]
+            try:
+                if value is not None and float(value) != 1.0:
+                    return ZOOM_TEXT_TOLERANCE
+            except ValueError:
+                pass
+    return TEXT_TOLERANCE
 
 
 def near(a, b, tolerance: float) -> bool:
@@ -2421,26 +3173,167 @@ def ink_box(entry: dict) -> list[float] | None:
     return box
 
 
-def visible_box(entry: dict) -> list[float] | None:
-    """The ink box cut by the entry's clip: what the bar compares in
-    place of the clip itself (PD-22)."""
-    box = ink_box(entry)
-    clip = entry.get('clip')
-    if box is None or clip is None:
+def polylines(path: str) -> list[list] | None:
+    """The subpaths of a path in table form as [points, closed], or None
+    when the path has a curve or a rectangle written as `R` (whose start
+    corner and direction the table form does not keep)."""
+    words = path.split()
+    out: list[list] = []
+    start = None
+    index = 0
+    try:
+        while index < len(words):
+            word = words[index]
+            if word in ('M', 'L'):
+                point = (float(words[index + 1]), float(words[index + 2]))
+                if word == 'M' or not out or out[-1][1]:
+                    if word == 'L' and start is not None:
+                        # A segment after a close starts a new subpath at
+                        # the closed one's start.
+                        out.append([[start, point], False])
+                    elif word == 'M':
+                        out.append([[point], False])
+                    else:
+                        return None
+                    start = out[-1][0][0]
+                else:
+                    out[-1][0].append(point)
+                index += 3
+            elif word == 'Z' and out:
+                out[-1][1] = True
+                index += 1
+            else:
+                return None
+    except (IndexError, ValueError):
+        return None
+    return out
+
+
+def dash_boxes(entry: dict) -> list[list[float]] | None:
+    """The boxes of the ink a dashed stroke paints, one for each part of a
+    dash along one segment, with its caps, and round joins where a dash
+    turns a corner (miter joins are not modelled). Each subpath starts
+    the dash pattern afresh at the phase, as poppler and Ghostscript draw
+    it. None when the stroke is not dashed or its path is not made of
+    straight segments."""
+    dash = [float(v) for v in entry['dash'][0]]
+    if not dash or sum(dash) <= 0 or min(dash) < 0:
+        return None
+    if len(dash) % 2:
+        dash *= 2
+    parsed = polylines(entry.get('path', ''))
+    if parsed is None:
+        return None
+    half = entry['width'] / 2
+    cap = entry['cap']
+    total = sum(dash)
+    boxes: list[list[float]] = []
+
+    def box_of(points):
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        boxes.append([min(xs), min(ys), max(xs), max(ys)])
+
+    def round_end(point):
+        return [(point[0] - half, point[1]), (point[0] + half, point[1]),
+                (point[0], point[1] - half), (point[0], point[1] + half)]
+
+    def end(point, outward, normal):
+        """The points a cap adds at a dash's end."""
+        if cap == 1:
+            return round_end(point)
+        if cap == 2:
+            tip = (point[0] + half * outward[0], point[1] + half * outward[1])
+            return [(tip[0] + half * normal[0], tip[1] + half * normal[1]),
+                    (tip[0] - half * normal[0], tip[1] - half * normal[1])]
+        return []
+
+    for points, closed in parsed:
+        segments = list(itertools.pairwise(points))
+        if closed and len(points) > 1 and points[-1] != points[0]:
+            segments.append((points[-1], points[0]))
+        index, left = 0, entry['dash'][1] % total
+        while left >= dash[index]:
+            left -= dash[index]
+            index = (index + 1) % len(dash)
+        remaining = dash[index] - left
+        running = False
+        direction = None
+        for number, (p, q) in enumerate(segments):
+            length = math.hypot(q[0] - p[0], q[1] - p[1])
+            if length <= 0:
+                continue
+            u = ((q[0] - p[0]) / length, (q[1] - p[1]) / length)
+            normal = (-u[1], u[0])
+            direction = (q, u, normal)
+            t = 0.0
+            while t < length:
+                if remaining <= 1e-9:
+                    index = (index + 1) % len(dash)
+                    remaining = dash[index]
+                    if index % 2 == 0 and remaining <= 1e-9 and cap:
+                        # A dash of length 0 is a dot of its caps.
+                        here = (p[0] + u[0] * t, p[1] + u[1] * t)
+                        box_of(end(here, u, normal)
+                               + end(here, (-u[0], -u[1]), normal))
+                    running = False
+                    continue
+                step = min(remaining, length - t)
+                if index % 2 == 0:
+                    a = (p[0] + u[0] * t, p[1] + u[1] * t)
+                    b = (p[0] + u[0] * (t + step), p[1] + u[1] * (t + step))
+                    piece = [(x + s * half * normal[0], y + s * half * normal[1])
+                             for x, y in (a, b) for s in (-1, 1)]
+                    if t == 0 and running:
+                        piece += round_end(a) if entry['join'] == 1 else []
+                    else:
+                        piece += end(a, (-u[0], -u[1]), normal)
+                    goes_on = (t + step >= length and remaining - step > 1e-9
+                               and number + 1 < len(segments))
+                    if not goes_on:
+                        piece += end(b, u, normal)
+                    box_of(piece)
+                    running = goes_on
+                else:
+                    running = False
+                t += step
+                remaining -= step
+        # A subpath that ends just where a gap ends starts the next dash
+        # with no length: its caps still paint (seen with poppler and
+        # Ghostscript).
+        if direction and remaining <= 1e-6 and index % 2 == 1 and cap:
+            here, u, normal = direction
+            box_of(end(here, u, normal) + end(here, (-u[0], -u[1]), normal))
+    return boxes
+
+
+def cut_box(box: list[float], clip) -> list[float] | None:
+    if clip is None:
         return box
     cut = [max(box[0], clip[0]), max(box[1], clip[1]),
            min(box[2], clip[2]), min(box[3], clip[3])]
     return cut if cut[0] <= cut[2] and cut[1] <= cut[3] else None
 
 
-def clip_tolerance(entry: dict) -> float:
-    """How far two visible boxes of an element may differ. The ink box
-    of a dashed stroke is an upper bound: where the path ends in a gap,
-    the ink ends up to half a pen width short of it, and a clip may lie
-    anywhere in between without cutting ink."""
-    if entry['op'] == 'stroke' and entry['dash'][0]:
-        return PATH_TOLERANCE + entry['width'] / 2
-    return PATH_TOLERANCE
+def visible_box(entry: dict, dashes: bool = True) -> list[float] | None:
+    """The ink box cut by the entry's clip: what the bar compares in
+    place of the clip itself (PD-22). For a dashed stroke of straight
+    segments it is the box of what the dashes paint inside the clip;
+    with `dashes` False, the box of the stroke as if it were solid, which
+    is what PD-54 places EPS images by."""
+    pieces = dash_boxes(entry) if dashes and entry['op'] == 'stroke' \
+        else None
+    if pieces is not None:
+        cut = [c for c in (cut_box(p, entry.get('clip')) for p in pieces)
+               if c is not None]
+        if not cut:
+            return None
+        return [rnd(min(c[0] for c in cut)), rnd(min(c[1] for c in cut)),
+                rnd(max(c[2] for c in cut)), rnd(max(c[3] for c in cut))]
+    box = ink_box(entry)
+    if box is None:
+        return None
+    return cut_box(box, entry.get('clip'))
 
 
 def text_clip_harmless(entry: dict) -> bool:
@@ -2458,7 +3351,133 @@ def text_clip_harmless(entry: dict) -> bool:
             and clip[2] >= x + reach and clip[3] >= y + reach)
 
 
-def scene_differences(expect: list, got: list) -> list[str]:
+def image_differences(where: str, a: dict, b: dict) -> list[str]:
+    """One EPS image against the vector's: place, orientation, and the
+    mean color of its samples (PD-64)."""
+    notes = []
+    if not same_image(b['box'], a['box']):
+        notes.append(f'{where}: image at {b["box"]}, expected {a["box"]}')
+    if a.get('orient') != b.get('orient'):
+        notes.append(f'{where}: image orientation {b.get("orient")}, '
+                     f'expected {a.get("orient")}')
+    if a.get('mean') is not None:
+        if b.get('mean') is None:
+            notes.append(f'{where}: image samples cannot be read')
+        elif not near_list(a['mean'], b['mean'], IMAGE_MEAN_TOLERANCE):
+            notes.append(f'{where}: image mean color {b["mean"]}, '
+                         f'expected {a["mean"]}')
+    return notes
+
+
+def covered(box: list[float], boxes: list[list[float]]) -> bool:
+    """Whether the union of `boxes` covers `box` (an empty box is)."""
+    if box[0] >= box[2] or box[1] >= box[3]:
+        return True
+    parts = bands([[max(b[0], box[0]), max(b[1], box[1]), min(b[2], box[2]),
+                    min(b[3], box[3])] for b in boxes
+                   if b[0] < box[2] and box[0] < b[2]
+                   and b[1] < box[3] and box[1] < b[3]])
+    area = sum((p[2] - p[0]) * (p[3] - p[1]) for p in parts)
+    return area >= (box[2] - box[0]) * (box[3] - box[1]) - 1e-6
+
+
+def area_mean(images: list[dict]) -> list[float] | None:
+    """The mean color of a group of images, each weighted by its area;
+    None when one of them has no readable samples."""
+    total = 0.0
+    sums = [0.0, 0.0, 0.0]
+    for image in images:
+        if image.get('mean') is None:
+            return None
+        box = image['box']
+        area = max(box[2] - box[0], 0.0) * max(box[3] - box[1], 0.0)
+        total += area
+        sums = [s + area * v for s, v in zip(sums, image['mean'])]
+    return [round(s / total, 3) for s in sums] if total else None
+
+
+def text_image_differences(expect: list, got: list,
+                           text_tolerance: float) -> list[str]:
+    """An EPS scene whose vector has images that depend on translucent
+    text (PD-54 step 1, marked `text` in the vector). Where those images
+    lie follows from the glyphs' hinted ink, which the specification does
+    not fix, so their places, number and order are not compared: the
+    vector content is compared in order, each image that does not depend
+    on text is found in order with its place, orientation and mean color,
+    and the other images are compared as a group, by their presence,
+    orientation and mean color weighted by area."""
+    notes = scene_differences([e for e in expect if e['op'] != 'image'],
+                              [e for e in got if e['op'] != 'image'],
+                              text_tolerance)
+    first = next((i for i, e in enumerate(got) if e['op'] == 'image'),
+                 len(got))
+    if any(e['op'] != 'image' for e in got[first:]):
+        notes.append('an image is painted before vector content')
+    wanted = [e for e in expect if e['op'] == 'image']
+    found = [e for e in got if e['op'] == 'image']
+    used: set[int] = set()
+    position = 0
+    for a in wanted:
+        if a.get('text'):
+            continue
+        match = next((k for k in range(position, len(found))
+                      if same_image(found[k]['box'], a['box'])), None)
+        if match is None:
+            notes.append(f'no image at {a["box"]}')
+            continue
+        notes += image_differences(f'image at {a["box"]}', a, found[match])
+        used.add(match)
+        position = match + 1
+    text = [e for e in wanted if e.get('text')]
+    group = [e for k, e in enumerate(found) if k not in used]
+    if not group:
+        notes.append(f'no image for translucent text, expected '
+                     f'{len(text)}')
+        return notes
+    orients = {e.get('orient') for e in group}
+    if orients != {e.get('orient') for e in text}:
+        notes.append(f'text images with orientation {sorted(orients)}, '
+                     f'expected {sorted({e.get("orient") for e in text})}')
+    # The group lies where the marked images lie, give or take the point
+    # a text box may differ by: each of its images inside some marked image
+    # grown by the margin, and each marked image, shrunk by the margin,
+    # covered by the group.
+    def grown(box: list[float], by: float) -> list[float]:
+        return [box[0] - by, box[1] - by, box[2] + by, box[3] + by]
+
+    def inside(box: list[float], other: list[float]) -> bool:
+        return (box[0] >= other[0] and box[1] >= other[1]
+                and box[2] <= other[2] and box[3] <= other[3])
+
+    stray = [e['box'] for e in group if not any(
+        inside(e['box'], grown(t['box'], TEXT_IMAGE_MARGIN)) for t in text)]
+    if stray:
+        notes.append(f'text image at {stray[0]}, away from the marked '
+                     f'images')
+    def core(box: list[float]) -> list[float]:
+        # Shrunk by the margin, but never below a point across, so that a
+        # small image still has to be covered.
+        dx = min(TEXT_IMAGE_MARGIN, max((box[2] - box[0] - 1) / 2, 0))
+        dy = min(TEXT_IMAGE_MARGIN, max((box[3] - box[1] - 1) / 2, 0))
+        return [box[0] + dx, box[1] + dy, box[2] - dx, box[3] - dy]
+
+    bare = [t['box'] for t in text
+            if not covered(core(t['box']), [e['box'] for e in group])]
+    if bare:
+        notes.append(f'no text image covers {bare[0]}')
+    want, have = area_mean(text), area_mean(group)
+    if want is not None:
+        if have is None:
+            notes.append('text image samples cannot be read')
+        elif not near_list(want, have, IMAGE_MEAN_TOLERANCE):
+            notes.append(f'text images mean color {have}, expected {want}')
+    return notes
+
+
+def scene_differences(expect: list, got: list,
+                      text_tolerance: float = TEXT_TOLERANCE) -> list[str]:
+    if any(e['op'] == 'image' and e.get('text') for e in expect):
+        return text_image_differences(expect, got, text_tolerance)
     notes = []
     if len(expect) != len(got):
         notes.append(f'scene has {len(got)} entries, expected {len(expect)}')
@@ -2470,19 +3489,7 @@ def scene_differences(expect: list, got: list) -> list[str]:
         if a.get('masked') != b.get('masked'):
             notes.append(f'{where}: soft mask differs')
         if a['op'] == 'image':
-            box, want = b['box'], a['box']
-            if not (near(box[0], want[0], PATH_TOLERANCE)
-                    and near(box[1], want[1], PATH_TOLERANCE)
-                    and near(box[2], want[2], IMAGE_EDGE_TOLERANCE)
-                    and near(box[3], want[3], IMAGE_EDGE_TOLERANCE)):
-                notes.append(f'{where}: image at {box}, expected {want}')
-            if a.get('mean') is not None:
-                if b.get('mean') is None:
-                    notes.append(f'{where}: image samples cannot be read')
-                elif not near_list(a['mean'], b['mean'],
-                                   IMAGE_MEAN_TOLERANCE):
-                    notes.append(f'{where}: image mean color {b["mean"]}, '
-                                 f'expected {a["mean"]}')
+            notes += image_differences(where, a, b)
             continue
         if a['op'] == 'text':
             if a['text'] != b['text']:
@@ -2491,7 +3498,7 @@ def scene_differences(expect: list, got: list) -> list[str]:
             # An EPS run that follows a gap in one array has no origin the
             # reader can compute; any origin passes there.
             if a['at'][0] is not None and not near_list(
-                    a['at'], b['at'], TEXT_TOLERANCE):
+                    a['at'], b['at'], text_tolerance):
                 notes.append(f'{where}: text at {b["at"]}, expected '
                              f'{a["at"]}')
             if not near(a['size'], b['size'], VALUE_TOLERANCE):
@@ -2501,10 +3508,12 @@ def scene_differences(expect: list, got: list) -> list[str]:
                 notes.append(f'{where}: angle {b["angle"]}, expected '
                              f'{a["angle"]}')
             if (not near(a['xsize'], b['xsize'], VALUE_TOLERANCE)
-                    or a['mirrored'] != b['mirrored']):
-                notes.append(f'{where}: text is stretched or mirrored')
+                    or a['mirrored'] != b['mirrored']
+                    or not near(a['skew'], b['skew'], ANGLE_TOLERANCE)):
+                notes.append(f'{where}: text is stretched, sheared or '
+                             f'mirrored')
             if 'offsets' in a and not near_list(
-                    a['offsets'], b.get('offsets'), TEXT_TOLERANCE):
+                    a['offsets'], b.get('offsets'), text_tolerance):
                 notes.append(f'{where}: glyph positions '
                              f'{b.get("offsets")}, expected {a["offsets"]}')
             if not near_list(a['color'], b['color'], VALUE_TOLERANCE) or \
@@ -2544,7 +3553,7 @@ def scene_differences(expect: list, got: list) -> list[str]:
         seen, wanted = visible_box(b), visible_box(a)
         if b.get('clip_shape') != a.get('clip_shape') or not (
                 seen is None and wanted is None
-                or near_list(seen, wanted, clip_tolerance(a))):
+                or near_list(seen, wanted, PATH_TOLERANCE)):
             notes.append(f'{where}: clip {b.get("clip")} leaves '
                          f'{seen}, expected {wanted}')
         if a['op'] == 'fill' and a['rule'] != b.get('rule'):
@@ -2569,7 +3578,8 @@ def scene_differences(expect: list, got: list) -> list[str]:
     return notes
 
 
-def document_differences(expect, got) -> list[str]:
+def document_differences(expect, got,
+                         text_tolerance: float = TEXT_TOLERANCE) -> list[str]:
     """What the bar compares between two documents' facts."""
     if not isinstance(expect, dict) or not isinstance(got, dict):
         return [] if expect == got else [f'{got!r}, expected {expect!r}']
@@ -2601,10 +3611,13 @@ def document_differences(expect, got) -> list[str]:
         for key in ('page_comments', 'seven_bit', 'ends_eof', 'showpage'):
             if expect[key] != got[key]:
                 notes.append(f'{key} {got[key]!r}, expected {expect[key]!r}')
-        if expect['images'] != got['images']:
+        # Images that depend on translucent text are compared as a group
+        # (text_image_differences), so their number is not compared.
+        if expect['images'] != got['images'] and not any(
+                e.get('text') for e in expect['scene']):
             notes.append(f'{got["images"]} images, expected '
                          f'{expect["images"]}')
-    notes += scene_differences(expect['scene'], got['scene'])
+    notes += scene_differences(expect['scene'], got['scene'], text_tolerance)
     if got.get('unknown_operators'):
         notes.append(f'what the reader does not interpret: '
                      f'{got["unknown_operators"]}')
@@ -2613,7 +3626,8 @@ def document_differences(expect, got) -> list[str]:
     return notes
 
 
-def differences(expect: list[dict], got: list[dict]) -> list[str]:
+def differences(expect: list[dict], got: list[dict],
+                text_tolerance: float = TEXT_TOLERANCE) -> list[str]:
     notes = []
     if len(expect) != len(got):
         notes.append(f'{len(got)} steps ran, expected {len(expect)}')
@@ -2627,11 +3641,13 @@ def differences(expect: list[dict], got: list[dict]) -> list[str]:
                          f'differs in presence')
         elif 'document' in a:
             notes += [f'step {index} stdout: {note}' for note in
-                      document_differences(a['document'], b['document'])]
+                      document_differences(a['document'], b['document'],
+                                           text_tolerance)]
         for name, facts in a.get('files', {}).items():
             notes += [f'step {index} {name}: {note}' for note in
                       document_differences(facts,
-                                           b.get('files', {}).get(name))]
+                                           b.get('files', {}).get(name),
+                                           text_tolerance)]
     return notes
 
 
@@ -2715,6 +3731,7 @@ def write(binary: str, key: str) -> int:
             if first != second:
                 # The two runs wrote different bytes apart from the date.
                 entry['tags'].append('bytes-differ')
+            mark_text_images(binary, fixture, entry, entry['expect'])
             fonts[entry['id']] = split_fonts(entry['expect'])
             vectors.append(ordered(entry))
         return vectors
@@ -2749,6 +3766,7 @@ def record_platform(binary: str, key: str, out: str) -> int:
         results = {}
         for entry in table['vectors']:
             got = run_case(binary, fixture, entry)
+            mark_text_images(binary, fixture, entry, got)
             found = split_fonts(got)
             if found:
                 fonts[entry['id']] = found
@@ -2802,7 +3820,8 @@ def check(binary: str, key: str) -> int:
             try:
                 got = run_case(binary, fixture, entry)
                 split_fonts(got)
-                notes = differences(expected(entry, key), got)
+                notes = differences(expected(entry, key), got,
+                                    case_text_tolerance(entry))
             except Exception as error:  # noqa: BLE001
                 # Any reader failure fails this case, not the replay.
                 notes = [f'could not be read: {error!r}']
@@ -3015,7 +4034,7 @@ def svg_differences(svg: list[dict], pdf: list[dict]) -> dict[str, list]:
     for index, (a, b) in enumerate(zip(shapes_svg, shapes_pdf)):
         seen, wanted = visible_box(b), visible_box(a)
         if not (seen is None and wanted is None
-                or near_list(seen, wanted, clip_tolerance(a))):
+                or near_list(seen, wanted, PATH_TOLERANCE)):
             notes['clips'].append(
                 f'shape {index}: the SVG clip {a.get("clip")} leaves '
                 f'{wanted}, the PDF clip {b.get("clip")} leaves {seen}')
@@ -3161,7 +4180,9 @@ def translucent_boxes(pdf_scene: list[dict], page: list[float]) -> list:
                 continue
         elif entry['alpha'] >= 1.0:
             continue
-        box = visible_box(entry)
+        # The stroke as if it were solid: the reference's images cover a
+        # dashed stroke's whole path (checked by eps-regions).
+        box = visible_box(entry, dashes=False)
         if box is None:
             continue
         grown = [math.floor(box[0]), math.floor(box[1]), math.ceil(box[2]),
@@ -3297,10 +4318,18 @@ def eps_regions(binary: str, key: str) -> int:
 # -------------------------------------------------------------- self-test
 
 
+def stream(content: bytes) -> bytes:
+    return b'<< /Length %d >>\nstream\n' % len(content) + content \
+        + b'\nendstream'
+
+
 def make_pdf(content: bytes, resources: bytes = b'', catalog: bytes = b'',
-             date: bytes = b'D:20260101000000Z') -> bytes:
+             date: bytes = b'D:20260101000000Z',
+             extra: list[bytes] | None = None, after: bytes = b'') -> bytes:
     """A small one-page PDF with a classic cross-reference table: the
-    least a writer has to produce for the reader to accept the file."""
+    least a writer has to produce for the reader to accept the file.
+    `extra` are more objects, numbered from 6; `after` is written after
+    the listed objects, outside the cross-reference."""
     bodies = [
         b'<< /Type /Catalog /Pages 2 0 R ' + catalog + b'>>',
         b'<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>',
@@ -3309,12 +4338,14 @@ def make_pdf(content: bytes, resources: bytes = b'', catalog: bytes = b'',
         b'<< /Length %d >>\nstream\n' % len(content) + content
         + b'\nendstream',
         b'<< /Producer (selftest) /CreationDate (' + date + b') >>',
+        *(extra or []),
     ]
     out = bytearray(b'%PDF-1.7\n%\xb5\xed\xae\xfb\n')
     offsets = []
     for number, body in enumerate(bodies, 1):
         offsets.append(len(out))
         out += b'%d 0 obj\n' % number + body + b'\nendobj\n'
+    out += after
     start = len(out)
     out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(bodies) + 1)
     for offset in offsets:
@@ -3324,9 +4355,22 @@ def make_pdf(content: bytes, resources: bytes = b'', catalog: bytes = b'',
     return bytes(out)
 
 
+# A Type 3 font as decision D1 has Rondi write one: glyph procedures that
+# draw the glyphs in 1000 units to the em, /Widths, and a /ToUnicode map.
 SELFTEST_FONT = (b'/Font << /F << /Type /Font /Subtype /Type3 /FirstChar 97 '
                  b'/LastChar 98 /Widths [ 500 500 ] /FontMatrix '
-                 b'[ 0.001 0 0 0.001 0 0 ] >> >>')
+                 b'[ 0.001 0 0 0.001 0 0 ] /FontBBox [ 0 0 400 700 ] '
+                 b'/Encoding << /Type /Encoding /Differences [ 97 /a /b ] >> '
+                 b'/CharProcs << /a 6 0 R /b 7 0 R >> /ToUnicode 8 0 R '
+                 b'/Resources << >> >> >>')
+SELFTEST_OBJECTS = [
+    stream(b'500 0 0 0 400 700 d1 0 0 400 700 re f'),
+    stream(b'500 0 0 0 400 700 d1 0 0 m 400 0 l 0 700 l h f'),
+    stream(b'/CIDInit /ProcSet findresource begin 12 dict begin begincmap '
+           b'1 begincodespacerange <00> <ff> endcodespacerange '
+           b'2 beginbfchar <61> <0061> <62> <0062> endbfchar endcmap '
+           b'end end'),
+]
 
 SELFTEST_EPS = b"""%!PS-Adobe-3.0
 %%BoundingBox: 0 0 100 50
@@ -3404,8 +4448,10 @@ def selftest() -> int:
     today = time.strftime('D:%Y%m%d%H%M%SZ', time.gmtime()).encode()
 
     def build(content: bytes, resources: bytes = SELFTEST_FONT,
-              catalog: bytes = b'', date: bytes = today) -> bytes:
-        return make_pdf(content, resources, catalog, date)
+              catalog: bytes = b'', date: bytes = today,
+              extra: list[bytes] | None = None, after: bytes = b'') -> bytes:
+        return make_pdf(content, resources, catalog, date,
+                        SELFTEST_OBJECTS if extra is None else extra, after)
 
     good = pdf_facts(build(page))
     expect('minimal PDF has no cross-reference problem',
@@ -3413,7 +4459,8 @@ def selftest() -> int:
            and not good['extra_keys'])
     run = good['scene'][-1]
     expect('glyph offsets', run.get('offsets') == [0.0, 5.2]
-           and run['at'] == [10.0, 20.0] and not run['mirrored'])
+           and run['at'] == [10.0, 20.0] and not run['mirrored']
+           and run['text'] == 'ab' and run['size'] == 10.0)
 
     def differs(other: bytes, resources: bytes = SELFTEST_FONT,
                 **arguments) -> bool:
@@ -3423,6 +4470,8 @@ def selftest() -> int:
     expect('same PDF again', not differs(page))
     expect('glyph moved inside an array',
            differs(page.replace(b'(a)-20(b)', b'(a)380(b)')))
+    expect('adjustments that add up to the same', not differs(
+        page.replace(b'(a)-20(b)', b'(a)-600 600 -20(b)')))
     expect('path moved', differs(page.replace(b'10 10 30 20 re',
                                               b'10 10.01 30 20 re')))
     expect('color in another space', differs(page.replace(
@@ -3462,6 +4511,72 @@ def selftest() -> int:
            pdf_facts(shifted)['xref_problems'] != [])
     expect('PDF 1.4 header', bool(document_differences(good, pdf_facts(
         build(page).replace(b'%PDF-1.7', b'%PDF-1.4')))))
+    # Two objects with one number: a viewer shows the one the
+    # cross-reference names. Here that is the page without text, and a
+    # copy with the text follows outside the cross-reference.
+    plain_page = page.replace(text, b'')
+    shadow = build(plain_page, after=b'4 0 obj\n' + stream(page)
+                   + b'\nendobj\n')
+    expect('content read through the cross-reference', [
+        e['op'] for e in pdf_facts(shadow)['scene']] == ['fill'])
+    expect('object number defined twice',
+           pdf_facts(shadow)['xref_problems'] != [])
+    # An object hidden in another object's stream data, which the
+    # cross-reference points at and a viewer reads.
+    hidden = b'7 0 obj\n' + stream(b'0 0 1 rg 0 0 100 50 re f') + b'\nendobj'
+    objects = [
+        b'<< /Type /Catalog /Pages 2 0 R >>',
+        b'<< /Type /Pages /Kids [ 3 0 R ] /Count 1 >>',
+        b'<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 100 50 ] '
+        b'/Contents [ 4 0 R 7 0 R ] /Resources << >> >>',
+        stream(b'1 0 0 -1 0 50 cm 1 0 0 rg 10 10 30 20 re f'),
+        b'<< /Producer (selftest) /CreationDate (' + today + b') >>',
+        stream(hidden)]
+    out = bytearray(b'%PDF-1.7\n%\xb5\xed\xae\xfb\n')
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b'%d 0 obj\n' % number + body + b'\nendobj\n'
+    offsets.append(out.index(b'7 0 obj', offsets[-1] + 8))
+    start = len(out)
+    out += b'xref\n0 8\n0000000000 65535 f \n' + b''.join(
+        b'%010d 00000 n \n' % offset for offset in offsets)
+    out += (b'trailer\n<< /Size 8 /Root 1 0 R /Info 5 0 R >>\n'
+            b'startxref\n%d\n%%%%EOF\n' % start)
+    inside = pdf_facts(bytes(out))
+    expect('object inside another stream', any(
+        'object 7' in problem for problem in inside['xref_problems']))
+    expect('reference that cannot be resolved', pdf_facts(build(
+        plain_page, after=b'').replace(b'/Contents 4 0 R',
+                                       b'/Contents [4 0 R 12 0 R]'))[
+        'xref_problems'] != [])
+
+    # Type 3 fonts: the font matrix is part of the text's geometry, and
+    # every glyph shown needs a procedure that draws it.
+    def font(old: bytes, new: bytes) -> bytes:
+        return SELFTEST_FONT.replace(old, new)
+
+    matrix = b'/FontMatrix [ 0.001 0 0 0.001 0 0 ]'
+    for name, other in (('taller', b'[ 0.001 0 0 0.003 0 0 ]'),
+                        ('upside down', b'[ 0.001 0 0 -0.001 0 0 ]'),
+                        ('mirrored', b'[ -0.001 0 0 0.001 0 0 ]'),
+                        ('sheared', b'[ 0.001 0 0.0003 0.001 0 0 ]'),
+                        ('moved by its font matrix',
+                         b'[ 0.001 0 0 0.001 0.5 0 ]')):
+        expect(f'Type 3 glyphs {name}', differs(
+            page, font(matrix, b'/FontMatrix ' + other)))
+    expect('Type 3 font matrix undone by the text matrix', not differs(
+        page.replace(b'1 0 0 -1 10 20 Tm', b'1 0 0 1 10 20 Tm'),
+        font(matrix, b'/FontMatrix [ 0.001 0 0 -0.001 0 0 ]')))
+    expect('Type 3 font without glyph procedures', differs(
+        page, font(b'/CharProcs << /a 6 0 R /b 7 0 R >> ', b'')))
+    expect('Type 3 glyph without a procedure', differs(
+        page, font(b'/b 7 0 R ', b'')))
+    blank = [stream(b'500 0 d0'), SELFTEST_OBJECTS[1], SELFTEST_OBJECTS[2]]
+    expect('Type 3 glyph that draws nothing', differs(page, extra=blank))
+    spaced = SELFTEST_OBJECTS[2].replace(b'<61> <0061>', b'<61> <0020>')
+    expect('Type 3 blank for a space', not pdf_facts(build(
+        page, extra=[blank[0], blank[1], spaced]))['unknown_operators'])
 
     # An EPS in plain PostScript, with names of its own.
     eps = eps_facts(SELFTEST_EPS, {})
@@ -3491,6 +4606,109 @@ def selftest() -> int:
     pdf_only = eps_facts(SELFTEST_EPS.replace(
         b'grestore\nshowpage', b'/a0 gs\ngrestore\nshowpage'), {})
     expect('PDF operator on an EPS page', bool(pdf_only['unknown_operators']))
+
+    def eps_fails(old: bytes, new: bytes) -> bool:
+        assert old in SELFTEST_EPS, old
+        return bool(eps_facts(SELFTEST_EPS.replace(old, new, 1),
+                              {})['unknown_operators'])
+
+    prolog_end = b'%%EndProlog'
+    for name, old, new in (
+            ('prolog redefines an operator', prolog_end,
+             b'/fill { newpath } def\n' + prolog_end),
+            ('prolog defines a name twice', prolog_end,
+             b'/mv { moveto } bind def\n' + prolog_end),
+            ('prolog calls a procedure', prolog_end,
+             b'/p { 0 0 9 9 rectfill } def p\n' + prolog_end),
+            ('prolog builds an array that paints', prolog_end,
+             b'/p [ 0 0 9 9 rectfill ] def\n' + prolog_end),
+            ('ISO procedure that paints', prolog_end,
+             b'/BT { 0 0 9 9 rectfill } bind def\n' + prolog_end),
+            ('ISO procedure through a helper', prolog_end,
+             b'/h1 { 0 0 9 9 rectfill } def /BT { h1 } bind def\n'
+             + prolog_end),
+            ('show procedure that does not show', prolog_end,
+             b'/Tj { pop currentpoint pop pop } bind def\n' + prolog_end),
+            ('procedure that redefines a name', prolog_end,
+             b'/Tj { /fill { } def show } bind def\n' + prolog_end),
+            ('image procedure that paints more', b'/paintimage { image }',
+             b'/paintimage { image 0 0 9 9 rectfill }'),
+            ('painting before the prolog', b'%%BeginProlog',
+             b'0 0 9 9 rectfill\n%%BeginProlog'),
+            ('definition in the setup', b'%%EndSetup',
+             b'/f { newpath } def\n%%EndSetup'),
+            ('procedure call in the setup', b'%%EndSetup',
+             b'0 0 mv\n%%EndSetup'),
+            ('page device hook in the setup', b'%%EndSetup',
+             b'<< /EndPage { pop pop true } >> pop\n%%EndSetup'),
+            ('painting in a font resource', b'%%EndResource',
+             b'0 0 9 9 rectfill\n%%EndResource'),
+            ('definition outside a font', b'%%EndResource',
+             b'/x 1 def\n%%EndResource'),
+            ('procedure defined on the page', b'grestore\nshowpage',
+             b'/x { newpath } def\ngrestore\nshowpage'),
+            ('page defines an operator', b'grestore\nshowpage',
+             b'/fill << >> def\ngrestore\nshowpage'),
+            ('painting after showpage', b'%%Trailer',
+             b'0 0 9 9 rectfill\n%%Trailer'),
+            ('array that paints on the page', b'grestore\nshowpage',
+             b'[ 0 0 9 9 rectfill ] pop\ngrestore\nshowpage'),
+            ('ISO name without a definition', b'grestore\nshowpage',
+             b'q Q\ngrestore\nshowpage')):
+        expect(f'EPS: {name}', eps_fails(old, new))
+    level = SELFTEST_EPS.replace(b'%%BoundingBox', b'%%LanguageLevel: 2\n'
+                                 b'%%BoundingBox', 1)
+    test = (b'/languagelevel where { pop languagelevel } { 1 } ifelse '
+            b'%d lt { (old) show showpage quit } if\n%%%%EndProlog')
+    expect('EPS: language level test', not eps_facts(level.replace(
+        prolog_end, test % 2), {})['unknown_operators'])
+    expect('EPS: language level test above the file\'s level', bool(
+        eps_facts(level.replace(prolog_end, test % 3),
+                  {})['unknown_operators']))
+    # The image box follows from the CTM and /ImageMatrix together.
+    image = b'[2 0 0 1 0 0]'
+    moved = eps_facts(SELFTEST_EPS.replace(image, b'[2 0 0 1 -2 0]'), {})
+    expect('EPS image moved by its matrix',
+           moved['scene'][-1]['box'] == [30.0, 30.0, 40.0, 40.0]
+           and bool(scene_differences(eps['scene'], moved['scene'])))
+    expect('EPS image sheared by its matrix', bool(eps_facts(
+        SELFTEST_EPS.replace(image, b'[2 -1 0 2 0 0]'),
+        {})['unknown_operators']))
+    for name, old, new in (
+            ('ISO procedure with a string of its own', prolog_end,
+             b'/Tj { pop (XX) show } bind def\n' + prolog_end),
+            ('ISO procedure that makes code from a string', prolog_end,
+             b'/BT { true (0 0 9 9 rectfill) cvx if } bind def\n'
+             + prolog_end),
+            ('ISO procedure that makes a name', prolog_end,
+             b'/Tj { (fill) cvn {} def show } bind def\n' + prolog_end),
+            ('image procedure that changes its dictionary',
+             b'/paintimage { image }',
+             b'/paintimage { dup /Width 1 put image }'),
+            ('font resource that puts into the current dictionary',
+             b'%%EndResource', b'currentdict /mv { pop pop } put\n'
+             b'%%EndResource'),
+            ('font resource that defines in a dictionary it did not make',
+             b'%%EndResource', b'userdict begin /mv { pop pop } def end\n'
+             b'%%EndResource'),
+            ('ISO procedure that fetches and runs a procedure', prolog_end,
+             b'/BT { true /mv where pop /mv get if } bind def\n'
+             + prolog_end),
+            ('image procedure with a matrix of its own',
+             b'/paintimage { image }',
+             b'/paintimage { exch pop [20 0 0 10 0 0] exch image }'),
+            ('font resource that looks a name up', b'%%EndResource',
+             b'1 dict begin /mv where pop /mv { pop pop } put end\n'
+             b'%%EndResource'),
+            ('font resource that paints through a control operator',
+             b'%%EndResource', b'true { 0 0 9 9 rectfill } if\n'
+             b'%%EndResource')):
+        expect(f'EPS: {name}', eps_fails(old, new))
+    flipped = eps_facts(SELFTEST_EPS.replace(image, b'[2 0 0 -1 0 1]'), {})
+    expect('EPS image flipped by its matrix',
+           eps['scene'][-1].get('orient') == 'tlx'
+           and flipped['scene'][-1].get('orient') == 'blx'
+           and bool(scene_differences(eps['scene'], flipped['scene'])))
     # A one-bit image whose rows are padded to a byte: 9 white samples a
     # row, so each row is ff 80 with seven padding bits.
     expect('one-bit image mean', sample_mean(
@@ -3504,6 +4722,52 @@ def selftest() -> int:
     # Bands of a region.
     expect('bands', bands([[0, 0, 10, 2], [4, 1, 6, 5]])
            == [[0, 0, 10, 2], [4, 2, 6, 5]])
+
+    # A clip compared by the ink of the dashes: a 2 wide round-capped
+    # stroke from 0 to 18 with dashes 5 on, 5 off paints up to 16, so a
+    # clip at 16.5 cuts nothing and one at 15.5 cuts ink.
+    dashed = {'op': 'stroke', 'width': 2.0, 'cap': 1, 'join': 1,
+              'dash': [[5.0, 5.0], 0.0], 'path': 'M 0 10 L 18 10'}
+    expect('dash ink', visible_box(dashed) == [-1.0, 9.0, 16.0, 11.0]
+           and visible_box(dashed, dashes=False) == [-1.0, 9.0, 19.0, 11.0])
+    expect('clip in a dash gap', visible_box(
+        dict(dashed, clip=[-5.0, 0.0, 16.5, 20.0])) == visible_box(dashed))
+    expect('clip that cuts a dash', not near_list(visible_box(
+        dict(dashed, clip=[-5.0, 0.0, 15.5, 20.0])), visible_box(dashed),
+        PATH_TOLERANCE))
+    # Text tolerance of zoomed cases.
+    expect('zoomed text tolerance', case_text_tolerance(
+        {'steps': [{'args': ['graph', '-', '--zoom', '1.5']}]})
+        == ZOOM_TEXT_TOLERANCE and case_text_tolerance(
+        {'steps': [{'args': ['graph', '-', '--zoom', '1']}]})
+        == TEXT_TOLERANCE)
+    # Images that depend on translucent text are compared as a group.
+    shape_image = {'op': 'image', 'box': [0.0, 0.0, 2.16, 1.2],
+                   'orient': 'tlx', 'pixels': [9, 5], 'mean': [0.5] * 3}
+    text_image = {'op': 'image', 'box': [10.0, 0.0, 20.08, 4.0],
+                  'orient': 'tlx', 'pixels': [42, 17], 'mean': [0.8] * 3,
+                  'text': True}
+    vector = [{'op': 'fill', 'rule': 'nonzero', 'color': [1.0] * 3,
+               'alpha': 1.0, 'path': 'R 0 0 30 10'}, shape_image, text_image]
+    split = [dict(text_image, box=[10.0, 0.0, 15.04, 4.0]),
+             dict(text_image, box=[15.0, 0.0, 21.0, 4.0])]
+    for part in split:
+        part.pop('text')
+    expect('text images split otherwise', not scene_differences(
+        vector, vector[:2] + split))
+    expect('text images missing', bool(scene_differences(vector, vector[:2])))
+    expect('text images of another color', bool(scene_differences(
+        vector, vector[:2] + [dict(part, mean=[1.0] * 3) for part in split])))
+    expect('shape image missing beside text images', bool(scene_differences(
+        vector, [vector[0]] + split)))
+    expect('text images over the whole page', bool(scene_differences(
+        vector, vector[:2] + [dict(split[0], box=[0.0, 0.0, 100.0, 50.0])])))
+    expect('text images shrunk to a dot', bool(scene_differences(
+        vector, vector[:2] + [dict(split[0], box=[12.0, 1.0, 13.0, 2.0])])))
+    expect('text images moved', bool(scene_differences(
+        vector, vector[:2] + [dict(p, box=[p['box'][0] + 40, p['box'][1],
+                                           p['box'][2] + 40, p['box'][3]])
+                              for p in split])))
     for name in failed:
         print(f'self-test failed: {name}')
     print(f'self-test: {count - len(failed)} of {count} checks passed')

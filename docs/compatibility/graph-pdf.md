@@ -68,8 +68,8 @@ output pixel, which in PDF and EPS is one point (1/72 inch).
 
 ## Compatibility tests
 
-- `crates/rondi-cli/tests/data/graph_pdf_vectors.json` holds 156 frozen
-  cases (103 PDF, 53 EPS) on the fixture of the SVG vectors (`f.rrd`,
+- `crates/rondi-cli/tests/data/graph_pdf_vectors.json` holds 158 frozen
+  cases (103 PDF, 55 EPS) on the fixture of the SVG vectors (`f.rrd`,
   `e.rrd`, a `sub` directory). It holds no file the reference wrote. Each
   PDF or EPS is reduced to *facts*: the header, the page box, the form of
   the metadata, and the *scene*, the list of shapes, text runs and images
@@ -80,26 +80,37 @@ output pixel, which in PDF and EPS is one point (1/72 inch).
   pinned container), records other hosts (`record-platform`,
   `merge-platform`), and replays the table with any executable under the bar
   of this document (`check KEY --rrdtool PATH`). It needs only Python. Run
-  it with `python3 -I`. The reference passes `check` for all 156 cases on
+  it with `python3 -I`. The reference passes `check` for all 158 cases on
   the three hosts.
 - The same script has three checks of this document itself. `compare-svg`
   draws each PDF vector's command as SVG too and compares the scenes
   (PD-20). `eps-regions KEY` draws each EPS vector's command as PDF too and
   compares the EPS images with the rule of PD-54 and PD-56. `selftest`
-  runs 38 checks of the reader and the bar on small files built in the
-  script: faults the bar has to see (a glyph moved inside an array, a color
-  in another color space, text as outlines, a pen width set through a
-  graphics state dictionary, an open action, a `%PDF-1.4` header, a wrong
-  `startxref`, a blank EPS page, painting in an EPS prolog, a prolog that
-  redefines `f`, a PDF operator on an EPS page, a date with a closing
-  apostrophe or a wrong weekday) and files
-  it has to accept (a harmless clip, an EPS in plain PostScript with its own
-  names, the present moment in two time zones of which one keeps daylight
-  saving time on any date, read through the host's clock).
+  runs 99 checks of the reader and the bar on small files built in the
+  script, with a Type 3 font of the kind decision D1 asks for: faults the
+  bar has to see (a glyph moved inside an array, a color in another color
+  space, text as outlines, a pen width set through a graphics state
+  dictionary, an open action, a `%PDF-1.4` header, a wrong `startxref`, an
+  object number defined twice, an object hidden in another's stream, a
+  reference that does not resolve, Type 3 glyphs made taller, upside down,
+  mirrored, sheared or moved by the font matrix, a Type 3 font without
+  glyph procedures or with one that draws nothing for a letter, a clip that
+  cuts a dash's ink, a blank EPS page, an EPS image moved, flipped or
+  sheared by its `/ImageMatrix`, each kind of EPS definition and painting outside the
+  page that PD-64 refuses, a PDF operator on an EPS page, text images
+  missing, moved, shrunk to a dot, of another color or over the whole
+  page, a date with a closing apostrophe or a wrong
+  weekday) and files it has to accept (a harmless clip, a clip in a dash's
+  gap, adjustments that add up to the same, a Type 3 font matrix that the
+  text matrix undoes, a blank Type 3 glyph for a space, an EPS in plain
+  PostScript with its own names, a language level test, text images cut
+  into other rectangles, the present moment in two time zones of which
+  one keeps daylight saving time on any date, read through the host's
+  clock).
 - `scripts/graph-pdf-pixels.py` rasterizes files and computes the figures of
   PD-65. It needs poppler and Ghostscript, so it does not run in the pinned
   image.
-- 35 cases have a macOS expectation of their own (zoomed text, fonts other
+- 36 cases have a macOS expectation of their own (zoomed text, fonts other
   than the default, a character the font lacks, and the mean color of EPS
   images that hold text); 2 have one for `linux-x86_64` (`pdf-more-007` and
   `-014`, which leave the y range to the autoscaler; graph-svg.md SV-81).
@@ -240,9 +251,9 @@ the SVG has one. Seen by the validation of this document and by
 (52, 56)–(54, 76) have no clip in the PDF, because the rectangle does not
 cut them; a fill that the SVG does not clip has the clip (51, 14)–(167, 76)
 in the PDF, which does not cut it either (`pdf-draw-023`); a dashed `LINE1`
-is clipped to a right edge of 166 where the SVG's rectangle ends at 167
-(`pdf-more-001`). In every one of the 83 commands of PD-20 the two clips
-leave the same part of the element.
+is clipped to a right edge of 166 where the SVG's rectangle ends at 167,
+and its last dash ends before 166 (`pdf-more-001`). In every one of the 83
+commands of PD-20 the two clips leave the same part of the element.
 
 No simple rule for where the reference's PDF puts a clip, and how tight,
 was found, and reproducing a library's simplification of clips is not a
@@ -252,11 +263,24 @@ that does not cut the element's ink, or none where the rectangle does not
 cut the ink. The bar compares, for each fill and stroke, the *visible box*:
 the bounding box of the element's ink cut by its clip (PD-62). Ink is the
 path's bounding box, for a stroke widened by half the pen width (not along a
-single butt-capped horizontal or vertical segment). For a dashed stroke the
-ink box is an upper bound, since the path may end in a gap, so its visible
-box may differ by up to half the pen width; that covers the 166 against 167
-above. A clip has to be a rectangle. The reference does not clip text; a
-clip around text passes only when it lies far from the run (PD-63).
+single butt-capped horizontal or vertical segment). For a dashed stroke of
+straight segments the ink is what its dashes paint, and the visible box is
+the box of the dashes' parts inside the clip, so a clip in a gap cuts
+nothing and a clip into a dash fails at the bar's 0.002, at any pen width
+and zoom. The dashes are laid out as poppler and Ghostscript draw them
+(checked on small files): each subpath starts the pattern afresh at the
+phase; each dash has the stroke's caps at its ends
+and a round join where it turns a corner; and where a subpath ends just
+as a gap ends, the next dash has no length and its caps still paint (a
+dot, for round caps). Miter joins inside a dash are not modelled (no
+dashed stroke in the vectors has one). Rendered alone by poppler, and 149
+of them by Ghostscript, each of the 1481 distinct dashed strokes of the
+reference's PDF vectors has its ink within 1.5 pixels of this box (pixels
+of 0.1 point, larger for the strokes of `pdf-size-002`). A dashed curve or
+rectangle is taken as solid, which can only fail a clip in one of its
+gaps; there is none in the vectors. A clip has to be a rectangle. The
+reference does not clip text; a clip around text passes only when it lies
+far from the run (PD-63).
 
 **PD-23** (bb; compat). Colors and opacity. Colors are DeviceRGB (`rg` for
 fills and text, `RG` for strokes) with each channel the SVG percentage
@@ -304,16 +328,26 @@ shown with text operators at the run's origin, on its baseline:
 - every glyph starts at the SVG's `<use>` position: the string carries an
   adjustment after each glyph that moves the next one onto the layout's
   position (for the 7 point axis font, 6 points a glyph: `[(0)-15(2)-15…]`).
-  `compare-svg` finds the PDF glyph origins within 0.02 of the SVG's at zoom
-  1 and 2 and up to 0.04 away at `--zoom 0.75` and `1.5` (PD-20);
+  The reference writes each adjustment as a whole number (thousandths of
+  the text size), so its glyphs land up to half a thousandth of the size
+  from where they belong, and that error adds up along a run. On Linux
+  `compare-svg` finds the PDF glyph origins within 0.02 of the SVG's at
+  zoom 1 and 2, and up to 0.020, 0.039 and 0.035 away in `pdf-zoom-002`
+  (`--zoom 0.75`), `-003` and `-005` (`--zoom 1.5`); on macOS within 0.011
+  in all zoomed vectors (PD-20). The drift grows with the text size and the
+  run's length: a probe with a title, a vertical label and a watermark found
+  0.061 at `--zoom 2`, 0.077 at `3` and 0.123 at `4` on Linux (0.023 at `4`
+  on macOS). A writer may place each glyph exactly or round as the
+  reference does; PD-63 sets the tolerance;
 - the text matrix scales by the font size in points (graph.md GR-60) times
   100/72, on a grid of 1/1024, times `--zoom`: 9.722656 for the 7 point axis
   labels, 11.111328 for the legend and the vertical labels, 12.5 for the
   title, 7.638672 for the tag and the watermark;
 - horizontal text has angle 0; the vertical label is turned 90 degrees
-  counter-clockwise (it reads upward) and the tag 90 degrees clockwise
-  (`--right-axis-label-angle 270` gives the right label that angle too,
-  `pdf-draw-019`);
+  counter-clockwise (it reads upward) and the tag 90 degrees clockwise;
+  `--vertical-label-angle 270` turns the left label to read downward and
+  `--right-axis-label-angle 90` the right label to read upward
+  (`pdf-draw-019`, which sets both against their defaults);
 - the run has the SVG run's color and opacity;
 - blanks are characters of the run: an axis label is `   0`, a legend entry
   with a marker starts with two blanks (not when the entry starts with a
@@ -423,9 +457,13 @@ translucent elements touch. Where the images go follows a rule that
 `graph-pdf-vectors.py eps-regions` checks against every EPS vector:
 
 1. Every translucent element (a fill, stroke or text run with alpha below
-   1, a gradient with a stop below 1) contributes its ink box (PD-22; for
-   text, the bounding box of the glyphs' ink), grown outward to whole
-   points.
+   1, a gradient with a stop below 1) contributes its ink box (PD-22, with
+   a dashed stroke taken as solid; for text, the bounding box of the
+   glyphs' ink), grown outward to whole points. For text that box follows
+   from the glyphs' hinted outlines in the reference's face, which this
+   specification does not fix (`wm` at size 7.64 gives (88, 114)–(98, 118)
+   on Linux and (88, 113)–(98, 118) on macOS), so the images it moves are
+   compared as a group (PD-64).
 2. The union of these rectangles is cut into horizontal bands. A band is a
    maximal range of y over which the covered x intervals stay the same;
    each interval of a band is one rectangle. (Two rectangles that touch
@@ -450,13 +488,21 @@ first (`--color BACK#ff000080`) is not an image. It is an opaque fill of its
 color blended over white (`1 0.498039 0.498039` for that red), and the other
 elements follow as usual (`eps-draw-007`).
 
-In the 16 EPS vectors with translucent content the rule predicts 4724
-rectangles and the files hold 4724 images, each at its predicted place, on
-Linux and on macOS. For the 10 files that have translucent text the check
-takes the text's ink box from the images, because the reader has no glyph
-shapes; for the others it uses nothing from the EPS. The 201×115 base graph
-has 51 images, the default 481×155 graph 483. Opaque text stays text; the
-tag and the watermark are part of images and are not text.
+In the 17 EPS vectors with translucent content that `eps-regions` reads
+(the single-step `graph FILE` cases) the rule predicts 8333 rectangles and
+the files hold 8333 images, each at its predicted place, on Linux and on
+macOS. For the 11 files that have translucent text the check takes the
+text's ink box from the images, because the reader has no glyph shapes;
+for the others it uses nothing from the EPS. The 201×115 base graph has 51
+images, the default 481×155 graph 483. Opaque text stays text; the tag and
+the watermark are part of images and are not text.
+
+The capture marks, in each EPS vector, the images that depend on
+translucent text: those that are not where the rule puts an image when
+only the translucent fills and strokes count (the shapes come from the PDF
+of the same command). 19 documents in 18 vectors have such images, from 1
+of 1 (`eps-doc-006`, the watermark) to 270 of 483 (`eps-doc-001`, where the
+tag's box changes the bands of the grid lines beside it).
 
 **PD-55** (bb; platform-specific, reference-only). Fonts. Text is shown in
 embedded Type 42 fonts (the TrueType faces of PD-31, named `DejaVuSansMono`,
@@ -466,9 +512,10 @@ text operators (`BT`, `Tf`, `Tm`, `Td`, `TJ`) and end in the PostScript
 `show`. How the reader of the bar reads text in an EPS is in PD-64.
 
 **PD-56** (bb; compat). The size failure. An image cannot have more than
-32767 samples on a side. When a rectangle of PD-54 step 2 is wider or
-higher than 7864 points (7864 × 300/72 is 32766.7 samples, 7865 is more
-than 32767), the reference prints the size line and
+32767 samples on a side. When a rectangle of PD-54 step 2 (the ink boxes of
+step 1, grown outward to whole points, cut into bands) is wider or higher
+than 7864 points (7864 × 300/72 is 32766.7 samples, 7865 is more than
+32767), the reference prints the size line and
 
 ```
 OOPS: Cairo has issues it can't even die: invalid value (typically too big) for the size of the input (surface, pattern, etc.)
@@ -478,16 +525,19 @@ on standard error, leaves a file of zero bytes and exits 0. `graphv FILE`
 prints its keys, the same message and leaves the empty file; `graphv -`
 prints its keys, no `image` line and no message (`eps-size-015`, `-016`).
 
-What decides is the rectangle, not the page. For the default graph that is
-the graph width: it fails when (`-w` + 4) × `--zoom` is more than 7864
-(the boundary is in the vectors at zoom 1 and 2), and neither the image
-width nor the graph height decides: a vertical label, which widens the
-image, and a 9000 point high graph change nothing:
+The rule is the rectangles, not the page. Neither the image width nor the
+graph height decides: a vertical label, which widens the image, and a 9000
+point high graph change nothing. For the default graph the widest
+rectangle is the band of a translucent horizontal grid line, whose ink
+reaches from 2 × `--zoom` points left of the graph area to as far right of
+it, so its width is (`-w` + 4) × `--zoom` before it is grown outward. Where
+both ends fall on whole points, which they do in the vectors at `--zoom` 1
+and 2, the graph fails exactly when (`-w` + 4) × `--zoom` is more than 7864;
+elsewhere growing can add a point:
 
-- The default graph fails from `-w 7861`: its horizontal grid lines with
-  their ticks reach from 2 points left of the graph area to 2 points right
-  of it, so the band of a grid line is *width* + 4 points wide (7864 at
-  `-w 7860`, written; 7865 at `-w 7861`, empty; `eps-size-001`, `-002`).
+- The default graph fails from `-w 7861`: the band of a grid line is
+  *width* + 4 points wide (7864 at `-w 7860`, written; 7865 at `-w 7861`,
+  empty; `eps-size-001`, `-002`).
 - A vertical label makes the image wider and changes nothing (`-v v`: the
   7957 wide image is written, the 7958 wide one is empty; `-004`, `-005`).
 - Without the translucent horizontal grid there is no failure
@@ -502,9 +552,14 @@ image, and a 9000 point high graph change nothing:
 - `--zoom` multiplies everything first: `-w 3928 --zoom 2` is written
   ((3928 + 4) × 2 = 7864) and `-w 3929 --zoom 2` fails; the default 400
   wide graph fails at `--zoom 20` (`-012` to `-014`).
+- At `--zoom 0.5` a grid line's ink ends on half points: at `-w 15724` it
+  reaches from 24.5 to 7888.5, 7864 points, and grown outward it is 24 to
+  7889, 7865 points, so the file is empty although (`-w` + 4) × `--zoom`
+  is 7864; `-w 15723` is written (`-018`, `-017`).
 
-`eps-regions` predicts the six empty files among its cases from the PDF of
-the same command, and predicts no failure for the files that were written.
+`eps-regions` predicts the seven empty files among its cases from the PDF
+of the same command, and predicts no failure for the files that were
+written.
 
 ## 7. Compatibility bar
 
@@ -524,9 +579,15 @@ follow.
   `%%EOF`.
 - The cross-reference is valid (ISO 32000-1 7.5.4, 7.5.8): `startxref`
   points at a cross-reference table or stream, every entry in use points at
-  the object it names, and every object in the file is listed. The script
-  checks this itself, because readers such as poppler repair a broken
-  cross-reference without failing. When `pdfinfo` is installed, `check` also
+  the object it names, as an object of the file's own and not at bytes
+  inside another object's stream, every object in the file is listed, no
+  object number is defined twice, in the file or in object streams, and
+  every reference the reader follows resolves. The reader
+  takes each object from where its cross-reference entry points, as a
+  viewer does, so a second definition elsewhere in the file can neither
+  replace what a viewer shows nor go unnoticed. The script checks this
+  itself, because readers such as poppler repair a broken cross-reference
+  without failing. When `pdfinfo` is installed, `check` also
   runs it on every PDF written to a named file (not on standard output) and
   fails the case if it prints a warning or exits with an error. The pinned
   image has no `pdfinfo`, so this extra reading is not part of the CI gate
@@ -575,29 +636,49 @@ space, a blend mode other than Normal, any other graphics state parameter,
 optional content, an inline image, an annotation, a second page, or an
 operator such as `Tc`, `Tr`, `T*`, `v`, `y`, `k`. A form XObject is read
 but adds entries of its own, so a page that draws through one does not
-match either. The reader takes glyph shapes on trust: it decodes character
-codes through the font's Unicode map and does not look at the glyph
-programs.
+match either. The reader takes the glyph programs of embedded TrueType,
+CFF and composite fonts on trust: it decodes character codes through the
+font's Unicode map and does not look at the outlines. A Type 3 font, whose
+glyphs are content streams in the file, is read further (PD-63): for each
+code shown its /Encoding must name a glyph that /CharProcs has a procedure
+for, and a procedure that paints nothing (no fill, stroke, shading, image
+or text operator) is accepted only for a character that is a blank; any
+other case fails.
 
 **PD-63** (compat). Text. A text run is what one text-showing operation
-draws (a string, or an array of strings and adjustments), cut where an
-adjustment moves the next glyph by more than half an em (a writer may join
-two runs in one array that way), and joined to the run before it when it
-has the same size, angle, color and alpha and starts within 0.02 of where
-that run ended. Inside a run the adjustments are free: they are what put
-each glyph at its layout position, and the positions are compared below.
-Compared with the vector's run:
+draws (a string, or an array of strings and adjustments; numbers next to
+each other in an array count as their sum), cut where an adjustment moves
+the next glyph by more than half an em (a writer may join two runs in one
+array that way), and joined to the run before it when it has the same
+size, width, angle, shear, mirroring, color and alpha and starts within
+0.02 of where that run ended. Inside a run the adjustments are free: they
+are what put each glyph at its layout position, and the positions are
+compared below. A run's geometry is that of its glyphs' em: the font
+matrix (for a Type 3 font, 1000 × its `/FontMatrix`, with its translation,
+so that its glyph space is read as 1000 units to the em like every other
+font's), the font size, the text matrix and the CTM. A blank Type 3 glyph
+(PD-62) paints nothing, so it adds only its advance and does not set the
+geometry. Compared with the vector's run:
 
 - its string, decoded through the font's Unicode map, blanks included, is
   equal;
-- its origin is within 0.02, its size within 0.002, its angle within 0.1
-  degree, and it is neither stretched nor mirrored;
+- its origin is within 0.02, the em's height (the size) and width within
+  0.002, its angle and its shear within 0.1 degree, and it is not
+  mirrored. A Type 3 font whose glyphs are drawn taller, upside down,
+  mirrored, sheared or moved by its font matrix fails here; one whose font
+  matrix the text matrix undoes passes;
 - every glyph's distance from the origin along the baseline is within 0.02
   of the vector's. This is checked inside a string's adjustments too, so a
   glyph moved within a `TJ` array fails. It needs the font's `/Widths`; a
   PDF font without widths the reader can use fails where the vector has
   positions. The vectors have positions for every PDF run except those the
   reference drew in a composite font;
+- in a case run with a `--zoom` other than 1 the origin and the glyph
+  positions are compared within 0.05 instead: the reference's whole-number
+  adjustments put its glyphs up to 0.039 from the layout positions in the
+  zoomed vectors (PD-30), so a writer that places them exactly would fail
+  0.02. The 0.05 covers the vectors; longer or larger text at a higher
+  zoom drifts further (Unsettled);
 - it is not clipped: a clip around it passes only when it is a rectangle
   that reaches, on every side of the origin, at least the font size times
   the number of characters plus two, because the reader does not know the
@@ -627,15 +708,23 @@ lines of section 9 show what it gives for the reference.
   is compared where the vector has one; a run that follows a gap of more
   than half an em in one array has no origin the reader can compute, and
   any origin passes there.
-- The number of images equals the vector's. Each image's top left corner is
-  within 0.002 of the vector's and its bottom right corner within 0.25 (one
-  sample at 300 per inch is 0.24 points, and the count of samples is
-  rounded up from a product that floating point may round either way).
+- The number of images equals the vector's. Each image's place is where
+  its samples land: the box the CTM and the image's `/ImageMatrix` (or the
+  matrix operand of the image operator) give the rectangle of its width
+  and height in samples, which must be an upright rectangle (an image
+  sheared, or turned other than by quarter turns, fails). Its top left
+  corner is within 0.002 of the
+  vector's and its bottom right corner within 0.25 (one sample at 300 per
+  inch is 0.24 points, and the count of samples is rounded up from a
+  product that floating point may round either way). Its orientation is
+  equal: the corner where the first sample of the first row lands, and
+  whether rows run across or down (the reference's are top left, across).
 - Each image's mean color is within 0.03 per channel (of 0 to 1) of the
   vector's. This is the picture check that gates: it sees a blank, a
   missing or a misplaced image, and an image that leaves out what lies in
   its rectangle. It does not see detail: the image of the tag has a mean of
-  0.839 in DejaVu Sans Mono and 0.849 in Menlo. The samples must be
+  0.839 in DejaVu Sans Mono and 0.849 in Menlo, and an image turned half
+  a turn in its samples keeps its mean. The samples must be
   readable for it: hexadecimal or ASCII85 text after the image operator,
   optionally Flate-compressed, 1, 2, 4 or 8 bits per component with rows
   padded to a byte, exactly as many as the image's width and height ask
@@ -643,49 +732,127 @@ lines of section 9 show what it gives for the reference.
   5, is not compared. Some of the reference's images are one bit per
   sample and plain white, as in the `eps-size` vectors; for those the mean
   only says the image is white.)
-- Nothing paints outside the page: the prolog holds no painting operator
-  outside a procedure, and the setup and page setup sections hold none
-  outside font resources.
+- Images that depend on translucent text are compared as a group. Their
+  rectangles follow from the hinted ink of the reference's glyphs (PD-54
+  step 1), which this specification does not fix, so a writer whose text
+  boxes differ by a point cuts the bands otherwise and writes other
+  rectangles, in another number. The vector marks such images (PD-54); in
+  a document with marked images, the bar compares the vector content in
+  order, finds each unmarked image in order with its place, orientation
+  and mean color, and takes the remaining images as the text group. The
+  group must exist, have the orientation of the marked images, and have
+  their mean color weighted by area within 0.03; its places, number and
+  order are not compared, and the document's image count is not either;
+  but every image of the group lies inside some marked image grown by 2
+  points, and the group covers each marked image shrunk by 2 points (by
+  less for an image under 5 points across, so that at least a point
+  across of it remains to cover).
+  The images still have to follow the vector content. Between Linux and
+  macOS, whose faces and some text boxes differ by a point, the group
+  means differ by at most 0.019 in the 19 documents concerned, and the
+  macOS images meet all these group rules against the Linux vectors.
+- Nothing runs outside the page that could paint or change what the page
+  means; the rules are below.
 
 What an EPS has to look like for the reader. It does not run the prolog
-(between `%%BeginProlog` and `%%EndProlog`); it only learns the procedure
-names the prolog defines. It reads the page between `%%EndPageSetup` and
-the last `showpage` as a sequence of operators and accepts:
+(between `%%BeginProlog` and `%%EndProlog`); it reads its definitions and
+checks what each procedure could do when called. It reads the page between
+`%%EndPageSetup` and the last `showpage` as a sequence of operators. The
+script names the operator sets below (`POSTSCRIPT_OPERATORS`,
+`NEUTRAL_OPERATORS`, `ISO_PROCEDURES` and the procedure tables after
+them).
 
-- the PostScript operators `gsave`, `grestore`, `concat`, `translate`,
-  `scale`, `rotate`, `moveto`, `lineto`, `curveto`, `rmoveto`, `rlineto`,
-  `closepath`, `newpath`, `fill`, `eofill`, `stroke`, `clip`, `eoclip`,
-  `rectfill`, `rectstroke`, `rectclip`, `setlinewidth`, `setlinecap`,
-  `setlinejoin`, `setmiterlimit`, `setdash`, `setgray`, `setrgbcolor`,
-  `setcolorspace`, `shfill`, `findfont`, `scalefont`, `makefont`,
-  `setfont`, `selectfont`, `show`, `image`, `imagemask`, `colorimage`,
-  `def`, `currentfile` and `filter`;
-- any name the prolog defines as a procedure of exactly one of them
-  (`/m { moveto } bind def`), and any name it defines as a procedure that
-  calls `image`;
-- the names ISO 32000-1 gives the same operations in a content stream
-  (`q Q cm w J j M d m l c h re S f f* n W W* BT ET Tf Tm Td Tj TJ g rg`),
-  with those meanings. The reference's page is written in these, and its
-  prolog defines them. A prolog that defines one of the names that stand
-  for a single PostScript operator (`q` for `gsave`, `f` for `fill`, and
-  so on) as anything else fails; the others (`cm`, `re`, `BT`, `ET`, `Tf`,
-  `Tm`, `Td`, `Tj`, `TJ`) need procedures of several operators, and the
-  reader trusts that they have their ISO meanings. Other PDF operators (`gs`, `RG`, `cs`,
-  `sh`, `Do` and the like) fail on an EPS page;
-- fonts declared in `%%BeginResource: font` blocks, under the key given to
-  `definefont` or their `/FontName`, whatever the names, with an encoding
-  that names each glyph by `uniXXXX`, `uXXXX` to `uXXXXXX`, a single
-  letter, or one of the glyph names of printable ASCII and a few Latin-1
-  characters the reader lists (`GLYPH_NAMES` in the script). Any other name
-  reads as U+FFFD and fails the string comparison, so `uniXXXX` is the safe
-  choice.
+- Outside the prolog, the setup and page setup sections and the page there
+  are only comments: nothing before `%%BeginProlog` and nothing after the
+  last `showpage`.
+- The prolog holds procedure definitions, `/name { … } def` or
+  `/name { … } bind def`, and nothing else, except the usual language
+  level test `/languagelevel where { pop languagelevel } { 1 } ifelse N lt
+  { … quit } if` with N at most the file's `%%LanguageLevel`, which never
+  runs where the file's level is supported. No name is defined twice, and
+  no PostScript operator name is defined (`fill`, `show`, `setrgbcolor`,
+  `dup` and every other operator the script lists).
+- A procedure of exactly one PostScript operator (`/m { moveto } bind
+  def`) is an alias: the page may call it, and it means that operator. A
+  name ISO 32000-1 gives one PostScript operator (`q` for `gsave`, `f` for
+  `fill`, and so on: `q Q w J j M d m l c h S f f* n W W* g rg`) may only be
+  defined as that alias.
+- A name whose ISO meaning takes several operators (`cm re BT ET Tf Tm Td
+  Tj TJ`) may be defined as a procedure; the reader then takes it with its
+  ISO meaning, after checking what it can do. Every operator the procedure
+  reaches, directly, in nested procedures and through the prolog's other
+  procedures, must be neutral (operand stack, arithmetic, comparison and
+  control, dictionaries, arrays and strings, `currentpoint`, and matrix
+  computations: `translate`, `scale` and `rotate` only in their form after
+  `matrix`, which changes no state) or one of the operators of its
+  meaning: `concat` for `cm`; `moveto`, `lineto`, `rlineto` and
+  `closepath` for `re`; none for `BT` and `ET`; the font operators and
+  `moveto` for `Tf`, `Tm` and `Td`; `show` for `Tj`; `show` and `rmoveto`
+  for `TJ`. It must reach `concat` (`cm`), `moveto` and `closepath`
+  (`re`), `setfont` or `selectfont` (`Tf`), `moveto` (`Tm`, `Td`) and
+  `show` (`Tj`, `TJ`). It may not define, store or put any protected name
+  (an operator, an ISO name, a prolog procedure, or one of the system
+  dictionaries such as `userdict`), nor fetch one with `get` or `load`,
+  and it may hold no string, array or dictionary constant. Making code or
+  names at run time (`cvx`, `cvn`, `load`, `exec`) is not neutral, so it
+  fails, and the control operators `if`, `ifelse`, `for`, `repeat`,
+  `loop` and `forall` may only run procedure bodies written just before
+  them. Names it uses that are none
+  of these are taken for data. These checks see which operators a
+  procedure can use, not what it computes: a `Tj` or `TJ` procedure that
+  rearranges its operand with neutral operators before showing it is not
+  seen (Unsettled). Within them the reader trusts the ISO meaning.
+- A procedure that calls `image`, `imagemask` or `colorimage` is an image
+  procedure: the page may call it as that operator. What it reaches is
+  checked the same way, with the image operators, `status` and `flushfile`
+  allowed and `put`, `def`, `astore` and `putinterval` refused, no
+  constants, and the image operator first in its body, so that it paints
+  the image the page describes before it does anything else.
+- The setup and page setup sections hold font resources and, outside
+  them, only numbers and calls of prolog procedures that reach nothing
+  but neutral operators and `setpagedevice` and `currentpagedevice`; no
+  definition, no other operand (a dictionary could carry a page device
+  hook such as `/EndPage` that paints over the page) and no other
+  operator.
+- A font resource (`%%BeginResource: font` to `%%EndResource`) builds a
+  font: it runs only neutral operators other than `where`, `definefont`
+  and `findfont`; it begins only a dictionary it has just made (`N dict begin`, `N dict dup
+  begin`) and defines, puts or uses `currentdict` only inside one, so it
+  cannot change a dictionary the page reads. Procedures it hands to a
+  control operator (`if`, `for` and the like) run there and are checked
+  the same way. Its other procedures (a Type 3 font's glyphs and its
+  BuildChar) are glyph programs, taken on trust as in PDF.
+- On the page the reader accepts: the PostScript operators `gsave`,
+  `grestore`, `concat`, `translate`, `scale`, `rotate`, `moveto`, `lineto`,
+  `curveto`, `rmoveto`, `rlineto`, `closepath`, `newpath`, `fill`,
+  `eofill`, `stroke`, `clip`, `eoclip`, `rectfill`, `rectstroke`,
+  `rectclip`, `setlinewidth`, `setlinecap`, `setlinejoin`,
+  `setmiterlimit`, `setdash`, `setgray`, `setrgbcolor`, `setcolorspace`,
+  `shfill`, `findfont`, `scalefont`, `makefont`, `setfont`, `selectfont`,
+  `show`, `image`, `imagemask`, `colorimage`, `def`, `currentfile` and
+  `filter`; the aliases, ISO names and image procedures of the prolog,
+  with the meanings above (an ISO name the prolog does not define fails);
+  and `def` only to name a dictionary (a shading's function) or a data
+  source read from `currentfile`, under a name that is not protected.
+  PostScript runs what an array or a dictionary holds while building it,
+  so only names the page defined (and `currentfile` and `filter`) may
+  appear in one; a procedure body has no place on the page. Other PDF
+  operators (`gs`, `RG`, `cs`, `sh`, `Do` and the like) fail on an EPS
+  page, as does any other operator.
+- Fonts are those declared in `%%BeginResource: font` blocks, under the
+  key given to `definefont` or their `/FontName`, whatever the names, with
+  an encoding that names each glyph by `uniXXXX`, `uXXXX` to `uXXXXXX`, a
+  single letter, or one of the glyph names of printable ASCII and a few
+  Latin-1 characters the reader lists (`GLYPH_NAMES` in the script). Any
+  other name reads as U+FFFD and fails the string comparison, so
+  `uniXXXX` is the safe choice.
 
 Image samples are found where the image operator reads them from
 `currentfile` through `ASCII85Decode` or `ASCIIHexDecode`, optionally
 followed by `FlateDecode`. So a writer can use plain PostScript and names
 of its own (`selftest` has such a file, and the reference's own files read
 the same with their fonts renamed and plain `image` in place of the
-prolog's image procedure). Anything else on the page fails the case.
+prolog's image procedure). Anything else fails the case.
 
 **PD-65** (not a bar yet; no threshold is set). Pixels.
 `scripts/graph-pdf-pixels.py` rasterizes two files with one program at 144 per inch (PDF with `pdftoppm`; EPS, and a
@@ -737,6 +904,9 @@ image and their color space, and the detail of what an image shows.
 
 ## 8. How the check gates CI
 
+This section is the specification's proposal (D8); the maintainer has not
+decided it.
+
 The gate is `python3 -I scripts/graph-pdf-vectors.py check KEY --rrdtool
 PATH`, with Rondi's `rrdtool` compatibility link as PATH and the KEY of the
 host. It belongs in the image `docker/Dockerfile.test` builds, which has
@@ -784,8 +954,9 @@ base (`pdf-more-011`) give `10000` and `20000`. The base graph
 **PD-71** (bb; compat). Right axis labels are lines of their own too.
 `--right-axis 1:0 --right-axis-format "%.0lf u"` (`pdf-more-016`) gives
 `0 u`, `10 u` and `20 u` beside the left axis lines `0`, `10`, `20`;
-`--right-axis 1:1000 --right-axis-format %.0lf --right-axis-range :1010`
-(`pdf-more-017`) gives `1000` and `1010` and no right axis line above 1010,
+`--right-axis-range 4: --right-axis-format %.1lf --right-axis 0.5:2`
+(`pdf-more-017`), which maps the left axis's 0, 10 and 20 to 2.0, 7.0 and
+12.0, gives `7.0` and `12.0` and no `2.0`, which lies below the range,
 with the same three left axis lines.
 
 Both follow from PD-30 and PD-63 once the labels match the reference's:
@@ -807,7 +978,7 @@ real text at the SVG positions, each label a run of its own.
 - A missing glyph (PD-32).
 - The mean color of an EPS image that holds text (PD-64).
 - The file size (section 11).
-- `linux-x86_64` equals `linux-aarch64` in 154 of the 156 vectors. The two
+- `linux-x86_64` equals `linux-aarch64` in 156 of the 158 vectors. The two
   others leave the y range to the autoscaler, where the grid differs as in
   graph-svg.md SV-81.
 
@@ -828,8 +999,9 @@ Most of a small PDF is the embedded font; macOS embeds more fonts (PD-31).
 
 ## Decisions
 
-The maintainer decided these on 2026-12-13. They are **rondi-policy**: what
-Rondi writes where the reference's choice is a property of its library.
+The maintainer decided D1 to D7 on 2026-12-13. They are **rondi-policy**:
+what Rondi writes where the reference's choice is a property of its
+library. D8 is this specification's proposal and awaits the maintainer.
 
 **D1. Text.** Rondi embeds fonts it builds from the scene's glyph outlines,
 with a map from character codes to Unicode, so that text is real and
@@ -860,7 +1032,8 @@ rectangles.
 
 **D7. PDF version.** The header is `%PDF-1.7`; PD-61 requires it.
 
-**D8. The replay.** Section 8.
+**D8. The replay** (proposed, not decided). Section 8: where the replay
+runs, and that the Python `check` is the CI gate.
 
 ## Intentional non-goals
 
@@ -879,25 +1052,43 @@ rectangles.
    mean color only.
 2. **The ink box of translucent text (PD-54 step 1).** Taken as the
    bounding box of the glyphs' ink, from two runs: `wm` at size 7.64 with
-   origin (88, 118) gives the rectangle (88, 114)–(98, 118), and the tag
-   gives a column 7 points wide. `eps-regions` takes text boxes from the
-   images, so it does not test how they follow from the glyphs. The boxes
-   depend on the face.
+   origin (88, 118) gives the rectangle (88, 114)–(98, 118) on Linux and
+   (88, 113)–(98, 118) on macOS, and the tag gives a column 7 points wide.
+   It follows from the reference's hinted glyph extents, which cannot be
+   derived from the scene, so the images it moves are not compared one by
+   one (PD-64: 19 documents in 18 vectors compare them as a group), and
+   `eps-regions` takes text boxes from the images. A rule a writer could
+   follow exactly, from outlines without hinting, is not known.
 3. **What an image shows at its edges.** Whether an element that crosses a
    rectangle's edge is cut exactly there in both the image and the vectors
    was not examined; the mean color would not show it.
 4. **Runs in a composite font.** The reader decodes their strings but not
    their widths, so their glyph positions are not in the vectors
    (`pdf-text-010`, and `pdf-text-001` on macOS).
-5. **Glyph positions in EPS.** Not read (PD-64).
+5. **Glyph positions in EPS.** Not read (PD-64): a glyph moved inside an
+   EPS `TJ` array is not seen. Reading them would need the advance widths
+   of the embedded Type 42 and Type 3 fonts.
 6. **Miter joins.** Every stroke with a miter join in the vectors is a
    single segment, as in SVG (SV-13), so the ink box of PD-22 was not
-   tested for a mitered corner.
-7. **Dashed strokes under a clip.** The half pen width allowed in PD-22
-   was needed for one vector; the exact end of the ink of a dashed stroke
-   was not modelled.
-8. **Native x86_64.** The amd64 image ran under emulation, as for SVG.
-9. **Other readers.** Files were opened with poppler and Ghostscript, and
+   tested for a mitered corner, and a dash that turns a mitered corner is
+   not modelled.
+7. **Operands rewritten inside a trusted procedure.** PD-64 checks which
+   operators an EPS `Tj`, `TJ` or other ISO procedure can use, not what it
+   computes, so one that replaces or reorders the string it is given with
+   neutral operators before showing it passes. Seeing it would need the
+   reader to run the prolog.
+8. **Glyph drift at other zooms.** The 0.05 of PD-63 for zoomed cases is
+   the vectors' largest drift (0.039) with a margin. The reference's drift
+   grows with the text size and the run's length (0.123 at `--zoom 4` in a
+   probe), so a writer that places glyphs exactly would not match the
+   reference there within 0.05; a test of such a graph would need a larger
+   tolerance or the reference's rounding.
+9. **Native x86_64.** The amd64 image ran under emulation, as for SVG.
+10. **Type 3 fonts in the vectors.** The reference writes Type 3 fonts only
+   on macOS, for blanks, with a glyph space of one unit to the em; the
+   rules of PD-62 and PD-63 for Type 3 glyphs that paint were checked on
+   the self-test's font only.
+11. **Other readers.** Files were opened with poppler and Ghostscript, and
    by the validation with qpdf. Whether print pipelines that require
    `EPSF-3.0` in the first line accept the reference's EPS was not tested;
    Rondi keeps the reference's line.
