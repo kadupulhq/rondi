@@ -108,10 +108,12 @@ jobs:
           sudo ldconfig
           rrdtool --version | head -1
 
+      # rrdtool is on PATH above so differential suites run; leave
+      # RONDI_REQUIRE_ORACLE unset on ubuntu-24.04 because Linux font-fallback
+      # SVG comparisons use RONDI_REQUIRE_ORACLE to identify the DejaVu-only
+      # container in docker/Dockerfile.test.
       - name: Coverage
         if: steps.cargo.outputs.present == 'true'
-        env:
-          RONDI_REQUIRE_ORACLE: '1'
         run: mise exec -- cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
 
       - name: Scan

@@ -358,7 +358,7 @@ fn non_utf8_rrd_filenames_and_closed_stdio_rrdcached_background_startup() {
 
     let launched = Command::new("sh")
         .arg("-c")
-        .arg(r#"exec 0<&- 1>&- 2>&- "$1" -l "unix:$2" -p "$3" -b "$4" -o "$5""#)
+        .arg(r#"exec 0<&- 1>&- 2>&- "$1" -l "unix:$2" -p "$3" -B -b "$4" -o "$5""#)
         .arg("sh")
         .arg(&rrdcached_bin)
         .arg(&sock)

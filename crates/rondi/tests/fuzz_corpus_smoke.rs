@@ -72,4 +72,80 @@ fn fuzz_seed_corpora_replay_cleanly_under_stable_test() {
             let _ = store.restore(&format!("seed_{i}"), &data, false);
         }
     }
+
+    // 3. Replay `fuzz/seeds/native_store/*` across all four `native_store` modes.
+    let native_seeds = seeds_root.join("native_store");
+    assert!(
+        native_seeds.is_dir(),
+        "fuzz/seeds/native_store must exist for cargo-fuzz seed replay"
+    );
+    let mut native_count = 0usize;
+    for (i, entry) in std::fs::read_dir(native_seeds).unwrap().enumerate() {
+        let entry = entry.unwrap();
+        if !entry.file_type().unwrap().is_file() {
+            continue;
+        }
+        native_count += 1;
+        let data = std::fs::read(entry.path()).unwrap();
+        let Some((&mode, payload)) = data.split_first() else {
+            continue;
+        };
+        let sub = temp.path().join(format!("native_seed_{i}"));
+        std::fs::create_dir_all(&sub).unwrap();
+        match mode % 4 {
+            0 => {
+                std::fs::write(sub.join("fuzz.rondi"), payload).unwrap();
+                let store = rondi::Store::open(&sub).unwrap();
+                let def = store
+                    .definition("fuzz")
+                    .expect("binary log seed must decode");
+                assert!(!def.archives.is_empty());
+                store
+                    .export_snapshot("fuzz")
+                    .expect("export_snapshot on seed");
+            }
+            1 => {
+                let store = rondi::Store::open(&sub).unwrap();
+                store
+                    .import_snapshot("imported", payload)
+                    .expect("snapshot seed must import");
+                assert_eq!(store.fetch("imported").unwrap().database, "imported");
+            }
+            2 => {
+                let store = rondi::Store::open(&sub).unwrap();
+                store
+                    .restore("restored", payload, false)
+                    .expect("xml dump seed must restore");
+                assert!(
+                    !store
+                        .definition("restored")
+                        .unwrap()
+                        .data_sources
+                        .is_empty()
+                );
+            }
+            _ => {
+                {
+                    let store = rondi::Store::open(&sub).unwrap();
+                    store
+                        .create(
+                            "db",
+                            rondi::DatabaseConfig {
+                                step: 10,
+                                heartbeat: 20,
+                                rows: 16,
+                                start: 1_700_000_000,
+                            },
+                        )
+                        .unwrap();
+                }
+                std::fs::write(sub.join("rondi.journal"), payload).unwrap();
+                let reopened = rondi::Store::open(&sub).unwrap();
+                reopened
+                    .recover_counting_skipped()
+                    .expect("journal seed must replay");
+            }
+        }
+    }
+    assert!(native_count >= 4, "expected at least 4 native_store seeds");
 }
