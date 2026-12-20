@@ -41,9 +41,12 @@ pub use config::{
     Account, DEFAULT_PORT, DEFAULT_SOCKET, DaemonConfig, Interval, ListenAddress, ListenerSpec,
     LogFile, LogLevel, SocketAccess,
 };
+pub use detach::ensure_standard_streams;
 pub use paths::{open_log_file, prepare_base_directory, resolve_journal_directory};
 
-pub(crate) use listener::open_json_listener;
+#[cfg(test)]
+pub(crate) use listener::tests_socket_file;
+pub(crate) use listener::{SocketFile, open_json_listener};
 
 use config::LogLevel as Level;
 use daemon::{Daemon, Engine, Timing};

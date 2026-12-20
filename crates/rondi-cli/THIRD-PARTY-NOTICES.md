@@ -104,9 +104,9 @@ Upstream: the Unicode CLDR JSON data, release `49.0.0`
 (<https://github.com/unicode-org/cldr-json>), files
 `cldr-dates-full/main/<locale>/ca-gregorian.json`.
 
-Rondi data derived from it, in `src/locale/time_tables.rs`: the tables
-`TIME_CS_CZ` through `TIME_ML_IN` (cs, da, fi, hu, ro, sk, nb, ca, hr, sr, sl,
-lt, et, ka, ms, fil, ne, pa, gu, kn, ml).
+Rondi data derived from it, in `crates/rondi/src/locale/time_tables.rs`: the
+tables `TIME_CS_CZ` through `TIME_BS_BA` (cs, da, fi, hu, ro, sk, nb, ca, hr,
+sr, sl, lt, et, ka, ms, fil, ne, pa, gu, kn, ml, bs).
 
 ```text
 UNICODE LICENSE V3
@@ -206,3 +206,23 @@ authorization of the copyright holder.
 
 SPDX-License-Identifier: Unicode-3.0
 ```
+
+## 5. Verbatim CLI compatibility help and banner text
+
+For byte-for-byte CLI and protocol help parity (`docs/provenance-audit.md` D2),
+`rondi-cli` and `rondi-server` reproduce the help, usage and version banners
+printed by the pinned upstream tools with their original copyright notices
+preserved in the output:
+
+- `rrdtool` command help pages (`crates/rondi-cli/src/help/*.txt` and English
+  catalog entries): `Copyright by Tobias Oetiker`, from RRDtool 1.11.0 (GPL-2.0
+  with FLOSS License Exception; see `COPYRIGHT` and `LICENSE-GPL-2.0`).
+- `rrdcached -h` usage output (`crates/rondi-cli/src/rrdcached.rs`) and
+  `rrdcached` `HELP` protocol tables
+  (`crates/rondi-server/src/rrdcached/commands.rs`):
+  `Copyright (C) 2008,2009 Florian octo Forster and Kevin Brintnall`, from
+  RRDtool 1.11.0 `src/rrd_daemon.c` (GPL-2.0; see `LICENSE-GPL-2.0`).
+- `rrdtool-proxy` / `rrdproxy` `--version` and `--help` output
+  (`crates/rondi-cli/src/main.rs`):
+  `Copyright (C) 2004-present The Cacti Group`, from Cacti `rrdtool-proxy.php`
+  (GPL-2.0-or-later; see `LICENSE-GPL-2.0`).

@@ -86,8 +86,11 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            autoconf automake build-essential groff-base libfreetype6-dev \
-            libglib2.0-dev libpango1.0-dev libpng-dev libtool libxml2-dev pkg-config
+            autoconf automake build-essential fonts-dejavu-core groff-base \
+            libfreetype6-dev libglib2.0-dev libpango1.0-dev libpng-dev libtool \
+            libxml2-dev locales pkg-config tzdata
+          sudo sed -i 's/^# de_DE.UTF-8 UTF-8/de_DE.UTF-8 UTF-8/' /etc/locale.gen
+          sudo locale-gen
           archive="$RUNNER_TEMP/rrdtool-1.11.0.tar.gz"
           curl --fail --location --silent --show-error --retry 3 \
             https://github.com/oetiker/rrdtool-1.x/releases/download/v1.11.0/rrdtool-1.11.0.tar.gz \
@@ -105,6 +108,10 @@ jobs:
           sudo ldconfig
           rrdtool --version | head -1
 
+      # rrdtool is on PATH above so differential suites run; leave
+      # RONDI_REQUIRE_ORACLE unset on ubuntu-24.04 because Linux font-fallback
+      # SVG comparisons use RONDI_REQUIRE_ORACLE to identify the DejaVu-only
+      # container in docker/Dockerfile.test.
       - name: Coverage
         if: steps.cargo.outputs.present == 'true'
         run: mise exec -- cargo llvm-cov --workspace --locked --lcov --output-path lcov.info

@@ -111,6 +111,19 @@ Note only:
 11. `im` and `gdes_index` naming in `main.rs`, `print_format.rs` and `graph/data.rs` follow RRDtool's internal vocabulary.
 12. The `rondi` crate ships `COPYRIGHT` and `LICENSE-GPL-2.0` although it contains no RRDtool help text; harmless, but its README could say why.
 
+#### Status update (2026-12-19)
+
+Items 1 through 7 and note 9 above are resolved on `main`:
+
+- Item 1 (`rrd_diff`): replaced clean-room by `decimal_text_difference` in `crates/rondi/src/update/amount.rs`, written from `docs/compatibility/update.md` UP-16 and `docs/compatibility/numbers.md` NM-5 and NM-7.
+- Item 2 (`main.rs` tune header options and xport/graphv writers): replaced clean-room by `crates/rondi/src/tune_header.rs` (`tune-header.md` TH-1 to TH-11) and `crates/rondi-cli/src/{export_document,graph_report}.rs` (`graph.md` GR-102 to GR-107), and residual pre-policy narration comments removed.
+- Item 3 (`rrd_binary.rs`): open checks, fetch/`first`, and dump replaced clean-room by `crates/rondi/src/{rrd_open,rrd_fetch,rrd_dump}.rs` (`open.md`, `fetch.md`, `dump.md`).
+- Item 4 (verbatim help and banner attribution): `THIRD-PARTY-NOTICES.md` Section 5 now attributes `rrdtool`, `rrdcached`, and Cacti `rrdtool-proxy` help and banner text, and Section 3 reflects `crates/rondi/src/locale/time_tables.rs` (`bs` included).
+- Item 5 (crate READMEs): `crates/{rondi,rondi-cli,rondi-server}/README.md` align with the root `README.md` and link `THIRD-PARTY-NOTICES.md`.
+- Item 6 (`scripts/check-provenance.py` and `:679` remnants): `scripts/check-provenance.py` now catches bare `:NNN` line citations and the `:679` remnants are removed.
+- Item 7 (`RD-018` wording): `docs/COMPATIBILITY_DEFECTS.md` refers to the clean-room XML reader.
+- Note 9 (duplicated inline help): `main.rs` delegates no-argument `flushcached` and `last` help to `print_rrdtool_help`.
+
 ### Human and legal review
 
 1. `rrd_diff`: confirm its origin and license, then choose between a clean-room rewrite (recommended, about 80 lines with existing vectors) and corrected attribution.

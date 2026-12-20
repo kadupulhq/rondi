@@ -225,8 +225,8 @@ async fn handle<W: AsyncWrite + Unpin>(
             }
             Ok(Next::Close)
         }
-        Answer::DoneThenClose(reply) => {
-            writer.write_all(&reply).await?;
+        Answer::Dump(dump) => {
+            stream_dump(dump, writer).await?;
             Ok(Next::Close)
         }
         Answer::Fetch(reply) => {
@@ -236,6 +236,62 @@ async fn handle<W: AsyncWrite + Unpin>(
             Ok(Next::Continue)
         }
     }
+}
+
+/// Streams a validated [`rondi::RrdDump`] to `writer` in [`FETCH_CHUNK`]
+/// blocks over a bounded channel so peak memory per `DUMP` connection stays
+/// constant regardless of archive row count.
+async fn stream_dump<W: AsyncWrite + Unpin>(
+    mut dump: Box<rondi::RrdDump>,
+    writer: &mut W,
+) -> std::io::Result<()> {
+    struct ChunkWriter {
+        tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+        buffer: Vec<u8>,
+    }
+
+    impl std::io::Write for ChunkWriter {
+        fn write(&mut self, mut bytes: &[u8]) -> std::io::Result<usize> {
+            let total = bytes.len();
+            while !bytes.is_empty() {
+                let space = FETCH_CHUNK - self.buffer.len();
+                let take = space.min(bytes.len());
+                self.buffer.extend_from_slice(&bytes[..take]);
+                bytes = &bytes[take..];
+                if self.buffer.len() == FETCH_CHUNK {
+                    self.flush()?;
+                }
+            }
+            Ok(total)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            if self.buffer.is_empty() {
+                return Ok(());
+            }
+            let chunk = std::mem::replace(&mut self.buffer, Vec::with_capacity(FETCH_CHUNK));
+            self.tx
+                .blocking_send(chunk)
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+        }
+    }
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(4);
+    let producer = tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let mut sink = ChunkWriter {
+            tx,
+            buffer: Vec::with_capacity(FETCH_CHUNK),
+        };
+        let written = dump.write_to(rondi::RrdDumpHeader::Dtd, &mut sink);
+        let flushed = sink.flush();
+        written.map_err(std::io::Error::other).and(flushed)
+    });
+    while let Some(chunk) = rx.recv().await {
+        writer.write_all(&chunk).await?;
+    }
+    producer.await.map_err(std::io::Error::other)??;
+    Ok(())
 }
 
 /// Sends an error, or records it in the batch.
@@ -360,5 +416,79 @@ mod tests {
             batch.summary(),
             b"3 errors\n1 No permission to recursively create: x\nDid you pass -R?\n2 Unknown command: NOPE\n"
         );
+    }
+
+    #[tokio::test]
+    async fn stream_dump_handles_multi_chunk_output_and_early_client_disconnect() {
+        use std::pin::Pin;
+        use std::task::{Context, Poll};
+
+        struct TruncatedSink {
+            limit: usize,
+            written: usize,
+        }
+
+        impl AsyncWrite for TruncatedSink {
+            fn poll_write(
+                mut self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+                buf: &[u8],
+            ) -> Poll<std::io::Result<usize>> {
+                if self.written >= self.limit {
+                    return Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe)));
+                }
+                let take = buf.len().min(self.limit - self.written);
+                self.written += take;
+                Poll::Ready(Ok(take))
+            }
+
+            fn poll_flush(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn poll_shutdown(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("big.rrd");
+        rondi::create_rrd_file(
+            &path,
+            1_000_000_000,
+            60,
+            &[
+                "DS:a:GAUGE:120:U:U".to_owned(),
+                "DS:b:GAUGE:120:U:U".to_owned(),
+            ],
+            &["RRA:AVERAGE:0.5:1:2500".to_owned()],
+            false,
+        )
+        .unwrap();
+
+        let expected = rondi::dump_rrd_file(&path).unwrap();
+        assert!(expected.len() > FETCH_CHUNK * 2);
+
+        let dump = rondi::RrdDump::open_path(&path).unwrap();
+        let mut full = Vec::new();
+        stream_dump(Box::new(dump), &mut full).await.unwrap();
+        assert_eq!(full, expected.as_bytes());
+
+        // Disconnecting after one chunk returns BrokenPipe cleanly without deadlock.
+        let dump = rondi::RrdDump::open_path(&path).unwrap();
+        let mut truncated = TruncatedSink {
+            limit: FETCH_CHUNK,
+            written: 0,
+        };
+        let err = stream_dump(Box::new(dump), &mut truncated)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
     }
 }

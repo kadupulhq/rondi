@@ -37,13 +37,6 @@ pub(crate) struct SocketFile {
     identity: Option<(u64, u64)>,
 }
 
-impl SocketFile {
-    /// Leaves the file in place when dropped.
-    fn keep(mut self) {
-        self.identity = None;
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn tests_socket_file(path: &Path) -> SocketFile {
     let metadata = std::fs::symlink_metadata(path).unwrap();
@@ -59,8 +52,10 @@ impl Drop for SocketFile {
         let (Some(identity), Some(directory)) = (self.identity, &self.directory) else {
             return;
         };
-        let ours =
-            stat_at(directory, &self.name).is_ok_and(|found| identity_of(&found) == identity);
+        let ours = stat_at(directory, &self.name).is_ok_and(|found| {
+            FileType::from_raw_mode(found.st_mode) == FileType::Socket
+                && identity_of(&found) == identity
+        });
         if ours {
             // unlinkat removes the entry and never follows a link.
             let _ = rustix::fs::unlinkat(directory, self.name.as_c_str(), AtFlags::empty());
@@ -124,13 +119,11 @@ pub(crate) fn open_all(
 }
 
 /// The JSON daemon's socket: mode 0600, published like an rrdcached Unix
-/// listener and left in place for the caller to remove. Called before the
-/// JSON daemon starts any thread. Its path is not an rrdcached `-l` path,
-/// so it is bound whole (see [`open_listen_path`]).
-pub(crate) fn open_json_listener(path: &Path) -> std::io::Result<UnixListener> {
-    let (listener, file) = open_unix(path, 0o600, None, true).map_err(std::io::Error::other)?;
-    file.keep();
-    Ok(listener)
+/// listener and returned with its directory-descriptor [`SocketFile`] guard.
+/// Called before the JSON daemon starts any thread. Its path is not an
+/// rrdcached `-l` path, so it is bound whole (see [`open_listen_path`]).
+pub(crate) fn open_json_listener(path: &Path) -> std::io::Result<(UnixListener, SocketFile)> {
+    open_unix(path, 0o600, None, true).map_err(std::io::Error::other)
 }
 
 /// The longest path a Unix socket address holds, without its NUL.
@@ -976,10 +969,15 @@ mod tests {
         let reasons = bind_each(busy_list.iter().chain(busy_list.iter()), &busy_text).unwrap_err();
         assert_eq!(reasons, [in_use(&busy_text), in_use(&busy_text)]);
         drop(sockets);
-        let mixed = list.iter().chain(list.iter()).chain(busy_list.iter());
-        let reasons = bind_each(mixed, &text).unwrap_err();
-        assert_eq!(reasons, [in_use(&text), in_use(&text)]);
-        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        let free2 = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port2 = free2.local_addr().unwrap().port();
+        drop(free2);
+        let text2 = format!("127.0.0.1:{port2}");
+        let list2 = resolve(port2);
+        let mixed = list2.iter().chain(list2.iter()).chain(busy_list.iter());
+        let reasons = bind_each(mixed, &text2).unwrap_err();
+        assert_eq!(reasons, [in_use(&text2), in_use(&text2)]);
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port2)).is_err());
     }
 
     /// Another process keeps replacing the staged socket with a link to a

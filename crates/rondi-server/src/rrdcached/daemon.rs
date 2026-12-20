@@ -113,12 +113,14 @@ impl<E: Engine> Daemon<E> {
                 timing.write_jitter,
                 jitter_seed(seed),
                 stopping.clone(),
+                Arc::clone(&log),
             ));
         }
         tasks.spawn(flush_timer(
             Arc::clone(&engine),
             timing.flush_interval,
             stopping.clone(),
+            Arc::clone(&log),
         ));
 
         let mut state = SignalState::default();
@@ -161,7 +163,7 @@ impl<E: Engine> Daemon<E> {
 
         let written = shutdown.writes_pending(engine.flushes_at_shutdown());
         let finisher = Arc::clone(&engine);
-        let _ = tokio::task::spawn_blocking(move || {
+        let finished = tokio::task::spawn_blocking(move || {
             if written {
                 for path in finisher.pending() {
                     finisher.write(&path);
@@ -170,7 +172,13 @@ impl<E: Engine> Daemon<E> {
             finisher.finish(written);
         })
         .await;
-        if written {
+        if let Err(error) = finished {
+            log.event(
+                LogLevel::Err,
+                "rrdcached_shutdown_failed",
+                &format!("shutdown flush task failed: {error}"),
+            );
+        } else if written {
             log.event(
                 LogLevel::Info,
                 "rrdcached_flushed",
@@ -299,6 +307,7 @@ async fn write_thread<E: Engine>(
     jitter: Duration,
     mut seed: u64,
     mut stopping: watch::Receiver<bool>,
+    log: Arc<Log>,
 ) {
     let queued = engine.queued();
     loop {
@@ -327,7 +336,13 @@ async fn write_thread<E: Engine>(
             }
         }
         let writer = Arc::clone(&engine);
-        let _ = tokio::task::spawn_blocking(move || writer.write(&path)).await;
+        if let Err(error) = tokio::task::spawn_blocking(move || writer.write(&path)).await {
+            log.event(
+                LogLevel::Err,
+                "rrdcached_write_failed",
+                &format!("write worker task failed: {error}"),
+            );
+        }
     }
 }
 
@@ -340,6 +355,7 @@ async fn flush_timer<E: Engine>(
     engine: Arc<E>,
     period: Duration,
     mut stopping: watch::Receiver<bool>,
+    log: Arc<Log>,
 ) {
     let period = period.max(Duration::from_secs(1));
     let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
@@ -351,7 +367,13 @@ async fn flush_timer<E: Engine>(
         }
         let pass = Arc::clone(&engine);
         let idle = period.as_secs();
-        let _ = tokio::task::spawn_blocking(move || pass.flush_pass(idle)).await;
+        if let Err(error) = tokio::task::spawn_blocking(move || pass.flush_pass(idle)).await {
+            log.event(
+                LogLevel::Err,
+                "rrdcached_flush_failed",
+                &format!("flush timer task failed: {error}"),
+            );
+        }
     }
 }
 

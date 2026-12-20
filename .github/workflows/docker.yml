@@ -20,6 +20,10 @@ on:
       - 'Dockerfile'
       - '.dockerignore'
       - '.github/workflows/docker.yml'
+      - 'scripts/install-compat-links.sh'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
   workflow_dispatch:
 
 permissions:

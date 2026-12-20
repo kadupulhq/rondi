@@ -646,6 +646,9 @@ fn c_long(text: &str, radix: u32) -> Option<i64> {
 
 /// Runs the `rrdcached` personality and exits with its status.
 pub(crate) fn rrdcached_mode(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    // Occupy any closed 0..=2 slots before `-o` opens a log file so a later
+    // background `detach()` never overwrites the log file descriptor.
+    let _ = daemon::ensure_standard_streams();
     let locale = super::i18n::messages_locale();
     let verdict = read_options_with_locale(args, &mut System, &mut std::io::stderr(), locale);
     let usage_text = if locale == rondi::Locale::En {

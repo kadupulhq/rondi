@@ -484,20 +484,35 @@ fn prepare(
 /// Creates the RRD `path` from `words` (`DS:` and `RRA:` definitions). The
 /// name `-` writes the file to standard output.
 pub fn create_rrd(
-    path: &str,
+    path: impl AsRef<Path>,
     options: &CreateOptions<'_>,
     words: &[String],
 ) -> Result<(), StoreError> {
+    create_rrd_with_open(path, options, words, &mut |name| File::open(name))
+}
+
+/// Creates the RRD `path` like [`create_rrd`], opening `--template` and
+/// `--source` files through `open`.
+pub fn create_rrd_with_open(
+    path: impl AsRef<Path>,
+    options: &CreateOptions<'_>,
+    words: &[String],
+    open: &mut OpenInput<'_>,
+) -> Result<(), StoreError> {
+    let path = path.as_ref();
     // CR-62: the existence check follows symbolic links and comes before
     // the template and the definitions.
     if options.no_overwrite && std::fs::metadata(path).is_ok() {
-        return Err(StoreError::Rrd(format!("creating '{path}': File exists")));
+        return Err(StoreError::Rrd(format!(
+            "creating '{}': File exists",
+            path.display()
+        )));
     }
-    let prepared = prepare(options, words, &mut |name| File::open(name), None)?;
+    let prepared = prepare(options, words, open, None)?;
     let prefill = prepared.prefill();
     let head = prepared.head(prefill.as_ref())?;
     let rrd = &prepared.rrd;
-    if path == "-" {
+    if path == Path::new("-") {
         let mut out = BufWriter::new(io::stdout().lock());
         rrd.write_to(&head, prefill.as_ref(), &mut out)?;
         out.flush()?;
@@ -522,14 +537,14 @@ fn file_identity(_file: &File) -> Option<(u64, u64)> {
 
 /// Writes the file beside `path` and moves it into place (CR-61 to CR-65).
 fn publish_file(
-    path: &str,
+    path: &Path,
     rrd: &NewRrd,
     head: &[u8],
     prefill: Option<&Prefill<'_>>,
     no_overwrite: bool,
 ) -> Result<(), StoreError> {
     let length = rrd.total_len().ok_or_else(cannot_allocate)?;
-    let directory = Path::new(path)
+    let directory = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
@@ -548,7 +563,7 @@ fn publish_file(
         )));
     }
     let published = if no_overwrite {
-        publish_exclusive(&temporary, Path::new(path))
+        publish_exclusive(&temporary, path)
     } else {
         std::fs::rename(&temporary, path)
     };
@@ -612,12 +627,14 @@ fn hard_links_unsupported(error: &io::Error) -> bool {
 
 /// A fresh file named after `path` with a random suffix, in the same
 /// directory, created exclusively.
-fn create_temporary(path: &str) -> Option<(PathBuf, File)> {
+fn create_temporary(path: &Path) -> Option<(PathBuf, File)> {
     use std::hash::{BuildHasher, Hasher};
     for _ in 0..100 {
         let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
         hasher.write_u32(std::process::id());
-        let candidate = PathBuf::from(format!("{path}.{:012x}", hasher.finish() >> 16));
+        let mut candidate_os = path.as_os_str().to_os_string();
+        candidate_os.push(format!(".{:012x}", hasher.finish() >> 16));
+        let candidate = PathBuf::from(candidate_os);
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -637,13 +654,13 @@ fn create_temporary(path: &str) -> Option<(PathBuf, File)> {
 /// CR-64: a new file gets 0644 whatever the umask; a replaced one keeps
 /// its permission bits.
 #[cfg(unix)]
-fn target_mode(path: &str) -> u32 {
+fn target_mode(path: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).map_or(0o644, |metadata| metadata.permissions().mode() & 0o7777)
 }
 
 #[cfg(not(unix))]
-fn target_mode(_path: &str) -> u32 {
+fn target_mode(_path: &Path) -> u32 {
     0o644
 }
 

@@ -318,7 +318,10 @@ fn decode_checkpoint(payload: &[u8]) -> Result<DatabaseFile, StoreError> {
             })
             .collect::<Result<_, StoreError>>()?;
         let row_count = cursor.size()?;
-        let row_len = 8 + source_count * VALUE_LEN;
+        let row_len = source_count
+            .checked_mul(VALUE_LEN)
+            .and_then(|len| len.checked_add(8))
+            .ok_or_else(|| corrupt("checkpoint count exceeds its length"))?;
         cursor.fits(row_count, row_len)?;
         let mut timestamps = Vec::with_capacity(row_count);
         let mut values = Vec::with_capacity(row_count * source_count);

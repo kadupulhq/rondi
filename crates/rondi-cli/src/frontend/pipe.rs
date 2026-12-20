@@ -205,7 +205,7 @@ pub(crate) fn run_session(
     input: &mut impl BufRead,
     locale: rondi::Locale,
     is_command: impl Fn(&[u8]) -> bool,
-    mut run: impl FnMut(&[String]) -> Result<(), Vec<u8>>,
+    mut run: impl FnMut(&[Vec<u8>]) -> Result<(), Vec<u8>>,
 ) {
     let started = Instant::now();
     loop {
@@ -247,7 +247,7 @@ fn respond(
     line: &Line,
     locale: rondi::Locale,
     is_command: &impl Fn(&[u8]) -> bool,
-    run: &mut impl FnMut(&[String]) -> Result<(), Vec<u8>>,
+    run: &mut impl FnMut(&[Vec<u8>]) -> Result<(), Vec<u8>>,
     started: Instant,
 ) -> Reply {
     let cat = super::super::i18n::catalog(locale);
@@ -318,20 +318,10 @@ fn respond(
                 super::system_error_text(errno_of(&error)).as_bytes(),
             ])),
         },
-        Action::Run(words) => {
-            let args = words
-                .into_iter()
-                .map(|word| {
-                    String::from_utf8(word).unwrap_or_else(|error| {
-                        String::from_utf8_lossy(error.as_bytes()).into_owned()
-                    })
-                })
-                .collect::<Vec<_>>();
-            match run(&args) {
-                Ok(()) => Reply::ok(Vec::new(), started),
-                Err(message) => Reply::error(&message),
-            }
-        }
+        Action::Run(words) => match run(&words) {
+            Ok(()) => Reply::ok(Vec::new(), started),
+            Err(message) => Reply::error(&message),
+        },
         Action::Unknown(name) => {
             if locale == rondi::Locale::En {
                 Reply::error(&join(&[b"unknown function '", &name, b"'"]))

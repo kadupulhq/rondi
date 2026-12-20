@@ -6,7 +6,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
-use super::consolidate::{ArchiveKind, RowQueue, advance_rows, next_row};
+use super::consolidate::{ArchiveKind, Cf, RowQueue, advance_rows, consolidate_run, next_row};
 use super::pdp::Run;
 use crate::holt_winters::{MAX_WINDOW_LEN, Role, cdp, param};
 use crate::rrd_binary::{RrdArchiveInfo, RrdCdpPrepInfo, RrdInfo, VALUE_LEN, rrd_mul_add, rrd_nan};
@@ -482,7 +482,7 @@ pub(crate) fn smooth(
         for &index in &group.detached {
             targets.push(if archives[index].consolidation == "SEASONAL" {
                 let linked = Group::dependent(archives, index)
-                    .map_or_else(String::new, |link| archives[link].consolidation.clone());
+                    .map_or_else(Vec::new, |link| archives[link].raw_consolidation.clone());
                 Smoothed::Invalid { index, linked }
             } else {
                 Smoothed::Linked { index, mean: None }
@@ -508,7 +508,7 @@ enum Smoothed {
     },
     /// A detached SEASONAL archive, with the consolidation function of the
     /// archive its link names.
-    Invalid { index: usize, linked: String },
+    Invalid { index: usize, linked: Vec<u8> },
 }
 
 impl Smoothed {
@@ -545,9 +545,13 @@ fn smooth_archive(
     let mean_to = match target {
         Smoothed::Linked { mean, .. } => *mean,
         Smoothed::Invalid { linked, .. } => {
-            return Err(StoreError::Rrd(format!(
-                "apply smoother: SEASONAL rra doesn't have valid dependency: {linked}"
-            )));
+            return Err(StoreError::rrd_from_bytes(
+                [
+                    b"apply smoother: SEASONAL rra doesn't have valid dependency: ".as_slice(),
+                    linked,
+                ]
+                .concat(),
+            ));
         }
     };
     let period = period as usize;
@@ -1577,6 +1581,140 @@ fn clear_history(prep: &mut RrdCdpPrepInfo, window: usize) {
     let words = bytes.as_chunks::<8>().0;
     for (slot, chunk) in words.iter().enumerate().take(window.div_ceil(8)) {
         prep.set_u64(slot, u64::from_le_bytes(*chunk));
+    }
+}
+
+/// Reads one row of `archive` from `file`; values past `file_len` read as
+/// unknown (UP-38).
+fn read_archive_row(
+    file: &mut File,
+    archive: &RrdArchiveInfo,
+    sources: usize,
+    file_len: u64,
+    row: u64,
+) -> Vec<f64> {
+    let row_bytes = (sources * VALUE_LEN) as u64;
+    if row_bytes == 0 || row >= archive.rows {
+        return vec![rrd_nan(); sources];
+    }
+    let Some(offset) = row
+        .checked_mul(row_bytes)
+        .and_then(|offset| archive.data_offset.checked_add(offset))
+    else {
+        return vec![rrd_nan(); sources];
+    };
+    let Some(end) = offset.checked_add(row_bytes) else {
+        return vec![rrd_nan(); sources];
+    };
+    if end > file_len {
+        return vec![rrd_nan(); sources];
+    }
+    let mut bytes = vec![0u8; sources * VALUE_LEN];
+    if file.seek(SeekFrom::Start(offset)).is_err() || file.read_exact(&mut bytes).is_err() {
+        return vec![rrd_nan(); sources];
+    }
+    bytes
+        .as_chunks::<VALUE_LEN>()
+        .0
+        .iter()
+        .map(|chunk| f64::from_le_bytes(*chunk))
+        .collect()
+}
+
+/// Applies Phase-1 CDP updates to one Holt-Winters archive that precedes an
+/// unknown consolidation function, without writing rows or changing its
+/// current row.
+// Compatibility: RRDtool updates CDP state archive by archive before checking
+// later consolidation function names, while coupled Holt-Winters row writes
+// and 1- or 2-PDP learning run only in the second pass after all names pass.
+// Provenance: black-box; docs/compatibility/update.md UP-41,
+// docs/compatibility/holt-winters.md HW-21, HW-22.
+pub(crate) fn update_cdp_before_unknown_cf(
+    file: &mut File,
+    file_len: u64,
+    index: usize,
+    archive: &mut RrdArchiveInfo,
+    role: Role,
+    run: &Run,
+    step: u64,
+) {
+    if archive.pdp_per_row > 1 {
+        let current_row = archive.current_row;
+        let first = next_row(current_row, archive.rows);
+        let mut discarded = RowQueue::default();
+        let _ = consolidate_run(
+            index,
+            archive,
+            ArchiveKind::Classic(Cf::Last),
+            run,
+            step,
+            false,
+            u64::MAX,
+            &mut discarded,
+            None,
+        );
+        archive.current_row = current_row;
+        if matches!(role, Role::Seasonal | Role::DevSeasonal) && archive.rows > 0 {
+            let _ = count_season(archive, first, run.len.min(archive.rows));
+        }
+        return;
+    }
+    if run.len <= 1 {
+        return;
+    }
+    if run.len == 2 {
+        if matches!(role, Role::Seasonal | Role::DevSeasonal) && archive.rows > 0 {
+            let first = next_row(archive.current_row, archive.rows);
+            let _ = count_season(archive, first, run.len.min(archive.rows));
+        }
+        return;
+    }
+    let len = run.len;
+    let sources = run.values.len();
+    match role {
+        Role::Prediction { .. } => {
+            for prep in archive.cdp_prep.iter_mut().take(sources) {
+                prep.set_u64(
+                    cdp::NAN_COUNT,
+                    prep.word_u64(cdp::NAN_COUNT).wrapping_add(len),
+                );
+                prep.set_u64(
+                    cdp::LAST_NAN_COUNT,
+                    prep.word_u64(cdp::LAST_NAN_COUNT).wrapping_add(len - 1),
+                );
+                prep.set_f64(cdp::PRIMARY, rrd_nan());
+                prep.set_f64(cdp::SECONDARY, rrd_nan());
+            }
+        }
+        Role::Seasonal | Role::DevSeasonal => {
+            if archive.rows == 0 {
+                return;
+            }
+            let (current, period) = (archive.current_row, archive.rows);
+            let last = advance_rows(current, period, len);
+            let after = next_row(last, period);
+            let last_values = read_archive_row(file, archive, sources, file_len, last);
+            let after_values = read_archive_row(file, archive, sources, file_len, after);
+            for (ds, prep) in archive.cdp_prep.iter_mut().enumerate().take(sources) {
+                prep.set_f64(cdp::LAST_SEASONAL, last_values[ds]);
+                prep.set_f64(cdp::SEASONAL, after_values[ds]);
+            }
+            let _ = count_season(archive, next_row(current, period), len.min(period));
+        }
+        Role::DevPredict => {
+            for prep in archive.cdp_prep.iter_mut().take(sources) {
+                prep.set_f64(cdp::PRIMARY, rrd_nan());
+                prep.set_f64(cdp::SECONDARY, rrd_nan());
+            }
+        }
+        Role::Failures => {
+            let window = archive.param_u64(param::WINDOW_LEN).min(MAX_WINDOW_LEN) as usize;
+            for prep in archive.cdp_prep.iter_mut().take(sources) {
+                clear_history(prep, window);
+                prep.set_f64(cdp::PRIMARY, 0.0);
+                prep.set_f64(cdp::SECONDARY, 0.0);
+            }
+        }
     }
 }
 

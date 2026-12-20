@@ -789,15 +789,8 @@ INFO lines without a type. A conforming daemon sends neither.
 
 ## Known divergences
 
-These vectors fail against Rondi at the time of writing and are listed in
-`KNOWN_DIVERGENCES` in `crates/rondi-cli/tests/cli_spec_vectors.rs`; the
-expectation stays RRDtool's.
-
-| Vectors | Rule | Rondi today |
-|---|---|---|
-| `pipe-session-144` (Linux aarch64 only) | PM-10, PM-27 | keeps the trailing byte but passes it to the command as U+FFFD |
-
-Pipe-mode and format divergences are listed in
-[pipe-mode.md](pipe-mode.md) and [format-strings.md](format-strings.md).
-Each entry in `KNOWN_DIVERGENCES` names the platforms it applies to; an
-entry that starts matching fails the test so that it is removed.
+All CLI and pipe-mode vectors in `crates/rondi-cli/tests/cli_spec_vectors.rs`
+currently match RRDtool 1.11.0 apart from the two Linux `strftime` overflow
+cases documented in [format-strings.md](format-strings.md). Each entry in
+`KNOWN_DIVERGENCES` names the platforms it applies to; an entry that starts
+matching fails the test so that it is removed.

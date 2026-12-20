@@ -2551,7 +2551,7 @@ draw and measure alike on Linux. Under
 `--pango-markup` text with such a byte is a markup error and is drawn as
 SV-138 describes. RRDtool also writes one warning per drawn text on standard
 error; Rondi does not. The valid encodings of U+FFFE and U+FFFF are drawn as
-themselves by RRDtool and as U+FFFD by Rondi (open).
+themselves, as RRDtool draws them (`graph-svg.md` SV-141).
 
 ## 13. Limits
 
@@ -2646,10 +2646,7 @@ their class; the expectation stays RRDtool's. They are summarized here.
 | Vectors | Rule | Class | Rondi today |
 |---|---|---|---|
 | `imgformat-005`, `-006`, `out-017`, `-018` | GR-93 | policy | refuses PDF, EPS |
-| `grid-dash-011`, `line-044`, `-045`, `hrule-027`, `-028`, `vrule-027`, `-028` | GR-24, GR-50, GR-54 | defect | no Cairo warning for zero or negative dashes |
-| `font-003`, `layout-049` (macOS); `font-019` (Linux) | GR-60 | defect | one font's metrics for every family |
 | `legend-030` (macOS) | `graph-svg.md` SV-141 | defect | characters the face lacks are measured with its missing glyph on macOS, where RRDtool's fallback is the host's |
-| none | GR-114 | defect | `RRD_DEFAULT_FONT` is not read; no font name changes metrics or glyphs |
 | `layout-026` to `-028` (Linux) | GR-81 | defect | legend `coords` under `--zoom` |
 
 ## Unsettled questions

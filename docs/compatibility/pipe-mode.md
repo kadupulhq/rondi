@@ -225,8 +225,7 @@ allocate memory proportional to anything but the input it has read.
 
 Vectors that fail against Rondi at the time of writing are listed in
 `KNOWN_DIVERGENCES` in `crates/rondi-cli/tests/cli_spec_vectors.rs` with a
-reason; the expectation stays RRDtool's. For pipe mode they are the
-daemon fallback of [cli.md](cli.md) CLI-42 (`pipe-env-001`, `-002`,
-`pipe-session-132`) and non-UTF-8 bytes in the arguments of a command,
-which reach it as U+FFFD (`pipe-session-117`, `-145`, and on Linux
-aarch64, where such a byte at the end of a line is kept, `-144`).
+reason; the expectation stays RRDtool's. All pipe-mode vectors now match
+RRDtool 1.11.0, including the daemon fallback of [cli.md](cli.md) CLI-42
+(`pipe-env-001`, `-002`, `pipe-session-132`) and non-UTF-8 bytes in command
+arguments and error messages (`pipe-session-117`, `-144`, `-145`).

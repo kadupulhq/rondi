@@ -217,4 +217,29 @@ mod tests {
         assert_eq!(bytes, "original RRD");
         assert_eq!(std::fs::read(original.join("rrd")).unwrap(), b"replacement");
     }
+
+    #[test]
+    fn open_at_and_open_directory_reject_traversal_and_symlinks() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let dir_fd = File::open(&root).unwrap();
+        std::fs::write(root.join("real.rrd"), b"ok").unwrap();
+        std::os::unix::fs::symlink(root.join("real.rrd"), root.join("link.rrd")).unwrap();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        std::os::unix::fs::symlink(root.join("sub"), root.join("sub_link")).unwrap();
+
+        for bad in [c"", c".", c"..", c"sub/real.rrd"] {
+            let err = open_at(&dir_fd, bad, OFlags::RDONLY, Mode::empty()).unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(libc::EPERM), "{bad:?}");
+        }
+
+        // Final file symlink is rejected by O_NOFOLLOW.
+        assert!(open_at(&dir_fd, c"link.rrd", OFlags::RDONLY, Mode::empty()).is_err());
+        assert!(open_file(&root.join("link.rrd"), OFlags::RDONLY, Mode::empty()).is_err());
+
+        // Intermediate directory symlink and `..` component are rejected.
+        assert!(open_directory(&root.join("sub_link"), false).is_err());
+        assert!(open_directory(&root.join("sub/.."), false).is_err());
+        assert!(open_file(&root.join("sub/../real.rrd"), OFlags::RDONLY, Mode::empty()).is_err());
+    }
 }

@@ -120,18 +120,16 @@ pub mod cli {
         args: &[String],
         verbose: bool,
     ) -> Result<(), String> {
-        let mut argv = vec![
-            String::from(if verbose { "updatev" } else { "update" }),
-            file.display().to_string(),
-        ];
-        argv.extend_from_slice(args);
+        let cmd = if verbose { "updatev" } else { "update" };
+        let file = file.display().to_string();
+        let argv = arg_texts(cmd, Some(&file), args);
         rrdtool_update_impl(&argv, verbose).map_err(|e| e.to_string())
     }
 
     /// `rrdtool create` into the scratch directory.
     pub fn fuzz_create(file: &std::path::Path, args: &[String]) -> Result<(), String> {
-        let mut argv = vec![String::from("create"), file.display().to_string()];
-        argv.extend_from_slice(args);
+        let file = file.display().to_string();
+        let argv = arg_texts("create", Some(&file), args);
         rrdtool_create(&argv).map_err(|e| e.to_string())
     }
 }
@@ -216,8 +214,7 @@ pub mod server {
         use rrdcached::daemon::Engine;
         let directory = root.join("journal");
         std::fs::create_dir_all(&directory).expect("journal directory");
-        std::fs::write(directory.join("rrd.journal.0000000001.000000"), journal)
-            .expect("journal");
+        std::fs::write(directory.join("rrd.journal.0000000001.000000"), journal).expect("journal");
         let Some(engine) = fuzz_engine(root, Some(&directory)) else {
             return;
         };

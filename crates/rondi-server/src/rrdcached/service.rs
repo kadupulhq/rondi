@@ -55,8 +55,8 @@ pub(crate) enum Answer {
     Failed(Vec<u8>),
     /// An error after which the connection closes; a batch closes too.
     FailedThenClose(Vec<u8>),
-    /// A reply after which the connection closes.
-    DoneThenClose(Vec<u8>),
+    /// `DUMP` XML streamed in bounded chunks, after which the connection closes.
+    Dump(Box<rondi::RrdDump>),
     /// `FETCH` and `FETCHBIN` rows, sent as they are formatted.
     Fetch(Box<FetchReply>),
 }
@@ -514,7 +514,7 @@ impl Shared {
                     _ => info.last_update,
                 };
                 let step = i64::try_from(info.step).unwrap_or(i64::MAX).max(1);
-                let last = last - last.rem_euclid(step);
+                let last = last.wrapping_sub(last.rem_euclid(step));
                 Answer::Done(format!("0 {last}\n").into_bytes())
             }
             Err(error) => rrd_error(error),
@@ -574,8 +574,8 @@ impl Shared {
             Ok(file) => file,
             Err(error) => return failed("failed to stat", super::error_text(&error)),
         };
-        match rondi::dump_rrd_open_file_bytes(file, as_path(&joined), rondi::RrdDumpHeader::Dtd) {
-            Ok(xml) => Answer::DoneThenClose(xml),
+        match rondi::RrdDump::open(file, as_path(&joined)) {
+            Ok(dump) => Answer::Dump(Box::new(dump)),
             Err(error) => failed("failed to relay dump", error.to_string()),
         }
     }
@@ -957,7 +957,12 @@ mod tests {
 
     fn reply(answer: Answer) -> Vec<u8> {
         match answer {
-            Answer::Done(text) | Answer::DoneThenClose(text) => text,
+            Answer::Done(text) => text,
+            Answer::Dump(mut dump) => {
+                let mut text = Vec::new();
+                dump.write_to(rondi::RrdDumpHeader::Dtd, &mut text).unwrap();
+                text
+            }
             Answer::Failed(text) | Answer::FailedThenClose(text) => [b"-1 ", &text[..]].concat(),
             Answer::Fetch(_) => b"fetch".to_vec(),
         }
@@ -1219,6 +1224,37 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("rra[1].xff"), "{text}");
+        shared.finish(false);
+    }
+
+    #[test]
+    fn rrdcached_last_does_not_underflow_at_i64_min() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let (base, journal) = (root.join("b"), root.join("j"));
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&journal).unwrap();
+        std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let rrd = base.join("min.rrd");
+        rondi::create_rrd_file(
+            &rrd,
+            1_000_000_000,
+            300,
+            &["DS:x:GAUGE:600:U:U".to_owned()],
+            &["RRA:AVERAGE:0.5:1:4".to_owned()],
+            false,
+        )
+        .unwrap();
+        // Patch live_head.last_up (immediately after stat_head + ds_def + rra_def) to i64::MIN.
+        let mut bytes = std::fs::read(&rrd).unwrap();
+        let live_offset = 128 + 120 + 120;
+        bytes[live_offset..live_offset + 8].copy_from_slice(&i64::MIN.to_le_bytes());
+        std::fs::write(&rrd, bytes).unwrap();
+
+        let shared = open(&base, &journal);
+        let answer = reply(shared.execute(Command::Last, b"LAST min.rrd"));
+        let expected = i64::MIN.wrapping_sub(i64::MIN.rem_euclid(300));
+        assert_eq!(answer, format!("0 {expected}\n").into_bytes());
         shared.finish(false);
     }
 }

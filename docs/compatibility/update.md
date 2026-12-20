@@ -774,10 +774,11 @@ written and no current row moves, so an archive with *p* = 1 and a run of
 stored texts and PDP state are written as UP-38 states for a failing first
 run, and the live head is not. Earlier arguments stay applied (UP-34).
 
-In a file that also has Holt-Winters archives, RRDtool changes their
-state and the other archives' before failing in the same way; Rondi
-reports the same error and writes the same stored texts and PDP state, but
-leaves every archive's CDP state unchanged (known divergence) (vectors
+In a file that also has Holt-Winters archives, RRDtool and Rondi apply the
+Phase-1 CDP updates of the archives before the unknown consolidation function
+(season counters for 2-PDP runs, HW-21 NaN counts, season prefetches and
+cleared failure histories for runs of 3 or more PDPs, and HW-22 folding when
+*p* > 1) without writing rows or moving current rows (vectors
 `cf-one-pdp`, `cf-two-pdp`, `cf-three-pdp`, `cf-substep`,
 `cf-substep-then-step`, `cf-split`, `cf-unknown-amount`,
 `cf-first-before-pending`, `cf-holt-winters`).
@@ -813,12 +814,10 @@ unknown DS type and consolidation function errors).
 
 ## Known divergences
 
-The test's `KNOWN_DIVERGENCES` list holds one case: `cf-holt-winters`
-(UP-41), where Rondi leaves the CDP state of a Holt-Winters file
-unchanged before an unknown consolidation function. No vector pins a DS
-type or function name that is not UTF-8: RRDtool prints its bytes in the
-UP-39 to UP-41 messages, and Rondi prints each invalid sequence as
-U+FFFD. When the vectors for UP-8's
+The test's `KNOWN_DIVERGENCES` list is empty: every vector in
+`crates/rondi-cli/tests/data/update`, including `cf-holt-winters` (UP-41),
+matches RRDtool 1.11.0, and non-UTF-8 DS type and consolidation function
+names preserve their raw bytes in the UP-39 to UP-41 error messages. When the vectors for UP-8's
 out-of-range times, UP-20's rounded *lead*, UP-37 and UP-38 were added,
 Rondi's update did not yet match `time-beyond-range-v`, `time-saturated`,
 `lead-rounded-w`, `lead-huge-low`, `lead-huge-high`, `damaged-rows-whole`,

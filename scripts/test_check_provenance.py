@@ -52,6 +52,8 @@ class CheckSourceTest(unittest.TestCase):
         self.assertEqual(rules("// matches rrd_update.c\n"), ["c-file"])
         self.assertEqual(rules("// see rrd_update.c:812\n"), ["c-file", "c-line"])
         self.assertEqual(rules("// as on line 812 of the update code\n"), ["c-line"])
+        self.assertEqual(rules("// RRDtool and :679 (update).\n"), ["c-line"])
+        self.assertEqual(rules("// ratio 1:2 at 12:30 on [::1]:42217\n"), [])
 
     def test_string_literals_and_rust_paths_are_ignored(self):
         source = 'let help = "see syslog.h";\n// uses std::f64::consts and file.rs\n'

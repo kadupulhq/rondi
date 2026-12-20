@@ -449,3 +449,83 @@ fn open_directory(parent: &File, name: &CStr) -> Option<File> {
 fn raw_mode(mode: rustix::fs::RawMode) -> u32 {
     mode as u32
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn walk_enforces_depth_limit_and_skips_symlinks_and_untrusted_dirs() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap().join("fonts");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let ok_font = root.join("ok.ttf");
+        std::fs::write(&ok_font, b"ok").unwrap();
+        std::fs::set_permissions(&ok_font, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        // Symlinked file and symlinked subdirectory must both be ignored.
+        std::os::unix::fs::symlink(&ok_font, root.join("linked.ttf")).unwrap();
+        let outside = temp.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("out.ttf"), b"out").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("outside_link")).unwrap();
+
+        // World-writable directory and world-writable file must be skipped.
+        let untrusted_dir = root.join("untrusted");
+        std::fs::create_dir(&untrusted_dir).unwrap();
+        std::fs::write(untrusted_dir.join("bad.ttf"), b"bad").unwrap();
+        std::fs::set_permissions(&untrusted_dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+
+        let untrusted_file = root.join("writable.ttf");
+        std::fs::write(&untrusted_file, b"bad").unwrap();
+        std::fs::set_permissions(&untrusted_file, std::fs::Permissions::from_mode(0o666)).unwrap();
+
+        // Build nested directories deeper than MAX_DEPTH (8).
+        let mut cursor = root.clone();
+        for level in 1..=(MAX_DEPTH + 2) {
+            cursor = cursor.join(format!("d{level}"));
+            std::fs::create_dir(&cursor).unwrap();
+            std::fs::set_permissions(&cursor, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let file = cursor.join(format!("f{level}.ttf"));
+            std::fs::write(&file, b"ok").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+
+        let mut search = Search::default();
+        let mut found = Vec::new();
+        search.walk(&root, &mut found);
+        // Restore permissions so TempDir cleanup always succeeds.
+        std::fs::set_permissions(&untrusted_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(found.contains(&ok_font));
+        assert!(!found.iter().any(|p| p.ends_with("linked.ttf")));
+        assert!(!found.iter().any(|p| p.ends_with("out.ttf")));
+        assert!(!found.iter().any(|p| p.ends_with("bad.ttf")));
+        assert!(!found.iter().any(|p| p.ends_with("writable.ttf")));
+        assert!(
+            found
+                .iter()
+                .any(|p| p.ends_with(format!("f{MAX_DEPTH}.ttf")))
+        );
+        assert!(
+            !found
+                .iter()
+                .any(|p| p.ends_with(format!("f{}.ttf", MAX_DEPTH + 1)))
+        );
+    }
+
+    #[test]
+    fn faces_in_rejects_excessive_tables_and_truncated_data() {
+        let mut search = Search::default();
+        assert!(search.faces_in(&b"short"[..]).is_empty());
+
+        // Single face header claiming MAX_TABLES + 1 tables is rejected cleanly.
+        let mut too_many = vec![0u8; 32];
+        too_many[..4].copy_from_slice(&0x0001_0000_u32.to_be_bytes());
+        too_many[4..6].copy_from_slice(&((MAX_TABLES as u16) + 1).to_be_bytes());
+        assert!(search.faces_in(too_many.as_slice()).is_empty());
+    }
+}

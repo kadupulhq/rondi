@@ -474,7 +474,7 @@ fn xport_exports_a_year_at_one_second() {
     assert_eq!(rondi, upstream);
 }
 
-// RRDtool and :679.
+// Option scanning and operands for update and updatev (cli.md CLI-26).
 #[test]
 fn update_options() {
     each(&[

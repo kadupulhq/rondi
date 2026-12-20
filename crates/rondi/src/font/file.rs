@@ -101,3 +101,64 @@ pub(super) fn read(path: &std::path::Path) -> Result<Vec<u8>, FontError> {
 pub(super) fn read(_path: &std::path::Path) -> Result<Vec<u8>, FontError> {
     Err(FontError::Untrusted)
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn face_count_and_offset_validate_tags_and_collection_bounds() {
+        assert!(matches!(
+            face_count(b"short", 5),
+            Err(FontError::UnknownFormat)
+        ));
+        assert!(matches!(
+            face_count(b"%!PS-Adobe-3.0", 14),
+            Err(FontError::UnknownFormat)
+        ));
+        for tag in [*b"\x00\x01\x00\x00", *b"true", *b"OTTO"] {
+            let mut head = [0u8; 16];
+            head[..4].copy_from_slice(&tag);
+            assert_eq!(face_count(&head, 16).unwrap(), 1);
+            assert_eq!(face_offset(&head, 0).unwrap(), 0);
+            assert!(matches!(face_offset(&head, 1), Err(FontError::NoSuchFace)));
+        }
+
+        // Collection claiming u32::MAX faces in a 20-byte file is clamped to 2.
+        let mut ttcf = vec![0u8; 20];
+        ttcf[..4].copy_from_slice(b"ttcf");
+        ttcf[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+        ttcf[12..16].copy_from_slice(&64u32.to_be_bytes());
+        ttcf[16..20].copy_from_slice(&128u32.to_be_bytes());
+        assert_eq!(face_count(&ttcf, 20).unwrap(), 2);
+        assert_eq!(face_offset(&ttcf, 0).unwrap(), 64);
+        assert_eq!(face_offset(&ttcf, 1).unwrap(), 128);
+        assert!(matches!(face_offset(&ttcf, 2), Err(FontError::NoSuchFace)));
+    }
+
+    #[test]
+    fn read_rejects_symlinks_and_group_or_world_writable_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let font = root.join("face.ttf");
+        std::fs::write(&font, b"\x00\x01\x00\x00fontbytes").unwrap();
+        std::fs::set_permissions(&font, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(read(&font).unwrap(), b"\x00\x01\x00\x00fontbytes");
+
+        // Group-writable or world-writable font file is refused as Untrusted.
+        std::fs::set_permissions(&font, std::fs::Permissions::from_mode(0o664)).unwrap();
+        assert!(matches!(read(&font), Err(FontError::Untrusted)));
+        std::fs::set_permissions(&font, std::fs::Permissions::from_mode(0o646)).unwrap();
+        assert!(matches!(read(&font), Err(FontError::Untrusted)));
+        std::fs::set_permissions(&font, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        // Symlink to a valid font file is refused.
+        let link = root.join("link.ttf");
+        std::os::unix::fs::symlink(&font, &link).unwrap();
+        assert!(read(&link).is_err());
+
+        // Directory passed to read is refused.
+        assert!(read(&root).is_err());
+    }
+}

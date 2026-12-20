@@ -29,6 +29,7 @@ pub(crate) struct Attached {
 /// An error is a failure to flush standard output, create the pipe, fork,
 /// read the pipe or wait for the new process.
 pub(crate) fn fork() -> std::io::Result<Side> {
+    ensure_standard_streams()?;
     // Text still buffered here would be written by both processes.
     std::io::stdout().flush()?;
     let (signal, ready) = std::io::pipe()?;
@@ -43,6 +44,56 @@ pub(crate) fn fork() -> std::io::Result<Side> {
     }
     drop(ready);
     wait_for_daemon(signal, child).map(Side::Launcher)
+}
+
+/// Ensures file descriptors 0, 1 and 2 are occupied before internal pipes,
+/// log files, sockets, lock files or reactor descriptors are opened, so
+/// background detachment never overwrites an active internal descriptor with
+/// `/dev/null`.
+pub fn ensure_standard_streams() -> std::io::Result<()> {
+    use std::os::fd::{AsRawFd, IntoRawFd};
+    let mut null = None;
+    for stream in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+        // SAFETY: `F_GETFD` reads the descriptor table slot without extra arguments.
+        let status = unsafe { libc::fcntl(stream, libc::F_GETFD) };
+        if status >= 0 {
+            continue;
+        }
+        if std::io::Error::last_os_error().raw_os_error() != Some(libc::EBADF) {
+            return Err(std::io::Error::last_os_error());
+        }
+        let file = match &null {
+            Some(file) => file,
+            None => null.insert(
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open("/dev/null")?,
+            ),
+        };
+        if file.as_raw_fd() == stream {
+            // `OpenOptions::open` sets `FD_CLOEXEC`; clear it so standard
+            // descriptors 0..=2 behave uniformly across exec boundaries.
+            // SAFETY: `stream` is the open `/dev/null` descriptor just returned.
+            if unsafe { libc::fcntl(stream, libc::F_SETFD, 0) } < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        } else {
+            // SAFETY: `file` is an open `/dev/null` descriptor and `stream`
+            // was confirmed closed (`EBADF`) above; `dup2` clears `FD_CLOEXEC`.
+            if unsafe { libc::dup2(file.as_raw_fd(), stream) } < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+    }
+    // If `open("/dev/null")` itself took one of 0..=2, release ownership of
+    // the raw fd so dropping `File` does not close that standard stream slot.
+    if let Some(file) = null
+        && (0..=2).contains(&file.as_raw_fd())
+    {
+        let _ = file.into_raw_fd();
+    }
+    Ok(())
 }
 
 /// Waits for the daemon `child` to detach or end, reading the pipe it holds

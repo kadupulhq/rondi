@@ -1155,10 +1155,11 @@ mod tests {
     fn meta_lines_stop_after_255_bytes() {
         let (data, values) = export(vec![vec![1.0]]);
         let format = "L".repeat(260);
+        let time_format = ArgText::from(format.as_str());
         let style = ExportStyle {
             format: ExportFormat::Json,
             row_times: false,
-            time_format: Some(&ArgText::from(format.as_str())),
+            time_format: Some(&time_format),
         };
         let bytes = document(&data, &["x"]).render_rows(&style, &values);
         let start = b"    \"start\": \"";

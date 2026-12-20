@@ -3,22 +3,15 @@ use rondi::{
     update_rrd_raw_values_precise,
 };
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const UPDATES: usize = 20_000;
 const FETCHES: usize = 1_000;
 const START: i64 = 1_700_000_000;
 
 fn main() {
-    let root = std::env::temp_dir().join(format!(
-        "rondi-rrd-bench-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&root).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
     let values = (1..=UPDATES)
         .map(|index| (index % 97).to_string())
         .collect::<Vec<_>>();
@@ -57,7 +50,6 @@ fn main() {
         std::hint::black_box(fetch_rrd_file(&single, "AVERAGE", end - 1440, end, 1).unwrap());
     }
     report("fetch_1440_rows", FETCHES, started.elapsed());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 fn create(path: &Path) {

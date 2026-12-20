@@ -11,10 +11,9 @@ const FILES: [&str; 4] = [
     "LICENSE-MIT",
 ];
 const CRATES: [&str; 3] = ["rondi", "rondi-server", "rondi-cli"];
-// Only the crates that contain code derived from permissively licensed RRDtool
-// files ship the third-party notice.
+// Every workspace crate ships the third-party notice alongside the license set.
 const NOTICE: &str = "THIRD-PARTY-NOTICES.md";
-const NOTICE_CRATES: [&str; 2] = ["rondi", "rondi-cli"];
+const NOTICE_CRATES: [&str; 3] = ["rondi", "rondi-server", "rondi-cli"];
 
 #[test]
 fn crate_license_files_match_the_workspace_root() {

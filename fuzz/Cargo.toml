@@ -114,3 +114,10 @@ path = "fuzz_targets/font_spec.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "native_store"
+path = "fuzz_targets/native_store.rs"
+test = false
+doc = false
+bench = false

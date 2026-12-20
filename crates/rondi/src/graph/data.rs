@@ -405,7 +405,7 @@ fn fetched(
 fn unknown_series(def: &DefSpec) -> Result<Series, StoreError> {
     let step = def.step.max(1);
     let span = signed_step(step)?;
-    let start = def.start.div_euclid(span) * span;
+    let start = round_down(def.start, span)?;
     let end = round_up(def.end, span)?;
     Ok(Series {
         start,
