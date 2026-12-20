@@ -1,4 +1,5 @@
-//! Arbitrary bytes as an .rrd file through every read path, then one update.
+//! Arbitrary bytes as an .rrd file through every read, tune, modify, resize
+//! and update path.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 
@@ -8,6 +9,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(info) = rondi::inspect_rrd_file(&path) else {
         return;
     };
+    let layout = rondi::TuneLayout::of(&info);
     let last = info.last_update;
     let step = info.step;
     for (index, archive) in info.archives.iter().enumerate() {
@@ -28,6 +30,23 @@ fuzz_target!(|data: &[u8]| {
             let out = rondi_fuzz::scratch().join("roundtrip.rrd");
             let _ = rondi::restore_rrd_file(&xml, &out, true, true);
         }
+    }
+    if let Some(first_ds) = info.data_sources.first() {
+        let hb = format!("{}:120", first_ds.name);
+        let _ = rondi::tune_header(&path, &[rondi::HeaderOption::Heartbeat(hb)], layout);
+        let _ = rondi::tune_holt_winters(
+            &path,
+            &[
+                rondi::HwTuneOption::Alpha("0.2".into()),
+                rondi::HwTuneOption::AberrantReset(0),
+            ],
+            layout,
+        );
+    }
+    if let Ok(op) = rondi::RrdStructureOp::parse("RRA:AVERAGE:0.5:1:2") {
+        let modified = rondi_fuzz::scratch().join("modified.rrd");
+        let _ = std::fs::copy(&path, &modified);
+        let _ = rondi::modify_rrd_file(&modified, &[op], -1, layout);
     }
     let values = info
         .data_sources

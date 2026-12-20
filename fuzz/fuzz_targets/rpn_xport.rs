@@ -1,9 +1,12 @@
-//! RPN/CDEF/VDEF/PRINT expressions through xport and graph.
+//! RPN/CDEF/VDEF/PRINT expressions and markup through xport and graph.
 //!
 //! Input lines are appended as arguments after fixed DEFs over the seed
-//! files. The first byte picks xport or graph and the output format.
+//! files. The first byte picks xport or graph, the output format and
+//! `--pango-markup`.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
+
+const FORMATS: [&str; 8] = ["JSON", "XML", "PNG", "SVG", "JSONTIME", "CSV", "TSV", "SSV"];
 
 fuzz_target!(|data: &[u8]| {
     let Some((&mode, rest)) = data.split_first() else {
@@ -12,19 +15,6 @@ fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(rest) else {
         return;
     };
-    // LINE widths beyond a few hundred pixels hang the PNG renderer (see
-    // crates/rondi-cli/tests/fuzz_regressions.rs); set RONDI_FUZZ_WIDE_LINES
-    // to keep exploring that path.
-    if std::env::var_os("RONDI_FUZZ_WIDE_LINES").is_none()
-        && text.lines().any(|line| {
-            line.strip_prefix("LINE")
-                .and_then(|rest| rest.split(':').next())
-                .and_then(|width| width.parse::<f64>().ok())
-                .is_some_and(|width| !(width <= 64.0))
-        })
-    {
-        return;
-    }
     let root = rondi_fuzz::fresh_root();
     let g = root.join("g.rrd").display().to_string();
     let c = root.join("c.rrd").display().to_string();
@@ -44,7 +34,10 @@ fuzz_target!(|data: &[u8]| {
         }
         let _ = rondi_fuzz::cli::fuzz_xport(&args);
     } else {
-        let format = ["JSON", "XML", "PNG", "JSONTIME"][usize::from(mode >> 1) % 4];
+        let format = FORMATS[usize::from(mode >> 2) % FORMATS.len()];
+        if mode & 2 != 0 {
+            args.insert(0, "--pango-markup".to_owned());
+        }
         args.splice(0..0, ["--imgformat".to_owned(), format.to_owned()]);
         let _ = rondi_fuzz::cli::fuzz_graph(&args);
     }

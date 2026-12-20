@@ -1,18 +1,12 @@
 use rondi::{DatabaseConfig, Store, Update};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 fn main() {
     const UPDATES: usize = 300;
     const FETCHES: usize = 50;
     const RETAINED_ROWS: usize = 120;
-    let root = std::env::temp_dir().join(format!(
-        "rondi-bench-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("bench");
     let store = Store::open(&root).unwrap();
     let start = 1_700_000_000_i64;
     store
@@ -74,7 +68,6 @@ fn main() {
     report("fetch", FETCHES, fetch_elapsed);
     println!("retained_rows={RETAINED_ROWS}");
     drop(store);
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 fn report(label: &str, operations: usize, elapsed: Duration) {

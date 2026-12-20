@@ -1,15 +1,22 @@
-//! Arbitrary text through `restore`, then read back what it wrote.
+//! Arbitrary raw bytes (including UTF-16 BOM, ISO-8859-1 and malformed UTF-8)
+//! through `restore_rrd_input`, then read back what it wrote.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let Ok(xml) = std::str::from_utf8(data) else {
-        return;
-    };
     let out = rondi_fuzz::scratch().join("restored.rrd");
-    let _ = std::fs::remove_file(&out);
-    for range_check in [false, true] {
-        if rondi::restore_rrd_file(xml, &out, true, range_check).is_err() {
+    for (from_stdin, range_check) in [(false, false), (true, true)] {
+        let _ = std::fs::remove_file(&out);
+        let input = if from_stdin {
+            rondi::RestoreInput::Stdin(data)
+        } else {
+            rondi::RestoreInput::File {
+                name: "in.xml",
+                xml: data,
+            }
+        };
+        let mut sink = std::io::sink();
+        if rondi::restore_rrd_input(input, &out, true, range_check, &mut sink).is_err() {
             continue;
         }
         // A restored file must be readable by our own reader.
