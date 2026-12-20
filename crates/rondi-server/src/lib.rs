@@ -428,11 +428,14 @@ mod tests {
         assert_eq!(std::fs::read(&replaced_path).unwrap(), b"not a socket");
 
         let rebound_path = dir.path().join("rebound.sock");
+        let staged_second = dir.path().join("rebound_next.sock");
         let first = std::os::unix::net::UnixListener::bind(&rebound_path).unwrap();
         let guard = rrdcached::tests_socket_file(&rebound_path);
+        // Bind the replacement socket before replacing `rebound.sock` so
+        // LIFO inode allocators (e.g. Linux ext4/overlayfs) assign a distinct inode.
+        let _second = std::os::unix::net::UnixListener::bind(&staged_second).unwrap();
         drop(first);
-        std::fs::remove_file(&rebound_path).unwrap();
-        let _second = std::os::unix::net::UnixListener::bind(&rebound_path).unwrap();
+        std::fs::rename(&staged_second, &rebound_path).unwrap();
         drop(guard);
         assert!(rebound_path.exists());
     }

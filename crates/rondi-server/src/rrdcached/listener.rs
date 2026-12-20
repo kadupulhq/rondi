@@ -52,8 +52,10 @@ impl Drop for SocketFile {
         let (Some(identity), Some(directory)) = (self.identity, &self.directory) else {
             return;
         };
-        let ours =
-            stat_at(directory, &self.name).is_ok_and(|found| identity_of(&found) == identity);
+        let ours = stat_at(directory, &self.name).is_ok_and(|found| {
+            FileType::from_raw_mode(found.st_mode) == FileType::Socket
+                && identity_of(&found) == identity
+        });
         if ours {
             // unlinkat removes the entry and never follows a link.
             let _ = rustix::fs::unlinkat(directory, self.name.as_c_str(), AtFlags::empty());
