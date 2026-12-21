@@ -18,12 +18,16 @@ mod graph_args;
 /// The rrdcached reads of `graph`, `graphv` and `xport`, written from
 /// docs/compatibility/graph.md.
 mod graph_daemon;
-/// Glyph outlines of SVG text, from the host's default face or the
-/// built-in bitmap face.
+/// The EPS writer, from docs/compatibility/graph-pdf.md.
+mod graph_eps;
+/// Glyph outlines of SVG, PNG, PDF and EPS text, from the host's default
+/// face or the built-in bitmap face.
 mod graph_glyphs;
 /// The automatic grid of time graphs, from docs/compatibility/graph-svg.md.
 #[cfg_attr(not(test), warn(clippy::undocumented_unsafe_blocks))]
 mod graph_grid;
+/// The PDF 1.7 writer, from docs/compatibility/graph-pdf.md.
+mod graph_pdf;
 /// What `graph` and `graphv` print once a graph is done, written from
 /// docs/compatibility/graph.md.
 mod graph_png;
@@ -372,6 +376,64 @@ fn rrdproxy_mode(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Err("Cacti RRDProxy daemon and encrypted client protocol are not implemented".into())
+}
+
+fn current_local_tm(timestamp: i64) -> Option<libc::tm> {
+    unsafe extern "C" {
+        fn tzset();
+    }
+    let clock = libc::time_t::try_from(timestamp).ok()?;
+    // SAFETY: `tm` is plain data for which all-zero is valid; `tzset` refreshes
+    // TZ from the environment and `localtime_r` writes into `tm`, returning
+    // null on failure.
+    unsafe {
+        tzset();
+        let mut local = std::mem::zeroed::<libc::tm>();
+        (!libc::localtime_r(&clock, &mut local).is_null()).then_some(local)
+    }
+}
+
+fn pdf_creation_date(now: i64) -> String {
+    let Some(tm) = current_local_tm(now) else {
+        return String::from("D:19700101000000Z");
+    };
+    let (year, mon, mday, hour, min, sec) = (
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec,
+    );
+    let offset = tm.tm_gmtoff;
+    if offset == 0 {
+        format!("D:{year:04}{mon:02}{mday:02}{hour:02}{min:02}{sec:02}Z")
+    } else {
+        let sign = if offset < 0 { '-' } else { '+' };
+        let mins = offset.unsigned_abs() / 60;
+        let (zh, zm) = (mins / 60, mins % 60);
+        format!("D:{year:04}{mon:02}{mday:02}{hour:02}{min:02}{sec:02}{sign}{zh:02}'{zm:02}")
+    }
+}
+
+fn eps_creation_date(now: i64) -> String {
+    const WDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let Some(tm) = current_local_tm(now) else {
+        return String::from("Thu Jan  1 00:00:00 1970");
+    };
+    let wd = WDAYS.get(tm.tm_wday as usize).copied().unwrap_or("Thu");
+    let mo = MONTHS.get(tm.tm_mon as usize).copied().unwrap_or("Jan");
+    format!(
+        "{wd} {mo} {:2} {:02}:{:02}:{:02} {:04}",
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec,
+        tm.tm_year + 1900
+    )
 }
 
 fn current_local_year() -> i32 {
@@ -969,11 +1031,6 @@ fn rrdtool_graph(args: &[ArgText], verbose: bool) -> Result<(), Box<dyn std::err
         .as_secs() as i64;
     let options = graph_args::parse_graph(&parse_words(args), now)?;
     let filename = &options.output;
-    if let graph_args::ImageFormat::Vector(name) = options.format
-        && name != "SVG"
-    {
-        return Err(format!("RRDtool graph format {name} is unsupported").into());
-    }
     let mut im = prepare_graph_image(GraphImageRequest {
         start: options.start,
         end: options.end,
@@ -991,6 +1048,7 @@ fn rrdtool_graph(args: &[ArgText], verbose: bool) -> Result<(), Box<dyn std::err
         to_memory: filename.parse_str() == "-",
         report: GraphReport::default(),
         image: None,
+        deferred_vector_file: None,
         draws: false,
         save_error: None,
         duration_error: false,
@@ -1010,6 +1068,7 @@ fn rrdtool_graph(args: &[ArgText], verbose: bool) -> Result<(), Box<dyn std::err
         to_memory,
         mut report,
         image,
+        deferred_vector_file,
         draws,
         save_error,
         duration_error,
@@ -1030,6 +1089,13 @@ fn rrdtool_graph(args: &[ArgText], verbose: bool) -> Result<(), Box<dyn std::err
     } else {
         None
     };
+    if let Some(document) = deferred_vector_file
+        && write_output_file(filename.to_path(), &document).is_err()
+    {
+        // Compatibility: vector surfaces flush after `--add-jsontime` (PD-40).
+        // Provenance: black-box; docs/compatibility/graph-pdf.md PD-4, PD-40.
+        eprintln!("OOPS: Cairo has issues it can't even die: error while writing to output stream");
+    }
     let mut stdout = std::io::stdout().lock();
     if verbose {
         report.write_keys(&mut stdout)?;
@@ -1059,6 +1125,9 @@ struct GraphOutput<'a> {
     to_memory: bool,
     report: GraphReport,
     image: Option<Vec<u8>>,
+    /// Vector document written to a named file when `--add-jsontime` also
+    /// runs, flushed after the JSON export as Cairo's vector surface is.
+    deferred_vector_file: Option<Vec<u8>>,
     /// Whether an element draws, which GR-87 needs for `datapoints`.
     draws: bool,
     save_error: Option<String>,
@@ -1165,10 +1234,16 @@ fn graph_image_output(
     ] {
         output.report.integer(key, value);
     }
-    let svg = options.format == graph_args::ImageFormat::Vector("SVG");
+    let vector = matches!(options.format, graph_args::ImageFormat::Vector(_));
     let kept = options.lazy
         && !output.to_memory
-        && lazy_output_is_current(output.filename, im.end - im.start, options.width, now, !svg);
+        && lazy_output_is_current(
+            output.filename,
+            im.end - im.start,
+            options.width,
+            now,
+            !vector,
+        );
     if kept {
         return Ok(ControlFlow::Continue(()));
     }
@@ -1194,14 +1269,14 @@ fn graph_image_output(
         });
     // An image the surface limit refuses is never drawn, and its scene
     // can take as long as the image is wide to build.
-    let refused = !svg && !unparsed && !png_surface(&frame, options.zoom).0;
+    let refused = !vector && !unparsed && !png_surface(&frame, options.zoom).0;
     if refused {
         report_legends(&frame, None, &mut output.report);
         return paint_graph_png(None, &frame, options.zoom, output)
             .map(|()| ControlFlow::Continue(()));
     }
     let scene = graph_scene::build(im, options, &layout, &frame, &range);
-    let boxes = (svg || unparsed).then_some(scene.legend_boxes.as_slice());
+    let boxes = (vector || unparsed).then_some(scene.legend_boxes.as_slice());
     report_legends(&frame, boxes, &mut output.report);
     if let Some(error) = scene.cairo_error {
         // Compatibility: reported once, and the command still succeeds; the
@@ -1211,10 +1286,50 @@ fn graph_image_output(
         // docs/compatibility/graph.md GR-24, GR-50, GR-54.
         eprintln!("OOPS: Cairo has issues it can't even die: {error}");
     }
-    if svg {
-        save_graph_svg(graph_svg::write_document(&scene), output);
-    } else {
-        paint_graph_png(Some(&scene), &frame, options.zoom, output)?;
+    match options.format {
+        graph_args::ImageFormat::Vector("SVG") => {
+            save_graph_vector(
+                graph_svg::write_document(&scene),
+                options.add_jsontime,
+                output,
+            );
+        }
+        graph_args::ImageFormat::Vector("PDF") => {
+            let date = pdf_creation_date(now);
+            save_graph_vector(
+                graph_pdf::write_document(&scene, &date),
+                options.add_jsontime,
+                output,
+            );
+        }
+        graph_args::ImageFormat::Vector("EPS") => {
+            let date = eps_creation_date(now);
+            match graph_eps::write_document(&scene, &date) {
+                Ok(document) => save_graph_vector(document, options.add_jsontime, output),
+                Err(graph_eps::EpsError::TooBig) => {
+                    // Compatibility: when a 300-ppi EPS fallback band exceeds
+                    // 32767 samples on a side, named files are truncated to
+                    // zero bytes with Cairo's size message on stderr while
+                    // exiting 0; `-` emits no image and no stderr message.
+                    // Provenance: black-box; docs/compatibility/graph-pdf.md PD-56.
+                    if !output.to_memory {
+                        if write_output_file(output.path(), &[]).is_err() {
+                            eprintln!(
+                                "OOPS: Cairo has issues it can't even die: error while writing to output stream"
+                            );
+                        } else {
+                            eprintln!(
+                                "OOPS: Cairo has issues it can't even die: invalid value (typically too big) for the size of the input (surface, pattern, etc.)"
+                            );
+                        }
+                    }
+                }
+                Err(graph_eps::EpsError::Canvas(err)) => return Err(err.into()),
+            }
+        }
+        _ => {
+            paint_graph_png(Some(&scene), &frame, options.zoom, output)?;
+        }
     }
     Ok(ControlFlow::Continue(()))
 }
@@ -1304,14 +1419,17 @@ fn paint_graph_png(
     Ok(())
 }
 
-/// Stores or writes an SVG document. A file that cannot be written is
-/// reported on standard error and is not an error.
-fn save_graph_svg(document: Vec<u8>, output: &mut GraphOutput) {
+/// Stores or writes a vector document (SVG, PDF or EPS). A file that cannot be
+/// written is reported on standard error and is not a command error.
+fn save_graph_vector(document: Vec<u8>, defer_file: bool, output: &mut GraphOutput) {
     if output.to_memory {
         output.image = Some(document);
+    } else if defer_file {
+        output.deferred_vector_file = Some(document);
     } else if write_output_file(output.path(), &document).is_err() {
         // Compatibility: the size line is printed and the exit status is 0.
-        // Provenance: black-box; docs/compatibility/graph-svg.md SV-72.
+        // Provenance: black-box; docs/compatibility/graph-svg.md SV-72,
+        // docs/compatibility/graph-pdf.md PD-4.
         eprintln!("OOPS: Cairo has issues it can't even die: error while writing to output stream");
     }
 }

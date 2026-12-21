@@ -12,9 +12,10 @@
 //! appearance, the size after `BLOB_SIZE:` is checked against the document
 //! length and becomes `*`, and the work directory becomes `{CWD}`. PDF and
 //! EPS vectors are samples for the feasibility section of the
-//! specification: Rondi refuses both formats, which is what is checked
-//! here. Every SVG vector must match unless `PENDING` lists it, with the
-//! reason, for this host.
+//! specification and are compared here by status, standard error and image
+//! signature (`<PDF>` or `<EPS>`); full PDF and EPS structure, scene and
+//! image checks live in `scripts/graph-pdf-vectors.py`. Every vector must
+//! match unless `PENDING` lists it, with the reason, for this host.
 #![cfg(unix)]
 
 #[macro_use]
@@ -130,10 +131,6 @@ const FONT_SET: &[&str] = &["svg-font-226", "svg-font-231"];
 fn recorded_font_set() -> bool {
     cfg!(target_os = "macos") || std::env::var_os("RONDI_REQUIRE_ORACLE").is_some()
 }
-
-/// The policy text Rondi prints for `--imgformat PDF` and `EPS` (RD-006,
-/// graph.md GR-93), which stay refused.
-const REFUSED: &str = "RRDtool graph format ";
 
 struct Vector {
     id: String,
@@ -681,23 +678,6 @@ fn rondi_matches_svg_vectors() {
             continue;
         }
         let got = run_vector(&rondi, &fixture, vector);
-        if vector.sample() {
-            // RD-006: PDF and EPS are refused before any output.
-            let refused = got.as_array().unwrap().iter().any(|step| {
-                step["status"] == json!(1)
-                    && step["stderr"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .contains(REFUSED)
-            });
-            if !refused {
-                failures.push(format!(
-                    "{}: PDF or EPS is no longer refused\n  got {got}",
-                    vector.id
-                ));
-            }
-            continue;
-        }
         let Some(frozen) = vector.frozen() else {
             continue;
         };

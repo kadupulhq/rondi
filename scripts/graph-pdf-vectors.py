@@ -3082,6 +3082,13 @@ ANGLE_TOLERANCE = 0.1
 IMAGE_EDGE_TOLERANCE = 0.25
 # The mean color of an image, per channel of 0 to 1.
 IMAGE_MEAN_TOLERANCE = 0.03
+# Past 1500 points (reached only by the eps-size-* vectors), the
+# reference's fallback images scale coordinates by 1067/256 samples per
+# point (300.09375 per inch) rather than 300/72, shifting narrow grid
+# strokes across 5-to-9-sample boxes and changing their mean color by up
+# to 0.292 (PD-64).
+FAR_IMAGE_COORD = 1500.0
+FAR_IMAGE_MEAN_TOLERANCE = 0.30
 # How far, in points, the images that depend on translucent text may lie
 # from the marked images (PD-64): a text box may differ by a point, and
 # growing it to whole points can add one more.
@@ -3363,9 +3370,18 @@ def image_differences(where: str, a: dict, b: dict) -> list[str]:
     if a.get('mean') is not None:
         if b.get('mean') is None:
             notes.append(f'{where}: image samples cannot be read')
-        elif not near_list(a['mean'], b['mean'], IMAGE_MEAN_TOLERANCE):
-            notes.append(f'{where}: image mean color {b["mean"]}, '
-                         f'expected {a["mean"]}')
+        elif (IMAGE_SIDE_LIMIT in (a.get('pixels') or ())
+              and a['mean'] == [1.0, 1.0, 1.0]):
+            # At 32767 samples on a side the reference writes a blank
+            # white image over translucent lines (PD-56, PD-64); a writer
+            # that rasterizes the lines need only produce readable samples.
+            pass
+        else:
+            far = max(a['box'][2], a['box'][3]) >= FAR_IMAGE_COORD
+            tol = FAR_IMAGE_MEAN_TOLERANCE if far else IMAGE_MEAN_TOLERANCE
+            if not near_list(a['mean'], b['mean'], tol):
+                notes.append(f'{where}: image mean color {b["mean"]}, '
+                             f'expected {a["mean"]}')
     return notes
 
 
@@ -3802,7 +3818,96 @@ def merge_platform(key: str, source: str) -> int:
     return 0
 
 
-def check(binary: str, key: str) -> int:
+ALL_HOSTS = ('linux-aarch64', 'linux-x86_64', 'macos')
+LINUX_HOSTS = ('linux-aarch64', 'linux-x86_64')
+MACOS_HOSTS = ('macos',)
+
+# Vectors where Rondi differs from the host's recorded font or zoomed-text
+# metrics, with the hosts affected and the reason (graph-pdf.md section 8,
+# matching crates/rondi-cli/tests/graph_svg_vectors.rs). Checked under
+# `check --pending`: a pending vector is still run, structural faults in
+# its output still fail, and a pending vector that starts to match fails
+# so that it is removed from here.
+PENDING: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ('pdf-zoom-001', LINUX_HOSTS,
+     'graph-svg.md SV-80: host font metrics of zoomed text; Rondi follows '
+     'the macOS ones'),
+    ('pdf-zoom-002', LINUX_HOSTS,
+     'graph-svg.md SV-80: host font metrics of zoomed text; Rondi follows '
+     'the macOS ones'),
+    ('pdf-zoom-003', LINUX_HOSTS,
+     'graph-svg.md SV-80: host font metrics of zoomed text; Rondi follows '
+     'the macOS ones'),
+    ('pdf-zoom-004', LINUX_HOSTS,
+     'graph-svg.md SV-80: host font metrics of zoomed text; Rondi follows '
+     'the macOS ones'),
+    ('pdf-zoom-005', LINUX_HOSTS,
+     'graph-svg.md SV-80: host font metrics of zoomed text; Rondi follows '
+     'the macOS ones'),
+    ('pdf-zoom-006', LINUX_HOSTS,
+     'graph-svg.md SV-80: host font metrics of zoomed text; Rondi follows '
+     'the macOS ones'),
+    ('pdf-zoom-007', LINUX_HOSTS,
+     'graph-svg.md SV-80: host font metrics of zoomed text; Rondi follows '
+     'the macOS ones'),
+    ('pdf-size-002', LINUX_HOSTS,
+     'graph-svg.md SV-80: host font metrics of zoomed text; Rondi follows '
+     'the macOS ones'),
+    ('eps-zoom-002', LINUX_HOSTS,
+     'graph-svg.md SV-80: host font metrics of zoomed text; Rondi follows '
+     'the macOS ones'),
+    ('eps-size-016', LINUX_HOSTS,
+     'graph.md GR-81: zoomed legend coords differ by host; Rondi follows '
+     'macOS'),
+    ('eps-size-017', LINUX_HOSTS,
+     'graph-svg.md SV-80: host font metrics of zoomed text; Rondi follows '
+     'the macOS ones'),
+    ('pdf-text-001', MACOS_HOSTS,
+     'graph-svg.md SV-141: the host\'s fallback fonts on macOS'),
+    ('pdf-text-008', MACOS_HOSTS,
+     'PD-31, graph-svg.md SV-134: macOS fallback face uses fractional '
+     'glyph advances where Rondi snaps advances to whole pixels'),
+)
+
+
+def pending_reason(case_id: str, key: str) -> str | None:
+    for entry_id, hosts, reason in PENDING:
+        if entry_id == case_id and key in hosts:
+            return reason
+    return None
+
+
+def structural_faults(got: list[dict]) -> list[str]:
+    """Document-structure faults that are never excused by PENDING."""
+    faults: list[str] = []
+    for index, step in enumerate(got):
+        docs = []
+        if isinstance(step.get('document'), dict):
+            docs.append((f'step {index} stdout', step['document']))
+        for name, facts in (step.get('files') or {}).items():
+            if isinstance(facts, dict):
+                docs.append((f'step {index} {name}', facts))
+        for where, doc in docs:
+            for problem in doc.get('xref_problems') or ():
+                faults.append(f'{where}: cross-reference: {problem}')
+            if doc.get('unknown_operators'):
+                faults.append(f'{where}: what the reader does not '
+                              f'interpret: {doc["unknown_operators"]}')
+            if doc.get('external'):
+                faults.append(f'{where}: pdfinfo: {doc["external"]}')
+            if doc.get('format') == 'PDF':
+                if doc.get('extra_keys'):
+                    faults.append(f'{where}: extra keys {doc["extra_keys"]}')
+                if doc.get('images'):
+                    faults.append(f'{where}: {doc["images"]} images in a PDF')
+            elif doc.get('format') == 'EPS':
+                for flag in ('seven_bit', 'ends_eof', 'showpage'):
+                    if not doc.get(flag):
+                        faults.append(f'{where}: {flag} is false')
+    return faults
+
+
+def check(binary: str, key: str, allow_pending: bool = False) -> int:
     global EXTERNAL_READER
     EXTERNAL_READER = True
     table = json.loads(TABLE.read_text(encoding='utf-8'))
@@ -3814,17 +3919,37 @@ def check(binary: str, key: str) -> int:
               f'reference chooses other faces when the fonts differ',
               file=sys.stderr)
 
-    def replay(fixture: Path) -> int:
+    def replay(fixture: Path) -> tuple[int, list[str]]:
         failed = 0
+        pending_seen: list[str] = []
         for entry in table['vectors']:
+            reason = pending_reason(entry['id'], key) if allow_pending \
+                else None
+            faults: list[str] = []
             try:
                 got = run_case(binary, fixture, entry)
                 split_fonts(got)
+                faults = structural_faults(got)
                 notes = differences(expected(entry, key), got,
                                     case_text_tolerance(entry))
             except Exception as error:  # noqa: BLE001
                 # Any reader failure fails this case, not the replay.
                 notes = [f'could not be read: {error!r}']
+                faults = notes
+            if reason is not None:
+                if faults:
+                    failed += 1
+                    print(f'{entry["id"]} ({entry["rules"]}, pending '
+                          f'but structurally broken):')
+                    for fault in faults[:8]:
+                        print(f'  {fault}')
+                elif not notes:
+                    failed += 1
+                    print(f'{entry["id"]}: matches now; remove it from '
+                          f'PENDING ({reason})')
+                else:
+                    pending_seen.append(entry['id'])
+                continue
             if notes:
                 failed += 1
                 print(f'{entry["id"]} ({entry["rules"]}):')
@@ -3832,11 +3957,17 @@ def check(binary: str, key: str) -> int:
                     print(f'  {note}')
                 if len(notes) > 8:
                     print(f'  ... and {len(notes) - 8} more')
-        return failed
+        return failed, pending_seen
 
-    failed = with_fixture(binary, table['files'], replay)
-    print(f'{key}: {len(table["vectors"]) - failed} of '
-          f'{len(table["vectors"])} cases within the bar')
+    failed, pending_seen = with_fixture(binary, table['files'], replay)
+    if pending_seen:
+        print(f'{key}: {len(pending_seen)} known pending cases still '
+              f'differ: {pending_seen}')
+    matched = len(table['vectors']) - failed - len(pending_seen)
+    suffix = (f' ({len(pending_seen)} pending on {key})'
+              if pending_seen else '')
+    print(f'{key}: {matched} of {len(table["vectors"])} cases within '
+          f'the bar{suffix}')
     return 1 if failed else 0
 
 
@@ -4768,6 +4899,45 @@ def selftest() -> int:
         vector, vector[:2] + [dict(p, box=[p['box'][0] + 40, p['box'][1],
                                            p['box'][2] + 40, p['box'][3]])
                               for p in split])))
+    # 32767-sample blank white reference images and far-coordinate drift.
+    wide_blank = {'op': 'image', 'box': [0.0, 0.0, 7864.08, 1.2],
+                  'orient': 'tlx', 'pixels': [IMAGE_SIDE_LIMIT, 5],
+                  'mean': [1.0, 1.0, 1.0]}
+    expect('32767-sample blank reference image accepts painted samples',
+           not image_differences('w', wide_blank,
+                                 dict(wide_blank, mean=[0.766, 0.997, 0.765])))
+    expect('32767-sample blank reference image rejects unreadable samples',
+           bool(image_differences('w', wide_blank,
+                                  dict(wide_blank, mean=None))))
+    expect('32767-sample blank reference image checks box',
+           bool(image_differences('w', wide_blank,
+                                  dict(wide_blank,
+                                       box=[1.0, 0.0, 7864.08, 1.2]))))
+    far_img = {'op': 'image', 'box': [3200.0, 13.0, 3202.16, 16.12],
+               'orient': 'tlx', 'pixels': [9, 13],
+               'mean': [0.956, 0.879, 0.879]}
+    expect('far image accepts reference dpi drift within 0.30',
+           not image_differences('f', far_img,
+                                 dict(far_img, mean=[0.943, 0.764, 0.764])))
+    expect('far image rejects color outside 0.30',
+           bool(image_differences('f', far_img,
+                                  dict(far_img, mean=[0.2, 0.2, 0.2]))))
+    # PENDING list invariants and structural fault detection.
+    known_ids = {entry['id'] for entry in cases()}
+    seen_pending: set[str] = set()
+    pending_valid = True
+    for entry_id, hosts, reason in PENDING:
+        if (entry_id in seen_pending or entry_id not in known_ids
+                or not reason or not hosts
+                or any(host not in ALL_HOSTS for host in hosts)):
+            pending_valid = False
+        seen_pending.add(entry_id)
+    expect('PENDING list names known unique cases with hosts and reasons',
+           pending_valid)
+    expect('structural faults detected on broken PDF',
+           bool(structural_faults([{'document': pdf_facts(shifted)}])))
+    expect('structural faults empty on valid PDF',
+           not structural_faults([{'document': good}]))
     for name in failed:
         print(f'self-test failed: {name}')
     print(f'self-test: {count - len(failed)} of {count} checks passed')
@@ -4784,6 +4954,8 @@ def main() -> int:
         'raw', 'compare-svg', 'eps-regions', 'selftest'])
     parser.add_argument('args', nargs='*')
     parser.add_argument('--rrdtool', default='rrdtool')
+    parser.add_argument('--pending', action='store_true',
+                        help='allow listed PENDING host-font cases in check')
     options = parser.parse_args()
     count = {'write': 1, 'record-platform': 2, 'merge-platform': 2,
              'check': 1, 'raw': 1, 'compare-svg': 0, 'eps-regions': 1,
@@ -4797,7 +4969,8 @@ def main() -> int:
     if options.mode == 'merge-platform':
         return merge_platform(*options.args)
     if options.mode == 'check':
-        return check(options.rrdtool, *options.args)
+        return check(options.rrdtool, *options.args,
+                     allow_pending=options.pending)
     if options.mode == 'facts':
         return facts(options.args)
     if options.mode == 'compare-svg':

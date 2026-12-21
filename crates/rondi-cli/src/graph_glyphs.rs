@@ -1,4 +1,4 @@
-//! Glyph outlines for SVG and PNG graphs.
+//! Glyph outlines for SVG, PNG, PDF and EPS graphs.
 //!
 //! RRDtool's outlines come from the host's font files and rasterizer
 //! (graph-svg.md SV-43); the comparison masks them (SV-60). Glyphs are
@@ -9,9 +9,18 @@
 //! pixels a rectangle. A blank glyph has an empty outline.
 
 use super::graph_raster::PathOp;
-use super::graph_svg::{Font, number, snap};
-use rondi::font::Segment;
+use super::graph_svg::{Font, Orientation, number, snap};
+use rondi::font::{Face, PIXELS_PER_POINT, Segment};
 use std::fmt::Write as _;
+
+/// An upright glyph in a 1000-unit em square with y growing upwards, for
+/// PDF and PostScript Type 3 fonts (`docs/compatibility/graph-pdf.md` D1,
+/// PD-62).
+pub(crate) struct Type3Glyph {
+    pub(crate) advance: f64,
+    pub(crate) bbox: [f64; 4],
+    pub(crate) ops: Vec<PathOp>,
+}
 
 /// The bitmap of `ch`, or of `?` when the face lacks it.
 fn bitmap(ch: char) -> [u8; 8] {
@@ -198,6 +207,127 @@ fn bitmap_svg(ch: char, font: &Font) -> String {
         let _ = write!(out, "Z M {first_x} {first_y} ");
     }
     out
+}
+
+/// Builds the upright Type 3 glyph of `ch` (or `id`) in `face` inside a
+/// 1000-unit em square with y growing upwards. Whitespace glyphs with no
+/// outline stay blank; any visible character without an outline in `face`
+/// falls back to the built-in 8×8 bitmap so it always paints ink (PD-62).
+pub(crate) fn type3_glyph(ch: char, id: Option<u32>, face: &Face) -> Type3Glyph {
+    let em_font_size = 1000.0 / PIXELS_PER_POINT;
+    let fine_size = 100_000.0 / PIXELS_PER_POINT;
+    let mut utf8 = [0_u8; 4];
+    let advance = face
+        .advances_text(ch.encode_utf8(&mut utf8), fine_size)
+        .first()
+        .copied()
+        .map(|a| a / 100.0)
+        .unwrap_or_else(|| face.advance(em_font_size));
+    let font = Font {
+        face: face.clone(),
+        size: em_font_size,
+        orientation: Orientation::Upright,
+    };
+    let mut ops = match face_segments(ch, id, &font) {
+        Some(segments) => em_face_ops(&segments),
+        None => Vec::new(),
+    };
+    if ops.is_empty() && !ch.is_whitespace() {
+        ops = bitmap_rectangles(ch, &font)
+            .into_iter()
+            .flat_map(|corners| {
+                let flip = |(x, y): (f64, f64)| (x, -y);
+                [
+                    PathOp::Move(flip(corners[0])),
+                    PathOp::Line(flip(corners[1])),
+                    PathOp::Line(flip(corners[2])),
+                    PathOp::Line(flip(corners[3])),
+                    PathOp::Close,
+                ]
+            })
+            .collect();
+        if ops.is_empty() {
+            ops = vec![
+                PathOp::Move((100.0, 100.0)),
+                PathOp::Line((500.0, 100.0)),
+                PathOp::Line((500.0, 700.0)),
+                PathOp::Line((100.0, 700.0)),
+                PathOp::Close,
+            ];
+        }
+    }
+    let bbox = ops_bbox(&ops);
+    Type3Glyph { advance, bbox, ops }
+}
+
+fn em_face_ops(segments: &[Segment]) -> Vec<PathOp> {
+    let flip = |(x, y): (f64, f64)| (x, -y);
+    let mut current = (0.0, 0.0);
+    let mut start = current;
+    let mut ops = Vec::with_capacity(segments.len());
+    for segment in segments {
+        match *segment {
+            Segment::MoveTo(x, y) => {
+                ops.push(PathOp::Move(flip((x, y))));
+                (start, current) = ((x, y), (x, y));
+            }
+            Segment::LineTo(x, y) => {
+                ops.push(PathOp::Line(flip((x, y))));
+                current = (x, y);
+            }
+            Segment::QuadTo(cx, cy, x, y) => {
+                let (x0, y0) = current;
+                let first = (x0 + 2.0 / 3.0 * (cx - x0), y0 + 2.0 / 3.0 * (cy - y0));
+                let second = (x + 2.0 / 3.0 * (cx - x), y + 2.0 / 3.0 * (cy - y));
+                ops.push(PathOp::Cubic(flip(first), flip(second), flip((x, y))));
+                current = (x, y);
+            }
+            Segment::CurveTo(cx0, cy0, cx1, cy1, x, y) => {
+                ops.push(PathOp::Cubic(
+                    flip((cx0, cy0)),
+                    flip((cx1, cy1)),
+                    flip((x, y)),
+                ));
+                current = (x, y);
+            }
+            Segment::Close => {
+                ops.push(PathOp::Close);
+                current = start;
+            }
+        }
+    }
+    ops
+}
+
+fn ops_bbox(ops: &[PathOp]) -> [f64; 4] {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut see = |(x, y): (f64, f64)| {
+        if x.is_finite() && y.is_finite() {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+    };
+    for op in ops {
+        match *op {
+            PathOp::Move(p) | PathOp::Line(p) => see(p),
+            PathOp::Cubic(p1, p2, p3) => {
+                see(p1);
+                see(p2);
+                see(p3);
+            }
+            PathOp::Close => {}
+        }
+    }
+    if min_x.is_finite() {
+        [min_x, min_y, max_x, max_y]
+    } else {
+        [0.0; 4]
+    }
 }
 
 #[cfg(test)]

@@ -6,7 +6,9 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 
-const FORMATS: [&str; 8] = ["JSON", "XML", "PNG", "SVG", "JSONTIME", "CSV", "TSV", "SSV"];
+const FORMATS: [&str; 10] = [
+    "JSON", "XML", "PNG", "SVG", "PDF", "EPS", "JSONTIME", "CSV", "TSV", "SSV",
+];
 
 fuzz_target!(|data: &[u8]| {
     let Some((&mode, rest)) = data.split_first() else {

@@ -350,15 +350,15 @@ fn path_data(path: &[Segment], scale: f64, zoom: f64) -> String {
 
 /// A rectangle in output pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Rect {
-    x0: f64,
-    y0: f64,
-    x1: f64,
-    y1: f64,
+pub(crate) struct Rect {
+    pub(crate) x0: f64,
+    pub(crate) y0: f64,
+    pub(crate) x1: f64,
+    pub(crate) y1: f64,
 }
 
 impl Rect {
-    fn intersect(self, other: Self) -> Self {
+    pub(crate) fn intersect(self, other: Self) -> Self {
         Self {
             x0: self.x0.max(other.x0),
             y0: self.y0.max(other.y0),
@@ -367,11 +367,11 @@ impl Rect {
         }
     }
 
-    fn is_empty(self) -> bool {
+    pub(crate) fn is_empty(self) -> bool {
         self.x0 >= self.x1 || self.y0 >= self.y1
     }
 
-    fn within(self, outer: Self) -> bool {
+    pub(crate) fn within(self, outer: Self) -> bool {
         self.x0 >= outer.x0 && self.y0 >= outer.y0 && self.x1 <= outer.x1 && self.y1 <= outer.y1
     }
 }
@@ -420,7 +420,7 @@ fn ink_box(path: &[Segment], spread: f64, zoom: f64) -> Option<Rect> {
 }
 
 /// What the clip rule decides for one element.
-enum Clipping {
+pub(crate) enum Clipping {
     Whole,
     Hidden,
     Within(Rect),
@@ -732,7 +732,7 @@ pub(crate) fn write_document(scene: &Scene) -> Vec<u8> {
 
 /// SV-21: in the rectangle form an opaque paint covers the ones before it,
 /// which are then not written.
-fn drop_hidden_paints(items: &[Item], whole: bool) -> Vec<&Item> {
+pub(crate) fn drop_hidden_paints(items: &[Item], whole: bool) -> Vec<&Item> {
     let last_opaque = whole
         .then(|| {
             items
@@ -833,7 +833,7 @@ fn stroke_line(path: &[Segment], pen: &Pen, zoom: f64) -> String {
     line
 }
 
-fn decide(
+pub(crate) fn decide(
     clip: bool,
     path: &[Segment],
     spread: f64,
