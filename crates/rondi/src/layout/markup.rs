@@ -784,10 +784,9 @@ fn attribute(key: &str, value: &str, style: &mut Style) {
         "weight" | "font_weight" => {
             let weight = match value {
                 "normal" => Some(400),
-                _ => value
-                    .parse::<u16>()
-                    .ok()
-                    .filter(|weight| (1..=1000).contains(weight))
+                _ => parses::whole(value)
+                    .filter(|&weight| weight >= 0)
+                    .map(|weight| weight.clamp(1, 1000) as u16)
                     .or_else(|| word(value).weight),
             };
             if weight.is_some() {
@@ -814,10 +813,8 @@ fn attribute(key: &str, value: &str, style: &mut Style) {
             }
         }
         "rise" => {
-            if let Ok(units) = value.parse::<f64>()
-                && units.is_finite()
-            {
-                style.steps.push(Step::Rise(units / UNITS));
+            if let Some(step) = rise(value) {
+                style.steps.push(step);
             }
         }
         "foreground" | "fgcolor" | "color" => {
@@ -827,21 +824,30 @@ fn attribute(key: &str, value: &str, style: &mut Style) {
             }
         }
         "alpha" | "fgalpha" => {
-            if let Some(alpha) = alpha(value) {
+            if let Some(alpha) = parses::alpha_value(value) {
                 style.alpha = Some(alpha);
             }
         }
         // Divergence: `low` is drawn as a single underline and `error`
         // is not drawn (graph-svg.md, Known divergences).
-        "underline" => match value {
-            "none" | "error" => style.underline = Underline::None,
-            "single" | "low" => style.underline = Underline::Single,
-            "double" => style.underline = Underline::Double,
-            _ => {}
-        },
+        "underline" => {
+            let folded;
+            let key = if cfg!(target_os = "macos") {
+                folded = value.to_ascii_lowercase();
+                folded.as_str()
+            } else {
+                value
+            };
+            match key {
+                "none" | "error" | "error-line" => style.underline = Underline::None,
+                "single" | "single-line" | "low" => style.underline = Underline::Single,
+                "double" | "double-line" => style.underline = Underline::Double,
+                _ => {}
+            }
+        }
         "strikethrough" => match value {
-            "true" => style.strike = true,
-            "false" => style.strike = false,
+            "true" | "yes" | "y" | "t" => style.strike = true,
+            "false" | "no" | "n" | "f" => style.strike = false,
             _ => {}
         },
         "underline_color" => {
@@ -869,8 +875,8 @@ fn word(value: &str) -> Description {
     }
 }
 
-/// A `size` value: thousandths-of-a-point units, a size name, or a step
-/// up or down.
+/// A `size` value: thousandths-of-a-point units, points (`pt`), a percentage
+/// of the base size (`%`), a size name, or a step up or down.
 fn size(value: &str) -> Option<Step> {
     let named = |steps: i32| Some(Step::BaseScale(STEP.powi(steps)));
     match value {
@@ -883,26 +889,65 @@ fn size(value: &str) -> Option<Step> {
         "xx-large" => named(3),
         "smaller" => Some(Step::Scale(1.0 / STEP)),
         "larger" => Some(Step::Scale(STEP)),
-        _ => value
-            .parse::<f64>()
-            .ok()
-            .filter(|units| units.is_finite() && *units > 0.0)
-            .map(|units| Step::Points(units / UNITS)),
+        _ => {
+            if let Some(pt) = value.strip_suffix("pt").and_then(parses::real) {
+                return (pt > 0.0).then_some(Step::Points(whole_units(pt)));
+            }
+            if let Some(pct) = value.strip_suffix('%').and_then(parses::real) {
+                return (pct > 0.0).then_some(Step::BaseScale(pct / 100.0));
+            }
+            parses::whole(value)
+                .filter(|&units| units > 0)
+                .map(|units| Step::Points(f64::from(units) / UNITS))
+                .or_else(|| {
+                    value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|units| units.is_finite() && *units > 0.0)
+                        .map(|units| Step::Points(units / UNITS))
+                })
+        }
     }
 }
 
+/// A `rise` value: whole 1/1024-pixel units, points (`pt`), or empty (`0`).
+fn rise(value: &str) -> Option<Step> {
+    if value.is_empty() {
+        return Some(Step::Rise(0.0));
+    }
+    if let Some(pt_str) = value.strip_suffix("pt") {
+        if pt_str.is_empty() {
+            return Some(Step::Rise(0.0));
+        }
+        return parses::real(pt_str).map(Step::Rise);
+    }
+    parses::whole(value)
+        .map(|units| Step::Rise(f64::from(units) / UNITS))
+        .or_else(|| {
+            value
+                .parse::<f64>()
+                .ok()
+                .filter(|units| units.is_finite())
+                .map(|units| Step::Rise(units / UNITS))
+        })
+}
+
 /// A colour and, when the value carries one, its opacity: a name
-/// (SV-137), or `#` and three or four channels of one, two or four
-/// hexadecimal digits each, the fourth being the opacity.
+/// (SV-137), or `#` and three channels of one to four hexadecimal digits
+/// each (or four channels of one, two or four digits, the fourth being the
+/// opacity).
 fn color(value: &str) -> Option<([u8; 3], Option<f64>)> {
     let Some(digits) = value.strip_prefix('#') else {
-        return colors::named(value).map(|color| (color, None));
+        return (!value.is_empty() && !value.ends_with(' '))
+            .then(|| colors::named(value))
+            .flatten()
+            .map(|color| (color, None));
     };
     if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     let (channels, each) = match digits.len() {
-        3 | 6 | 12 => (3, digits.len() / 3),
+        3 | 6 | 9 | 12 => (3, digits.len() / 3),
         4 | 8 | 16 => (4, digits.len() / 4),
         _ => return None,
     };
@@ -912,6 +957,7 @@ fn color(value: &str) -> Option<([u8; 3], Option<f64>)> {
         Some(match each {
             1 => value * 0x1111,
             2 => value * 0x101,
+            3 => (value << 4) | (value >> 8),
             _ => value,
         })
     };
@@ -922,30 +968,6 @@ fn color(value: &str) -> Option<([u8; 3], Option<f64>)> {
         None
     };
     Some(([byte(0)?, byte(1)?, byte(2)?], alpha))
-}
-
-/// An opacity: a whole number from 1 to 65535 of that many 65535ths, or a
-/// percentage, which is cut to whole 65535ths.
-fn alpha(value: &str) -> Option<f64> {
-    // Digits only: a sign is not part of either form.
-    let digits = value.strip_suffix('%').unwrap_or(value);
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let parts = match value.strip_suffix('%') {
-        Some(percent) => {
-            let percent = percent
-                .parse::<u32>()
-                .ok()
-                .filter(|&percent| percent <= 100)?;
-            percent * 65535 / 100
-        }
-        None => value
-            .parse::<u32>()
-            .ok()
-            .filter(|parts| (1..=65535).contains(parts))?,
-    };
-    Some(f64::from(parts) / 65535.0)
 }
 
 #[cfg(test)]
@@ -1249,9 +1271,19 @@ mod tests {
             (None, Some(32768.0 / 65535.0))
         );
         assert_eq!(paint("<span alpha=\"0\">x</span>"), (None, None));
-        assert_eq!(paint("<span alpha=\"+5\">x</span>"), (None, None));
-        assert_eq!(paint("<span alpha=\"+50%\">x</span>"), (None, None));
+        assert_eq!(
+            paint("<span alpha=\"+5\">x</span>"),
+            (None, Some(5.0 / 65535.0))
+        );
+        assert_eq!(
+            paint("<span alpha=\"+50%\">x</span>"),
+            (None, Some(32767.0 / 65535.0))
+        );
         assert_eq!(paint("<span alpha=\"101%\">x</span>"), (None, None));
+        assert_eq!(
+            paint("<span foreground=\"#f00800400\">x</span>"),
+            (Some([0xf0, 0x80, 0x40]), None)
+        );
         // An opacity outside the colour stays when the colour has none.
         assert_eq!(
             paint("<span alpha=\"25%\"><span color=\"red\">x</span></span>"),
@@ -1506,5 +1538,25 @@ mod tests {
         assert_eq!(line.runs.len(), 1);
         assert!(line.runs[0].size.is_finite());
         assert_eq!(base_line(&format!("{deep}y")).runs[1].size, 8.0);
+    }
+
+    #[test]
+    fn markup_applies_pango_pt_percent_flag_and_underline_variants() {
+        let pt = base_line("<span size=\"24pt\" rise=\"12pt\">x</span>");
+        assert_eq!((pt.runs[0].size, pt.runs[0].rise), (24.0, 12.0));
+        let pct = base_line("<span size=\"200%\" rise=\" +2048\">x</span>");
+        assert_eq!((pct.runs[0].size, pct.runs[0].rise), (16.0, 2.0));
+        let s = &spans(
+            "<span underline=\"double-line\" strikethrough=\"yes\" weight=\" +750\">x</span>",
+        )[0]
+        .style;
+        assert_eq!(s.underline, Underline::Double);
+        assert!(s.strike);
+        assert_eq!(s.font.weight, Some(750));
+        let cleared =
+            &spans("<s><u><span underline=\"error-line\" strikethrough=\"n\">x</span></u></s>")[0]
+                .style;
+        assert_eq!(cleared.underline, Underline::None);
+        assert!(!cleared.strike);
     }
 }

@@ -39,6 +39,29 @@ fn argument_count(field: &[u8]) -> Option<usize> {
         .and_then(|count| usize::try_from(count).ok())
 }
 
+/// An unlocked [`std::fs::File`] handle whose drop coordinates with
+/// [`rondi::close_rrd_unlocked`] so an early error or option-only `TUNE`
+/// cannot strip an active POSIX `fcntl` record lock held by another worker.
+struct UnlockedFile(Option<std::fs::File>);
+
+impl UnlockedFile {
+    fn as_file(&self) -> &std::fs::File {
+        self.0.as_ref().expect("open until into_inner or drop")
+    }
+
+    fn into_inner(mut self) -> std::fs::File {
+        self.0.take().expect("open until into_inner")
+    }
+}
+
+impl Drop for UnlockedFile {
+    fn drop(&mut self) {
+        if let Some(file) = self.0.take() {
+            rondi::close_rrd_unlocked(file);
+        }
+    }
+}
+
 // Compatibility: the argument count must be a positive number and match
 // the words sent; the file is opened read-write before the options are
 // read; options are read like getopt_long, letting other words through;
@@ -74,13 +97,14 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
     let got = |text: &[u8]| Answer::Failed([b"Got error ".as_slice(), text].concat());
     let named = |text: String| got(&super::service::naming(text, &joined));
     let file = match target.open(Access::Write) {
-        Ok(file) => file,
+        Ok(file) => UnlockedFile(Some(file)),
         Err(error) => return got(&super::service::opening(&joined, &error)),
     };
     let path = Path::new(OsStr::from_bytes(&joined));
     // The file must be a readable RRD before any option is read; its
     // layout then stays the one read here (HW-34b).
     let layout = match file
+        .as_file()
         .try_clone()
         .map_err(rondi::StoreError::from)
         .and_then(|reader| rondi::inspect_rrd_open_file(reader, path))
@@ -91,7 +115,7 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
     // Every option writes when it is read, through its own handle on the
     // file (TH-1, TH-2, HW-30 to HW-35).
     let mut file_tune = FileTune {
-        file: &file,
+        file: file.as_file(),
         path,
         new_step: -1,
         layout,
@@ -123,7 +147,7 @@ pub(crate) fn tune(shared: &Shared, fields: &[Vec<u8>]) -> Answer {
 // instead of being answered with success.
 fn change_structure(
     target: &Target,
-    file: std::fs::File,
+    file: UnlockedFile,
     words: &[&Vec<u8>],
     new_step: i32,
     layout: rondi::TuneLayout,
@@ -149,7 +173,7 @@ fn change_structure(
     match rondi::modify_rrd_file_at(
         &directory,
         &name,
-        file,
+        file.into_inner(),
         &ops,
         new_step,
         rondi::DAEMON_CREATE_MAX_BYTES,

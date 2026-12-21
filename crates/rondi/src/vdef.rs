@@ -309,6 +309,11 @@ fn rrd_qsort_compatible(values: &mut [f64]) {
         // SAFETY: qsort passes pointers to f64 elements inside `values`,
         // which are aligned and initialized for the duration of the sort.
         let (left, right) = unsafe { (*left.cast::<f64>(), *right.cast::<f64>()) };
+        // Compatibility: unlike RPN SORT, RRDtool's VDEF PERCENT comparator
+        // has no 0 return for (NaN, NaN) or equal finite values; changing
+        // either to 0 alters libc::qsort's pivot swaps when infinities are
+        // present (`rpn_vectors.json` `vdef-22`).
+        // Provenance: black-box compatibility test (`vdef-22`).
         if left.is_nan() {
             return -1;
         }
@@ -323,10 +328,17 @@ fn rrd_qsort_compatible(values: &mut [f64]) {
         }
         if left < right { -1 } else { 1 }
     }
-    // glibc's isinf() is -1 for negative infinity; the Apple and BSD libcs
-    // return 1 for both signs.
+    // Apple and BSD libcs' isinf() return 1 for both signs; Linux libcs
+    // classify negative infinity as -1.
     fn c_isinf(value: f64) -> libc::c_int {
-        if cfg!(target_env = "gnu") && value.is_sign_negative() {
+        if !cfg!(any(
+            target_vendor = "apple",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly",
+        )) && value.is_sign_negative()
+        {
             -1
         } else {
             1
@@ -532,5 +544,13 @@ mod tests {
             evaluate_vdef(VdefFunction::Percent, Some(101.0), &[], 0, 1),
             Err(VdefError::PercentileOutOfRange)
         );
+    }
+
+    #[test]
+    fn qsort_compatible_handles_repeated_equal_and_nan_elements() {
+        let mut values = vec![f64::NAN, 5.0, 5.0, f64::NAN, 2.0, 5.0, 2.0];
+        rrd_qsort_compatible(&mut values);
+        assert!(values[0].is_nan() && values[1].is_nan());
+        assert_eq!(&values[2..], &[2.0, 2.0, 5.0, 5.0, 5.0]);
     }
 }

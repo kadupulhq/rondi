@@ -416,7 +416,7 @@ const VARIANTS: &[&str] = &[
 
 /// A whole number as C reads one from the start of a text, when it is the
 /// whole text: space and a sign may come first, nothing may follow.
-fn whole(text: &str) -> Option<i32> {
+pub(super) fn whole(text: &str) -> Option<i32> {
     let digits = text.trim_start_matches(is_space);
     let unsigned = digits.strip_prefix(['+', '-']).unwrap_or(digits);
     if unsigned.is_empty() || !unsigned.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -426,7 +426,7 @@ fn whole(text: &str) -> Option<i32> {
 }
 
 /// A decimal number that is the whole text.
-fn real(text: &str) -> Option<f64> {
+pub(super) fn real(text: &str) -> Option<f64> {
     let plain = text
         .bytes()
         .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-'));
@@ -467,19 +467,23 @@ fn color(value: &str, alpha: bool) -> bool {
 
 /// An opacity: a whole number from 1 to 65535, or from 1 to 100 followed
 /// by `%` and anything.
-fn alpha(value: &str) -> bool {
+pub(super) fn alpha_value(value: &str) -> Option<f64> {
     let digits = value.trim_start_matches(is_space);
     let digits = digits.strip_prefix('+').unwrap_or(digits);
     let end = digits
         .find(|ch: char| !ch.is_ascii_digit())
         .unwrap_or(digits.len());
-    let Ok(number) = digits[..end].parse::<u32>() else {
-        return false;
+    let number = digits.get(..end)?.parse::<u32>().ok()?;
+    let parts = match &digits[end..] {
+        "" if (1..=65535).contains(&number) => number,
+        rest if rest.starts_with('%') && (1..=100).contains(&number) => number * 65535 / 100,
+        _ => return None,
     };
-    match &digits[end..] {
-        "" => (1..=65535).contains(&number),
-        rest => rest.starts_with('%') && (1..=100).contains(&number),
-    }
+    Some(f64::from(parts) / 65535.0)
+}
+
+fn alpha(value: &str) -> bool {
+    alpha_value(value).is_some()
 }
 
 #[cfg(test)]

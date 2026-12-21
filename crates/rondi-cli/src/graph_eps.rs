@@ -28,6 +28,9 @@ const IMAGE_DPI: f64 = 300.0;
 const POINTS_PER_INCH: f64 = 72.0;
 const DPI_SCALE: f64 = IMAGE_DPI / POINTS_PER_INCH;
 const MAX_IMAGE_SIDE: u32 = 32767;
+/// Cumulative 300-ppi fallback pixel budget across all bands of one EPS page
+/// (67M pixels = 256 MiB working canvas ceiling).
+const MAX_TOTAL_BAND_PIXELS: u64 = 1 << 26;
 const MITER_LIMIT: f64 = 10.0;
 const BOX_MITER_LIMIT: f64 = 2.0;
 
@@ -58,6 +61,9 @@ struct PsState {
 /// Writes the EPS document for `scene`, stamping `%%CreationDate` with
 /// `creation_date` (formatted in local `asctime` form, PD-50, D4).
 pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u8>, EpsError> {
+    if !scene.zoom.is_finite() || scene.zoom <= 0.0 {
+        return Err(EpsError::TooBig);
+    }
     let frame = SceneFrame::new(scene);
     let (zoom, width, height, clip_rect, image) = (
         frame.zoom,
@@ -66,6 +72,9 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
         frame.clip_rect,
         frame.image,
     );
+    if !width.is_finite() || !height.is_finite() {
+        return Err(EpsError::TooBig);
+    }
 
     let mut draw_items = collect_draw_items(scene);
     // PD-54: a translucent background covering the whole page, drawn first,
@@ -174,6 +183,7 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
 
     let bands = horizontal_bands(&translucent_boxes);
     let mut band_specs: Vec<([i64; 4], u32, u32)> = Vec::with_capacity(bands.len());
+    let mut total_band_pixels = 0_u64;
     for band in bands {
         let w_pt = band[0].abs_diff(band[2]) as f64;
         let h_pt = band[1].abs_diff(band[3]) as f64;
@@ -188,6 +198,10 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
         }
         let (pw, ph) = (pw as u32, ph as u32);
         if pw > 0 && ph > 0 {
+            total_band_pixels = total_band_pixels.saturating_add(u64::from(pw) * u64::from(ph));
+            if total_band_pixels > MAX_TOTAL_BAND_PIXELS {
+                return Err(EpsError::TooBig);
+            }
             band_specs.push((band, pw, ph));
         }
     }
@@ -367,7 +381,11 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
         "%%DocumentMedia: {mm_w}x{mm_h}mm {media_w} {media_h} 0 () ()"
     );
     let _ = writeln!(out, "%%BoundingBox: 0 0 {bbox_w} {bbox_h}");
-    out.push_str("%%EndComments\n%%BeginProlog\n");
+    out.push_str(
+        "%%EndComments\n\
+         %%BeginProlog\n\
+         /set_page_size { 2 dict begin /ImagingBBox null def 2 array astore /PageSize exch def currentdict end setpagedevice } bind def\n",
+    );
     if !fonts.fonts.is_empty() {
         out.push_str(
             "/BT { /_ua 1 def /_ub 0 def /_uc 0 def /_ud -1 def } bind def\n\
@@ -388,6 +406,7 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
          %%BeginPageSetup\n\
          %%PageMedia: {mm_w}x{mm_h}mm\n\
          %%PageBoundingBox: 0 0 {bbox_w} {bbox_h}\n\
+         {bbox_w} {bbox_h} set_page_size\n\
          %%EndPageSetup"
     );
     out.push_str(&page);
@@ -696,6 +715,7 @@ fn write_band_image(out: &mut String, band: [i64; 4], pw: u32, ph: u32, canvas: 
         out,
         "% Fallback Image: x={x0} y={y0} w={w_pt} h={h_pt} res=300ppi\n\
          gsave\n\
+         {x0} {y0} {w_pt} {h_pt} rectclip\n\
          {x0} {y0} translate\n\
          {} {} scale\n\
          /DeviceRGB setcolorspace\n\
@@ -1038,6 +1058,7 @@ mod tests {
         assert!(text2.starts_with("%!PS-Adobe-3.0\n"));
         assert!(text2.contains("%%LanguageLevel: 2\n"));
         assert!(text2.contains("%%BoundingBox: 0 0 120 60\n"));
+        assert!(text2.contains("120 60 set_page_size\n"));
         assert!(text2.ends_with("showpage\n%%Trailer\n%%EOF\n"));
 
         scene.items.push(Item::Gradient {
@@ -1153,6 +1174,28 @@ mod tests {
         };
         assert!(matches!(
             write_document(&huge_zoom, "Wed Jul 15 12:00:00 2026"),
+            Err(EpsError::TooBig)
+        ));
+
+        // A square translucent region within 32767 per side that exceeds the
+        // cumulative 256 MiB fallback budget is refused cleanly with TooBig.
+        let huge_square = Scene {
+            width: 5000.0,
+            height: 5000.0,
+            zoom: 1.0,
+            clip: (0.0, 0.0, 5000.0, 5000.0),
+            items: vec![
+                Item::Paint(Rgba::new(1.0, 1.0, 1.0, 1.0)),
+                Item::Fill {
+                    path: box_path(0.0, 0.0, 5000.0, 5000.0),
+                    color: Rgba::new(0.0, 1.0, 0.0, 0.5),
+                    clip: false,
+                },
+            ],
+            ..Scene::default()
+        };
+        assert!(matches!(
+            write_document(&huge_square, "Wed Jul 15 12:00:00 2026"),
             Err(EpsError::TooBig)
         ));
     }

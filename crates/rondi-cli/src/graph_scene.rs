@@ -976,8 +976,18 @@ impl Builder<'_> {
         self.plot.left - 1.0 + self.skipped() as f64
     }
 
+    /// Upper bound on materialized pixel columns per data series (`pdf-size-001`
+    /// exercises `50_000` and `graph-limit-017` exercises `100_000`).
+    const MAX_SCENE_COLUMNS: i64 = 1 << 20;
+
     /// LINE, AREA and TICK elements in order (SV-30 to SV-35).
     fn data(&mut self) {
+        if self.plot.width > Self::MAX_SCENE_COLUMNS {
+            self.halt(
+                "invalid value (typically too big) for the size of the input (surface, pattern, etc.)",
+            );
+            return;
+        }
         let mut below: Option<Vec<f64>> = None;
         for index in 0..self.im.elements.len() {
             let element = &self.im.elements[index];

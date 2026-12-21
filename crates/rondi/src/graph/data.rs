@@ -701,6 +701,12 @@ pub(super) fn grid<'g>(
     })
 }
 
+/// Upper bound on materialized rows returned by [`export`]. Drawn graphs use
+/// [`grid`] directly without materializing every grid row (`GR-92`), while
+/// `xport` and graph data exports materialize `grid.rows` values per column
+/// (`graph-limit-025` exercises `10_000_002` rows).
+const MAX_EXPORT_ROWS: usize = 1 << 25;
+
 pub(super) fn export(graph: &Graph, with_drawn: bool) -> Result<Export, StoreError> {
     let columns: Vec<(&Element, &Element)> = graph
         .elements
@@ -719,6 +725,9 @@ pub(super) fn export(graph: &Graph, with_drawn: bool) -> Result<Export, StoreErr
         return Err(StoreError::Rrd("no XPORT found, nothing to do".into()));
     }
     let grid = grid(graph, columns.iter().map(|(_, source)| *source))?;
+    if grid.rows > MAX_EXPORT_ROWS {
+        return Err(too_many_rows());
+    }
     Ok(Export {
         start: grid.start,
         end: grid.end,
@@ -1192,5 +1201,20 @@ mod tests {
             let message = huge.fetch(&mut no_daemon).unwrap_err().to_string();
             assert!(message.contains("malloc fetch data area"), "{message}");
         }
+    }
+
+    #[test]
+    fn export_rejects_unbounded_coprime_step_row_explosion() {
+        let mut g = graph(&[
+            "DEF:a=f.rrd:x:AVERAGE:step=21:start=1000000000:end=1000000080",
+            "DEF:b=f.rrd:x:AVERAGE:step=22:start=1000000000:end=1000000080",
+            "XPORT:a",
+            "XPORT:b",
+        ]);
+        g.end = T + 1_000_000_000;
+        g.elements[0].series = series(T, 21, &[1.0, 2.0, 3.0, 4.0]);
+        g.elements[1].series = series(T, 22, &[1.0, 2.0, 3.0, 4.0]);
+        let err = export(&g, false).unwrap_err().to_string();
+        assert!(err.contains("malloc fetch data area"), "{err}");
     }
 }

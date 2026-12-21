@@ -110,12 +110,14 @@ pub(crate) fn list(names: &Names, fields: &[Vec<u8>]) -> Result<Vec<u8>, Vec<u8>
         Resolved::One(name) => found.push(name),
         Resolved::Directory(directory) => {
             let mut visited = Vec::new();
+            let mut inspected = 0_usize;
             collect(
                 names.confined(),
                 &directory,
                 recursive,
                 &[],
                 &mut visited,
+                &mut inspected,
                 &mut found,
             )
             .map_err(failed)?;
@@ -267,13 +269,19 @@ fn collect(
     recursive: bool,
     prefix: &[u8],
     visited: &mut Vec<(u64, u64)>,
+    inspected: &mut usize,
     found: &mut Vec<Vec<u8>>,
 ) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
+    *inspected = inspected.saturating_add(1);
+    if *inspected > ENTRIES_MAX {
+        return Err(io::Error::from(Errno::TOOBIG));
+    }
     let here = directory.metadata()?;
     visited.push((here.dev(), here.ino()));
     for (name, kind) in read_names(directory)? {
-        if found.len() >= ENTRIES_MAX {
+        *inspected = inspected.saturating_add(1);
+        if found.len() >= ENTRIES_MAX || *inspected > ENTRIES_MAX {
             return Err(io::Error::from(Errno::TOOBIG));
         }
         let mut relative = prefix.to_vec();
@@ -317,7 +325,7 @@ fn collect(
                     continue;
                 }
                 relative.push(b'/');
-                collect(confined, &child, true, &relative, visited, found)?;
+                collect(confined, &child, true, &relative, visited, inspected, found)?;
             }
             _ => {}
         }
@@ -426,5 +434,31 @@ mod tests {
         assert!(entries.contains(&(b"lnk".to_vec(), Kind::Link)));
         assert!(entries.contains(&(b"sub".to_vec(), Kind::Directory)));
         assert!(entries.contains(&(b"a.rrd".to_vec(), Kind::File)));
+    }
+
+    #[test]
+    fn unconfined_diamond_symlink_dag_without_rrd_files_terminates_at_entry_cap() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap().join("dag");
+        std::fs::create_dir(&base).unwrap();
+        // 30 levels with two symlinks each = 2^30 (~10^9) paths and 0 .rrd files.
+        for level in 0..30 {
+            std::fs::create_dir(base.join(format!("d{level}"))).unwrap();
+        }
+        std::os::unix::fs::symlink("d0", base.join("a")).unwrap();
+        std::os::unix::fs::symlink("d0", base.join("b")).unwrap();
+        for level in 0..29 {
+            let cur = base.join(format!("d{level}"));
+            let target = format!("../d{}", level + 1);
+            std::os::unix::fs::symlink(&target, cur.join("x")).unwrap();
+            std::os::unix::fs::symlink(&target, cur.join("y")).unwrap();
+        }
+        let names = Names::new(Some(&base), false).unwrap();
+        let expected_reason = super::super::error_text(&io::Error::from(Errno::TOOBIG));
+        let reply = run(&names, "RECURSIVE /");
+        assert_eq!(
+            reply,
+            format!("-1 List {}/: {expected_reason}", base.display())
+        );
     }
 }

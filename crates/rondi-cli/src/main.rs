@@ -825,7 +825,9 @@ fn rrd_nan() -> f64 {
 // set as `-nan`; the Apple and BSD libcs print `nan` for every NaN. Which
 // path carries the sign bit depends on the CPU's default NaN.
 fn rrd_unknown_text() -> &'static str {
-    if cfg!(all(target_env = "gnu", target_arch = "x86_64")) {
+    if cfg!(target_arch = "x86_64")
+        && rondi::format_value::HOST_NAN_SIGN == rondi::format_value::NanSign::FromSignBit
+    {
         "-nan"
     } else {
         "nan"
@@ -1267,9 +1269,10 @@ fn graph_image_output(
         && frame.legend.iter().any(|item| {
             !rondi::layout::markup::parses_arg(&rondi::ArgText::from_pieces(item.text.clone()))
         });
-    // An image the surface limit refuses is never drawn, and its scene
-    // can take as long as the image is wide to build.
-    let refused = !vector && !unparsed && !png_surface(&frame, options.zoom).0;
+    // An image the surface limit refuses or collapses to zero pixels is
+    // never drawn, and its scene can take as long as the image is wide to build.
+    let (fits, (sw, sh)) = png_surface(&frame, options.zoom);
+    let refused = !vector && !unparsed && (!fits || sw == 0 || sh == 0);
     if refused {
         report_legends(&frame, None, &mut output.report);
         return paint_graph_png(None, &frame, options.zoom, output)

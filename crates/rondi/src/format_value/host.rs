@@ -20,14 +20,27 @@ pub enum NanSign {
     Positive,
 }
 
-// Compatibility: macOS prints every NaN as `nan`; glibc prints `-nan` when
-// the sign bit is set and honors `+` and ` ` (format-print-261 to -285).
+const HOST_HIDES_NAN_SIGN: bool = cfg!(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly",
+));
+
+// Compatibility: Apple and BSD libcs print every NaN as `nan`; Linux libcs
+// print `-nan` when the sign bit is set and honor `+` and ` `
+// (format-print-261 to -285).
 // Provenance: black-box compatibility test; docs/compatibility/format-strings.md FS-14.
-pub const HOST_NAN_SIGN: NanSign = if cfg!(target_os = "macos") {
+pub const HOST_NAN_SIGN: NanSign = if HOST_HIDES_NAN_SIGN {
     NanSign::Hidden
 } else {
     NanSign::FromSignBit
 };
+
+/// Upper bound on materialized output from [`printf_number`]; callers that
+/// need arbitrary truncation widths inspect [`printf_field`] directly.
+const MAX_PRINTF_NUMBER_BYTES: u64 = 1 << 24;
 
 // A double's exact decimal expansion ends within 1074 fractional digits
 // and 767 significant digits; past these limits every digit is zero.
@@ -60,7 +73,7 @@ pub fn host_number(spec: &NumberSpec, value: f64, decimal_point: &str) -> Field 
 /// without a usable conversion is returned with only `%%` collapsed.
 pub fn printf_number(format: &str, value: f64, decimal_point: &str) -> String {
     printf_field(format, value, decimal_point)
-        .to_string_within(u64::MAX)
+        .to_string_within(MAX_PRINTF_NUMBER_BYTES)
         .unwrap_or_default()
 }
 

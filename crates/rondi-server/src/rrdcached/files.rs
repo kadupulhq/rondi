@@ -277,21 +277,52 @@ pub(crate) enum Access {
     Write,
 }
 
+/// Pre-open status check for [`Access::Write`] so hard links, directories and
+/// special files are refused before opening any descriptor to the inode.
+fn status_writable(status: &Stat) -> io::Result<()> {
+    match file_type(status) {
+        FileType::RegularFile => {
+            if status.st_nlink != 1 {
+                return Err(Errno::MLINK.into());
+            }
+            if rustix::process::geteuid().is_root() && status.st_uid != 0 {
+                return Err(Errno::PERM.into());
+            }
+            Ok(())
+        }
+        FileType::Directory => Err(Errno::ISDIR.into()),
+        // Let open_any fail on a symlink without opening it so the kernel's
+        // O_NOFOLLOW errno is preserved verbatim.
+        FileType::Symlink => Ok(()),
+        _ => Err(Errno::INVAL.into()),
+    }
+}
+
 /// Refuses to write through anything but a regular file with one link,
 /// owned by root when the daemon runs as root.
 // Rondi policy (RD-007): a hard link planted below the base directory, or
 // a special file, cannot redirect the daemon's writes to another file.
 fn writable(file: File) -> io::Result<File> {
     use std::os::unix::fs::MetadataExt;
-    let metadata = file.metadata()?;
+    let reject = |file: File, err: Errno| -> io::Result<File> {
+        rondi::close_rrd_unlocked(file);
+        Err(err.into())
+    };
+    let metadata = match file.metadata() {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            rondi::close_rrd_unlocked(file);
+            return Err(error);
+        }
+    };
     if !metadata.is_file() {
-        return Err(Errno::INVAL.into());
+        return reject(file, Errno::INVAL);
     }
     if metadata.nlink() != 1 {
-        return Err(Errno::MLINK.into());
+        return reject(file, Errno::MLINK);
     }
     if rustix::process::geteuid().is_root() && metadata.uid() != 0 {
-        return Err(Errno::PERM.into());
+        return reject(file, Errno::PERM);
     }
     Ok(file)
 }
@@ -299,6 +330,9 @@ fn writable(file: File) -> io::Result<File> {
 impl Target {
     /// Opens the file. A FIFO or device never blocks the open.
     pub(crate) fn open(&self, access: Access) -> io::Result<File> {
+        if access == Access::Write {
+            status_writable(&self.status()?)?;
+        }
         let opened = self.open_any(access)?;
         match access {
             Access::Read => Ok(opened),

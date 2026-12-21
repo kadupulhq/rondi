@@ -610,6 +610,42 @@ pub fn open_output_file(path: &Path, exclusive: bool) -> std::io::Result<File> {
     options.open(path)
 }
 
+/// Closes an unlocked [`File`] handle to an RRD candidate only while no thread
+/// in this process holds an advisory RRD file lock on the same `(dev, ino)`, so
+/// `close(2)` cannot release another thread's POSIX `fcntl` record lock.
+pub fn close_rrd_unlocked(file: File) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(metadata) = file.metadata() {
+            let key = (metadata.dev(), metadata.ino());
+            {
+                let mut table = LOCKED_RRD_FILES
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                while table.held.contains(&key) {
+                    table.waiting += 1;
+                    table = LOCKED_RRD_FILE_RELEASED
+                        .wait(table)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    table.waiting -= 1;
+                }
+                table.held.insert(key);
+            }
+            drop(file);
+            let mut table = LOCKED_RRD_FILES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            table.held.remove(&key);
+            if table.waiting > 0 {
+                LOCKED_RRD_FILE_RELEASED.notify_all();
+            }
+            return;
+        }
+    }
+    drop(file);
+}
+
 fn open_error(path: &Path, error: &std::io::Error) -> StoreError {
     StoreError::RrdFile(format!(
         "opening '{}': {}",
@@ -676,5 +712,40 @@ mod lock_tests {
         assert!(!reader.is_finished());
         drop(held);
         assert_eq!(reader.join().unwrap().unwrap(), 1_000_000_000);
+    }
+
+    #[test]
+    fn closing_an_unlocked_handle_waits_for_held_process_lock() {
+        if !rrdtool_1110_available() {
+            eprintln!("skipping lock retention check: pinned RRDtool 1.11.0 is not installed");
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("held_unlocked.rrd");
+        create_rrd_file(
+            &path,
+            1_000_000_000,
+            10,
+            &["DS:value:GAUGE:30:U:U".to_owned()],
+            &["RRA:AVERAGE:0.5:1:8".to_owned()],
+            true,
+        )
+        .unwrap();
+        let extra = open_rrd_write(&path).unwrap();
+        let held = RrdFileLock::exclusive(open_rrd_write(&path).unwrap()).unwrap();
+        let closer = std::thread::spawn(move || close_rrd_unlocked(extra));
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert!(!closer.is_finished());
+        let external = Command::new("rrdtool")
+            .args(["update", path.to_str().unwrap(), "1000000010:1"])
+            .env_remove("RRD_LOCKING")
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&external.stderr),
+            "ERROR: could not lock RRD\n"
+        );
+        drop(held);
+        closer.join().unwrap();
     }
 }

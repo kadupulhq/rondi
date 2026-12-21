@@ -42,6 +42,8 @@ pub(crate) struct Evaluator<'a> {
     stack: Stack,
     /// Sample buffer for the PREDICT family, reused across rows.
     scratch: Vec<f64>,
+    /// Cumulative PREDICT-family samples visited across all rows of this evaluation.
+    predict_samples: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -125,10 +127,11 @@ impl Cursor<'_> {
 /// with RRDtool's allocation-failure text.
 const MAX_STACK_DEPTH: usize = 1 << 20;
 
-/// Upper bound on the samples one PREDICT-family operator gathers per row.
-/// The reference has no such limit; it only matters for a negative shift
-/// count of enormous magnitude with a zero multiplier.
+/// Upper bound on the samples one PREDICT-family operator gathers per row,
+/// and across an entire multi-row evaluation. The reference has no such limit;
+/// it bounds negative shift counts of huge magnitude across many rows.
 const MAX_PREDICT_SAMPLES: usize = 1 << 22;
+const MAX_TOTAL_PREDICT_SAMPLES: usize = 1 << 24;
 
 impl<'a> Evaluator<'a> {
     /// Binds every variable reference with `bind`, which receives the
@@ -170,6 +173,7 @@ impl<'a> Evaluator<'a> {
             cursors,
             stack: Stack::default(),
             scratch: Vec::new(),
+            predict_samples: 0,
         }
     }
 
@@ -381,6 +385,7 @@ impl<'a> Evaluator<'a> {
                     operator,
                     row,
                     &mut self.scratch,
+                    &mut self.predict_samples,
                 )?;
                 self.stack.push(value);
             }
@@ -570,6 +575,7 @@ fn predict(
     operator: Operator,
     row: &Row,
     scratch: &mut Vec<f64>,
+    total_visited: &mut usize,
 ) -> Result<f64, RpnError> {
     stack.pop()?;
     let percentile = if operator == Operator::PredictPercentile {
@@ -602,8 +608,10 @@ fn predict(
             return Ok(false);
         }
         let last = first.saturating_add(span).min(row - 1);
-        visited = visited.saturating_add(usize::try_from(last - first + 1).unwrap_or(usize::MAX));
-        if visited > MAX_PREDICT_SAMPLES {
+        let span_samples = usize::try_from(last - first + 1).unwrap_or(usize::MAX);
+        visited = visited.saturating_add(span_samples);
+        *total_visited = total_visited.saturating_add(span_samples);
+        if visited > MAX_PREDICT_SAMPLES || *total_visited > MAX_TOTAL_PREDICT_SAMPLES {
             return Err(RpnError::OutOfMemory(shift_count));
         }
         for offset in first..=last {

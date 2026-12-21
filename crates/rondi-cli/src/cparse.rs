@@ -148,8 +148,11 @@ pub(crate) fn rrd_strtodbl_status(text: &str, error: Option<&str>) -> (u32, Resu
                 .get(..head.len())
                 .is_some_and(|start| start.eq_ignore_ascii_case(head.as_bytes()))
         };
-        if prefix("-nan") || prefix("nan") {
-            return (2, Ok(f64::NAN));
+        if prefix("-nan") {
+            return (2, Ok(super::rrd_nan()));
+        }
+        if prefix("nan") {
+            return (2, Ok(-super::rrd_nan()));
         }
         if prefix("inf") {
             return (2, Ok(f64::INFINITY));
@@ -233,5 +236,13 @@ mod tests {
         );
         assert_eq!(rrd_strtodbl("1e400", None), Ok(f64::INFINITY));
         assert!(rrd_strtodbl("1e2000", None).is_err());
+        assert_eq!(
+            rrd_strtodbl("-nan", None).unwrap().to_bits(),
+            super::super::rrd_nan().to_bits()
+        );
+        assert_eq!(
+            rrd_strtodbl("nan", None).unwrap().to_bits(),
+            (-super::super::rrd_nan()).to_bits()
+        );
     }
 }

@@ -300,9 +300,7 @@ fn cdef(graph: &Graph, fields: &mut Fields<'_>) -> Parsed {
     let rpn =
         rpn.ok_or_else(|| format!("No argument for definition of vdef/rrd in {element_text}"))?;
     let name = name.unwrap_or_default();
-    if !name.is_empty() {
-        reuse_check(graph, &name)?;
-    }
+    reuse_check(graph, &name)?;
     // Compatibility: a CDEF may name itself; it then reads its own series,
     // which is still empty, so every value is unknown.
     // Provenance: black-box compatibility test (cdef-019).
@@ -335,9 +333,7 @@ fn vdef(graph: &Graph, fields: &mut Fields<'_>) -> Parsed {
     let rpn =
         rpn.ok_or_else(|| format!("No argument for definition of vdef/rrd in {element_text}"))?;
     let name = name.unwrap_or_default();
-    if !name.is_empty() {
-        reuse_check(graph, &name)?;
-    }
+    reuse_check(graph, &name)?;
     let Some((variable, function)) = rpn.split_once(',') else {
         return Err(format!("Comma expected in VDEF definition {rpn}"));
     };
@@ -1170,6 +1166,23 @@ mod tests {
         assert_eq!(
             ArgText::from_pieces(cut(format!("a{}", "é".repeat(150)))).byte_len(),
             200
+        );
+        assert_eq!(
+            error(&[DEF, "CDEF:=x,2,*", "CDEF:=x,3,*"]),
+            "trying to reuse vname "
+        );
+        assert_eq!(
+            error(&[DEF, "VDEF:=x,MAXIMUM", "VDEF:=x,MINIMUM"]),
+            "trying to reuse vname "
+        );
+        let positional_def =
+            parse_all(&["DEF:f.rrd:x:AVERAGE", "CDEF:y=pos1,2,*", "LINE1:y#ff0000"]).unwrap();
+        assert_eq!(
+            positional_def.elements[0]
+                .name
+                .as_ref()
+                .map(ArgText::parse_str),
+            Some("pos1")
         );
     }
 }

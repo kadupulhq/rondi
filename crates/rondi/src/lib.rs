@@ -52,12 +52,12 @@ pub use hw_tune::{HwTuneOption, tune_holt_winters, tune_holt_winters_file};
 pub use locale::{Locale, TimeLocale};
 pub use rrd_binary::{
     RrdArchiveInfo, RrdCdpPrepInfo, RrdDataSourceInfo, RrdDump, RrdDumpHeader, RrdFetchRows,
-    RrdInfo, RrdResizeAction, TuneLayout, cf_conv_error, create_rrd_file, dst_conv_error,
-    dump_rrd_file, dump_rrd_file_with_header, dump_rrd_file_with_header_bytes, dump_rrd_open_file,
-    dump_rrd_open_file_bytes, fetch_rrd_file, fetch_rrd_open_file, fetch_rrd_open_rows,
-    fetch_rrd_rows, first_rrd_time, first_rrd_time_from_info, inspect_rrd_file,
-    inspect_rrd_open_file, is_rrd_locking_mode, open_output_file, parse_rrd_scaled_duration,
-    rrd_name_error, with_rrd_locking,
+    RrdInfo, RrdResizeAction, TuneLayout, cf_conv_error, close_rrd_unlocked, create_rrd_file,
+    dst_conv_error, dump_rrd_file, dump_rrd_file_with_header, dump_rrd_file_with_header_bytes,
+    dump_rrd_open_file, dump_rrd_open_file_bytes, fetch_rrd_file, fetch_rrd_open_file,
+    fetch_rrd_open_rows, fetch_rrd_rows, first_rrd_time, first_rrd_time_from_info,
+    inspect_rrd_file, inspect_rrd_open_file, is_rrd_locking_mode, open_output_file,
+    parse_rrd_scaled_duration, rrd_name_error, with_rrd_locking,
 };
 pub use rrd_create::{CreateOptions, OpenInput, create_rrd, create_rrd_with_open};
 #[cfg(unix)]

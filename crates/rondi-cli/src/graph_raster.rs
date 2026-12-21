@@ -166,6 +166,10 @@ impl Canvas {
     /// Fills the area `contours` enclose by the nonzero rule, inside
     /// `clip` when there is one.
     pub(crate) fn fill(&mut self, contours: &[Contour], source: Source, clip: Option<Rect>) {
+        let source = match source {
+            Source::Linear { from, to, end, .. } if from == to => Source::Solid(end),
+            other => other,
+        };
         let Some(area) = self.area(contours, clip) else {
             return;
         };
@@ -421,6 +425,9 @@ fn extent(contours: &[Contour]) -> Option<Rect> {
 // Provenance: black-box; docs/compatibility/graph-png.md PN-10.
 fn gradient_at(from: Point, to: Point, start: Rgba, end: Rgba, at: (usize, usize)) -> Option<Rgba> {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    if dx == 0.0 && dy == 0.0 {
+        return Some(end);
+    }
     let length = dx * dx + dy * dy;
     if length == 0.0 || !length.is_finite() {
         return None;
@@ -743,9 +750,11 @@ fn dashed(points: &[Point], closed: bool, style: &Stroke) -> Vec<Piece> {
     }
     let dashes = length / period * pattern.len() as f64;
     if pattern.is_empty()
-        || period.is_nan()
+        || !period.is_finite()
         || period <= 0.0
-        || dashes.is_nan()
+        || !length.is_finite()
+        || !style.dash_offset.is_finite()
+        || !dashes.is_finite()
         || dashes > MAX_DASHES
     {
         return vec![Piece {
@@ -799,28 +808,34 @@ struct Dasher<'a> {
     /// The points of the dash being drawn, if the pen is down.
     current: Option<Vec<Point>>,
     pieces: Vec<Piece>,
+    steps: usize,
 }
 
 impl<'a> Dasher<'a> {
     fn new(start: Point, pattern: &'a [f64], offset: f64) -> Self {
         let period: f64 = pattern.iter().sum();
         let mut phase = offset.rem_euclid(period);
+        if !phase.is_finite() || phase < 0.0 {
+            phase = 0.0;
+        }
         let mut index = 0;
-        // The phase is less than the period, so some dash holds it; the
-        // bound only guards against rounding.
+        // The phase is less than the period, so some dash holds it; a
+        // zero-length dash at phase 0 starts in place rather than being
+        // skipped over.
         for _ in 0..=2 * pattern.len() {
-            if phase < pattern[index] {
+            if phase < pattern[index] || (phase == 0.0 && pattern[index] == 0.0) {
                 break;
             }
-            phase -= pattern[index];
+            phase = (phase - pattern[index]).max(0.0);
             index = (index + 1) % pattern.len();
         }
         Self {
             pattern,
             index,
-            left: pattern[index] - phase,
+            left: (pattern[index] - phase).max(0.0),
             current: (index % 2 == 0).then(|| vec![start]),
             pieces: Vec::new(),
+            steps: 0,
         }
     }
 
@@ -842,12 +857,21 @@ impl<'a> Dasher<'a> {
 
     fn segment(&mut self, from: Point, to: Point) {
         let total = distance(from, to);
+        if !total.is_finite() || total <= 0.0 {
+            return;
+        }
         let mut done = 0.0;
-        while total - done > self.left {
+        while self.steps < MAX_DASHES as usize
+            && (total - done > self.left
+                || (total - done == self.left
+                    && (self.current.is_some()
+                        || self.pattern[(self.index + 1) % self.pattern.len()] == 0.0)))
+        {
+            self.steps += 1;
             done += self.left;
             self.switch(lerp(from, to, done / total));
         }
-        self.left -= total - done;
+        self.left = (self.left - (total - done)).max(0.0);
         if let Some(points) = self.current.as_mut() {
             points.push(to);
         }
@@ -1358,5 +1382,48 @@ mod tests {
         };
         canvas.stroke(&line, &tiny, BLACK, None);
         assert!(ink(&canvas) <= 16.0);
+
+        // Overflowing dash period with negative or non-finite dash_offset falls back cleanly.
+        let overflow_dash = Stroke {
+            dashes: vec![1e308, 1e308],
+            dash_offset: -1.0,
+            ..pen(1.0)
+        };
+        canvas.stroke(&line, &overflow_dash, BLACK, None);
+    }
+
+    #[test]
+    fn zero_length_round_cap_dashes_paint_start_middle_and_end_dots_and_zero_gradients_paint_end() {
+        let mut canvas = blank(90, 20);
+        let seg = flatten([PathOp::Move((5.0, 10.0)), PathOp::Line((85.0, 10.0))]);
+        let dotted = Stroke {
+            width: 6.0,
+            cap: Cap::Round,
+            dashes: vec![0.0, 20.0],
+            ..pen(6.0)
+        };
+        canvas.stroke(&seg, &dotted, BLACK, None);
+        for x in [5, 25, 45, 65, 85] {
+            assert!(
+                alpha(&canvas, x, 10) > 200,
+                "missing round-cap dot at x={x}"
+            );
+        }
+        for gap_x in [15, 35, 55, 75] {
+            assert_eq!(alpha(&canvas, gap_x, 10), 0, "unexpected ink at x={gap_x}");
+        }
+
+        let mut grad = blank(4, 4);
+        grad.fill(
+            &rectangle(0.0, 0.0, 4.0, 4.0),
+            Source::Linear {
+                from: (2.0, 2.0),
+                to: (2.0, 2.0),
+                start: Rgba::new(1.0, 0.0, 0.0, 1.0),
+                end: Rgba::new(0.0, 0.0, 1.0, 1.0),
+            },
+            None,
+        );
+        assert_eq!(&grad.row(0)[..4], &[0, 0, 255, 255]);
     }
 }
