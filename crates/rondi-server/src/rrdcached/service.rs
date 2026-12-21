@@ -1301,18 +1301,29 @@ mod tests {
         let s1 = std::sync::Arc::clone(&shared);
         let k1 = key.clone();
         let writer = std::thread::spawn(move || s1.write_entry(&k1));
-        let s2 = std::sync::Arc::clone(&shared);
-        let forgetter =
-            std::thread::spawn(move || reply(s2.execute(Command::Forget, b"FORGET inflight.rrd")));
         std::thread::sleep(std::time::Duration::from_millis(80));
         assert!(!writer.is_finished());
-        assert!(!forgetter.is_finished());
         {
             let mut state = shared.state();
             state.entries.get_mut(&key).unwrap().writing = false;
         }
         shared.written.notify_all();
         assert_eq!(writer.join().unwrap(), Written::Suspended);
+
+        {
+            let mut state = shared.state();
+            state.entries.get_mut(&key).unwrap().writing = true;
+        }
+        let s2 = std::sync::Arc::clone(&shared);
+        let forgetter =
+            std::thread::spawn(move || reply(s2.execute(Command::Forget, b"FORGET inflight.rrd")));
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(!forgetter.is_finished());
+        {
+            let mut state = shared.state();
+            state.entries.get_mut(&key).unwrap().writing = false;
+        }
+        shared.written.notify_all();
         assert_eq!(forgetter.join().unwrap(), b"0 Gone!\n");
         shared.finish(false);
     }
