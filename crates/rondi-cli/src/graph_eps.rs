@@ -8,8 +8,11 @@
 //! 300 pixels per inch over an opaque white page using [`Canvas`].
 #![forbid(unsafe_code)]
 
-use super::graph_glyphs::{self, Type3Glyph, type3_glyph};
-use super::graph_pdf::{DrawItem, TextRun, collect_draw_items, pdf_num, write_text_run};
+use super::graph_glyphs;
+use super::graph_pdf::{
+    ClipTracker, DrawItem, SceneFrame, StrokeOps, StrokeSpec, StrokeState, TextRun, Type3Bank,
+    Type3Font, collect_draw_items, glyphs_union_bbox, pdf_num, write_text_run, write_vector_path,
+};
 use super::graph_raster::{
     Canvas, Contour, PathOp, Point, Rect as RasterRect, Source, Stroke, flatten,
 };
@@ -18,7 +21,7 @@ use super::graph_svg::{
     snap,
 };
 use rondi::font::{Face, PIXELS_PER_POINT};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 const IMAGE_DPI: f64 = 300.0;
@@ -36,87 +39,33 @@ pub(crate) enum EpsError {
     Canvas(&'static str),
 }
 
-type GlyphKey = (Face, char, Option<u32>);
 type BandGlyphKey = ((Face, u64, Orientation), char, Option<u32>);
 
-#[allow(clippy::mutable_key_type)] // Face hashes by immutable Arc identity.
-struct EpsFont {
-    glyphs: Vec<(char, Type3Glyph)>,
-    used_chars: HashSet<char>,
-    lookup: HashMap<GlyphKey, u8>,
-}
-
-impl EpsFont {
-    #[allow(clippy::mutable_key_type)]
-    fn new() -> Self {
-        Self {
-            glyphs: Vec::new(),
-            used_chars: HashSet::new(),
-            lookup: HashMap::new(),
-        }
-    }
-}
-
-#[derive(Default)]
-struct EpsFontBank {
-    fonts: Vec<EpsFont>,
-}
-
-impl EpsFontBank {
-    #[allow(clippy::mutable_key_type)]
-    fn encode(&mut self, face: &Face, ch: char, id: Option<u32>) -> (usize, u8, f64) {
-        let key: GlyphKey = (face.clone(), ch, id);
-        for (font_idx, font) in self.fonts.iter().enumerate() {
-            if let Some(&code) = font.lookup.get(&key) {
-                let adv = font.glyphs[usize::from(code)].1.advance;
-                return (font_idx, code, adv);
-            }
-        }
-        let glyph = type3_glyph(ch, id, face);
-        let adv = glyph.advance;
-        let target_idx = self
-            .fonts
-            .iter()
-            .position(|f| f.glyphs.len() < 256 && !f.used_chars.contains(&ch))
-            .unwrap_or_else(|| {
-                self.fonts.push(EpsFont::new());
-                self.fonts.len() - 1
-            });
-        let font = &mut self.fonts[target_idx];
-        let code = font.glyphs.len() as u8;
-        font.glyphs.push((ch, glyph));
-        font.used_chars.insert(ch);
-        font.lookup.insert(key, code);
-        (target_idx, code, adv)
-    }
-}
+const PS_STROKE_OPS: StrokeOps = StrokeOps {
+    width: "setlinewidth",
+    cap: "setlinecap",
+    join: "setlinejoin",
+    miter: "setmiterlimit",
+    dash: "setdash",
+};
 
 #[derive(Clone, Copy, Default)]
 struct PsState {
     rgb: Option<[u64; 3]>,
-    line_width: Option<u64>,
-    cap: Option<u8>,
-    join: Option<u8>,
-    miter: Option<u64>,
+    stroke: StrokeState,
 }
 
 /// Writes the EPS document for `scene`, stamping `%%CreationDate` with
 /// `creation_date` (formatted in local `asctime` form, PD-50, D4).
 pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u8>, EpsError> {
-    let zoom = scene.zoom;
-    let (width, height) = (scene.width * zoom, scene.height * zoom);
-    let clip_rect = Rect {
-        x0: scene.clip.0 * zoom,
-        y0: scene.clip.1 * zoom,
-        x1: scene.clip.2 * zoom,
-        y1: scene.clip.3 * zoom,
-    };
-    let image = Rect {
-        x0: 0.0,
-        y0: 0.0,
-        x1: width.ceil(),
-        y1: height.ceil(),
-    };
+    let frame = SceneFrame::new(scene);
+    let (zoom, width, height, clip_rect, image) = (
+        frame.zoom,
+        frame.width,
+        frame.height,
+        frame.clip_rect,
+        frame.image,
+    );
 
     let mut draw_items = collect_draw_items(scene);
     // PD-54: a translucent background covering the whole page, drawn first,
@@ -245,61 +194,16 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
 
     let bbox_w = width.ceil() as i64;
     let bbox_h = height.ceil() as i64;
-    let mut fonts = EpsFontBank::default();
+    let mut fonts = Type3Bank::for_eps();
     let mut page = String::with_capacity(4096);
     // Compatibility: EPS page coordinates flip around the integer BoundingBox
     // ceiling `bbox_h` (`read_eps` measures y down from BoundingBox[3]).
     // Provenance: black-box; docs/compatibility/graph-pdf.md PD-51.
     let _ = writeln!(page, "gsave\n[1 0 0 -1 0 {bbox_h}] concat");
 
-    let mut active_clip: Option<Rect> = None;
     let mut state = PsState::default();
-    let mut saved_before_clip = state;
-
-    let close_clip =
-        |buf: &mut String, clip: &mut Option<Rect>, st: &mut PsState, saved: PsState| {
-            if clip.take().is_some() {
-                buf.push_str("grestore\n");
-                *st = saved;
-            }
-        };
-
-    let ensure_clip = |buf: &mut String,
-                       clipping: Clipping,
-                       clip: &mut Option<Rect>,
-                       st: &mut PsState,
-                       saved: &mut PsState|
-     -> bool {
-        match clipping {
-            Clipping::Hidden => false,
-            Clipping::Whole => {
-                if clip.take().is_some() {
-                    buf.push_str("grestore\n");
-                    *st = *saved;
-                }
-                true
-            }
-            Clipping::Within(rect) => {
-                if *clip != Some(rect) {
-                    if clip.take().is_some() {
-                        buf.push_str("grestore\n");
-                        *st = *saved;
-                    }
-                    *saved = *st;
-                    let _ = writeln!(
-                        buf,
-                        "gsave\n{} {} {} {} rectclip",
-                        pdf_num(rect.x0),
-                        pdf_num(rect.y0),
-                        pdf_num(rect.x1 - rect.x0),
-                        pdf_num(rect.y1 - rect.y0)
-                    );
-                    *clip = Some(rect);
-                }
-                true
-            }
-        }
-    };
+    let mut clips = ClipTracker::new(state, "gsave", "rectclip", "grestore");
+    let ps_path_ops = ("moveto", "lineto", "closepath");
 
     for (idx, item) in draw_items.iter().enumerate() {
         if absorbed[idx] {
@@ -310,7 +214,7 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
                 if paint.alpha < 1.0 {
                     continue;
                 }
-                close_clip(&mut page, &mut active_clip, &mut state, saved_before_clip);
+                clips.close(&mut page, &mut state);
                 set_rgb(&mut page, *paint, &mut state);
                 let _ = writeln!(page, "0 0 {} {} rectfill", pdf_num(width), pdf_num(height));
             }
@@ -319,17 +223,11 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
                     continue;
                 }
                 let clipping = decide(*clip, path, 0.0, zoom, clip_rect, image);
-                if !ensure_clip(
-                    &mut page,
-                    clipping,
-                    &mut active_clip,
-                    &mut state,
-                    &mut saved_before_clip,
-                ) {
+                if !clips.ensure(&mut page, clipping, &mut state) {
                     continue;
                 }
                 set_rgb(&mut page, *color, &mut state);
-                write_ps_path(&mut page, path, zoom);
+                write_vector_path(&mut page, path, zoom, ps_path_ops);
                 page.push_str("fill\n");
             }
             DrawItem::Gradient {
@@ -344,17 +242,11 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
                     continue;
                 }
                 let clipping = decide(*clip, path, 0.0, zoom, clip_rect, image);
-                if !ensure_clip(
-                    &mut page,
-                    clipping,
-                    &mut active_clip,
-                    &mut state,
-                    &mut saved_before_clip,
-                ) {
+                if !clips.ensure(&mut page, clipping, &mut state) {
                     continue;
                 }
                 page.push_str("gsave\n");
-                write_ps_path(&mut page, path, zoom);
+                write_vector_path(&mut page, path, zoom, ps_path_ops);
                 page.push_str("clip newpath\n");
                 let _ = writeln!(
                     page,
@@ -379,28 +271,24 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
                     continue;
                 }
                 let clipping = decide(*clip, path, pen.width / 2.0, zoom, clip_rect, image);
-                if !ensure_clip(
-                    &mut page,
-                    clipping,
-                    &mut active_clip,
-                    &mut state,
-                    &mut saved_before_clip,
-                ) {
+                if !clips.ensure(&mut page, clipping, &mut state) {
                     continue;
                 }
                 set_rgb(&mut page, pen.color, &mut state);
-                set_ps_stroke(
+                state.stroke.write(
                     &mut page,
-                    pen.width * zoom,
-                    pen.cap,
-                    pen.join,
-                    MITER_LIMIT,
-                    &pen.dashes,
-                    pen.dash_offset,
-                    zoom,
-                    &mut state,
+                    StrokeSpec {
+                        width: pen.width * zoom,
+                        cap: pen.cap,
+                        join: pen.join,
+                        miter: MITER_LIMIT,
+                        dashes: &pen.dashes,
+                        dash_offset: pen.dash_offset,
+                        zoom,
+                    },
+                    &PS_STROKE_OPS,
                 );
-                write_ps_path(&mut page, path, zoom);
+                write_vector_path(&mut page, path, zoom, ps_path_ops);
                 page.push_str("stroke\n");
             }
             DrawItem::Boxed {
@@ -408,18 +296,20 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
                 rect,
                 width: stroke_width,
             } => {
-                close_clip(&mut page, &mut active_clip, &mut state, saved_before_clip);
+                clips.close(&mut page, &mut state);
                 set_rgb(&mut page, Rgba::new(0.0, 0.0, 0.0, 1.0), &mut state);
-                set_ps_stroke(
+                state.stroke.write(
                     &mut page,
-                    *stroke_width,
-                    Cap::Butt,
-                    Join::Miter,
-                    BOX_MITER_LIMIT,
-                    &[],
-                    0.0,
-                    1.0,
-                    &mut state,
+                    StrokeSpec {
+                        width: *stroke_width,
+                        cap: Cap::Butt,
+                        join: Join::Miter,
+                        miter: BOX_MITER_LIMIT,
+                        dashes: &[],
+                        dash_offset: 0.0,
+                        zoom: 1.0,
+                    },
+                    &PS_STROKE_OPS,
                 );
                 let path = box_path(
                     origin.0 + rect.0,
@@ -427,14 +317,14 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
                     origin.0 + rect.2,
                     origin.1 + rect.3,
                 );
-                write_ps_path(&mut page, &path, 1.0);
+                write_vector_path(&mut page, &path, 1.0, ps_path_ops);
                 page.push_str("stroke\n");
             }
             DrawItem::Text(run) => {
                 if run.color.alpha < 1.0 {
                     continue;
                 }
-                close_clip(&mut page, &mut active_clip, &mut state, saved_before_clip);
+                clips.close(&mut page, &mut state);
                 set_rgb(&mut page, run.color, &mut state);
                 write_text_run(&mut page, run, &mut |face, ch, id| {
                     fonts.encode(face, ch, id)
@@ -442,7 +332,7 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Result<Vec<u
             }
         }
     }
-    close_clip(&mut page, &mut active_clip, &mut state, saved_before_clip);
+    clips.close(&mut page, &mut state);
 
     if !band_specs.is_empty() {
         let prepared = PreparedScene::new(scene);
@@ -571,18 +461,7 @@ fn shape_translucent_box(
 }
 
 fn text_translucent_box(run: &TextRun, (page_w, page_h): (f64, f64)) -> Option<[i64; 4]> {
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    let mut see = |(x, y): (f64, f64)| {
-        if x.is_finite() && y.is_finite() {
-            min_x = min_x.min(x);
-            min_y = min_y.min(y);
-            max_x = max_x.max(x);
-            max_y = max_y.max(y);
-        }
-    };
+    let mut extent: Option<[f64; 4]> = None;
     let font_size = run.em_size / PIXELS_PER_POINT;
     for g in &run.glyphs {
         let font = Font {
@@ -590,21 +469,21 @@ fn text_translucent_box(run: &TextRun, (page_w, page_h): (f64, f64)) -> Option<[
             size: font_size,
             orientation: run.orientation,
         };
-        for op in graph_glyphs::path_ops(g.ch, g.id, &font) {
-            match op {
-                PathOp::Move((dx, dy)) | PathOp::Line((dx, dy)) => see((g.x + dx, g.y + dy)),
-                PathOp::Cubic((x1, y1), (x2, y2), (x3, y3)) => {
-                    see((g.x + x1, g.y + y1));
-                    see((g.x + x2, g.y + y2));
-                    see((g.x + x3, g.y + y3));
-                }
-                PathOp::Close => {}
-            }
+        let ops = graph_glyphs::path_ops(g.ch, g.id, &font);
+        if let Some([bx0, by0, bx1, by1]) = graph_glyphs::path_ops_bbox(&ops) {
+            let shifted = [g.x + bx0, g.y + by0, g.x + bx1, g.y + by1];
+            extent = Some(match extent {
+                None => shifted,
+                Some(e) => [
+                    e[0].min(shifted[0]),
+                    e[1].min(shifted[1]),
+                    e[2].max(shifted[2]),
+                    e[3].max(shifted[3]),
+                ],
+            });
         }
     }
-    if !min_x.is_finite() {
-        return None;
-    }
+    let [min_x, min_y, max_x, max_y] = extent?;
     let grown = [
         min_x.floor().max(0.0) as i64,
         min_y.floor().max(0.0) as i64,
@@ -717,84 +596,6 @@ fn set_rgb(buf: &mut String, color: Rgba, state: &mut PsState) {
     state.rgb = Some(key);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn set_ps_stroke(
-    buf: &mut String,
-    width: f64,
-    cap: Cap,
-    join: Join,
-    miter: f64,
-    dashes: &[f64],
-    dash_offset: f64,
-    zoom: f64,
-    state: &mut PsState,
-) {
-    if state.line_width != Some(width.to_bits()) {
-        let _ = writeln!(buf, "{} setlinewidth", pdf_num(width));
-        state.line_width = Some(width.to_bits());
-    }
-    let cap_code = match cap {
-        Cap::Butt => 0,
-        Cap::Round => 1,
-    };
-    if state.cap != Some(cap_code) {
-        let _ = writeln!(buf, "{cap_code} setlinecap");
-        state.cap = Some(cap_code);
-    }
-    let join_code = match join {
-        Join::Miter => 0,
-        Join::Round => 1,
-    };
-    if state.join != Some(join_code) {
-        let _ = writeln!(buf, "{join_code} setlinejoin");
-        state.join = Some(join_code);
-    }
-    if state.miter != Some(miter.to_bits()) {
-        let _ = writeln!(buf, "{} setmiterlimit", pdf_num(miter));
-        state.miter = Some(miter.to_bits());
-    }
-    if dashes.is_empty() {
-        buf.push_str("[] 0 setdash\n");
-    } else {
-        buf.push('[');
-        for (idx, &len) in dashes.iter().enumerate() {
-            if idx > 0 {
-                buf.push(' ');
-            }
-            buf.push_str(&pdf_num(len * zoom));
-        }
-        let _ = writeln!(buf, "] {} setdash", pdf_num(dash_offset * zoom));
-    }
-}
-
-fn write_ps_path(buf: &mut String, path: &[Segment], zoom: f64) {
-    let mut first = None;
-    let mut closed = false;
-    for segment in path {
-        let pt = |x: f64, y: f64| (pdf_num(snap(x * zoom, 1.0)), pdf_num(snap(y * zoom, 1.0)));
-        match *segment {
-            Segment::Move(x, y) => {
-                let (sx, sy) = pt(x, y);
-                let _ = writeln!(buf, "{sx} {sy} moveto");
-                first = Some((sx, sy));
-                closed = false;
-            }
-            Segment::Line(x, y) => {
-                if closed && let Some((fx, fy)) = &first {
-                    let _ = writeln!(buf, "{fx} {fy} moveto");
-                }
-                closed = false;
-                let (sx, sy) = pt(x, y);
-                let _ = writeln!(buf, "{sx} {sy} lineto");
-            }
-            Segment::Close => {
-                buf.push_str("closepath\n");
-                closed = true;
-            }
-        }
-    }
-}
-
 fn eps_glyph_name(ch: char) -> String {
     let cp = u32::from(ch);
     if cp <= 0xFFFF {
@@ -804,23 +605,8 @@ fn eps_glyph_name(ch: char) -> String {
     }
 }
 
-fn write_ps_type3_font(out: &mut String, font_idx: usize, font: &EpsFont) {
-    let mut union_bbox: Option<[f64; 4]> = None;
-    for (_, glyph) in &font.glyphs {
-        if !glyph.ops.is_empty() {
-            let b = glyph.bbox;
-            union_bbox = Some(match union_bbox {
-                None => b,
-                Some(u) => [
-                    u[0].min(b[0]),
-                    u[1].min(b[1]),
-                    u[2].max(b[2]),
-                    u[3].max(b[3]),
-                ],
-            });
-        }
-    }
-    let [bx0, by0, bx1, by1] = union_bbox.unwrap_or([0.0; 4]);
+fn write_ps_type3_font(out: &mut String, font_idx: usize, font: &Type3Font) {
+    let [bx0, by0, bx1, by1] = glyphs_union_bbox(&font.glyphs);
     let _ = writeln!(
         out,
         "%%BeginResource: font F{font_idx}\n\
@@ -948,23 +734,11 @@ struct PreparedScene<'a> {
 
 impl<'a> PreparedScene<'a> {
     fn new(scene: &'a Scene) -> Self {
-        let zoom = scene.zoom;
-        let page = Rect {
-            x0: 0.0,
-            y0: 0.0,
-            x1: (scene.width * zoom).ceil(),
-            y1: (scene.height * zoom).ceil(),
-        };
-        let clip_rect = Rect {
-            x0: scene.clip.0 * zoom,
-            y0: scene.clip.1 * zoom,
-            x1: scene.clip.2 * zoom,
-            y1: scene.clip.3 * zoom,
-        };
+        let frame = SceneFrame::new(scene);
         let bounds = scene
             .items
             .iter()
-            .map(|item| item_bounds(item, zoom, clip_rect, page))
+            .map(|item| item_bounds(item, frame.zoom, frame.clip_rect, frame.image))
             .collect();
         Self { scene, bounds }
     }

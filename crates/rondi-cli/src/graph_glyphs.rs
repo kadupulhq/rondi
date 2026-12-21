@@ -299,7 +299,7 @@ fn em_face_ops(segments: &[Segment]) -> Vec<PathOp> {
     ops
 }
 
-fn ops_bbox(ops: &[PathOp]) -> [f64; 4] {
+pub(crate) fn path_ops_bbox(ops: &[PathOp]) -> Option<[f64; 4]> {
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
@@ -323,11 +323,11 @@ fn ops_bbox(ops: &[PathOp]) -> [f64; 4] {
             PathOp::Close => {}
         }
     }
-    if min_x.is_finite() {
-        [min_x, min_y, max_x, max_y]
-    } else {
-        [0.0; 4]
-    }
+    min_x.is_finite().then_some([min_x, min_y, max_x, max_y])
+}
+
+fn ops_bbox(ops: &[PathOp]) -> [f64; 4] {
+    path_ops_bbox(ops).unwrap_or([0.0; 4])
 }
 
 #[cfg(test)]

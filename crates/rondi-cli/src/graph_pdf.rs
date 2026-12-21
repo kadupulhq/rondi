@@ -15,7 +15,7 @@ use super::graph_svg::{
     decide, drop_hidden_paints, number, snap,
 };
 use rondi::font::{Face, PIXELS_PER_POINT};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 const MITER_LIMIT: f64 = 10.0;
@@ -271,32 +271,48 @@ pub(crate) fn collect_draw_items(scene: &Scene) -> Vec<DrawItem<'_>> {
     out
 }
 
-type GlyphKey = (Face, char, Option<u32>);
+pub(crate) type GlyphKey = (Face, char, Option<u32>);
 
 #[allow(clippy::mutable_key_type)] // Face hashes by immutable Arc identity.
-struct PdfFont {
-    glyphs: Vec<(char, Type3Glyph)>,
+pub(crate) struct Type3Font {
+    pub(crate) glyphs: Vec<(char, Type3Glyph)>,
+    used_chars: HashSet<char>,
     lookup: HashMap<GlyphKey, u8>,
 }
 
-impl PdfFont {
+impl Type3Font {
     #[allow(clippy::mutable_key_type)]
     fn new() -> Self {
         Self {
             glyphs: Vec::new(),
+            used_chars: HashSet::new(),
             lookup: HashMap::new(),
         }
     }
 }
 
-#[derive(Default)]
-struct FontBank {
-    fonts: Vec<PdfFont>,
+pub(crate) struct Type3Bank {
+    pub(crate) fonts: Vec<Type3Font>,
+    unique_char_per_font: bool,
 }
 
-impl FontBank {
+impl Type3Bank {
+    pub(crate) fn for_pdf() -> Self {
+        Self {
+            fonts: Vec::new(),
+            unique_char_per_font: false,
+        }
+    }
+
+    pub(crate) fn for_eps() -> Self {
+        Self {
+            fonts: Vec::new(),
+            unique_char_per_font: true,
+        }
+    }
+
     #[allow(clippy::mutable_key_type)]
-    fn encode(&mut self, face: &Face, ch: char, id: Option<u32>) -> (usize, u8, f64) {
+    pub(crate) fn encode(&mut self, face: &Face, ch: char, id: Option<u32>) -> (usize, u8, f64) {
         let key: GlyphKey = (face.clone(), ch, id);
         for (font_idx, font) in self.fonts.iter().enumerate() {
             if let Some(&code) = font.lookup.get(&key) {
@@ -306,15 +322,215 @@ impl FontBank {
         }
         let glyph = type3_glyph(ch, id, face);
         let adv = glyph.advance;
-        if self.fonts.last().is_none_or(|f| f.glyphs.len() >= 256) {
-            self.fonts.push(PdfFont::new());
-        }
-        let font_idx = self.fonts.len() - 1;
-        let font = &mut self.fonts[font_idx];
+        let target_idx = self
+            .fonts
+            .iter()
+            .position(|f| {
+                f.glyphs.len() < 256 && (!self.unique_char_per_font || !f.used_chars.contains(&ch))
+            })
+            .unwrap_or_else(|| {
+                self.fonts.push(Type3Font::new());
+                self.fonts.len() - 1
+            });
+        let font = &mut self.fonts[target_idx];
         let code = font.glyphs.len() as u8;
         font.glyphs.push((ch, glyph));
+        font.used_chars.insert(ch);
         font.lookup.insert(key, code);
-        (font_idx, code, adv)
+        (target_idx, code, adv)
+    }
+}
+
+pub(crate) fn glyphs_union_bbox(glyphs: &[(char, Type3Glyph)]) -> [f64; 4] {
+    let mut union_bbox: Option<[f64; 4]> = None;
+    for (_, glyph) in glyphs {
+        if !glyph.ops.is_empty() {
+            let b = glyph.bbox;
+            union_bbox = Some(match union_bbox {
+                None => b,
+                Some(u) => [
+                    u[0].min(b[0]),
+                    u[1].min(b[1]),
+                    u[2].max(b[2]),
+                    u[3].max(b[3]),
+                ],
+            });
+        }
+    }
+    union_bbox.unwrap_or([0.0; 4])
+}
+
+pub(crate) struct SceneFrame {
+    pub(crate) zoom: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) clip_rect: Rect,
+    pub(crate) image: Rect,
+}
+
+impl SceneFrame {
+    pub(crate) fn new(scene: &Scene) -> Self {
+        let zoom = scene.zoom;
+        let width = scene.width * zoom;
+        let height = scene.height * zoom;
+        Self {
+            zoom,
+            width,
+            height,
+            clip_rect: Rect {
+                x0: scene.clip.0 * zoom,
+                y0: scene.clip.1 * zoom,
+                x1: scene.clip.2 * zoom,
+                y1: scene.clip.3 * zoom,
+            },
+            image: Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: width.ceil(),
+                y1: height.ceil(),
+            },
+        }
+    }
+}
+
+pub(crate) struct ClipTracker<S: Copy> {
+    active: Option<Rect>,
+    saved: S,
+    save_op: &'static str,
+    clip_op: &'static str,
+    restore_op: &'static str,
+}
+
+impl<S: Copy> ClipTracker<S> {
+    pub(crate) fn new(
+        initial: S,
+        save_op: &'static str,
+        clip_op: &'static str,
+        restore_op: &'static str,
+    ) -> Self {
+        Self {
+            active: None,
+            saved: initial,
+            save_op,
+            clip_op,
+            restore_op,
+        }
+    }
+
+    pub(crate) fn close(&mut self, buf: &mut String, state: &mut S) {
+        if self.active.take().is_some() {
+            buf.push_str(self.restore_op);
+            buf.push('\n');
+            *state = self.saved;
+        }
+    }
+
+    pub(crate) fn ensure(&mut self, buf: &mut String, clipping: Clipping, state: &mut S) -> bool {
+        match clipping {
+            Clipping::Hidden => false,
+            Clipping::Whole => {
+                self.close(buf, state);
+                true
+            }
+            Clipping::Within(rect) => {
+                if self.active != Some(rect) {
+                    self.close(buf, state);
+                    self.saved = *state;
+                    let _ = writeln!(
+                        buf,
+                        "{}\n{} {} {} {} {}",
+                        self.save_op,
+                        pdf_num(rect.x0),
+                        pdf_num(rect.y0),
+                        pdf_num(rect.x1 - rect.x0),
+                        pdf_num(rect.y1 - rect.y0),
+                        self.clip_op
+                    );
+                    self.active = Some(rect);
+                }
+                true
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct StrokeState {
+    line_width: Option<u64>,
+    cap: Option<u8>,
+    join: Option<u8>,
+    miter: Option<u64>,
+}
+
+pub(crate) struct StrokeOps {
+    pub(crate) width: &'static str,
+    pub(crate) cap: &'static str,
+    pub(crate) join: &'static str,
+    pub(crate) miter: &'static str,
+    pub(crate) dash: &'static str,
+}
+
+const PDF_STROKE_OPS: StrokeOps = StrokeOps {
+    width: "w",
+    cap: "J",
+    join: "j",
+    miter: "M",
+    dash: "d",
+};
+
+pub(crate) struct StrokeSpec<'a> {
+    pub(crate) width: f64,
+    pub(crate) cap: Cap,
+    pub(crate) join: Join,
+    pub(crate) miter: f64,
+    pub(crate) dashes: &'a [f64],
+    pub(crate) dash_offset: f64,
+    pub(crate) zoom: f64,
+}
+
+impl StrokeState {
+    pub(crate) fn write(&mut self, buf: &mut String, spec: StrokeSpec<'_>, ops: &StrokeOps) {
+        if self.line_width != Some(spec.width.to_bits()) {
+            let _ = writeln!(buf, "{} {}", pdf_num(spec.width), ops.width);
+            self.line_width = Some(spec.width.to_bits());
+        }
+        let cap_code = match spec.cap {
+            Cap::Butt => 0,
+            Cap::Round => 1,
+        };
+        if self.cap != Some(cap_code) {
+            let _ = writeln!(buf, "{cap_code} {}", ops.cap);
+            self.cap = Some(cap_code);
+        }
+        let join_code = match spec.join {
+            Join::Miter => 0,
+            Join::Round => 1,
+        };
+        if self.join != Some(join_code) {
+            let _ = writeln!(buf, "{join_code} {}", ops.join);
+            self.join = Some(join_code);
+        }
+        if self.miter != Some(spec.miter.to_bits()) {
+            let _ = writeln!(buf, "{} {}", pdf_num(spec.miter), ops.miter);
+            self.miter = Some(spec.miter.to_bits());
+        }
+        if spec.dashes.is_empty() {
+            let _ = writeln!(buf, "[] 0 {}", ops.dash);
+        } else {
+            buf.push('[');
+            for (idx, &len) in spec.dashes.iter().enumerate() {
+                if idx > 0 {
+                    buf.push(' ');
+                }
+                buf.push_str(&pdf_num(len * spec.zoom));
+            }
+            let _ = writeln!(
+                buf,
+                "] {} {}",
+                pdf_num(spec.dash_offset * spec.zoom),
+                ops.dash
+            );
+        }
     }
 }
 
@@ -335,89 +551,35 @@ struct GState {
     fill_rgb: Option<[u64; 3]>,
     stroke_rgb: Option<[u64; 3]>,
     alpha_bits: Option<u64>,
-    line_width: Option<u64>,
-    cap: Option<u8>,
-    join: Option<u8>,
-    miter: Option<u64>,
+    stroke: StrokeState,
 }
 
 /// Writes the PDF 1.7 document for `scene`, stamping `/CreationDate` with
 /// `creation_date` (formatted per ISO 32000-1 7.9.4, PD-13).
 pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Vec<u8> {
-    let zoom = scene.zoom;
-    let (width, height) = (scene.width * zoom, scene.height * zoom);
-    let clip_rect = Rect {
-        x0: scene.clip.0 * zoom,
-        y0: scene.clip.1 * zoom,
-        x1: scene.clip.2 * zoom,
-        y1: scene.clip.3 * zoom,
-    };
-    let image = Rect {
-        x0: 0.0,
-        y0: 0.0,
-        x1: width.ceil(),
-        y1: height.ceil(),
-    };
+    let frame = SceneFrame::new(scene);
+    let (zoom, width, height, clip_rect, image) = (
+        frame.zoom,
+        frame.width,
+        frame.height,
+        frame.clip_rect,
+        frame.image,
+    );
 
     let mut content = String::with_capacity(4096);
     let _ = writeln!(content, "1 0 0 -1 0 {} cm", pdf_num(height));
 
-    let mut fonts = FontBank::default();
+    let mut fonts = Type3Bank::for_pdf();
     let mut alphas: Vec<f64> = Vec::new();
     let mut alpha_map: HashMap<u64, usize> = HashMap::new();
     let mut shadings: Vec<ShadingSpec> = Vec::new();
     let mut soft_masks: Vec<SoftMaskSpec> = Vec::new();
 
-    let mut active_clip: Option<Rect> = None;
     let mut state = GState {
         alpha_bits: Some(1.0_f64.to_bits()),
         ..GState::default()
     };
-    let mut saved_before_clip = state;
-
-    let close_clip = |buf: &mut String, clip: &mut Option<Rect>, st: &mut GState, saved: GState| {
-        if clip.take().is_some() {
-            buf.push_str("Q\n");
-            *st = saved;
-        }
-    };
-
-    let ensure_clip = |buf: &mut String,
-                       clipping: Clipping,
-                       clip: &mut Option<Rect>,
-                       st: &mut GState,
-                       saved: &mut GState|
-     -> bool {
-        match clipping {
-            Clipping::Hidden => false,
-            Clipping::Whole => {
-                if clip.take().is_some() {
-                    buf.push_str("Q\n");
-                    *st = *saved;
-                }
-                true
-            }
-            Clipping::Within(rect) => {
-                if *clip != Some(rect) {
-                    if clip.take().is_some() {
-                        buf.push_str("Q\n");
-                        *st = *saved;
-                    }
-                    *saved = *st;
-                    let _ = writeln!(
-                        buf,
-                        "q\n{} {} {} {} re W n",
-                        pdf_num(rect.x0),
-                        pdf_num(rect.y0),
-                        pdf_num(rect.x1 - rect.x0),
-                        pdf_num(rect.y1 - rect.y0)
-                    );
-                    *clip = Some(rect);
-                }
-                true
-            }
-        }
-    };
+    let mut clips = ClipTracker::new(state, "q", "re W n", "Q");
 
     let mut set_alpha = |buf: &mut String, alpha: f64, st: &mut GState| {
         let clamped = alpha.clamp(0.0, 1.0);
@@ -437,30 +599,19 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Vec<u8> {
     for item in collect_draw_items(scene) {
         match item {
             DrawItem::Paint(paint) => {
-                close_clip(
-                    &mut content,
-                    &mut active_clip,
-                    &mut state,
-                    saved_before_clip,
-                );
+                clips.close(&mut content, &mut state);
                 set_alpha(&mut content, paint.alpha, &mut state);
                 set_fill_rgb(&mut content, paint, &mut state);
                 let _ = writeln!(content, "0 0 {} {} re f", pdf_num(width), pdf_num(height));
             }
             DrawItem::Fill { path, color, clip } => {
                 let clipping = decide(clip, path, 0.0, zoom, clip_rect, image);
-                if !ensure_clip(
-                    &mut content,
-                    clipping,
-                    &mut active_clip,
-                    &mut state,
-                    &mut saved_before_clip,
-                ) {
+                if !clips.ensure(&mut content, clipping, &mut state) {
                     continue;
                 }
                 set_alpha(&mut content, color.alpha, &mut state);
                 set_fill_rgb(&mut content, color, &mut state);
-                write_pdf_path(&mut content, path, zoom);
+                write_vector_path(&mut content, path, zoom, ("m", "l", "h"));
                 content.push_str("f\n");
             }
             DrawItem::Gradient {
@@ -472,13 +623,7 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Vec<u8> {
                 clip,
             } => {
                 let clipping = decide(clip, path, 0.0, zoom, clip_rect, image);
-                if !ensure_clip(
-                    &mut content,
-                    clipping,
-                    &mut active_clip,
-                    &mut state,
-                    &mut saved_before_clip,
-                ) {
+                if !clips.ensure(&mut content, clipping, &mut state) {
                     continue;
                 }
                 let coords = [from.0 * zoom, from.1 * zoom, to.0 * zoom, to.1 * zoom];
@@ -489,7 +634,7 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Vec<u8> {
                     c1: [end.red, end.green, end.blue],
                 });
                 content.push_str("q\n");
-                write_pdf_path(&mut content, path, zoom);
+                write_vector_path(&mut content, path, zoom, ("m", "l", "h"));
                 content.push_str("W n\n");
                 if start.alpha < 1.0 || end.alpha < 1.0 {
                     let sm_idx = soft_masks.len();
@@ -507,29 +652,25 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Vec<u8> {
             }
             DrawItem::Stroke { path, pen, clip } => {
                 let clipping = decide(clip, path, pen.width / 2.0, zoom, clip_rect, image);
-                if !ensure_clip(
-                    &mut content,
-                    clipping,
-                    &mut active_clip,
-                    &mut state,
-                    &mut saved_before_clip,
-                ) {
+                if !clips.ensure(&mut content, clipping, &mut state) {
                     continue;
                 }
                 set_alpha(&mut content, pen.color.alpha, &mut state);
                 set_stroke_rgb(&mut content, pen.color, &mut state);
-                set_stroke_style(
+                state.stroke.write(
                     &mut content,
-                    pen.width * zoom,
-                    pen.cap,
-                    pen.join,
-                    MITER_LIMIT,
-                    &pen.dashes,
-                    pen.dash_offset,
-                    zoom,
-                    &mut state,
+                    StrokeSpec {
+                        width: pen.width * zoom,
+                        cap: pen.cap,
+                        join: pen.join,
+                        miter: MITER_LIMIT,
+                        dashes: &pen.dashes,
+                        dash_offset: pen.dash_offset,
+                        zoom,
+                    },
+                    &PDF_STROKE_OPS,
                 );
-                write_pdf_path(&mut content, path, zoom);
+                write_vector_path(&mut content, path, zoom, ("m", "l", "h"));
                 content.push_str("S\n");
             }
             DrawItem::Boxed {
@@ -537,25 +678,22 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Vec<u8> {
                 rect,
                 width: stroke_width,
             } => {
-                close_clip(
-                    &mut content,
-                    &mut active_clip,
-                    &mut state,
-                    saved_before_clip,
-                );
+                clips.close(&mut content, &mut state);
                 let black = Rgba::new(0.0, 0.0, 0.0, 1.0);
                 set_alpha(&mut content, 1.0, &mut state);
                 set_stroke_rgb(&mut content, black, &mut state);
-                set_stroke_style(
+                state.stroke.write(
                     &mut content,
-                    stroke_width,
-                    Cap::Butt,
-                    Join::Miter,
-                    BOX_MITER_LIMIT,
-                    &[],
-                    0.0,
-                    1.0,
-                    &mut state,
+                    StrokeSpec {
+                        width: stroke_width,
+                        cap: Cap::Butt,
+                        join: Join::Miter,
+                        miter: BOX_MITER_LIMIT,
+                        dashes: &[],
+                        dash_offset: 0.0,
+                        zoom: 1.0,
+                    },
+                    &PDF_STROKE_OPS,
                 );
                 let path = box_path(
                     origin.0 + rect.0,
@@ -563,28 +701,20 @@ pub(crate) fn write_document(scene: &Scene, creation_date: &str) -> Vec<u8> {
                     origin.0 + rect.2,
                     origin.1 + rect.3,
                 );
-                write_pdf_path(&mut content, &path, 1.0);
+                write_vector_path(&mut content, &path, 1.0, ("m", "l", "h"));
                 content.push_str("S\n");
             }
             DrawItem::Text(run) => {
-                close_clip(
-                    &mut content,
-                    &mut active_clip,
-                    &mut state,
-                    saved_before_clip,
-                );
+                clips.close(&mut content, &mut state);
                 set_alpha(&mut content, run.color.alpha, &mut state);
                 set_fill_rgb(&mut content, run.color, &mut state);
-                write_text_run_with_bank(&mut content, &run, &mut fonts);
+                write_text_run(&mut content, &run, &mut |face, ch, id| {
+                    fonts.encode(face, ch, id)
+                });
             }
         }
     }
-    close_clip(
-        &mut content,
-        &mut active_clip,
-        &mut state,
-        saved_before_clip,
-    );
+    clips.close(&mut content, &mut state);
 
     assemble_pdf(
         (width, height),
@@ -635,58 +765,14 @@ fn set_stroke_rgb(buf: &mut String, color: Rgba, state: &mut GState) {
     state.stroke_rgb = Some(key);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn set_stroke_style(
+/// Writes `path` snapped to the 1/256 output pixel grid (SV-12, PD-20)
+/// using the target language's `(move_op, line_op, close_op)` operators.
+pub(crate) fn write_vector_path(
     buf: &mut String,
-    width: f64,
-    cap: Cap,
-    join: Join,
-    miter: f64,
-    dashes: &[f64],
-    dash_offset: f64,
+    path: &[Segment],
     zoom: f64,
-    state: &mut GState,
+    (move_op, line_op, close_op): (&str, &str, &str),
 ) {
-    if state.line_width != Some(width.to_bits()) {
-        let _ = writeln!(buf, "{} w", pdf_num(width));
-        state.line_width = Some(width.to_bits());
-    }
-    let cap_code = match cap {
-        Cap::Butt => 0,
-        Cap::Round => 1,
-    };
-    if state.cap != Some(cap_code) {
-        let _ = writeln!(buf, "{cap_code} J");
-        state.cap = Some(cap_code);
-    }
-    let join_code = match join {
-        Join::Miter => 0,
-        Join::Round => 1,
-    };
-    if state.join != Some(join_code) {
-        let _ = writeln!(buf, "{join_code} j");
-        state.join = Some(join_code);
-    }
-    if state.miter != Some(miter.to_bits()) {
-        let _ = writeln!(buf, "{} M", pdf_num(miter));
-        state.miter = Some(miter.to_bits());
-    }
-    if dashes.is_empty() {
-        buf.push_str("[] 0 d\n");
-    } else {
-        buf.push('[');
-        for (idx, &len) in dashes.iter().enumerate() {
-            if idx > 0 {
-                buf.push(' ');
-            }
-            buf.push_str(&pdf_num(len * zoom));
-        }
-        let _ = writeln!(buf, "] {} d", pdf_num(dash_offset * zoom));
-    }
-}
-
-/// Writes `path` snapped to the 1/256 output pixel grid (SV-12, PD-20).
-fn write_pdf_path(buf: &mut String, path: &[Segment], zoom: f64) {
     let mut first = None;
     let mut closed = false;
     for segment in path {
@@ -694,20 +780,20 @@ fn write_pdf_path(buf: &mut String, path: &[Segment], zoom: f64) {
         match *segment {
             Segment::Move(x, y) => {
                 let (sx, sy) = pt(x, y);
-                let _ = writeln!(buf, "{sx} {sy} m");
+                let _ = writeln!(buf, "{sx} {sy} {move_op}");
                 first = Some((sx, sy));
                 closed = false;
             }
             Segment::Line(x, y) => {
                 if closed && let Some((fx, fy)) = &first {
-                    let _ = writeln!(buf, "{fx} {fy} m");
+                    let _ = writeln!(buf, "{fx} {fy} {move_op}");
                 }
                 closed = false;
                 let (sx, sy) = pt(x, y);
-                let _ = writeln!(buf, "{sx} {sy} l");
+                let _ = writeln!(buf, "{sx} {sy} {line_op}");
             }
             Segment::Close => {
-                buf.push_str("h\n");
+                let _ = writeln!(buf, "{close_op}");
                 closed = true;
             }
         }
@@ -793,10 +879,6 @@ pub(crate) fn write_text_run(
         buf.push_str("] TJ\n");
     }
     buf.push_str("ET\n");
-}
-
-fn write_text_run_with_bank(buf: &mut String, run: &TextRun, bank: &mut FontBank) {
-    write_text_run(buf, run, &mut |face, ch, id| bank.encode(face, ch, id));
 }
 
 fn charproc_stream(glyph: &Type3Glyph) -> Vec<u8> {
@@ -970,7 +1052,7 @@ fn assemble_pdf(
     (width, height): (f64, f64),
     creation_date: &str,
     content: &[u8],
-    fonts: &[PdfFont],
+    fonts: &[Type3Font],
     alphas: &[f64],
     shadings: &[ShadingSpec],
     soft_masks: &[SoftMaskSpec],
@@ -1004,7 +1086,6 @@ fn assemble_pdf(
         let mut charprocs = String::new();
         let mut diffs = String::from("0");
         let mut widths = String::new();
-        let mut union_bbox: Option<[f64; 4]> = None;
 
         for (code, (_, glyph)) in font.glyphs.iter().enumerate() {
             let proc_id = pdf.add_stream("", &charproc_stream(glyph));
@@ -1014,20 +1095,8 @@ fn assemble_pdf(
                 widths.push(' ');
             }
             widths.push_str(&pdf_num(glyph.advance));
-            if !glyph.ops.is_empty() {
-                let b = glyph.bbox;
-                union_bbox = Some(match union_bbox {
-                    None => b,
-                    Some(u) => [
-                        u[0].min(b[0]),
-                        u[1].min(b[1]),
-                        u[2].max(b[2]),
-                        u[3].max(b[3]),
-                    ],
-                });
-            }
         }
-        let [bx0, by0, bx1, by1] = union_bbox.unwrap_or([0.0; 4]);
+        let [bx0, by0, bx1, by1] = glyphs_union_bbox(&font.glyphs);
         let cmap_id = pdf.add_stream("", &tounicode_stream(&font.glyphs));
         let last_char = font.glyphs.len().saturating_sub(1);
         let font_id = pdf.add(
@@ -1273,7 +1342,7 @@ mod tests {
 
     #[test]
     fn font_bank_splits_past_256_distinct_glyphs_and_escapes_strings() {
-        let mut bank = FontBank::default();
+        let mut bank = Type3Bank::for_pdf();
         let face = Face::builtin();
         for code in 0..260_u32 {
             let ch = char::from_u32(0x0100 + code).unwrap();

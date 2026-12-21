@@ -930,10 +930,10 @@ itself. Unit tests in `crates/rondi-cli/src/graph_pdf.rs` and
 surrogates, soft masks, band decomposition and the 32767-sample refusal.
 `PENDING` in `scripts/graph-pdf-vectors.py` lists the host-font and
 zoomed-text cases Rondi does not match yet (`SV-80` and `GR-81` on Linux,
-`SV-141` and `SV-134` on macOS): each pending case is still run,
-structural faults (`xref_problems`, unknown operators, `pdfinfo` errors)
-still fail it, and a pending case that starts to match fails until it is
-removed from `PENDING`.
+`SV-141` on Linux and macOS, `SV-134` on macOS): each pending case is still
+run, structural faults (`xref_problems`, unknown operators, `pdfinfo`
+errors) still fail it, and a pending case that starts to match fails until
+it is removed from `PENDING`.
 
 `check KEY` compares with the expectations of the host named. For the cases
 that depend on a non-default face, Rondi's face selection decides which

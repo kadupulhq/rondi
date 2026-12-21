@@ -3862,8 +3862,9 @@ PENDING: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ('eps-size-017', LINUX_HOSTS,
      'graph-svg.md SV-80: host font metrics of zoomed text; Rondi follows '
      'the macOS ones'),
-    ('pdf-text-001', MACOS_HOSTS,
-     'graph-svg.md SV-141: the host\'s fallback fonts on macOS'),
+    ('pdf-text-001', ALL_HOSTS,
+     'graph-svg.md SV-141: fallback fonts on macOS and hex-box title '
+     'baseline and digit size on Linux (unsettled 28)'),
     ('pdf-text-008', MACOS_HOSTS,
      'PD-31, graph-svg.md SV-134: macOS fallback face uses fractional '
      'glyph advances where Rondi snaps advances to whole pixels'),
