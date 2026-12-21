@@ -62,10 +62,12 @@ impl<'a> PrivateDirectory<'a> {
             .map_err(abandon)?;
             let metadata = directory.metadata().map_err(abandon)?;
             // A replacement directory owned by another account must never
-            // become the staging area.
-            if metadata.uid() != rustix::process::geteuid().as_raw() || metadata.mode() & 0o077 != 0
-            {
+            // become the staging area or be unlinked.
+            if metadata.uid() != rustix::process::geteuid().as_raw() {
                 return Err(Errno::PERM.into());
+            }
+            if metadata.mode() & 0o077 != 0 {
+                return Err(abandon(Errno::PERM.into()));
             }
             return Ok(Self {
                 parent,

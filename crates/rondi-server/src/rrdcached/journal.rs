@@ -162,6 +162,9 @@ impl Journal {
 
     /// Adds one line (without its LF).
     pub(crate) fn append(&mut self, line: &[u8]) {
+        if self.current.is_none() {
+            return;
+        }
         self.bytes += line.len() as u64 + 1;
         self.buffer.extend_from_slice(line);
         self.buffer.push(b'\n');
@@ -207,6 +210,7 @@ impl Journal {
                 error = %error,
                 "rrdcached_journal_rotate_failed"
             );
+            return;
         }
         let keep = self.generation.saturating_sub(1);
         let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.files)
@@ -407,5 +411,42 @@ mod tests {
         for name in &replay {
             assert!(journal.open_for_replay(name).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn failed_rotation_preserves_older_generations_and_stops_counting_unwritten_bytes() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let (mut journal, _) = Journal::open(temp.path()).unwrap();
+        journal.start().unwrap();
+        journal.append(b"update a.rrd 1:1");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        journal.rotate();
+        journal.append(b"update a.rrd 2:2");
+        let count_journals = || {
+            std::fs::read_dir(temp.path())
+                .unwrap()
+                .filter(|e| {
+                    e.as_ref()
+                        .unwrap()
+                        .file_name()
+                        .as_bytes()
+                        .starts_with(PREFIX)
+                })
+                .count()
+        };
+        assert_eq!(count_journals(), 2);
+
+        // Revoke write permission so begin_file() fails during rotate().
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+        journal.rotate();
+        let recorded = journal.bytes;
+        journal.append(b"update a.rrd 3:3");
+        assert_eq!(journal.bytes, recorded);
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(count_journals(), 2);
+        journal.finish(true);
     }
 }

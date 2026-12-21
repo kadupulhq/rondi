@@ -377,6 +377,16 @@ impl Shared {
             return answer;
         }
         let mut state = self.state();
+        while state
+            .entries
+            .get(&joined)
+            .is_some_and(|entry| entry.writing)
+        {
+            state = self
+                .written
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
         if state.remove(&joined).is_none() {
             return Answer::failed("No such file or directory");
         }
@@ -591,13 +601,13 @@ impl Shared {
         loop {
             match state.entries.get(name) {
                 None => return Written::Absent,
-                Some(entry) if entry.suspended => return Written::Suspended,
                 Some(entry) if entry.writing => {
                     state = self
                         .written
                         .wait(state)
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                 }
+                Some(entry) if entry.suspended => return Written::Suspended,
                 Some(_) => break,
             }
         }
@@ -1255,6 +1265,66 @@ mod tests {
         let answer = reply(shared.execute(Command::Last, b"LAST min.rrd"));
         let expected = i64::MIN.wrapping_sub(i64::MIN.rem_euclid(300));
         assert_eq!(answer, format!("0 {expected}\n").into_bytes());
+        shared.finish(false);
+    }
+
+    #[test]
+    fn forget_and_suspended_write_entry_wait_for_in_flight_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let (base, journal) = (root.join("b"), root.join("j"));
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&journal).unwrap();
+        std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let rrd = base.join("inflight.rrd");
+        rondi::create_rrd_file(
+            &rrd,
+            1_000_000_000,
+            300,
+            &["DS:x:GAUGE:600:U:U".to_owned()],
+            &["RRA:AVERAGE:0.5:1:4".to_owned()],
+            false,
+        )
+        .unwrap();
+        let shared = std::sync::Arc::new(open(&base, &journal));
+        assert_eq!(
+            reply(shared.execute(Command::Update, b"UPDATE inflight.rrd 1000000300:1")),
+            b"0 errors, enqueued 1 value(s).\n"
+        );
+        let key = shared.names.join(b"inflight.rrd");
+        {
+            let mut state = shared.state();
+            let entry = state.entries.get_mut(&key).unwrap();
+            entry.writing = true;
+            entry.suspended = true;
+        }
+        let s1 = std::sync::Arc::clone(&shared);
+        let k1 = key.clone();
+        let writer = std::thread::spawn(move || s1.write_entry(&k1));
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(!writer.is_finished());
+        {
+            let mut state = shared.state();
+            state.entries.get_mut(&key).unwrap().writing = false;
+        }
+        shared.written.notify_all();
+        assert_eq!(writer.join().unwrap(), Written::Suspended);
+
+        {
+            let mut state = shared.state();
+            state.entries.get_mut(&key).unwrap().writing = true;
+        }
+        let s2 = std::sync::Arc::clone(&shared);
+        let forgetter =
+            std::thread::spawn(move || reply(s2.execute(Command::Forget, b"FORGET inflight.rrd")));
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(!forgetter.is_finished());
+        {
+            let mut state = shared.state();
+            state.entries.get_mut(&key).unwrap().writing = false;
+        }
+        shared.written.notify_all();
+        assert_eq!(forgetter.join().unwrap(), b"0 Gone!\n");
         shared.finish(false);
     }
 }

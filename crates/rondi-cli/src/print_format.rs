@@ -386,7 +386,7 @@ fn tm_to_datetime_parts(tm: &libc::tm) -> rondi::locale::DateTimeParts {
     #[cfg(not(unix))]
     let (utc_offset_secs, tz_name) = (0_i32, "UTC".to_owned());
     rondi::locale::DateTimeParts {
-        year: tm.tm_year + 1900,
+        year: tm.tm_year.saturating_add(1900),
         month: (tm.tm_mon + 1).clamp(1, 12) as u8,
         day: tm.tm_mday.clamp(1, 31) as u8,
         weekday: tm.tm_wday.rem_euclid(7) as u8,

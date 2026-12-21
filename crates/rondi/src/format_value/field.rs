@@ -113,12 +113,15 @@ impl Field {
         }
     }
 
-    /// The whole text, if it is no longer than `limit` bytes.
+    /// The whole text, if it is no longer than `limit` bytes and can be
+    /// allocated.
     pub fn to_string_within(&self, limit: u64) -> Option<String> {
         if self.len > limit {
             return None;
         }
-        let mut bytes = Vec::with_capacity(usize::try_from(self.len).ok()?);
+        let needed = usize::try_from(self.len).ok()?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(needed).ok()?;
         self.write_prefix(&mut bytes, limit);
         // The text is UTF-8 unless bytes that are not were pushed.
         String::from_utf8(bytes).ok()
@@ -140,6 +143,7 @@ mod tests {
         field.write_prefix(&mut out, 4);
         assert_eq!(out, b"ab  ");
         assert_eq!(field.to_string_within(1000), None);
+        assert_eq!(field.to_string_within(u64::MAX), None);
     }
 
     #[test]

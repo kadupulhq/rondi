@@ -19,6 +19,9 @@ struct Field {
     raw: String,
     /// The length of the key when the text holds a `=`.
     key_len: Option<usize>,
+    /// 0-based index among plain fields without `=`, used to synthesize
+    /// `pos0`..`pos9` keys during positional pair extraction (GR-40).
+    plain_index: Option<usize>,
     /// The named field of its key.
     named: bool,
     used: bool,
@@ -57,6 +60,7 @@ impl<'a> Fields<'a> {
         let mut chars = element.chars().peekable();
         let field = |text: String, raw: String| Field {
             key_len: text.find('='),
+            plain_index: None,
             text,
             raw,
             named: false,
@@ -79,14 +83,17 @@ impl<'a> Fields<'a> {
         fields.push(field(text, raw));
         let mut fields = Self { element, fields };
         // Compatibility: the limit counts the fields without `=`, the
-        // element name among them, and is checked before the name.
+        // element name among them, and is checked before the name; each
+        // plain field receives its 0-based `pos<N>` index among plain fields.
         // Provenance: black-box compatibility test (graph_data_differential
         // element grammar, probes of 10 and 11 fields).
-        let plain = fields
-            .fields
-            .iter()
-            .filter(|field| field.key_len.is_none())
-            .count();
+        let mut plain = 0_usize;
+        for item in &mut fields.fields {
+            if item.key_len.is_none() {
+                item.plain_index = Some(plain);
+                plain += 1;
+            }
+        }
         if plain > MOST_PLAIN_FIELDS {
             return Err("too many positional arguments".into());
         }
@@ -209,12 +216,17 @@ impl<'a> Fields<'a> {
         Some(field.text.clone())
     }
 
-    /// The next positional field, split at its first `=`.
+    /// The next positional field, split at its first `=` (or given its
+    /// synthesized `pos<N>` key when it has no `=`).
     pub(super) fn next_pair(&mut self) -> Option<Pair> {
         let field = self.next_field()?;
         field.used = true;
+        let key = field
+            .key()
+            .map(str::to_owned)
+            .or_else(|| field.plain_index.map(|index| format!("pos{index}")));
         Some(Pair {
-            key: field.key().map(str::to_owned),
+            key,
             value: field.value().to_owned(),
         })
     }
@@ -333,6 +345,30 @@ mod tests {
             fields.finish().unwrap_err(),
             "Unused Arguments \"valstrftime:vformatter=duration\" in command : \
              P:valstrftime:vformatter=duration:valstrfduration"
+        );
+    }
+
+    #[test]
+    fn plain_fields_synthesize_positional_pair_keys() {
+        let (name, mut fields) = parse("DEF:step=60:m.rrd:x:AVERAGE");
+        assert_eq!(name, "DEF");
+        fields.bind(&["step"]);
+        assert_eq!(fields.named("step").as_deref(), Some("60"));
+        assert_eq!(
+            fields.next_pair(),
+            Some(Pair {
+                key: Some("pos1".into()),
+                value: "m.rrd".into(),
+            })
+        );
+        let (cmd, mut explicit) = parse("cmd=DEF:m.rrd:x:AVERAGE");
+        assert_eq!(cmd, "DEF");
+        assert_eq!(
+            explicit.next_pair(),
+            Some(Pair {
+                key: Some("pos0".into()),
+                value: "m.rrd".into(),
+            })
         );
     }
 }

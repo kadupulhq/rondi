@@ -102,9 +102,9 @@ pub fn modify_rrd_file_at(
     layout: TuneLayout,
 ) -> Result<(), StoreError> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let original = file.metadata()?;
     // TM-56: the original stays locked from open until the replacement.
     let mut file = RrdFileLock::exclusive(file)?;
+    let original = file.metadata()?;
     file.seek(SeekFrom::Start(0))?;
     let mut input = Vec::new();
     file.read_to_end(&mut input)?;
@@ -1615,6 +1615,7 @@ fn replace_file(path: &Path, original: &std::fs::File, bytes: &[u8]) -> Result<(
         temp.flush()?;
         let permissions = original.metadata()?.permissions();
         temp.set_permissions(permissions)?;
+        temp.sync_all()?;
         drop(temp);
         std::fs::rename(&temp_path, path)?;
         Ok(())

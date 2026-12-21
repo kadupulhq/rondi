@@ -217,7 +217,15 @@ pub(crate) fn collect_draw_items(scene: &Scene) -> Vec<DrawItem<'_>> {
                 end,
                 clip,
             } => {
-                if !start.invisible() || !end.invisible() {
+                if from == to {
+                    if !end.invisible() {
+                        out.push(DrawItem::Fill {
+                            path,
+                            color: *end,
+                            clip: *clip,
+                        });
+                    }
+                } else if !start.invisible() || !end.invisible() {
                     out.push(DrawItem::Gradient {
                         path,
                         from: *from,
@@ -370,9 +378,13 @@ pub(crate) struct SceneFrame {
 
 impl SceneFrame {
     pub(crate) fn new(scene: &Scene) -> Self {
-        let zoom = scene.zoom;
-        let width = scene.width * zoom;
-        let height = scene.height * zoom;
+        let zoom = if scene.zoom.is_finite() && scene.zoom > 0.0 {
+            scene.zoom
+        } else {
+            1.0
+        };
+        let width = (scene.width * zoom).max(0.0);
+        let height = (scene.height * zoom).max(0.0);
         Self {
             zoom,
             width,
@@ -1390,5 +1402,28 @@ mod tests {
         let text = String::from_utf8_lossy(&bytes);
         assert!(text.contains("<0058>"));
         assert!(!text.contains("<0059>"));
+    }
+
+    #[test]
+    fn zero_length_gradient_falls_back_to_terminal_stop_fill() {
+        let scene = Scene {
+            width: 80.0,
+            height: 40.0,
+            zoom: 1.0,
+            clip: (0.0, 0.0, 80.0, 40.0),
+            items: vec![Item::Gradient {
+                path: box_path(10.0, 10.0, 30.0, 30.0),
+                from: (10.0, 20.0),
+                to: (10.0, 20.0),
+                start: Rgba::new(1.0, 0.0, 0.0, 1.0),
+                end: Rgba::new(0.0, 0.0, 1.0, 1.0),
+                clip: false,
+            }],
+            ..Scene::default()
+        };
+        let bytes = write_document(&scene, "D:20260101000000Z");
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("/ShadingType"));
+        assert!(text.contains("0 0 1 rg"));
     }
 }

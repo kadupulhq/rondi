@@ -1029,11 +1029,15 @@ impl DateTimeParts {
     }
 }
 
+/// Safety ceiling on unconstrained [`format_strftime`] output so width
+/// modifiers like `%99999999999Y` cannot allocate unbounded memory.
+const MAX_STRFTIME_BYTES: usize = 1 << 20;
+
 /// Formats `dt` using a `strftime` format string and the pure-Rust `LC_TIME`
 /// tables for `locale` (accepting either [`Locale`] or [`TimeLocale`]).
 pub fn format_strftime(fmt: &str, dt: &DateTimeParts, locale: impl Into<TimeLocale>) -> String {
-    let mut out = String::with_capacity(fmt.len() + 16);
-    format_strftime_into(fmt, dt, locale.into(), &mut out, 0);
+    let mut out = String::with_capacity(fmt.len().min(MAX_STRFTIME_BYTES) + 16);
+    format_strftime_into(fmt, dt, locale.into(), &mut out, 0, MAX_STRFTIME_BYTES);
     out
 }
 
@@ -1048,7 +1052,8 @@ pub fn format_strftime_bytes(
     if capacity == 0 {
         return Vec::new();
     }
-    let formatted = format_strftime(fmt, dt, locale);
+    let mut formatted = String::with_capacity((fmt.len() + 16).min(capacity));
+    format_strftime_into(fmt, dt, locale.into(), &mut formatted, 0, capacity);
     let bytes = formatted.as_bytes();
     if bytes.len() <= capacity {
         return bytes.to_vec();
@@ -1075,34 +1080,51 @@ enum CaseMod {
     Swap,
 }
 
+fn push_bounded_str(out: &mut String, text: &str, limit: usize) {
+    let room = limit.saturating_sub(out.len());
+    if room == 0 {
+        return;
+    }
+    if text.len() <= room {
+        out.push_str(text);
+        return;
+    }
+    let mut end = room;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    out.push_str(&text[..end]);
+}
+
 fn format_strftime_into(
     fmt: &str,
     dt: &DateTimeParts,
     locale: TimeLocale,
     out: &mut String,
     depth: u8,
+    limit: usize,
 ) {
-    // Guard against recursive composite templates.
-    if depth > 4 {
+    // Guard against recursive composite templates or full output buffer.
+    if depth > 4 || out.len() >= limit {
         return;
     }
     let data = locale.time_data();
     let bytes = fmt.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
+    while i < bytes.len() && out.len() < limit {
         if bytes[i] != b'%' {
             let start = i;
             i += 1;
             while i < bytes.len() && bytes[i] != b'%' {
                 i += 1;
             }
-            out.push_str(&fmt[start..i]);
+            push_bounded_str(out, &fmt[start..i], limit);
             continue;
         }
         let spec_start = i;
         i += 1;
         if i >= bytes.len() {
-            out.push('%');
+            push_bounded_str(out, "%", limit);
             break;
         }
         let (flags_end, pad, case_mod) = parse_flags(bytes, i);
@@ -1113,7 +1135,7 @@ fn format_strftime_into(
             i += 1;
         }
         if i >= bytes.len() {
-            out.push_str(&fmt[spec_start..]);
+            push_bounded_str(out, &fmt[spec_start..], limit);
             break;
         }
         let conv = bytes[i];
@@ -1123,8 +1145,8 @@ fn format_strftime_into(
             case_mod,
             width,
         };
-        if !format_conversion(out, dt, locale, data, depth, conv, spec) {
-            out.push_str(&fmt[spec_start..i]);
+        if !format_conversion(out, dt, locale, data, depth, conv, spec, limit) {
+            push_bounded_str(out, &fmt[spec_start..i], limit);
         }
     }
 }
@@ -1173,6 +1195,7 @@ struct Spec {
 
 /// Appends the expansion of conversion `conv`; false when it is not a
 /// known conversion.
+#[allow(clippy::too_many_arguments)]
 fn format_conversion(
     out: &mut String,
     dt: &DateTimeParts,
@@ -1181,6 +1204,7 @@ fn format_conversion(
     depth: u8,
     conv: u8,
     spec: Spec,
+    limit: usize,
 ) -> bool {
     let Spec {
         pad,
@@ -1188,15 +1212,16 @@ fn format_conversion(
         width,
     } = spec;
     match conv {
-        b'%' => out.push('%'),
-        b'n' => out.push('\n'),
-        b't' => out.push('\t'),
+        b'%' => push_bounded_str(out, "%", limit),
+        b'n' => push_bounded_str(out, "\n", limit),
+        b't' => push_bounded_str(out, "\t", limit),
         b'a' => push_text(
             out,
             data.weekdays_abbr[(dt.weekday % 7) as usize],
             case_mod,
             width,
             pad,
+            limit,
         ),
         b'A' => push_text(
             out,
@@ -1204,18 +1229,19 @@ fn format_conversion(
             case_mod,
             width,
             pad,
+            limit,
         ),
         b'b' | b'h' => {
             let idx = month_index(dt.month);
-            push_text(out, data.months_abbr[idx], case_mod, width, pad);
+            push_text(out, data.months_abbr[idx], case_mod, width, pad, limit);
         }
         b'B' => {
             let idx = month_index(dt.month);
-            push_text(out, data.months_full[idx], case_mod, width, pad);
+            push_text(out, data.months_full[idx], case_mod, width, pad, limit);
         }
         b'p' => {
             let s = if dt.hour < 12 { data.am } else { data.pm };
-            push_text(out, s, case_mod, width, pad);
+            push_text(out, s, case_mod, width, pad, limit);
         }
         b'P' => {
             let s = if dt.hour < 12 {
@@ -1223,67 +1249,76 @@ fn format_conversion(
             } else {
                 data.pm_lower
             };
-            push_text(out, s, case_mod, width, pad);
+            push_text(out, s, case_mod, width, pad, limit);
         }
-        b'c' => format_strftime_into(data.date_time_fmt, dt, locale, out, depth + 1),
-        b'x' => format_strftime_into(data.date_fmt, dt, locale, out, depth + 1),
-        b'X' => format_strftime_into(data.time_fmt, dt, locale, out, depth + 1),
-        b'r' => format_strftime_into(data.time_12h_fmt, dt, locale, out, depth + 1),
-        b'C' => push_int(out, i64::from(dt.year.div_euclid(100)), 2, b'0', pad, width),
-        b'd' => push_int(out, i64::from(dt.day), 2, b'0', pad, width),
-        b'e' => push_int(out, i64::from(dt.day), 2, b' ', pad, width),
-        b'D' => format_strftime_into("%m/%d/%y", dt, locale, out, depth + 1),
-        b'F' => format_strftime_into("%Y-%m-%d", dt, locale, out, depth + 1),
-        b'H' => push_int(out, i64::from(dt.hour), 2, b'0', pad, width),
-        b'k' => push_int(out, i64::from(dt.hour), 2, b' ', pad, width),
-        b'I' => push_int(out, i64::from(hour12(dt.hour)), 2, b'0', pad, width),
-        b'l' => push_int(out, i64::from(hour12(dt.hour)), 2, b' ', pad, width),
-        b'j' => push_int(out, i64::from(dt.yearday), 3, b'0', pad, width),
-        b'm' => push_int(out, i64::from(dt.month), 2, b'0', pad, width),
-        b'M' => push_int(out, i64::from(dt.minute), 2, b'0', pad, width),
-        b'R' => format_strftime_into("%H:%M", dt, locale, out, depth + 1),
-        b'S' => push_int(out, i64::from(dt.second), 2, b'0', pad, width),
-        b'T' => format_strftime_into("%H:%M:%S", dt, locale, out, depth + 1),
+        b'c' => format_strftime_into(data.date_time_fmt, dt, locale, out, depth + 1, limit),
+        b'x' => format_strftime_into(data.date_fmt, dt, locale, out, depth + 1, limit),
+        b'X' => format_strftime_into(data.time_fmt, dt, locale, out, depth + 1, limit),
+        b'r' => format_strftime_into(data.time_12h_fmt, dt, locale, out, depth + 1, limit),
+        b'C' => push_int(
+            out,
+            i64::from(dt.year).div_euclid(100),
+            2,
+            b'0',
+            pad,
+            width,
+            limit,
+        ),
+        b'd' => push_int(out, i64::from(dt.day), 2, b'0', pad, width, limit),
+        b'e' => push_int(out, i64::from(dt.day), 2, b' ', pad, width, limit),
+        b'D' => format_strftime_into("%m/%d/%y", dt, locale, out, depth + 1, limit),
+        b'F' => format_strftime_into("%Y-%m-%d", dt, locale, out, depth + 1, limit),
+        b'H' => push_int(out, i64::from(dt.hour), 2, b'0', pad, width, limit),
+        b'k' => push_int(out, i64::from(dt.hour), 2, b' ', pad, width, limit),
+        b'I' => push_int(out, i64::from(hour12(dt.hour)), 2, b'0', pad, width, limit),
+        b'l' => push_int(out, i64::from(hour12(dt.hour)), 2, b' ', pad, width, limit),
+        b'j' => push_int(out, i64::from(dt.yearday), 3, b'0', pad, width, limit),
+        b'm' => push_int(out, i64::from(dt.month), 2, b'0', pad, width, limit),
+        b'M' => push_int(out, i64::from(dt.minute), 2, b'0', pad, width, limit),
+        b'R' => format_strftime_into("%H:%M", dt, locale, out, depth + 1, limit),
+        b'S' => push_int(out, i64::from(dt.second), 2, b'0', pad, width, limit),
+        b'T' => format_strftime_into("%H:%M:%S", dt, locale, out, depth + 1, limit),
         b'u' => {
             let iso_wday = if dt.weekday == 0 { 7 } else { dt.weekday };
-            push_int(out, i64::from(iso_wday), 1, b'0', pad, width);
+            push_int(out, i64::from(iso_wday), 1, b'0', pad, width, limit);
         }
-        b'w' => push_int(out, i64::from(dt.weekday % 7), 1, b'0', pad, width),
+        b'w' => push_int(out, i64::from(dt.weekday % 7), 1, b'0', pad, width, limit),
         b'U' => {
             let yday0 = i32::from(dt.yearday.saturating_sub(1));
             let w = (yday0 + 7 - i32::from(dt.weekday % 7)) / 7;
-            push_int(out, i64::from(w), 2, b'0', pad, width);
+            push_int(out, i64::from(w), 2, b'0', pad, width, limit);
         }
         b'W' => {
             let yday0 = i32::from(dt.yearday.saturating_sub(1));
             let mon_wday = (i32::from(dt.weekday % 7) + 6) % 7;
             let w = (yday0 + 7 - mon_wday) / 7;
-            push_int(out, i64::from(w), 2, b'0', pad, width);
+            push_int(out, i64::from(w), 2, b'0', pad, width, limit);
         }
         b'V' => {
             let (_, week) = iso_week_year(dt);
-            push_int(out, i64::from(week), 2, b'0', pad, width);
+            push_int(out, i64::from(week), 2, b'0', pad, width, limit);
         }
         b'G' => {
             let (iso_year, _) = iso_week_year(dt);
-            push_int(out, i64::from(iso_year), 4, b'0', pad, width);
+            push_int(out, iso_year, 4, b'0', pad, width, limit);
         }
         b'g' => {
             let (iso_year, _) = iso_week_year(dt);
-            push_int(
-                out,
-                i64::from(iso_year.rem_euclid(100)),
-                2,
-                b'0',
-                pad,
-                width,
-            );
+            push_int(out, iso_year.rem_euclid(100), 2, b'0', pad, width, limit);
         }
-        b'y' => push_int(out, i64::from(dt.year.rem_euclid(100)), 2, b'0', pad, width),
-        b'Y' => push_int(out, i64::from(dt.year), 4, b'0', pad, width),
-        b'z' => push_utc_offset(out, dt.utc_offset_secs),
-        b'Z' => push_text(out, &dt.tz_name, case_mod, width, pad),
-        b's' => push_int(out, epoch_seconds(dt), 1, b'0', pad, width),
+        b'y' => push_int(
+            out,
+            i64::from(dt.year).rem_euclid(100),
+            2,
+            b'0',
+            pad,
+            width,
+            limit,
+        ),
+        b'Y' => push_int(out, i64::from(dt.year), 4, b'0', pad, width, limit),
+        b'z' => push_utc_offset(out, dt.utc_offset_secs, limit),
+        b'Z' => push_text(out, &dt.tz_name, case_mod, width, pad, limit),
+        b's' => push_int(out, epoch_seconds(dt), 1, b'0', pad, width, limit),
         _ => return false,
     }
     true
@@ -1297,23 +1332,23 @@ fn hour12(hour: u8) -> u8 {
     }
 }
 
-fn push_utc_offset(out: &mut String, utc_offset_secs: i32) {
+fn push_utc_offset(out: &mut String, utc_offset_secs: i32, limit: usize) {
     let sign = if utc_offset_secs < 0 { '-' } else { '+' };
     let abs = utc_offset_secs.unsigned_abs();
     let hours = abs / 3_600;
     let mins = (abs % 3_600) / 60;
     let formatted = format!("{sign}{hours:02}{mins:02}");
-    out.push_str(&formatted);
+    push_bounded_str(out, &formatted, limit);
 }
 
 fn epoch_seconds(dt: &DateTimeParts) -> i64 {
     dt.epoch_secs.unwrap_or_else(|| {
-        let days = days_from_civil(dt.year, dt.month, dt.day);
-        days * 86_400
-            + i64::from(dt.hour) * 3_600
-            + i64::from(dt.minute) * 60
-            + i64::from(dt.second)
-            - i64::from(dt.utc_offset_secs)
+        let days = days_from_civil(i64::from(dt.year), dt.month, dt.day);
+        days.saturating_mul(86_400)
+            .saturating_add(i64::from(dt.hour) * 3_600)
+            .saturating_add(i64::from(dt.minute) * 60)
+            .saturating_add(i64::from(dt.second))
+            .saturating_sub(i64::from(dt.utc_offset_secs))
     })
 }
 
@@ -1321,7 +1356,14 @@ fn month_index(month: u8) -> usize {
     usize::from(month.clamp(1, 12) - 1)
 }
 
-fn push_text(out: &mut String, text: &str, case_mod: CaseMod, width: Option<usize>, pad: PadStyle) {
+fn push_text(
+    out: &mut String,
+    text: &str,
+    case_mod: CaseMod,
+    width: Option<usize>,
+    pad: PadStyle,
+    limit: usize,
+) {
     let transformed: String;
     let slice = match case_mod {
         CaseMod::Normal => text,
@@ -1347,12 +1389,13 @@ fn push_text(out: &mut String, text: &str, case_mod: CaseMod, width: Option<usiz
         let count = slice.chars().count();
         if count < w {
             let fill = if pad == PadStyle::Zero { '0' } else { ' ' };
-            for _ in 0..(w - count) {
+            let padding = (w - count).min(limit.saturating_sub(out.len()));
+            for _ in 0..padding {
                 out.push(fill);
             }
         }
     }
-    out.push_str(slice);
+    push_bounded_str(out, slice, limit);
 }
 
 fn push_int(
@@ -1362,7 +1405,11 @@ fn push_int(
     default_fill: u8,
     pad: PadStyle,
     explicit_width: Option<usize>,
+    limit: usize,
 ) {
+    if out.len() >= limit {
+        return;
+    }
     let negative = value < 0;
     let digits = value.unsigned_abs().to_string();
     let target_width = match (pad, explicit_width) {
@@ -1381,63 +1428,68 @@ fn push_int(
         let padding = target_width - total_len;
         if fill == '0' {
             if negative {
-                out.push('-');
+                push_bounded_str(out, "-", limit);
             }
-            for _ in 0..padding {
+            let capped = padding.min(limit.saturating_sub(out.len()));
+            for _ in 0..capped {
                 out.push('0');
             }
-            out.push_str(&digits);
+            push_bounded_str(out, &digits, limit);
             return;
         }
-        for _ in 0..padding {
+        let capped = padding.min(limit.saturating_sub(out.len()));
+        for _ in 0..capped {
             out.push(fill);
         }
     }
     if negative {
-        out.push('-');
+        push_bounded_str(out, "-", limit);
     }
-    out.push_str(&digits);
+    push_bounded_str(out, &digits, limit);
 }
 
-fn is_leap_year(year: i32) -> bool {
+fn is_leap_year(year: i64) -> bool {
     (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
 }
 
-fn days_in_year(year: i32) -> i32 {
+fn days_in_year(year: i64) -> i64 {
     if is_leap_year(year) { 366 } else { 365 }
 }
 
 /// Converts days since Unix epoch `1970-01-01` to `(year, month 1..=12, day 1..=31, yearday 1..=366)`.
 fn civil_from_days(days_since_epoch: i64) -> (i32, u8, u8, u16) {
-    let z = days_since_epoch + 719_468;
+    let z = days_since_epoch.saturating_add(719_468);
     let era = z.div_euclid(146_097);
     let doe = (z - era * 146_097) as u64;
     let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut y = (yoe as i64 + era * 400) as i32;
+    let mut y = yoe as i64 + era.saturating_mul(400);
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let d = (doy - (153 * mp + 2) / 5 + 1) as u8;
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
     if m <= 2 {
-        y += 1;
+        y = y.saturating_add(1);
     }
     let yday = day_of_year(y, m, d);
-    (y, m, d, yday)
+    let year_i32 = y.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    (year_i32, m, d, yday)
 }
 
 /// Converts Gregorian `(year, month 1..=12, day 1..=31)` to days since `1970-01-01`.
-fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
-    let y = i64::from(year) - i64::from(month <= 2);
+fn days_from_civil(year: i64, month: u8, day: u8) -> i64 {
+    let y = year.saturating_sub(i64::from(month <= 2));
     let era = y.div_euclid(400);
     let yoe = (y - era * 400) as u64;
     let m = u64::from(month);
     let d = u64::from(day);
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe as i64 - 719_468
+    era.saturating_mul(146_097)
+        .saturating_add(doe as i64)
+        .saturating_sub(719_468)
 }
 
-fn day_of_year(year: i32, month: u8, day: u8) -> u16 {
+fn day_of_year(year: i64, month: u8, day: u8) -> u16 {
     const CUMULATIVE: [u16; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
     let idx = month_index(month);
     let leap = u16::from(month > 2 && is_leap_year(year));
@@ -1445,38 +1497,39 @@ fn day_of_year(year: i32, month: u8, day: u8) -> u16 {
 }
 
 /// Computes `(iso_week_year, iso_week_number)` per ISO 8601.
-fn iso_week_year(dt: &DateTimeParts) -> (i32, u8) {
+fn iso_week_year(dt: &DateTimeParts) -> (i64, u8) {
+    let year = i64::from(dt.year);
     let iso_wday = if dt.weekday == 0 {
         7
     } else {
-        i32::from(dt.weekday)
+        i64::from(dt.weekday)
     };
-    let yday = i32::from(dt.yearday);
+    let yday = i64::from(dt.yearday);
     let raw_week = (yday - iso_wday + 10) / 7;
     if raw_week < 1 {
-        let prev_year = dt.year - 1;
+        let prev_year = year - 1;
         let last_day = days_from_civil(prev_year, 12, 31);
         let prev_wday = ((last_day + 4).rem_euclid(7)) as u8;
         let prev_iso_wday = if prev_wday == 0 {
             7
         } else {
-            i32::from(prev_wday)
+            i64::from(prev_wday)
         };
         let prev_weeks = (days_in_year(prev_year) - prev_iso_wday + 10) / 7;
         (prev_year, prev_weeks as u8)
     } else {
-        let last_day = days_from_civil(dt.year, 12, 31);
+        let last_day = days_from_civil(year, 12, 31);
         let end_wday = ((last_day + 4).rem_euclid(7)) as u8;
         let end_iso_wday = if end_wday == 0 {
             7
         } else {
-            i32::from(end_wday)
+            i64::from(end_wday)
         };
-        let max_weeks = (days_in_year(dt.year) - end_iso_wday + 10) / 7;
+        let max_weeks = (days_in_year(year) - end_iso_wday + 10) / 7;
         if raw_week > max_weeks {
-            (dt.year + 1, 1)
+            (year + 1, 1)
         } else {
-            (dt.year, raw_week as u8)
+            (year, raw_week as u8)
         }
     }
 }
@@ -2019,5 +2072,37 @@ mod tests {
         }
         assert_eq!(Locale::parse("pt"), Some(Locale::PtBr));
         assert_eq!(Locale::parse("nn_NO.UTF-8"), None);
+    }
+
+    #[test]
+    fn strftime_bounds_huge_widths_and_handles_extreme_years() {
+        let dt = DateTimeParts::from_utc_timestamp(67_768_036_191_676_800);
+        assert_eq!(dt.year, i32::MAX);
+        let min_dt = DateTimeParts {
+            year: i32::MIN,
+            month: 1,
+            day: 1,
+            weekday: 0,
+            yearday: 1,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            utc_offset_secs: 0,
+            tz_name: "UTC".into(),
+            epoch_secs: None,
+        };
+        let max_dt = DateTimeParts {
+            year: i32::MAX,
+            month: 12,
+            day: 31,
+            weekday: 1,
+            yearday: 365,
+            ..min_dt.clone()
+        };
+        assert!(!format_strftime("%G-%V %s", &min_dt, Locale::En).is_empty());
+        assert!(!format_strftime("%G-%V %s", &max_dt, Locale::En).is_empty());
+        let capped = format_strftime_bytes("%99999999999Y %99999999999A", &dt, Locale::En, 32);
+        assert_eq!(capped.len(), 32);
+        assert!(capped.iter().all(|&b| b == b'0'));
     }
 }

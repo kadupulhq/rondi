@@ -355,6 +355,13 @@ fn extreme_operands_are_bounded() {
     // Doubling the stack with COPY stops at the depth limit.
     let doubling = format!("a{}", ",DEPTH,COPY".repeat(40));
     assert!(matches!(first(&doubling), Err(RpnError::OutOfMemory(_))));
+
+    // Cumulative PREDICT visits across rows stop at MAX_TOTAL_PREDICT_SAMPLES.
+    assert!(matches!(
+        run("0,-2097152,0,a,PREDICT", 16),
+        Err(RpnError::OutOfMemory(_))
+    ));
+
     let elapsed = started.elapsed();
     assert!(
         elapsed < std::time::Duration::from_secs(20),

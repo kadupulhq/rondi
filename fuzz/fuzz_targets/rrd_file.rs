@@ -55,7 +55,13 @@ fuzz_target!(|data: &[u8]| {
         .collect::<Vec<_>>();
     let _ = rondi::update_rrd_raw_values_verbose(&path, last.saturating_add(step as i64), &values);
     let _ = rondi::update_rrd_raw_values_precise(&path, last.saturating_add(1), 500_000, &values);
-    let _ = rondi::fetch_rrd_file(&path, "AVERAGE", last - 600, last + 600, 1);
+    let _ = rondi::fetch_rrd_file(
+        &path,
+        "AVERAGE",
+        last.saturating_sub(600),
+        last.saturating_add(600),
+        1,
+    );
     let resized = rondi_fuzz::scratch().join("resize.out");
     let _ = std::fs::remove_file(&resized);
     let _ = rondi::resize_rrd_file(
