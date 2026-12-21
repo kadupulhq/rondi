@@ -190,8 +190,7 @@ const XPORT_TABLE: &[OptionSpec<Opt>] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ImageFormat {
     Png,
-    /// SVG, EPS or PDF. Rondi writes SVG and refuses EPS and PDF (GR-93);
-    /// the name is kept for the message.
+    /// SVG, EPS or PDF (GR-93, graph-svg.md, graph-pdf.md).
     Vector(&'static str),
     Data(DataFormat),
 }

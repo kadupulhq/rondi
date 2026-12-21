@@ -10,8 +10,6 @@
 # is, so that a broken environment cannot turn scripts into uncompared ones.
 # A line that does not parse, lacks its reason, names an unknown style or script, or repeats
 # another is an error.
-direct graph4  # requests --imgformat PDF, which Rondi does not implement
-direct graph5  # requests --imgformat PDF, which Rondi does not implement
 oracle-fails direct compat-cloexec  # a prebuilt x86-64 ELF in the tarball, not a script
 oracle-fails rrdcached-unix compat-cloexec  # a prebuilt x86-64 ELF in the tarball, not a script
 oracle-fails rrdcached-tcp compat-cloexec  # a prebuilt x86-64 ELF in the tarball, not a script

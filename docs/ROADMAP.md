@@ -293,7 +293,7 @@ Effort: 2 to 3 engineer-weeks.
 Effort is for one engineer with IDE support, estimated at `de820e9` (58 to 82 engineer-weeks in total) and not re-estimated. The status line under each milestone is current at release 0.3.0.
 
 **M0: harness (1.5 to 2.5 weeks).** Run the upstream `tests/` scripts in the pinned container against Rondi as a CI job. Add the golden-file corpus format (argv, environment, stdin, expected stdout, stderr, exit code, output hashes). Add `cargo-fuzz` targets for the header parser, restore XML, rrdcached line parser, and time parser. Add a macOS job. Exit: the suite runs on every pull request and failures are visible, not skipped.
-Status: partly done. Fuzz targets exist and CI replays their seeds; `RONDI_REQUIRE_ORACLE=1` makes a missing oracle fail. The upstream `tests/` scripts run in the Linux test image on x86_64 and aarch64 in three styles (direct, rrdcached on a Unix socket, rrdcached on TCP), and of the 87 style and script pairs RRDtool passes, Rondi passes 85; `scripts/upstream-tests.expected` lists the other two, `graph4` and `graph5`, which need PDF output. No golden corpus, no macOS CI job.
+Status: partly done. Fuzz targets exist and CI replays their seeds; `RONDI_REQUIRE_ORACLE=1` makes a missing oracle fail. The upstream `tests/` scripts run in the Linux test image on x86_64 and aarch64 in three styles (direct, rrdcached on a Unix socket, rrdcached on TCP), and Rondi passes all 87 of the 87 style and script pairs RRDtool passes. No golden corpus, no macOS CI job.
 
 **M1: format, update, fetch byte parity (13 to 17 weeks).** All data source types including COMPUTE; all consolidation functions including Holt-Winters; non-64-bit and big-endian layouts. Exit: seeded differential streams for every DS and CF pair give identical bytes on every target in CI; cross-continuation passes; 24 hours of fuzzing per format target without a crash; update throughput within 1.2 times upstream.
 Status: in progress. Done: legacy 0001/0002 reads, `--locking`, no per-update sync, `tune` modify forms (#91), damaged-header handling (#94), COMPUTE sources in `create`, `update` and `tune`. Holt-Winters `create`, `info`, `dump`, `update`, the `tune` options and `tune` structure changes are done. `tune` of version 0001 and 0002 files is done (#226). Open: Holt-Winters `update` of the files of `holt-winters.md` section 5, other layouts, and the Holt-Winters case of RD-021.
@@ -308,7 +308,7 @@ Status: mostly done. Done: TCP and multiple listeners, `-U`/`-G`, journal format
 Status: not started; the license question in the C ABI section is open.
 
 **M5: graph (18 to 26 weeks).** Pure Rust renderer crate, planned in [plans/graph-rendering.md](plans/graph-rendering.md); all elements, options, formats; `graphv` metadata. Exit: `graphv` output identical for the whole corpus; data formats identical; SSIM of at least 0.98 for the corpus in the pinned container; Cacti, Munin, and Smokeping graph pages render with unchanged templates.
-Status: data preparation, options and `graphv` layout match for the tested cases (#92, #93); the front end is specified in [compatibility/graph.md](compatibility/graph.md). The option parser and layout were replaced from it (#125, #128). The element parser and data preparation were replaced by the clean-room `graph/` modules, SVG is written from [compatibility/graph-svg.md](compatibility/graph-svg.md) (#222 and later), PNG is drawn from the same scene by a pure Rust rasteriser (#264), and RD-020 is closed (#245). Open: PDF and EPS, text hinting in PNG, the pending SVG vectors, and the corpus.
+Status: data preparation, options and `graphv` layout match for the tested cases (#92, #93); the front end is specified in [compatibility/graph.md](compatibility/graph.md). The option parser and layout were replaced from it (#125, #128). The element parser and data preparation were replaced by the clean-room `graph/` modules, SVG is written from [compatibility/graph-svg.md](compatibility/graph-svg.md) (#222 and later), PNG is drawn from the same scene by a pure Rust rasteriser (#264), PDF and EPS are written in pure Rust from [compatibility/graph-pdf.md](compatibility/graph-pdf.md), and RD-020 is closed (#245). Open: text hinting in PNG, the pending SVG and PDF/EPS vectors, and the corpus.
 
 **M6: packaging and release (2 to 3 weeks, partly parallel).** Distro packages with alternatives, man pages, tested rollback. Exit: install, run all suites, uninstall, reinstall upstream, in clean containers for four distributions.
 Status: partly done. Releases publish archives, `.deb` and `.rpm` packages, a container image and the crates. Not started: packages that take the upstream names with alternatives, man pages, and the rollback test.
@@ -317,11 +317,10 @@ Status: partly done. Releases publish archives, `.deb` and `.rpm` packages, a co
 
 In rough order of value against effort:
 
-1. PDF and EPS output (M5), specified before it is written, as SVG was; it clears `graph4` and `graph5` from `scripts/upstream-tests.expected`.
-2. M0's golden corpus and macOS job.
-3. The open graph text items: hinting in PNG, zoomed text on Linux, and the pending SVG vectors.
-4. A specification of the exported `librrd` functions (M4), before any code.
-5. Read-only support for 32-bit and big-endian layouts (M1).
+1. M0's golden corpus and macOS job.
+2. The open graph text items: hinting in PNG, zoomed text on Linux, and the pending SVG and PDF/EPS vectors.
+3. A specification of the exported `librrd` functions (M4), before any code.
+4. Read-only support for 32-bit and big-endian layouts (M1).
 
 RRDProxy (RD-008) is a Cacti protocol, not part of RRDtool. Track it outside this roadmap.
 

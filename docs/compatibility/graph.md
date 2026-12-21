@@ -21,8 +21,10 @@ Related specifications, which this one does not repeat:
 - [rpn.md](rpn.md): the RPN language of `CDEF` and the values it produces.
 - [time-spec.md](time-spec.md): at-style times in `--start`, `--end` and
   the `start=`/`end=` fields of `DEF`.
-- [graph-svg.md](graph-svg.md): the SVG document (and PDF and EPS
-  samples) written for `--imgformat SVG|PDF|EPS`.
+- [graph-svg.md](graph-svg.md): the SVG document written for
+  `--imgformat SVG` (with PDF and EPS samples).
+- [graph-pdf.md](graph-pdf.md): the PDF and EPS documents written for
+  `--imgformat PDF|EPS`.
 - [cli.md](cli.md): command dispatch, `rrdtool graph` with no arguments
   (help), pipe mode, `RRDCACHED_ADDRESS` handling and exit status in
   general.
@@ -121,7 +123,7 @@ Image bytes are never compared (see GR-90). Before comparison:
 | Normalization | Reason |
 |---|---|
 | A PNG image in standard output or in an inspected file becomes `<PNG WxH>` with the width and height of its IHDR chunk | pixels depend on the font stack and renderer |
-| An SVG, PDF or EPS image becomes `<SVG>`, `<PDF>` or `<EPS>` | the same; Rondi writes SVG and refuses PDF and EPS (RD-006) |
+| An SVG, PDF or EPS image becomes `<SVG>`, `<PDF>` or `<EPS>` | the same; Rondi writes SVG, PDF and EPS |
 | The number after `image = BLOB_SIZE:` becomes `*` | the image size in bytes |
 | The work directory becomes `{CWD}` | absolute paths in errors |
 | Text after `Compiled ` is dropped | the build stamp in the help banner |
@@ -2134,11 +2136,16 @@ graph or data export finished:
   `graph_start = <n>`, `graph_end = <n>`, `graph_step = <n>` (the aligned
   data window), `datapoints = BLOB_SIZE:<n>` and the export (`data-062`,
   `jsontime-005`); `graph -` prints only the image (`data-064`).
-- With a file name the export replaces the file's content, so the image
-  (or the data of `--imgformat`) is lost, and `graphv`, when an element
-  draws, prints `datapoints = BLOB_SIZE:0` (`data-063`, `jsontime-001` to `-004`,
-  `-006`). When the file cannot be opened the image save fails as in
-  GR-80 and the export goes to standard output (`jsontime-007`).
+- With a file name, for PNG and the data formats of `--imgformat`, the
+  export replaces the file's content, so the image (or the data of
+  `--imgformat`) is lost, and `graphv`, when an element draws, prints
+  `datapoints = BLOB_SIZE:0` (`data-063`, `jsontime-001` to `-004`,
+  `-006`). For the vector formats (`SVG`, `PDF`, `EPS`), the vector
+  surface flushes on close after `--add-jsontime` writes its export, so
+  a named file keeps the vector document while `graphv` still prints
+  `datapoints = BLOB_SIZE:0` (`graph-pdf.md` PD-6, `pdf-opt-006`). When
+  the file cannot be opened the image save fails as in GR-80 and the
+  export goes to standard output (`jsontime-007`).
 - The three keys follow `image_info` (`jsontime-003`) and are printed
   also when `--lazy` stopped the key list early (`jsontime-010`).
 - The print output is repeated once the export is written: `graph` with a
@@ -2562,14 +2569,14 @@ same `graph -` is 6569 bytes on macOS and 6132 bytes on Linux). What is
 compared is the PNG width and height, the size line, the print lines, the
 `graphv` keys, the data formats and the error text.
 
-**GR-93** (bb; rondi-policy). Vector formats. The reference writes SVG,
+**GR-93** (bb; compat). Vector formats. The reference writes SVG,
 PDF and EPS for `--imgformat SVG|PDF|EPS`, with the same size line and
 `graphv` keys as PNG (481x155 for `LINE1:x#ff0000:x` in every format;
 `imgformat-001` to `-006`, `out-013`, `-016` to `-019`). The documents
-themselves are specified in [graph-svg.md](graph-svg.md). Rondi writes
-SVG (graph-svg.md lists the cases it does not match yet). Rondi policy
-(RD-006): PDF and EPS are refused before any output with
-`ERROR: RRDtool graph format <FORMAT> is unsupported`, exit 1.
+themselves are specified in [graph-svg.md](graph-svg.md) and
+[graph-pdf.md](graph-pdf.md). Rondi writes SVG, PDF and EPS from the same
+scene (each specification lists the host-font and zoomed-text cases that
+remain pending).
 
 **GR-91** (bb; compat). PNG size. The reference renders any image whose
 sides are at most 32767 pixels, whatever its pixel count: `-D -w 32767
@@ -2586,8 +2593,8 @@ that `--zoom` brings within it renders (`-w 40000 --zoom 0.5` prints
 width still costs the reference memory per pixel column (822 MB for
 `-w 100000000`); `graphv` prints its keys. Data formats are not limited
 (`limit-017`), and SVG, PDF and EPS accept any size (EPS prints the Cairo
-warning above a 32767-pixel side but exits 0; Rondi writes SVG of any size
-and refuses PDF and EPS, GR-93). An image side past 2^31 − 1 pixels wraps in the reference's
+warning and leaves an empty file when a translucent band exceeds 32767
+samples on a side, exiting 0; `graph-pdf.md` PD-56). An image side past 2^31 − 1 pixels wraps in the reference's
 32-bit sizes (`-h 2147483647` prints `481x-2147483608`); Rondi prints the
 unwrapped size, with the same Cairo error and exit status.
 
@@ -2611,12 +2618,8 @@ with the same output.
 
 ## Rondi policies
 
-| Rule | Reference | Rondi |
-|---|---|---|
-| GR-93 | writes PDF, EPS | refuses with `ERROR: RRDtool graph format <F> is unsupported` (RD-006) |
-
-The replay test requires Rondi's standard error to contain the policy
-text for each of these vectors.
+None in the `graph_spec_vectors.rs` table (PDF and EPS are implemented per
+[graph-pdf.md](graph-pdf.md)).
 
 ## Platform notes
 
@@ -2645,7 +2648,6 @@ their class; the expectation stays RRDtool's. They are summarized here.
 
 | Vectors | Rule | Class | Rondi today |
 |---|---|---|---|
-| `imgformat-005`, `-006`, `out-017`, `-018` | GR-93 | policy | refuses PDF, EPS |
 | `legend-030` (macOS) | `graph-svg.md` SV-141 | defect | characters the face lacks are measured with its missing glyph on macOS, where RRDtool's fallback is the host's |
 | `layout-026` to `-028` (Linux) | GR-81 | defect | legend `coords` under `--zoom` |
 

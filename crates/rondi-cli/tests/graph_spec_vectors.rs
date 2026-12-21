@@ -33,8 +33,6 @@ const FILE_TIME_SECS: u64 = 1_000_000_000;
 const STEP_TIMEOUT: Duration = Duration::from_secs(120);
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-/// Platform list of a divergence seen on every platform.
-const ALL: &[&str] = &[];
 const LINUX: &[&str] = &["linux-x86_64", "linux-aarch64"];
 const MACOS: &[&str] = &["macos"];
 
@@ -43,6 +41,7 @@ const MACOS: &[&str] = &["macos"];
 enum Class {
     /// An intentional difference a reimplementation keeps (graph.md, Rondi
     /// policies). Rondi's standard error must contain this text.
+    #[allow(dead_code)]
     Policy(&'static str),
     /// A gap to close; the vector fails once it matches, so the entry is
     /// removed.
@@ -71,17 +70,12 @@ const fn div(
     }
 }
 
-const RD006: Class = Class::Policy("RRDtool graph format ");
 const DEFECT: Class = Class::Defect;
 
 /// Vectors where Rondi differs from RRDtool 1.11.0. The frozen expectation
 /// stays RRDtool's; listed ids are reported instead of failing. The same
 /// list, grouped, is in graph.md under "Known divergences".
 const KNOWN_DIVERGENCES: &[Divergence] = &[
-    div("graph-imgformat-005", ALL, RD006, "EPS is refused"),
-    div("graph-imgformat-006", ALL, RD006, "PDF is refused"),
-    div("graph-out-017", ALL, RD006, "PDF is refused"),
-    div("graph-out-018", ALL, RD006, "EPS is refused"),
     div(
         "graph-layout-026",
         LINUX,

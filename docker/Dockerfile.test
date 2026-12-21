@@ -52,3 +52,16 @@ RUN rustc --version \
 # RRDtool passes and Rondi fails must be listed in
 # scripts/upstream-tests.expected.
 RUN RONDI_BIN=target/release/rondi scripts/upstream-tests.sh /opt/rrdtool-tests
+
+# PDF and EPS compatibility gate (docs/compatibility/graph-pdf.md section 8):
+# self-test the reader, verify the frozen table against the pinned RRDtool,
+# and check Rondi through an `rrdtool` compatibility link.
+RUN key="linux-$(uname -m)" \
+    && python3 -I scripts/graph-pdf-vectors.py selftest \
+    && python3 -I scripts/graph-pdf-vectors.py check "$key" \
+    && mkdir -p /tmp/rondi-pdf-bin \
+    && ln -sf "$PWD/target/release/rondi" /tmp/rondi-pdf-bin/rrdtool \
+    && python3 -I scripts/graph-pdf-vectors.py check "$key" --pending --rrdtool /tmp/rondi-pdf-bin/rrdtool \
+    && python3 -I scripts/graph-pdf-vectors.py compare-svg --rrdtool /tmp/rondi-pdf-bin/rrdtool \
+    && python3 -I scripts/graph-pdf-vectors.py eps-regions "$key" --rrdtool /tmp/rondi-pdf-bin/rrdtool \
+    && rm -rf /tmp/rondi-pdf-bin

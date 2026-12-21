@@ -729,9 +729,15 @@ lines of section 9 show what it gives for the reference.
   optionally Flate-compressed, 1, 2, 4 or 8 bits per component with rows
   padded to a byte, exactly as many as the image's width and height ask
   for; `/Decode` is applied. (An image's clip to its rectangle, PD-54 step
-  5, is not compared. Some of the reference's images are one bit per
-  sample and plain white, as in the `eps-size` vectors; for those the mean
-  only says the image is white.)
+  5, is not compared. At 32767 samples on a side (`eps-size-001`, `-004`,
+  `-007`, `-009`, `-012`, `-017`) the reference writes a one-bit plain
+  white image even over translucent lines; there the bar asks only for
+  readable samples, so a writer that paints the translucent lines passes
+  too. Past 1500 points (`eps-size-001`, `-004`, `-006`, `-011`, `-012`,
+  `-017`) the reference scales fallback image coordinates by 1067/256
+  samples per point (300.09375 per inch) rather than 300/72, shifting
+  narrow grid strokes across 5-to-9-sample boxes and changing their mean
+  color by up to 0.292; there the per-channel mean tolerance is 0.30.)
 - Images that depend on translucent text are compared as a group. Their
   rectangles follow from the hinted ink of the reference's glyphs (PD-54
   step 1), which this specification does not fix, so a writer whose text
@@ -904,29 +910,30 @@ image and their color space, and the detail of what an image shows.
 
 ## 8. How the check gates CI
 
-This section is the specification's proposal (D8); the maintainer has not
-decided it.
-
-The gate is `python3 -I scripts/graph-pdf-vectors.py check KEY --rrdtool
-PATH`, with Rondi's `rrdtool` compatibility link as PATH and the KEY of the
-host. It belongs in the image `docker/Dockerfile.test` builds, which has
-the pinned RRDtool, Python and only the pinned fonts: the `ci` job of
-`.github/workflows/rust.yml` builds it on x86_64 (KEY `linux-x86_64`) and
-`ci-arm64` on aarch64 (KEY `linux-aarch64`), and its last step runs the
-workspace tests and builds the release binaries. The replay runs there,
-after the release build, next to `python3 -I
-scripts/graph-pdf-vectors.py selftest`, which fails if the reader stops
-seeing the faults it is there to see. The same `check` run against the
-pinned RRDtool in that image verifies the table, as the SVG harness does
-with its live oracle. No CI job runs on macOS; `check macos` is run by
-hand, like the macOS SVG figures.
+The gate is `python3 -I scripts/graph-pdf-vectors.py check KEY --pending
+--rrdtool PATH`, with Rondi's `rrdtool` compatibility link as PATH and the
+KEY of the host (`D8`). It runs in `docker/Dockerfile.test`, which has the
+pinned RRDtool, Python, `poppler-utils` (`pdfinfo` and `pdftotext`) and
+only the pinned fonts: the `ci` job of `.github/workflows/rust.yml` builds
+it on x86_64 (KEY `linux-x86_64`) and `ci-arm64` on aarch64 (KEY
+`linux-aarch64`). After the workspace tests and release build, the image
+runs `selftest`, `check KEY` against the pinned RRDtool (all 158 cases
+must pass), `check KEY --pending` against Rondi, `compare-svg` and
+`eps-regions KEY`. No CI job runs on macOS; `check macos --pending` is run
+by hand, like the macOS SVG figures (156 of 158 match; the 2 listed in
+`PENDING` are macOS fallback-font cases).
 
 The Python check is the gate because it is independent of the writer: a
 Rust test that reads Rondi's own PDF with Rondi's own reader would confirm
-itself. Rust tests of the writer are welcome as unit tests. The step is not
-added today, since Rondi refuses both formats (RD-006); the change that
-implements them adds it, and names any vector it does not match yet with
-its reason, as the SVG replay does.
+itself. Unit tests in `crates/rondi-cli/src/graph_pdf.rs` and
+`graph_eps.rs` cover cross-reference offsets, UTF-16BE `/ToUnicode`
+surrogates, soft masks, band decomposition and the 32767-sample refusal.
+`PENDING` in `scripts/graph-pdf-vectors.py` lists the host-font and
+zoomed-text cases Rondi does not match yet (`SV-80` and `GR-81` on Linux,
+`SV-141` on Linux and macOS, `SV-134` on macOS): each pending case is still
+run, structural faults (`xref_problems`, unknown operators, `pdfinfo`
+errors) still fail it, and a pending case that starts to match fails until
+it is removed from `PENDING`.
 
 `check KEY` compares with the expectations of the host named. For the cases
 that depend on a non-default face, Rondi's face selection decides which
@@ -1032,8 +1039,9 @@ rectangles.
 
 **D7. PDF version.** The header is `%PDF-1.7`; PD-61 requires it.
 
-**D8. The replay** (proposed, not decided). Section 8: where the replay
-runs, and that the Python `check` is the CI gate.
+**D8. The replay.** Section 8: `docker/Dockerfile.test` runs `selftest`,
+`check` against the pinned RRDtool, and `check --pending`, `compare-svg`
+and `eps-regions` against Rondi on x86_64 and aarch64.
 
 ## Intentional non-goals
 
