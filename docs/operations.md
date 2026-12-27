@@ -66,7 +66,7 @@ Updates that are still waiting when their journal file is removed, after two `-f
 
 This matches RRDtool: neither syncs the journal or `.rrd` files to disk on every update. The native `rondi server` does, before it acknowledges an update.
 
-After a crash, start the daemon again. It replays the journal before it accepts connections. `scripts/soak-rrdcached.py` tests this by killing the daemon under load.
+After a crash, start the daemon again. It replays the journal before it answers requests, which can take several seconds when many updates were waiting. `scripts/soak-rrdcached.py` tests this by killing the daemon under load.
 
 ## Stopping
 
@@ -104,7 +104,7 @@ printf 'STATS\nQUIT\n' | socat - UNIX:/run/rondi/rrdcached.sock
 | `DataSetsWritten` ÷ `UpdatesWritten` | Updates combined into each write. Close to 1 means the cache is not helping. |
 | `UpdatesReceived` stops growing | Clients are not reaching the daemon. |
 | `cannot write <file>` in the log | A file could not be updated, and its waiting values were dropped. |
-| `older journal files ... are kept` in the log | Writing takes longer than `-f`, so journal files add up. Raise `-f`, or `-t` if the disk has capacity left. |
+| `older journal files ... are kept` in the log | Writing takes longer than `-f`, or copying waiting updates to a new journal file failed, so journal files add up. If the log also says a copy failed, fix that error. Otherwise raise `-f`, or `-t` if the disk has capacity left. |
 | `cannot write the journal` or `cannot start a journal file` in the log | A crash now loses more, usually because the disk is full. |
 
 The packaged service logs to the systemd journal (`journalctl -u rondi-rrdcached`). Failed writes are logged at `LOG_NOTICE`, as in RRDtool, and the default level hides them, so give `-V LOG_NOTICE` when you start the daemon yourself. A file given to `-o` is not reopened; rotate it with logrotate's `copytruncate`.
