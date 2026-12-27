@@ -49,6 +49,14 @@ pub(crate) struct Journal {
     pub(crate) rotations: u64,
 }
 
+/// The end of the name of a copy that holds everything still needed from the
+/// files before it.
+const SUPERSEDES: &[u8] = b".full";
+
+fn copy_name() -> CString {
+    CString::new(COPY).expect("no NUL")
+}
+
 /// The time in a journal file's name. Names with another number of digits
 /// do not sort by time and give none.
 fn named_time(name: &CString) -> Option<Duration> {
@@ -92,7 +100,7 @@ impl Journal {
             rotations: 0,
         };
         // Left by a daemon that stopped while it copied.
-        journal.remove(&CString::new(COPY).expect("no NUL"));
+        journal.remove(&copy_name());
         let replay = journal.existing()?;
         for name in &replay {
             journal.files.push((name.clone(), 0));
@@ -141,6 +149,17 @@ impl Journal {
             return Ok(None);
         }
         Ok(Some(file))
+    }
+
+    /// The files to replay: those from the last copy that supersedes the
+    /// older ones on. Only a file that would itself be replayed counts, or
+    /// another account could hide the journals of a shared directory.
+    pub(crate) fn to_replay<'a>(&self, files: &'a [CString]) -> &'a [CString] {
+        let last = files.iter().rposition(|name| {
+            name.as_bytes().ends_with(SUPERSEDES)
+                && matches!(self.open_for_replay(name), Ok(Some(_)))
+        });
+        &files[last.unwrap_or(0)..]
     }
 
     /// Starts the first journal file.
@@ -232,72 +251,60 @@ impl Journal {
         self.generation
     }
 
-    /// Writes `lines` to a journal file that a replay reads after the files
-    /// older than the current one and before the current one. An entry's
-    /// values there are complete up to now, so the current file only repeats
-    /// them. The file gets its name once it is complete, so a replay sees all
-    /// of the lines or none. Returns whether that succeeded.
-    pub(crate) fn copy(&mut self, lines: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> bool {
-        self.close_current();
-        let copy = CString::new(COPY).expect("no NUL");
+    /// Starts a copy of waiting values, which `finish_copy` names.
+    pub(crate) fn start_copy(&self) -> io::Result<File> {
+        let copy = copy_name();
         self.remove(&copy);
-        let written = open_at(
+        open_at(
             &self.directory,
             &copy,
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
             Mode::from_raw_mode(0o600),
         )
-        .and_then(|file| {
-            let mut file = io::BufWriter::with_capacity(1 << 16, file);
-            lines(&mut file)?;
-            let file = file.into_inner().map_err(io::IntoInnerError::into_error)?;
-            // The older files, which may be on disk by now, are removed for
-            // this one.
-            file.sync_data()
-        })
-        .and_then(|()| self.name_copy(&copy));
-        match written {
-            Ok(name) => {
-                self.files.push((name, self.generation));
-                true
-            }
-            Err(error) => {
-                self.remove(&copy);
-                log::report(
-                    LogLevel::Err,
-                    &format!(
-                        "cannot copy waiting updates to a new journal file in {}: {error}; \
-                         older files are kept",
-                        self.path.display()
-                    ),
-                );
-                tracing::error!(
-                    journal = %self.path.display(),
-                    error = %error,
-                    "rrdcached_journal_copy_failed"
-                );
-                false
-            }
-        }
     }
 
-    fn name_copy(&self, copy: &CString) -> io::Result<CString> {
+    /// Names a complete copy, so that a replay reads it after the files older
+    /// than generation `closed` and before that generation. The values an
+    /// entry had when `closed` ended are all there or written, so that file
+    /// only repeats them. Until the copy has its name a replay ignores it.
+    /// With `supersedes` a replay ignores the older files from then on, so
+    /// they can be removed one after the other.
+    pub(crate) fn finish_copy(&mut self, closed: u64, supersedes: bool) -> io::Result<()> {
         let (old, kept): (Vec<_>, Vec<_>) = self
             .files
             .iter()
-            .partition(|(_, generation)| *generation < self.generation);
+            .partition(|(_, generation)| *generation < closed);
         let last = old.iter().map(|(name, _)| name).max();
         let mut name = last
             .map_or(&b"rrd.journal.0"[..], |name| name.as_bytes())
             .to_vec();
-        name.extend_from_slice(b".copy");
+        name.extend_from_slice(if supersedes { SUPERSEDES } else { b".copy" });
         let name = CString::new(name).expect("no NUL");
         if kept.iter().any(|(kept, _)| *kept <= name) {
-            // The clock went back between the files.
+            // Files named by something else are in the directory.
             return Err(io::Error::other("journal files are not in order"));
         }
-        rustix::fs::renameat(&self.directory, copy, &self.directory, &name)?;
-        Ok(name)
+        rustix::fs::renameat(&self.directory, copy_name(), &self.directory, &name)?;
+        self.files.push((name, closed));
+        Ok(())
+    }
+
+    /// Reports a copy that failed and removes what there is of it.
+    pub(crate) fn abandon_copy(&self, error: &io::Error) {
+        self.remove(&copy_name());
+        log::report(
+            LogLevel::Err,
+            &format!(
+                "cannot copy waiting updates to a new journal file in {}: {error}; older files \
+                 are kept",
+                self.path.display()
+            ),
+        );
+        tracing::error!(
+            journal = %self.path.display(),
+            error = %error,
+            "rrdcached_journal_copy_failed"
+        );
     }
 
     /// Starts a new file. Returns whether there is one.
@@ -323,19 +330,35 @@ impl Journal {
         started.is_ok()
     }
 
-    /// Removes the files older than the previous one, except those from
-    /// generation `oldest` on.
+    /// Says that no file was removed, because they add up while this lasts.
+    pub(crate) fn report_kept(&self) {
+        log::report(
+            LogLevel::Warning,
+            &format!(
+                "older journal files in {} are kept: updates in them are not written yet",
+                self.path.display()
+            ),
+        );
+        tracing::warn!(
+            journal = %self.path.display(),
+            files = self.files.len(),
+            "rrdcached_journal_files_kept"
+        );
+    }
+
+    /// Removes the files older than the previous one, in replay order, so that
+    /// a `forget` never goes before what it drops.
     // Compatibility: each -f interval starts a new journal and deletes the
     // set before the previous one, so two generations remain (RCD-31,
     // rrdcached_journal_shutdown_and_rotation_match_upstream).
     // Provenance: rrdcached(1) and black-box compatibility test.
-    pub(crate) fn remove_old(&mut self, oldest: Option<u64>) {
-        let previous = self.generation.saturating_sub(1);
-        let keep = oldest.map_or(previous, |oldest| oldest.min(previous));
-        let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.files)
+    pub(crate) fn remove_old(&mut self) {
+        let keep = self.generation.saturating_sub(1);
+        let (mut old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.files)
             .into_iter()
             .partition(|(_, generation)| *generation < keep);
         self.files = kept;
+        old.sort();
         for (name, _) in old {
             self.remove(&name);
         }
@@ -411,7 +434,7 @@ mod tests {
     impl Journal {
         fn rotate(&mut self) {
             if self.begin_next() {
-                self.remove_old(None);
+                self.remove_old();
             }
         }
     }
@@ -557,6 +580,24 @@ mod tests {
         for name in &replay {
             assert!(journal.open_for_replay(name).unwrap().is_none());
         }
+    }
+
+    // A file that is not replayed must not make a replay skip others.
+    #[test]
+    fn only_a_replayable_copy_supersedes_older_files() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["1.000000", "1.000000.full", "2.000000"] {
+            std::fs::write(temp.path().join(format!("rrd.journal.{name}")), b"x\n").unwrap();
+        }
+        let link = temp.path().join("rrd.journal.2.000000.full");
+        std::os::unix::fs::symlink("rrd.journal.1.000000", &link).unwrap();
+        std::fs::create_dir(temp.path().join("rrd.journal.3.full")).unwrap();
+        let (journal, files) = Journal::open(temp.path()).unwrap();
+        assert_eq!(files.len(), 5);
+        assert_eq!(journal.to_replay(&files), &files[1..]);
+        std::fs::remove_file(temp.path().join("rrd.journal.1.000000.full")).unwrap();
+        let (journal, files) = Journal::open(temp.path()).unwrap();
+        assert_eq!(journal.to_replay(&files), files);
     }
 
     #[test]

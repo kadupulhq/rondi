@@ -5,8 +5,7 @@
 use super::depth::Depth;
 use super::journal::Journal;
 use super::protocol;
-use std::collections::{HashMap, VecDeque};
-use std::io::{self, Write};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Estimated memory of one queued value beyond its text.
 const VALUE_OVERHEAD: usize = 48;
@@ -52,6 +51,9 @@ pub(crate) struct State {
     depth: Depth,
     /// Entries waiting for a write thread, in order.
     pub(crate) queue: VecDeque<Vec<u8>>,
+    /// Entries with values from a replay. A name leaves with its values, so
+    /// this is at most a second copy of names that `held` counts.
+    pub(crate) replayed: HashSet<Vec<u8>>,
     pub(crate) stats: Stats,
     /// Estimated memory held by entries and their values.
     pub(crate) held: usize,
@@ -197,6 +199,7 @@ impl State {
         let entry = self.entries.remove(name)?;
         self.depth.remove(name);
         self.queue.retain(|queued| queued != name);
+        self.replayed.remove(name);
         self.held = self.held.saturating_sub(entry_cost(name));
         self.release(&entry.values);
         let deferred = entry.deferred.iter().map(|line| deferred_cost(line));
@@ -328,6 +331,7 @@ impl State {
             entry.queued = false;
             self.queue.retain(|queued| queued != name);
         }
+        self.replayed.remove(name);
         self.release(&values);
         values
     }
@@ -396,36 +400,67 @@ impl State {
         self.journal.as_ref().map_or(0, Journal::generation)
     }
 
-    /// Starts a new journal file and removes the files before the previous
-    /// one.
-    // Rondi policy (RCD-31): a value that only those files hold is copied
-    // first, so a crash does not lose it, and a file that is never written,
-    // such as a suspended one, cannot keep every journal. When the copy
-    // fails the files stay, and the next pass tries again.
-    pub(crate) fn rotate_journal(&mut self) {
+    /// Starts a new journal file. Returns the generation that ended and the
+    /// entries whose values only older files hold.
+    pub(crate) fn begin_rotation(&mut self) -> Option<(u64, Vec<Vec<u8>>)> {
+        let journal = self.journal.as_mut()?;
+        if !journal.begin_next() {
+            return None;
+        }
+        let closed = journal.generation() - 1;
+        let due = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.generation < closed && !entry.values.is_empty())
+            .map(|(name, _)| name.clone())
+            .collect();
+        Some((closed, due))
+    }
+
+    /// The journal lines that copy an entry's values, unless they need no
+    /// copy any more or are being written.
+    pub(crate) fn lines_to_copy(&self, name: &[u8], closed: u64) -> Option<Vec<u8>> {
+        let entry = self.entries.get(name)?;
+        (entry.generation < closed && !entry.writing && !entry.values.is_empty())
+            .then(|| copy_lines(name, &entry.values))
+    }
+
+    /// Ends a rotation. `copied` are the entries whose values are in the
+    /// copy, if one was written. It gets its name, and older files that no
+    /// entry needs are removed.
+    ///
+    /// A copy repeats values of several older files, and a replay refuses a
+    /// value older than one it has. So older files go all together or, when
+    /// a copy failed or a file being written still needs one, not at all.
+    pub(crate) fn finish_rotation(&mut self, closed: u64, copied: &[Vec<u8>]) {
         let Some(journal) = &mut self.journal else {
             return;
         };
-        let current = journal.generation();
-        let waits = |entry: &Entry| {
-            entry.generation < current && (entry.writing || !entry.values.is_empty())
-        };
-        let copied = |entry: &Entry| waits(entry) && !entry.writing;
-        if self.entries.values().any(copied)
-            && journal.copy(|file| {
-                self.entries
-                    .iter()
-                    .filter(|(_, entry)| copied(entry))
-                    .try_for_each(|(name, entry)| copy_lines(name, &entry.values, file))
-            })
-        {
-            for entry in self.entries.values_mut().filter(|entry| copied(entry)) {
-                entry.generation = current;
+        let names = copied.iter().collect::<HashSet<_>>();
+        let mut unneeded = !self.entries.iter().any(|(name, entry)| {
+            entry.generation < closed
+                && (entry.writing || !entry.values.is_empty())
+                && !names.contains(name)
+        });
+        if !copied.is_empty() {
+            match journal.finish_copy(closed, unneeded) {
+                Ok(()) => {
+                    for name in copied {
+                        if let Some(entry) = self.entries.get_mut(name) {
+                            entry.generation = entry.generation.max(closed);
+                        }
+                    }
+                }
+                Err(error) => {
+                    journal.abandon_copy(&error);
+                    unneeded = false;
+                }
             }
         }
-        if journal.begin_next() {
-            let waiting = self.entries.values().filter(|entry| waits(entry));
-            journal.remove_old(waiting.map(|entry| entry.generation).min());
+        if unneeded {
+            journal.remove_old();
+        } else {
+            journal.report_kept();
         }
     }
 
@@ -457,24 +492,20 @@ pub(super) fn next_random(mut state: u64) -> u64 {
     state.wrapping_mul(0x2545_f491_4f6c_dd1d)
 }
 
-/// Writes journal lines that queue `values`. Each value has a line of its
-/// own, because a replay may meet some of them again and refuses the whole
-/// rest of a line with a repeated one.
-fn copy_lines(name: &[u8], values: &[Vec<u8>], file: &mut dyn Write) -> io::Result<()> {
+/// Journal lines that queue `values`. Each value has a line of its own,
+/// because a replay may meet some of them again and refuses the whole rest
+/// of a line with a repeated one.
+fn copy_lines(name: &[u8], values: &[Vec<u8>]) -> Vec<u8> {
     let name = protocol::escape(name);
+    let mut lines = Vec::new();
     for value in values {
-        let value = protocol::escape(value);
-        for part in [
-            b"update ".as_slice(),
-            name.as_slice(),
-            b" ",
-            value.as_slice(),
-            b"\n",
-        ] {
-            file.write_all(part)?;
-        }
+        lines.extend_from_slice(b"update ");
+        lines.extend_from_slice(&name);
+        lines.push(b' ');
+        lines.extend_from_slice(&protocol::escape(value));
+        lines.push(b'\n');
     }
-    Ok(())
+    lines
 }
 
 fn seed() -> u64 {
