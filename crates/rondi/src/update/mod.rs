@@ -517,7 +517,11 @@ impl Writes {
         });
     }
 
-    /// Stores the held writes: the header first, then the rows in order.
+    /// Stores the held writes: the rows in order, then the header. A process
+    /// killed in between leaves a file that says the update did not happen,
+    /// so repeating it, as a journal replay does, stores the same rows again.
+    /// The other order leaves a file that refuses the repeat and lacks the
+    /// rows.
     /// Ranges that continue the previous range of their archive in ring
     /// order are merged into one run, so an archive's rows normally take
     /// one write, or two where the run wraps to row 0. A range that does
@@ -530,12 +534,21 @@ impl Writes {
         archives: &[RrdArchiveInfo],
         row_len: usize,
     ) -> Result<(), StoreError> {
+        if row_len > 0 {
+            self.store_rows(file, archives, row_len)?;
+        }
         if let Some((from, to)) = self.header {
             write_at(file, from as u64, &header[from..to])?;
         }
-        if row_len == 0 {
-            return Ok(());
-        }
+        Ok(())
+    }
+
+    fn store_rows(
+        &self,
+        file: &mut File,
+        archives: &[RrdArchiveInfo],
+        row_len: usize,
+    ) -> Result<(), StoreError> {
         let mut runs: Vec<Option<Run>> = (0..archives.len()).map(|_| None).collect();
         for range in &self.rows.ranges {
             let values = self.rows.values(range);
@@ -1506,6 +1519,26 @@ impl Command<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // An update whose rows were not stored must leave the header alone, so
+    // that it can be repeated. A row offset no file can have stands for the
+    // interruption.
+    #[test]
+    fn the_header_is_written_after_the_rows() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("a.rrd");
+        create(&path);
+        let mut archives = crate::inspect_rrd_file(&path).unwrap().archives;
+        let before = std::fs::read(&path).unwrap();
+        archives[0].data_offset = u64::MAX - 1000;
+        let mut rows = RowQueue::default();
+        rows.push(0, 0, 1, &[1.0, 2.0]);
+        let mut writes = Writes { header: None, rows };
+        writes.header(0, 8);
+        let mut file = open_rrd_write(&path).unwrap();
+        assert!(writes.commit(&mut file, &[0; 8], &archives, 16).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
 
     fn create(path: &Path) {
         crate::create_rrd_file(

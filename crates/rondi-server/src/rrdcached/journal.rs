@@ -76,6 +76,8 @@ impl Journal {
             bytes: 0,
             rotations: 0,
         };
+        // Left by a daemon that stopped while it copied.
+        journal.remove(&CString::new(COPY).expect("no NUL"));
         let replay = journal.existing()?;
         for name in &replay {
             journal.files.push((name.clone(), 0));

@@ -372,17 +372,20 @@ journal file is started (`journal-007`). A file named exactly
 `rrd.journal` is renamed to `rrd.journal.0001` and replayed
 (`journal-028`). On a flushing shutdown (RCD-20) journal files are removed.
 Each `-f` pass starts a new file and removes the files older than the
-previous one, so two generations remain; files replayed at startup belong
+previous one, so two generations remain, with Rondi's copy below next to
+them; files replayed at startup belong
 to the first generation (`rrdcached_journal_shutdown_and_rotation_match_upstream`).
 *Rondi policy*: values that are still not written when their journal file is
 due for removal are first copied to a journal file of their own, one
 `update` line for each value, so a slow disk or a suspended file loses
-nothing in a crash; the reference removes the file and the values with it.
+nothing in a crash but the lines still in memory (RCD-30); the reference removes the file and the values with it.
 The copy is written as `rondi.journal.copy`, which a replay ignores. When it
 is complete it gets the name of the newest file to be removed with `.copy`
 added, so that a replay reads it before the files that stay and refuses what
 they repeat. When that fails, the old files stay and the next pass tries
-again.
+again. Replay order is name order, so after the clock went back between two
+files, copying waits until it has caught up, and a crash before then can lose
+values of the older files.
 
 **RCD-32** (black-box; must). Replay reads each LF-terminated line as a
 request: `update` (any case) queues values as an `UPDATE` would, with a
