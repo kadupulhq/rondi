@@ -6,6 +6,15 @@ follows [Semantic Versioning](VERSIONING.md).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+This release fixes several ways in which `rrdcached` and `update` could lose
+data in a crash or under load, so upgrade from 0.3.0 if you use either. It
+adds PDF and EPS graphs, manual pages and an operations guide. It has breaking
+changes: `rrdcached` without `-g` goes to the background, and
+`rrdcached::DaemonConfig` in the `rondi-server` library has a new field, both
+described below.
+
 ### Added
 
 - Manual pages: `rondi(1)`, `rondi-rrdtool(1)` and `rondi-rrdcached(1)`, in the release archives and the Linux packages. A test compares the options they list with those the program accepts.
@@ -35,6 +44,17 @@ follows [Semantic Versioning](VERSIONING.md).
 - `rrdcached -l localhost:<port>` and `-l localhost` start where the resolver returns one address twice, as glibc does for `localhost` on a host whose only IPv6 address is loopback (a container on Docker's default network). Rondi counted the second bind of `127.0.0.1` as a failed listener and exited 1; it now prints `rrdcached: bind(localhost:<port>) failed: Address already in use.` and serves, as RRDtool 1.11.0 does (`docs/compatibility/rrdcached-daemon.md` RCD-4a). Every other listener failure still stops startup.
 - rrdcached `CREATE` writes the values the daemon holds for a `-r` or `-t` file before reading it, when the option names the file's cache entry (its absolute path), as RRDtool 1.11.0's rrdcached does and `docs/compatibility/rrdcached.md` RC-83 specifies. `create --source` and `create --template` through a Rondi daemon used to miss updates that were not yet written, so a file filled from `--source /data/a.rrd` lacked the latest values and one made with `--template /data/a.rrd` started at the old last update. The write also happens when the request then fails, and a relative name leaves the values pending, as in RRDtool.
 - `rrdcached -l <path>` with a Unix socket path longer than a socket address holds (107 bytes on Linux, 103 on macOS) serves the socket at the path cut to that length, as RRDtool 1.11.0's rrdcached does (`docs/compatibility/rrdcached-daemon.md` RCD-4b). Clients cut the address the same way, so a client given the whole path connects. Rondi used to publish the socket under the whole path, where no client could reach it: commands fell back to working on the files themselves, and `update` failed, so its values were lost.
+
+### Known limitations
+
+- A kill can lose updates that `rrdcached` has answered but not yet written to its journal, as with RRDtool. A stop with `SIGTERM` does not.
+- A kill in the middle of a header write larger than one disk block can leave a file that refuses the repeated update.
+- PNG text is unhinted, so PNG pixels agree with RRDtool only within the tolerance of `docs/compatibility/graph-png.md` PN-8.
+- `update` refuses Holt-Winters files whose archive links it does not model (ID-006 in `docs/COMPATIBILITY_DEFECTS.md`).
+- `.rrd` files are read and written on 64-bit little-endian targets only.
+- `rrdcached` has no socket activation.
+- There is no `librrd` C ABI and no RRDProxy daemon.
+- RPM packages are unsigned; verify them with `gh attestation verify`.
 
 ## [0.3.0] - 2026-12-13
 
