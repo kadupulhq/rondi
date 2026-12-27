@@ -51,6 +51,8 @@ pub(crate) struct State {
     depth: Depth,
     /// Entries waiting for a write thread, in order.
     pub(crate) queue: VecDeque<Vec<u8>>,
+    /// Entries a replay has given values since it last wrote files.
+    pub(crate) replayed: HashSet<Vec<u8>>,
     pub(crate) stats: Stats,
     /// Estimated memory held by entries and their values.
     pub(crate) held: usize,

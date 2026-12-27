@@ -15,6 +15,7 @@ use super::log;
 use super::protocol::{self, Request};
 use rustix::fs::FileType;
 use rustix::io::Errno;
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -328,12 +329,18 @@ impl Shared {
         // Rondi policy (RCD-60): once values take half of the room, a file is
         // written as soon as it is updated.
         let crowded = state.is_crowded(self.settings.max_pending_bytes);
+        if source == Source::Journal && count > 0 && !state.replayed.contains(&joined) {
+            state.replayed.insert(joined.clone());
+        }
         if crowded && source == Source::Journal {
             // No write thread runs during a replay. Writing every file here
             // frees half of the room at once; writing only this one would
             // leave the cache crowded and cost a write for each line after.
+            // The names are listed because a scan of the entries for each
+            // line is slow when names alone keep the cache crowded.
+            let names = std::mem::take(&mut state.replayed);
             drop(state);
-            for name in self.pending_names() {
+            for name in names {
                 self.write_entry(&name);
             }
         } else {
@@ -850,6 +857,7 @@ impl Shared {
             })?;
         }
         let mut state = self.state();
+        state.replayed = HashSet::new();
         if let Some(journal) = &mut state.journal {
             journal
                 .start()

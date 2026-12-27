@@ -469,8 +469,8 @@ files. An `UPDATE` that is still waiting when the final write of a shutdown
 starts is answered with `-1 Daemon is shutting down`. A journal replay is
 never refused: past half the cap it writes every waiting file and goes on,
 so a daemon that stopped with a full cache starts again; values that a
-later `forget` line would drop may be written by then. The reference has no
-cap.
+later `forget` line would drop may be written by then, and values that
+follow it with older timestamps are then refused. The reference has no cap.
 
 ## Platform notes
 
