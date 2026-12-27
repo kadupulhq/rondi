@@ -1698,6 +1698,42 @@ mod tests {
         }
     }
 
+    // Rondi policy (RCD-60): names a replay drops leave its list of files to
+    // write, or a long journal could grow the list past the memory bound.
+    #[test]
+    fn a_replay_lists_only_files_with_values() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let base = root.join("b");
+        let journal = root.join("j");
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&journal).unwrap();
+        std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+        for name in ["a", "b", "c"] {
+            rondi::create_rrd_file(
+                base.join(name),
+                1_000_000_000,
+                1,
+                &["DS:x:GAUGE:600:U:U".to_owned()],
+                &["RRA:AVERAGE:0.5:1:10".to_owned()],
+                false,
+            )
+            .unwrap();
+        }
+        let shared = open(&base, &journal);
+        for line in [
+            "update a 1000000001:1",
+            "update b 1000000001:1",
+            "update c 1000000001:1",
+            "forget a",
+            "wrote b",
+        ] {
+            shared.replay_line(line.as_bytes());
+        }
+        let left = base.join("c").as_os_str().as_bytes().to_vec();
+        assert_eq!(shared.state().replayed, HashSet::from([left]));
+    }
+
     // Rondi policy (RCD-60): a replay past half the memory bound writes every
     // waiting file, not one file for each line, which would make the start
     // after a full cache take minutes.

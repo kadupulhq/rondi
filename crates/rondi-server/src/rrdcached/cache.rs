@@ -51,7 +51,8 @@ pub(crate) struct State {
     depth: Depth,
     /// Entries waiting for a write thread, in order.
     pub(crate) queue: VecDeque<Vec<u8>>,
-    /// Entries a replay has given values since it last wrote files.
+    /// Entries with values from a replay. A name leaves with its values, so
+    /// this is at most a second copy of names that `held` counts.
     pub(crate) replayed: HashSet<Vec<u8>>,
     pub(crate) stats: Stats,
     /// Estimated memory held by entries and their values.
@@ -198,6 +199,7 @@ impl State {
         let entry = self.entries.remove(name)?;
         self.depth.remove(name);
         self.queue.retain(|queued| queued != name);
+        self.replayed.remove(name);
         self.held = self.held.saturating_sub(entry_cost(name));
         self.release(&entry.values);
         let deferred = entry.deferred.iter().map(|line| deferred_cost(line));
@@ -329,6 +331,7 @@ impl State {
             entry.queued = false;
             self.queue.retain(|queued| queued != name);
         }
+        self.replayed.remove(name);
         self.release(&values);
         values
     }
