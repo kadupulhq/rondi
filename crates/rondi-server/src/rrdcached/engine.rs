@@ -20,6 +20,7 @@ pub(crate) struct EngineSettings<'a> {
     pub(crate) journal: Option<&'a Path>,
     pub(crate) max_pending_bytes: usize,
     pub(crate) write_interval: u64,
+    pub(crate) write_jitter: u64,
     pub(crate) flush_at_shutdown: bool,
     pub(crate) no_overwrite: bool,
     pub(crate) recursive_create: bool,
@@ -53,6 +54,7 @@ impl ProtocolEngine {
                 no_overwrite: settings.no_overwrite,
                 recursive_create: settings.recursive_create,
                 write_interval: i64::try_from(settings.write_interval).unwrap_or(i64::MAX),
+                write_jitter: i64::try_from(settings.write_jitter).unwrap_or(i64::MAX),
                 flush_at_shutdown: settings.flush_at_shutdown,
                 max_pending_bytes: settings.max_pending_bytes,
             },
@@ -105,6 +107,10 @@ impl Engine for ProtocolEngine {
     fn flush_pass(&self, idle_seconds: u64) {
         self.shared
             .flush_pass(i64::try_from(idle_seconds).unwrap_or(i64::MAX));
+    }
+
+    fn close(&self) {
+        self.shared.close();
     }
 
     fn pending(&self) -> Vec<PathBuf> {

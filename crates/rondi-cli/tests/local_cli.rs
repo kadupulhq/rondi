@@ -395,3 +395,28 @@ fn non_utf8_rrd_filenames_and_closed_stdio_rrdcached_background_startup() {
     let log_contents = std::fs::read_to_string(&log_file).unwrap();
     assert!(log_contents.contains("rrdcached_started"), "{log_contents}");
 }
+
+#[test]
+fn local_cli_errors_are_messages_not_debug_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("storage");
+    let error = |args: &[&str]| {
+        let output = run(&root, args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert_eq!(
+        error(&["fetch", "nope"]),
+        "error: database not found: nope\n"
+    );
+    assert_eq!(
+        error(&["update", "nope", "1", "abc"]),
+        "error: invalid value 'abc': invalid float literal\n"
+    );
+    let missing = temp.path().join("s");
+    let missing = missing.to_str().unwrap();
+    assert_eq!(
+        error(&["--socket", missing, "health"]),
+        format!("error: cannot connect to {missing}: No such file or directory (os error 2)\n")
+    );
+}

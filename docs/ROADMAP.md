@@ -238,7 +238,7 @@ Nothing. No `crate-type` in `crates/*/Cargo.toml`; no FFI, no headers (READ-ONLY
 - SIGUSR1, SIGUSR2 and SIGHUP behave as upstream; `-b`, `-P`, `-p` and default logging match (#97).
 - Journal: upstream format and file layout, written only with `-j`, buffered with no sync, replayed in both directions between upstream and Rondi.
 - Goes to the background without `-g` as upstream does, logging to syslog from then on (rrdcached-daemon.md RCD-12, RCD-50). No socket activation (EXECUTED: no `LISTEN_FDS` in `crates/`). `-z` delays queued writes and `-V` sets the log level, but `-o` writes Rondi's own log format (RD-007).
-- Pending queue limit of 64 MiB (`DEFAULT_RRDCACHED_QUEUE_BYTES`), FETCH limit of 10 million rows (RD-017), and the safety deviations listed under RD-007.
+- Pending queue limit of 256 MiB, with early writes from half of it (`DEFAULT_RRDCACHED_QUEUE_BYTES`, RCD-60), FETCH limit of 10 million rows (RD-017), and the safety deviations listed under RD-007.
 
 ### Gaps
 

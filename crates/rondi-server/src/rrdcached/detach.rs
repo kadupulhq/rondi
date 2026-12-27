@@ -175,19 +175,32 @@ impl Attached {
     }
 }
 
+/// Held for writing while a test has a child process, and for reading by
+/// tests that close a socket and expect it to be gone: a child started in
+/// between can hold a copy of it.
+#[cfg(test)]
+pub(crate) fn spawning() -> &'static std::sync::RwLock<()> {
+    static SPAWNING: std::sync::RwLock<()> = std::sync::RwLock::new(());
+    &SPAWNING
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::process::Command;
 
-    /// Starts `sh -c script` and returns its pid; the caller collects it.
+    /// Starts `sh -c script` and returns its pid; the caller collects it
+    /// before it drops the guard.
     #[expect(
         clippy::zombie_processes,
         reason = "the function under test waits for it"
     )]
-    fn child(script: &str) -> libc::pid_t {
+    fn child(script: &str) -> (libc::pid_t, impl Drop) {
+        let alone = spawning()
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         let child = Command::new("sh").args(["-c", script]).spawn().unwrap();
-        libc::pid_t::try_from(child.id()).unwrap()
+        (libc::pid_t::try_from(child.id()).unwrap(), alone)
     }
 
     /// A pipe whose writing end is closed with `sent` in it.
@@ -199,7 +212,7 @@ mod tests {
 
     #[test]
     fn a_daemon_that_detached_gives_status_zero() {
-        let daemon = child("exit 0");
+        let (daemon, _alone) = child("exit 0");
         assert_eq!(wait_for_daemon(pipe_holding(&[1]), daemon).unwrap(), 0);
         // The daemon was not waited for; collect it here.
         assert_eq!(wait_for_daemon(pipe_holding(&[]), daemon).unwrap(), 0);
@@ -207,13 +220,13 @@ mod tests {
 
     #[test]
     fn a_daemon_that_ended_first_gives_its_status() {
-        let failed = child("exit 7");
+        let (failed, _alone) = child("exit 7");
         assert_eq!(wait_for_daemon(pipe_holding(&[]), failed).unwrap(), 7);
     }
 
     #[test]
     fn a_daemon_killed_by_a_signal_gives_status_one() {
-        let killed = child("kill -KILL $$");
+        let (killed, _alone) = child("kill -KILL $$");
         assert_eq!(wait_for_daemon(pipe_holding(&[]), killed).unwrap(), 1);
     }
 

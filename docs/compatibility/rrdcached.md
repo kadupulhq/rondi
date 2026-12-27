@@ -1021,10 +1021,11 @@ driven into them on the fixture tree:
 - Under `-B` a `..` component is refused like `../` (`sub/..`), and
   journal replay applies `-B` to the names it reads: a record outside the
   base directory counts in `UpdatesReceived` and queues nothing.
-- Values whose estimated memory would pass the bound (64 MiB by default)
-  are refused with `-1 Pending updates exceed the daemon's memory limit;
-  retry later` before they are journaled; a journal that replays past the
-  bound stops startup.
+- Memory for file names and pending values is bounded (an estimated 256 MiB
+  by default). Near the bound files are written early, and at the bound an
+  `UPDATE` first writes waiting files; when none can be written it is
+  refused with `-1 Pending updates exceed the daemon's memory limit; retry
+  later` before it is journaled (rrdcached-daemon.md RCD-60).
 - `CREATE` never replaces `.rondi.lock` or `rondi.journal` (Rondi's store
   files) and refuses a name ending in `/` that names a directory with
   `-1 RRD Error: I/O error: Is a directory (os error 21)`.

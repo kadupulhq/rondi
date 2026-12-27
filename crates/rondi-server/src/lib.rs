@@ -19,8 +19,9 @@ use tokio::time::{Duration, timeout};
 pub mod rrdcached;
 
 /// Default bound on the memory held by values the `rrdcached` cache has
-/// accepted but not yet written.
-pub const DEFAULT_RRDCACHED_QUEUE_BYTES: usize = 64 * 1024 * 1024;
+/// accepted but not yet written. Files are written early once their values
+/// take half of it.
+pub const DEFAULT_RRDCACHED_QUEUE_BYTES: usize = 256 * 1024 * 1024;
 
 /// Maximum concurrent HTTP/JSON client connections served at once.
 const MAX_HTTP_CONNECTIONS: usize = 1024;

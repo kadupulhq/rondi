@@ -50,6 +50,9 @@ pub(crate) trait Engine: Send + Sync + 'static {
     /// `idle_seconds`, start a new journal file. Blocks.
     fn flush_pass(&self, idle_seconds: u64);
 
+    /// Refuses updates from now on: the final write is about to start.
+    fn close(&self);
+
     /// Entries holding pending values.
     fn pending(&self) -> Vec<PathBuf>;
 
@@ -66,7 +69,6 @@ pub(crate) trait Engine: Send + Sync + 'static {
 pub(crate) struct Timing {
     pub(crate) write_threads: usize,
     pub(crate) flush_interval: Duration,
-    pub(crate) write_jitter: Duration,
     pub(crate) journaled: bool,
 }
 
@@ -107,11 +109,9 @@ impl<E: Engine> Daemon<E> {
             ));
         }
         let threads = timing.write_threads.clamp(1, MAX_WRITE_THREADS);
-        for seed in 0..threads {
+        for _ in 0..threads {
             tasks.spawn(write_thread(
                 Arc::clone(&engine),
-                timing.write_jitter,
-                jitter_seed(seed),
                 stopping.clone(),
                 Arc::clone(&log),
             ));
@@ -164,6 +164,7 @@ impl<E: Engine> Daemon<E> {
         let written = shutdown.writes_pending(engine.flushes_at_shutdown());
         let finisher = Arc::clone(&engine);
         let finished = tokio::task::spawn_blocking(move || {
+            finisher.close();
             if written {
                 for path in finisher.pending() {
                     finisher.write(&path);
@@ -304,8 +305,6 @@ impl Accepting {
 /// the final write or the journal covers them.
 async fn write_thread<E: Engine>(
     engine: Arc<E>,
-    jitter: Duration,
-    mut seed: u64,
     mut stopping: watch::Receiver<bool>,
     log: Arc<Log>,
 ) {
@@ -325,16 +324,6 @@ async fn write_thread<E: Engine>(
         };
         // Another entry may be waiting; let an idle thread look.
         queued.notify_one();
-        if !jitter.is_zero() {
-            // Compatibility: `-z` delays each write by a random time below
-            // the given delay. Provenance: rrdcached(1).
-            seed = next_random(seed);
-            let delay = Duration::from_nanos(seed % jitter.as_nanos().max(1) as u64);
-            tokio::select! {
-                () = tokio::time::sleep(delay) => {}
-                _ = stopping.wait_for(|stop| *stop) => return,
-            }
-        }
         let writer = Arc::clone(&engine);
         if let Err(error) = tokio::task::spawn_blocking(move || writer.write(&path)).await {
             log.event(
@@ -375,26 +364,6 @@ async fn flush_timer<E: Engine>(
             );
         }
     }
-}
-
-fn jitter_seed(thread: usize) -> u64 {
-    let clock = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos() as u64);
-    clock
-        ^ u64::from(std::process::id()).rotate_left(32)
-        ^ (thread as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
-}
-
-/// xorshift64*: enough to spread writes, not for anything secret.
-fn next_random(mut state: u64) -> u64 {
-    if state == 0 {
-        state = 0x2545_f491_4f6c_dd1d;
-    }
-    state ^= state >> 12;
-    state ^= state << 25;
-    state ^= state >> 27;
-    state.wrapping_mul(0x2545_f491_4f6c_dd1d)
 }
 
 #[cfg(test)]
@@ -476,6 +445,8 @@ mod tests {
             }
         }
 
+        fn close(&self) {}
+
         fn next_queued(&self) -> Option<PathBuf> {
             self.state.lock().unwrap().queue.pop_front()
         }
@@ -511,7 +482,6 @@ mod tests {
         Timing {
             write_threads: 2,
             flush_interval: Duration::from_secs(1),
-            write_jitter: Duration::ZERO,
             journaled: false,
         }
     }
@@ -632,6 +602,7 @@ mod tests {
 
     #[test]
     fn random_delays_vary() {
+        use super::super::cache::next_random;
         let first = next_random(1);
         assert_ne!(first, next_random(first));
         assert_ne!(next_random(0), 0);

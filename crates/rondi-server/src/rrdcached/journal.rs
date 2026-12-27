@@ -6,7 +6,9 @@
 //! as the reference's buffered stream. The buffer is written out when a
 //! file is closed: at rotation and at shutdown.
 
+use super::config::LogLevel;
 use super::files::{file_type, open_at, stat_at};
+use super::log;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use std::ffi::{CString, OsStr};
@@ -15,8 +17,12 @@ use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const PREFIX: &[u8] = b"rrd.journal";
+
+/// The name of an unfinished copy, which a replay does not read.
+const COPY: &str = "rondi.journal.copy";
 
 /// A replayed line longer than this is skipped, like an overlong request.
 const REPLAY_LINE_MAX: usize = 2 * 4096;
@@ -41,6 +47,20 @@ pub(crate) struct Journal {
     pub(crate) bytes: u64,
     /// Rotations since startup (`JournalRotate`).
     pub(crate) rotations: u64,
+}
+
+/// The time in a journal file's name. Names with another number of digits
+/// do not sort by time and give none.
+fn named_time(name: &CString) -> Option<Duration> {
+    let text = name.to_str().ok()?.strip_prefix("rrd.journal.")?;
+    let (seconds, rest) = text.split_once('.')?;
+    let micros = rest.split('.').next()?;
+    if seconds.len() != 10 || micros.len() != 6 {
+        return None;
+    }
+    let seconds = Duration::from_secs(seconds.parse().ok()?);
+    let time = seconds + Duration::from_micros(micros.parse().ok()?);
+    (time.as_secs() < 9_999_999_999).then_some(time)
 }
 
 impl Journal {
@@ -71,6 +91,8 @@ impl Journal {
             bytes: 0,
             rotations: 0,
         };
+        // Left by a daemon that stopped while it copied.
+        journal.remove(&CString::new(COPY).expect("no NUL"));
         let replay = journal.existing()?;
         for name in &replay {
             journal.files.push((name.clone(), 0));
@@ -126,16 +148,21 @@ impl Journal {
         self.begin_file()
     }
 
+    // Rondi policy (RCD-31): a replay reads the files in name order, so a
+    // new file is named later than every other one even when the clock went
+    // back.
     fn begin_file(&mut self) -> io::Result<()> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default();
-        let mut micros = now.subsec_micros();
+        let tick = Duration::from_micros(1);
+        let newest = self.files.iter().filter_map(|(name, _)| named_time(name));
+        let mut time = newest.max().map_or(now, |newest| now.max(newest + tick));
         for _ in 0..1000 {
             let name = CString::new(format!(
                 "rrd.journal.{}.{:06}",
-                now.as_secs(),
-                micros % 1_000_000
+                time.as_secs(),
+                time.subsec_micros()
             ))
             .expect("no NUL");
             match open_at(
@@ -153,7 +180,7 @@ impl Journal {
                     self.current = Some(file);
                     return Ok(());
                 }
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => micros += 1,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => time += tick,
                 Err(error) => return Err(error),
             }
         }
@@ -178,6 +205,13 @@ impl Journal {
         if let Some(file) = &mut self.current
             && let Err(error) = file.write_all(bytes)
         {
+            log::report(
+                LogLevel::Err,
+                &format!(
+                    "cannot write the journal in {}: {error}",
+                    self.path.display()
+                ),
+            );
             tracing::error!(
                 journal = %self.path.display(),
                 error = %error,
@@ -194,25 +228,110 @@ impl Journal {
         self.current = None;
     }
 
-    /// Starts a new file and removes the files older than the previous
-    /// one.
-    // Compatibility: each -f interval starts a new journal and deletes the
-    // set before the previous one, so two generations remain (RCD-31,
-    // rrdcached_journal_shutdown_and_rotation_match_upstream).
-    // Provenance: rrdcached(1) and black-box compatibility test.
-    pub(crate) fn rotate(&mut self) {
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Writes `lines` to a journal file that a replay reads after the files
+    /// older than the current one and before the current one. An entry's
+    /// values there are complete up to now, so the current file only repeats
+    /// them. The file gets its name once it is complete, so a replay sees all
+    /// of the lines or none. Returns whether that succeeded.
+    pub(crate) fn copy(&mut self, lines: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> bool {
+        self.close_current();
+        let copy = CString::new(COPY).expect("no NUL");
+        self.remove(&copy);
+        let written = open_at(
+            &self.directory,
+            &copy,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
+            Mode::from_raw_mode(0o600),
+        )
+        .and_then(|file| {
+            let mut file = io::BufWriter::with_capacity(1 << 16, file);
+            lines(&mut file)?;
+            let file = file.into_inner().map_err(io::IntoInnerError::into_error)?;
+            // The older files, which may be on disk by now, are removed for
+            // this one.
+            file.sync_data()
+        })
+        .and_then(|()| self.name_copy(&copy));
+        match written {
+            Ok(name) => {
+                self.files.push((name, self.generation));
+                true
+            }
+            Err(error) => {
+                self.remove(&copy);
+                log::report(
+                    LogLevel::Err,
+                    &format!(
+                        "cannot copy waiting updates to a new journal file in {}: {error}; \
+                         older files are kept",
+                        self.path.display()
+                    ),
+                );
+                tracing::error!(
+                    journal = %self.path.display(),
+                    error = %error,
+                    "rrdcached_journal_copy_failed"
+                );
+                false
+            }
+        }
+    }
+
+    fn name_copy(&self, copy: &CString) -> io::Result<CString> {
+        let (old, kept): (Vec<_>, Vec<_>) = self
+            .files
+            .iter()
+            .partition(|(_, generation)| *generation < self.generation);
+        let last = old.iter().map(|(name, _)| name).max();
+        let mut name = last
+            .map_or(&b"rrd.journal.0"[..], |name| name.as_bytes())
+            .to_vec();
+        name.extend_from_slice(b".copy");
+        let name = CString::new(name).expect("no NUL");
+        if kept.iter().any(|(kept, _)| *kept <= name) {
+            // The clock went back between the files.
+            return Err(io::Error::other("journal files are not in order"));
+        }
+        rustix::fs::renameat(&self.directory, copy, &self.directory, &name)?;
+        Ok(name)
+    }
+
+    /// Starts a new file. Returns whether there is one.
+    pub(crate) fn begin_next(&mut self) -> bool {
         self.close_current();
         self.generation += 1;
         self.rotations += 1;
-        if let Err(error) = self.begin_file() {
+        let started = self.begin_file();
+        if let Err(error) = &started {
+            log::report(
+                LogLevel::Err,
+                &format!(
+                    "cannot start a journal file in {}: {error}; updates are not journaled",
+                    self.path.display()
+                ),
+            );
             tracing::error!(
                 journal = %self.path.display(),
                 error = %error,
                 "rrdcached_journal_rotate_failed"
             );
-            return;
         }
-        let keep = self.generation.saturating_sub(1);
+        started.is_ok()
+    }
+
+    /// Removes the files older than the previous one, except those from
+    /// generation `oldest` on.
+    // Compatibility: each -f interval starts a new journal and deletes the
+    // set before the previous one, so two generations remain (RCD-31,
+    // rrdcached_journal_shutdown_and_rotation_match_upstream).
+    // Provenance: rrdcached(1) and black-box compatibility test.
+    pub(crate) fn remove_old(&mut self, oldest: Option<u64>) {
+        let previous = self.generation.saturating_sub(1);
+        let keep = oldest.map_or(previous, |oldest| oldest.min(previous));
         let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.files)
             .into_iter()
             .partition(|(_, generation)| *generation < keep);
@@ -252,10 +371,7 @@ impl Journal {
 /// it in pieces so a large file is never held whole. A line longer than
 /// [`REPLAY_LINE_MAX`] is skipped; a last line without LF was never
 /// completely written and is not replayed (RCD-32).
-pub(crate) fn each_line(
-    reader: impl Read,
-    mut each: impl FnMut(&[u8]) -> Result<(), String>,
-) -> Result<(), String> {
+pub(crate) fn each_line(reader: impl Read, mut each: impl FnMut(&[u8])) -> Result<(), String> {
     let mut reader = std::io::BufReader::new(reader);
     let mut line = Vec::new();
     let mut overlong = false;
@@ -280,7 +396,7 @@ pub(crate) fn each_line(
         std::io::BufRead::consume(&mut reader, taken + usize::from(complete));
         if complete {
             if !overlong {
-                each(&line)?;
+                each(&line);
             }
             line.clear();
             overlong = false;
@@ -291,16 +407,46 @@ pub(crate) fn each_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Journal {
+        fn rotate(&mut self) {
+            if self.begin_next() {
+                self.remove_old(None);
+            }
+        }
+    }
     use std::os::unix::fs::PermissionsExt;
 
     fn lines(text: &[u8]) -> Vec<Vec<u8>> {
         let mut found = Vec::new();
         each_line(text, |line| {
             found.push(line.to_vec());
-            Ok(())
         })
         .unwrap();
         found
+    }
+
+    // Rondi policy (RCD-31): files from a clock that ran ahead still sort
+    // before the ones started after it was corrected.
+    #[test]
+    fn new_files_sort_last_when_the_clock_went_back() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["rrd.journal.0001", "rrd.journal.5000000000.999999"] {
+            std::fs::write(temp.path().join(name), b"").unwrap();
+        }
+        let (mut journal, _) = Journal::open(temp.path()).unwrap();
+        journal.start().unwrap();
+        journal.rotate();
+        let names = journal.files.iter().map(|(name, _)| name.to_str().unwrap());
+        assert_eq!(
+            names.collect::<Vec<_>>(),
+            [
+                "rrd.journal.0001",
+                "rrd.journal.5000000000.999999",
+                "rrd.journal.5000000001.000000",
+                "rrd.journal.5000000001.000001",
+            ]
+        );
     }
 
     #[test]

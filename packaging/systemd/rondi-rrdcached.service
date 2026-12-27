@@ -14,7 +14,8 @@ RuntimeDirectoryMode=0750
 # The journal holds trusted replay input; only the service account may
 # read or replace it. StateDirectoryMode applies to both state directories.
 ExecStartPre=/bin/chmod 0700 /var/lib/rondi-journal
-ExecStart=/usr/bin/rrdcached -g -B -b /var/lib/rondi -j /var/lib/rondi-journal -m 0660 -s rondi -l unix:/run/rondi/rrdcached.sock
+# LOG_NOTICE includes failed writes, whose values are lost.
+ExecStart=/usr/bin/rrdcached -g -V LOG_NOTICE -B -b /var/lib/rondi -j /var/lib/rondi-journal -m 0660 -s rondi -l unix:/run/rondi/rrdcached.sock
 Restart=on-failure
 NoNewPrivileges=true
 PrivateTmp=true

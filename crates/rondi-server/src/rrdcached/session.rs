@@ -360,6 +360,7 @@ mod tests {
                 no_overwrite: false,
                 recursive_create: false,
                 write_interval: 3600,
+                write_jitter: 0,
                 flush_at_shutdown: false,
                 max_pending_bytes: 1 << 20,
             },

@@ -250,6 +250,7 @@ pub fn run(config: DaemonConfig) -> i32 {
         journal: config.journal.as_deref(),
         max_pending_bytes: config.max_pending_bytes,
         write_interval: config.write_interval.timer_seconds(),
+        write_jitter: u64::try_from(config.write_jitter.seconds()).unwrap_or(0),
         flush_at_shutdown: config.flush_at_shutdown,
         no_overwrite: config.no_overwrite,
         recursive_create: config.recursive_create,
@@ -298,9 +299,6 @@ pub fn run(config: DaemonConfig) -> i32 {
     let timing = Timing {
         write_threads: config.write_threads as usize,
         flush_interval: Duration::from_secs(config.flush_interval.timer_seconds()),
-        write_jitter: Duration::from_secs(
-            u64::try_from(config.write_jitter.seconds()).unwrap_or(0),
-        ),
         journaled: config.journal.is_some(),
     };
     let served = runtime.block_on(async {
