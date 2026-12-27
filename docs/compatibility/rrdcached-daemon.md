@@ -353,10 +353,10 @@ request field would, so a name holding a space replays as itself (the
 reference writes it raw); values accepted while an entry was being written
 are journaled again after its `wrote` line.
 
-*Rondi difference (known defect)*: an existing `-j` directory that is not
-writable makes the reference exit 6 while it reads its options, with
-`Must specify a writable directory with -j! (<reason>)`; Rondi exits 1 at
-startup with `rrdcached: cannot start a journal file: ...`.
+A `-j` directory the daemon cannot read, write and search exits 6 while the
+options are read, with `Must specify a writable directory with -j!
+(<reason>)` (black-box run;
+`rrdcached_journal_directory_errors_match_upstream`).
 
 **RCD-31** (documentation, black-box; must). At startup every file in the
 journal directory whose name starts with `rrd.journal` is replayed in name
@@ -407,7 +407,10 @@ syslog (created 0644). Without `-g` every message within `-V`, from
 `starting up` on, goes to syslog and none to standard error: facility
 `daemon`, the message's own level, tag `rrdcached[<pid>]` with the daemon's
 pid; with `-o` they go to the file alone. Log text is not part of the
-contract.
+contract. A write that fails, whose values are dropped (rrdcached.md RC-45),
+is logged at `LOG_NOTICE` with the file and the reason, so it does not appear
+at the default level (black-box run; `rrdcached_logs_failed_writes_at_notice`).
+Rondi logs journal write and rotation failures at `LOG_ERR`.
 
 *Rondi difference*: with `-g` the reference was seen to send a startup
 error (the identity failure of RCD-12) to syslog as well as to standard
@@ -420,11 +423,19 @@ format, JSON lines whose message names the event (`rrdcached_started`,
 ## Resource bounds
 
 **RCD-60** (requirement; rondi-policy). A replacement keeps memory bounded:
-pending values are capped (Rondi rejects updates past an estimated 64 MiB
-before acknowledging them), a request line is at most 8191 bytes
+pending values are capped, a request line is at most 8191 bytes
 (rrdcached.md RC-15), a `BATCH` error list at most 16 MiB, a created file at
 most 64 MiB (RC-80), and no request may make the daemon panic, hang a
 connection or stop answering signals (RC-91).
+
+The cap in Rondi is an estimated 256 MiB for cached file names and values
+(`DEFAULT_RRDCACHED_QUEUE_BYTES`). Once the values take half of it, each file
+that receives an update is queued for writing without waiting for `-w`, so
+the daemon writes more often instead of growing. Only when the disk cannot
+keep up and the cap is reached are updates refused, before they are
+journaled or acknowledged. A journal replay is never refused: past half the
+cap it writes each file as it goes, so a daemon that stopped with a full
+cache starts again. The reference has no cap.
 
 ## Platform notes
 

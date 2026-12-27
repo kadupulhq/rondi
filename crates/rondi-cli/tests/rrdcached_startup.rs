@@ -344,6 +344,18 @@ fn rrdcached_journal_directory_errors_match_upstream() {
         assert_eq!(observed, upstream, "-j {journal}");
         assert_eq!(upstream.status, Some(6), "-j {journal}: {upstream:?}");
     }
+    // A directory the daemon cannot read, write or enter.
+    for mode in [0o555, 0o333, 0o666, 0o000] {
+        use std::os::unix::fs::PermissionsExt;
+        let journal = path("real");
+        let permissions = |mode| std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&journal, permissions(mode)).unwrap();
+        let upstream = startup_outcome(&work, false, &["-j", &journal]);
+        let observed = startup_outcome(&work, true, &["-j", &journal]);
+        std::fs::set_permissions(&journal, permissions(0o755)).unwrap();
+        assert_eq!(observed, upstream, "-j with mode {mode:o}");
+        assert_eq!(upstream.status, Some(6), "mode {mode:o}: {upstream:?}");
+    }
 }
 
 #[test]
@@ -563,4 +575,54 @@ fn rrdcached_files_are_never_group_or_world_writable_under_umask_zero() {
     );
     assert!(wait_for_exit(&mut child).success());
     assert!(!pid_file.exists() && !socket.exists());
+}
+
+/// A failed write drops the values it was given, so the daemon must say so.
+/// RRDtool logs it at LOG_NOTICE (rrdcached-daemon.md RCD-50); the text is
+/// Rondi's own.
+#[test]
+fn rrdcached_logs_failed_writes_at_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = std::fs::canonicalize(dir.path()).unwrap();
+    let base = work.join("b");
+    std::fs::create_dir(&base).unwrap();
+    rondi::create_rrd_file(
+        base.join("a.rrd"),
+        1_000_000_000,
+        300,
+        &["DS:v:GAUGE:600:U:U".to_owned()],
+        &["RRA:LAST:0.5:1:10".to_owned()],
+        false,
+    )
+    .unwrap();
+    give_to_nobody(&work);
+    let socket = work.join("s.sock");
+    for (level, logged) in [("LOG_WARNING", false), ("LOG_NOTICE", true)] {
+        let mut command = Command::new(rrdcached_program(&work, true));
+        command
+            .args(["-g", "-B", "-V", level, "-b"])
+            .arg(&base)
+            .arg("-l")
+            .arg(format!("unix:{}", socket.display()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        run_unprivileged(&mut command, &work);
+        let mut child = command.spawn().unwrap();
+        wait_for_socket(&mut child, &socket);
+        // Three values for a file with one data source: accepted when queued
+        // and refused when written (rrdcached.md RC-45).
+        let replies = exchange(
+            &socket,
+            "UPDATE a.rrd 1700000100:1:2:3\nFLUSH a.rrd\nQUIT\n",
+        );
+        assert_eq!(replies.lines().count(), 2, "{replies}");
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+        wait_for_exit(&mut child);
+        let mut stderr = String::new();
+        let mut pipe = child.stderr.take().unwrap();
+        pipe.read_to_string(&mut stderr).unwrap();
+        let message = format!("cannot write {}: ", base.join("a.rrd").display());
+        assert_eq!(stderr.contains(&message), logged, "{level}: {stderr}");
+    }
 }

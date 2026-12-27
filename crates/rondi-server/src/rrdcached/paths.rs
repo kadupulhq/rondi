@@ -2,7 +2,7 @@
 
 use super::config::LogFile;
 use super::{OptionFailure, errno_text, error_text};
-use rustix::fs::OFlags;
+use rustix::fs::{Access, OFlags};
 use rustix::io::Errno;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -83,6 +83,17 @@ pub fn resolve_journal_directory(value: &str) -> Result<PathBuf, OptionFailure> 
             ),
         ));
     }
+    rustix::fs::access(&real, Access::READ_OK | Access::WRITE_OK | Access::EXEC_OK).map_err(
+        |error| {
+            OptionFailure::new(
+                6,
+                format!(
+                    "Must specify a writable directory with -j! ({})",
+                    errno_text(error)
+                ),
+            )
+        },
+    )?;
     Ok(real)
 }
 

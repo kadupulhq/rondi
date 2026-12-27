@@ -6,7 +6,9 @@
 //! as the reference's buffered stream. The buffer is written out when a
 //! file is closed: at rotation and at shutdown.
 
+use super::config::LogLevel;
 use super::files::{file_type, open_at, stat_at};
+use super::log;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use std::ffi::{CString, OsStr};
@@ -178,6 +180,13 @@ impl Journal {
         if let Some(file) = &mut self.current
             && let Err(error) = file.write_all(bytes)
         {
+            log::report(
+                LogLevel::Err,
+                &format!(
+                    "cannot write the journal in {}: {error}",
+                    self.path.display()
+                ),
+            );
             tracing::error!(
                 journal = %self.path.display(),
                 error = %error,
@@ -205,6 +214,13 @@ impl Journal {
         self.generation += 1;
         self.rotations += 1;
         if let Err(error) = self.begin_file() {
+            log::report(
+                LogLevel::Err,
+                &format!(
+                    "cannot start a journal file in {}: {error}; updates are not journaled",
+                    self.path.display()
+                ),
+            );
             tracing::error!(
                 journal = %self.path.display(),
                 error = %error,
@@ -252,10 +268,7 @@ impl Journal {
 /// it in pieces so a large file is never held whole. A line longer than
 /// [`REPLAY_LINE_MAX`] is skipped; a last line without LF was never
 /// completely written and is not replayed (RCD-32).
-pub(crate) fn each_line(
-    reader: impl Read,
-    mut each: impl FnMut(&[u8]) -> Result<(), String>,
-) -> Result<(), String> {
+pub(crate) fn each_line(reader: impl Read, mut each: impl FnMut(&[u8])) -> Result<(), String> {
     let mut reader = std::io::BufReader::new(reader);
     let mut line = Vec::new();
     let mut overlong = false;
@@ -280,7 +293,7 @@ pub(crate) fn each_line(
         std::io::BufRead::consume(&mut reader, taken + usize::from(complete));
         if complete {
             if !overlong {
-                each(&line)?;
+                each(&line);
             }
             line.clear();
             overlong = false;
@@ -297,7 +310,6 @@ mod tests {
         let mut found = Vec::new();
         each_line(text, |line| {
             found.push(line.to_vec());
-            Ok(())
         })
         .unwrap();
         found

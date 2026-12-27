@@ -35,6 +35,9 @@ pub(crate) struct Entry {
     pub(crate) queued: bool,
     /// A write of this entry's values is in progress.
     pub(crate) writing: bool,
+    /// During a replay: `last` comes from values a `wrote` line dropped,
+    /// and has not been compared with the file.
+    pub(crate) unchecked: bool,
 }
 
 #[derive(Default)]
@@ -46,6 +49,8 @@ pub(crate) struct State {
     pub(crate) stats: Stats,
     /// Estimated memory held by entries and their values.
     pub(crate) held: usize,
+    /// The part of `held` that writing the values frees.
+    pub(crate) unwritten: usize,
     pub(crate) journal: Option<Journal>,
 }
 
@@ -160,6 +165,7 @@ impl State {
                 suspended: false,
                 queued: false,
                 writing: false,
+                unchecked: false,
             },
         );
         self.depth.insert(name);
@@ -171,15 +177,16 @@ impl State {
         let entry = self.entries.remove(name)?;
         self.depth.remove(name);
         self.queue.retain(|queued| queued != name);
-        self.held = self.held.saturating_sub(
-            entry_cost(name)
-                + entry
-                    .values
-                    .iter()
-                    .map(|value| value_cost(value))
-                    .sum::<usize>(),
-        );
+        self.held = self.held.saturating_sub(entry_cost(name));
+        self.release(&entry.values);
         Some(entry)
+    }
+
+    /// Takes values that left the cache out of the memory estimate.
+    fn release(&mut self, values: &[Vec<u8>]) {
+        let cost = values.iter().map(|value| value_cost(value)).sum::<usize>();
+        self.held = self.held.saturating_sub(cost);
+        self.unwritten = self.unwritten.saturating_sub(cost);
     }
 
     /// Queues `values` for an entry, left to right, stopping at the first
@@ -211,6 +218,7 @@ impl State {
             entry.values.push(value.to_vec());
             entry.touched = now;
             self.held += value_cost(value);
+            self.unwritten += value_cost(value);
             count += 1;
         }
         (count, None)
@@ -272,9 +280,7 @@ impl State {
             entry.queued = false;
             self.queue.retain(|queued| queued != name);
         }
-        self.held = self
-            .held
-            .saturating_sub(values.iter().map(|value| value_cost(value)).sum::<usize>());
+        self.release(&values);
         values
     }
 
@@ -378,6 +384,7 @@ mod tests {
         assert_eq!(state.take_values(b"/b/a.rrd"), [b"1000000300:1"]);
         assert!(state.queue.is_empty());
         assert_eq!(state.held, entry_cost(b"/b/a.rrd"));
+        assert_eq!(state.unwritten, 0);
         state
             .entries
             .get_mut(b"/b/a.rrd".as_slice())

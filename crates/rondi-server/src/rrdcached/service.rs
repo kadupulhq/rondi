@@ -7,9 +7,11 @@
 
 use super::cache::{self, State};
 use super::commands::{self, Command};
+use super::config::LogLevel;
 use super::fetch::{self, FetchReply};
 use super::files::{Access, Denied, Names, Target, file_type};
 use super::journal::{self, Journal};
+use super::log;
 use super::protocol::{self, Request};
 use rustix::fs::FileType;
 use rustix::io::Errno;
@@ -129,10 +131,6 @@ pub(crate) enum Written {
     Done,
 }
 
-/// The cache holds as much as the memory bound allows.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Full;
-
 /// The reply to a request refused by the memory bound.
 const FULL: &str = "Pending updates exceed the daemon's memory limit; retry later";
 
@@ -174,9 +172,7 @@ impl Shared {
             },
             Command::Update => match request.field(1) {
                 None => usage(),
-                Some(name) => self
-                    .update(name, &request, Source::Client)
-                    .unwrap_or_else(|Full| Answer::failed(FULL)),
+                Some(name) => self.update(name, &request, Source::Client),
             },
             Command::Pending => match request.field(1) {
                 None => usage(),
@@ -257,34 +253,30 @@ impl Shared {
     // request counts in UpdatesReceived once its name is present; values
     // queue left to right until one is refused (RC-40 to RC-49).
     // Provenance: rrdcached(1) and black-box compatibility test.
-    pub(crate) fn update(
-        &self,
-        name: &[u8],
-        request: &Request<'_>,
-        source: Source,
-    ) -> Result<Answer, Full> {
+    pub(crate) fn update(&self, name: &[u8], request: &Request<'_>, source: Source) -> Answer {
         // Rondi policy (RC-49): the journal records the request text as
         // sent, so a request it could not record whole is refused.
         if source == Source::Client && (request.rest.len() > 4095 || request.rest.contains(&0)) {
-            return Ok(Answer::failed(
-                "Request must be under 4096 bytes without NUL",
-            ));
+            return Answer::failed("Request must be under 4096 bytes without NUL");
         }
         self.state().stats.updates_received += 1;
         let joined = self.names.join(name);
         let target = match self.locate(&joined) {
             Ok(target) => target,
-            Err(answer) => return Ok(answer),
+            Err(answer) => return answer,
         };
         let values = &request.fields[2..];
         // Rondi policy (RCD-60): values beyond the memory bound are
-        // refused before they are journaled or acknowledged.
+        // refused before they are journaled or acknowledged. Replayed
+        // values were acknowledged, so they are kept; the write below
+        // bounds them.
         let cost = values
             .iter()
             .map(|value| cache::value_cost(value))
             .sum::<usize>();
         let fits = |state: &State, extra: usize| {
-            state.held + cost + extra <= self.settings.max_pending_bytes
+            source == Source::Journal
+                || state.held + cost + extra <= self.settings.max_pending_bytes
         };
         // The file is read without the lock; an entry removed meanwhile
         // sends the request back to read it.
@@ -293,13 +285,13 @@ impl Shared {
             if last.is_none() && !self.state().entries.contains_key(&joined) {
                 match self.last_update(&target, &joined) {
                     Ok(time) => last = Some(time),
-                    Err(answer) => return Ok(answer),
+                    Err(answer) => return answer,
                 }
             }
             let mut state = self.state();
             if state.entries.contains_key(&joined) {
                 if !fits(&state, 0) {
-                    return Err(Full);
+                    return Answer::failed(FULL);
                 }
                 break state;
             }
@@ -307,7 +299,7 @@ impl Shared {
                 continue;
             };
             if !fits(&state, cache::entry_cost(&joined)) {
-                return Err(Full);
+                return Answer::failed(FULL);
             }
             state.insert(&joined, time, now());
             break state;
@@ -319,20 +311,29 @@ impl Shared {
         }
         let now = now();
         let (count, refused) = state.add_values(&joined, values.iter().map(Vec::as_slice), now);
-        if state
-            .entries
-            .get(&joined)
-            .is_some_and(|entry| now - entry.first_at >= self.settings.write_interval)
-            && state.enqueue(&joined)
-        {
-            self.queued.notify_one();
+        // Rondi policy (RCD-60): from half the memory bound on, a file is
+        // written as soon as it is updated, before the bound refuses values.
+        let crowded = state.unwritten >= self.settings.max_pending_bytes / 2;
+        if crowded && source == Source::Journal {
+            // No write thread runs during a replay.
+            drop(state);
+            self.write_entry(&joined);
+        } else {
+            let due = crowded
+                || state
+                    .entries
+                    .get(&joined)
+                    .is_some_and(|entry| now - entry.first_at >= self.settings.write_interval);
+            if due && state.enqueue(&joined) {
+                self.queued.notify_one();
+            }
+            drop(state);
         }
-        drop(state);
-        Ok(match refused {
+        match refused {
             Some(refused) => Answer::failed(refused.text()),
             None if count == 0 => Answer::failed("No values updated."),
             None => Answer::Done(format!("0 errors, enqueued {count} value(s).\n").into_bytes()),
-        })
+        }
     }
 
     /// The last update time of a file about to get a cache entry.
@@ -675,6 +676,11 @@ impl Shared {
             Err(error) => Err(String::from_utf8_lossy(&opening(name, &error)).into_owned()),
         };
         if let Err(error) = result {
+            // Compatibility: LOG_NOTICE (RCD-50). Provenance: black-box run.
+            log::report(
+                LogLevel::Notice,
+                &format!("cannot write {}: {error}", path.display()),
+            );
             tracing::warn!(path = %path.display(), error, "rrdcached_write_failed");
         }
     }
@@ -740,6 +746,13 @@ impl Shared {
                 match journal.open_for_replay(name) {
                     Ok(Some(file)) => file,
                     Ok(None) => {
+                        log::report(
+                            LogLevel::Warning,
+                            &format!(
+                                "skipping journal {}: not a regular file of this account",
+                                journal.display(name).display()
+                            ),
+                        );
                         tracing::warn!(
                             journal = %journal.display(name).display(),
                             "rrdcached_journal_skipped"
@@ -755,8 +768,7 @@ impl Shared {
                 }
             };
             journal::each_line(opened, |line| {
-                replayed |= self.replay_line(line)?;
-                Ok(())
+                replayed |= self.replay_line(line);
             })?;
         }
         let mut state = self.state();
@@ -768,43 +780,71 @@ impl Shared {
         Ok(replayed)
     }
 
+    /// Prepares an entry without values for a replayed `value` that is not
+    /// later than its last one: the journal repeats values that arrived
+    /// during a write after its `wrote` line (`write_entry`), and only the
+    /// file knows which of them it holds.
+    fn accept_again(&self, name: &[u8], value: &[u8]) {
+        let joined = self.names.join(name);
+        let repeated = self.state().entries.get(&joined).is_some_and(|entry| {
+            entry.unchecked
+                && entry.values.is_empty()
+                && cache::timestamp(value).is_some_and(|time| time <= entry.last)
+        });
+        if !repeated {
+            return;
+        }
+        let Ok(target) = self.locate(&joined) else {
+            return;
+        };
+        let Ok(last) = self.last_update(&target, &joined) else {
+            return;
+        };
+        if let Some(entry) = self.state().entries.get_mut(&joined) {
+            entry.last = last;
+            entry.unchecked = false;
+        }
+    }
+
     // Compatibility: `update` (any case) queues values like UPDATE and
     // always counts in UpdatesReceived; `wrote` drops an entry's values;
     // `forget` removes the entry; anything else is skipped (RCD-32).
     // Provenance: black-box compatibility test.
     // Rondi policy: under -B a name outside the base directory is refused
-    // like a request's, and values beyond the memory bound stop startup
-    // instead of being dropped.
-    fn replay_line(&self, line: &[u8]) -> Result<bool, String> {
+    // like a request's, and values beyond half the memory bound are
+    // written to their files at once.
+    fn replay_line(&self, line: &[u8]) -> bool {
         let request = protocol::split(line);
         let Some(word) = request.field(0) else {
-            return Ok(false);
+            return false;
         };
         let name = request.field(1);
         if word.eq_ignore_ascii_case(b"update") {
             let Some(name) = name else {
                 self.state().stats.updates_received += 1;
-                return Ok(false);
+                return false;
             };
-            return match self.update(name, &request, Source::Journal) {
-                Err(Full) => Err("journal replay exceeds the pending value memory limit".into()),
-                Ok(_) => Ok(true),
-            };
+            if let Some(value) = request.field(2) {
+                self.accept_again(name, value);
+            }
+            self.update(name, &request, Source::Journal);
+            return true;
         }
         let Some(name) = name else {
-            return Ok(false);
+            return false;
         };
         let joined = self.names.join(name);
         let mut state = self.state();
         if word.eq_ignore_ascii_case(b"wrote") {
-            state.take_values(&joined);
+            let dropped = !state.take_values(&joined).is_empty();
             if let Some(entry) = state.entries.get_mut(&joined) {
                 entry.writing = false;
+                entry.unchecked |= dropped;
             }
         } else if word.eq_ignore_ascii_case(b"forget") {
             state.remove(&joined);
         }
-        Ok(false)
+        false
     }
 }
 
@@ -1211,6 +1251,126 @@ mod tests {
             pending(&replayed).into_values().next().unwrap(),
             ["1000000300:1"]
         );
+    }
+
+    // Rondi policy (RCD-30): a value that arrived while its file was being
+    // written is journaled before and after the `wrote` line. The first copy
+    // is dropped with the written values, and the second must replay.
+    #[test]
+    fn values_journaled_again_after_a_write_replay() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let (base, journal) = (root.join("b"), root.join("j"));
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&journal).unwrap();
+        std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = base.join("a.rrd");
+        rondi::create_rrd_file(
+            &path,
+            1_000_000_000,
+            1,
+            &["DS:x:GAUGE:600:U:U".to_owned()],
+            &["RRA:AVERAGE:0.5:1:10".to_owned()],
+            false,
+        )
+        .unwrap();
+        // The state on disk after the first value was written.
+        rondi::update_rrd_text_file_quiet(
+            File::options().read(true).write(true).open(&path).unwrap(),
+            &path,
+            None,
+            &["1000000001:1"],
+            false,
+        )
+        .unwrap();
+        let name = path.to_str().unwrap();
+        std::fs::write(
+            journal.join("rrd.journal.1.000001"),
+            format!(
+                "update a.rrd 1000000001:1\nupdate a.rrd 1000000002:2\nwrote {name}\n\
+                 update {name} 1000000002:2\nupdate a.rrd 1000000003:3\n\
+                 update a.rrd 1000000003:4\n"
+            ),
+        )
+        .unwrap();
+        let shared = open(&base, &journal);
+        assert_eq!(
+            pending(&shared).into_values().collect::<Vec<_>>(),
+            [["1000000002:2", "1000000003:3"]]
+        );
+    }
+
+    // Rondi policy (RCD-60): from half the memory bound on, updated files
+    // are queued for writing, and a replay writes them itself, so neither a
+    // busy daemon nor a restart after a crash loses acknowledged values.
+    #[test]
+    fn values_past_half_the_memory_bound_are_written_early() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let (base, journal) = (root.join("b"), root.join("j"));
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&journal).unwrap();
+        std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+        for name in ["a.rrd", "b.rrd"] {
+            rondi::create_rrd_at(
+                &File::open(&base).unwrap(),
+                OsStr::new(name),
+                1_000_000_000,
+                1,
+                &[
+                    "DS:x:GAUGE:600:U:U".to_owned(),
+                    "RRA:AVERAGE:0.5:1:10".to_owned(),
+                ],
+                false,
+            )
+            .unwrap();
+        }
+        let update = |shared: &Shared, name: &str, second: u32| {
+            let request = format!("UPDATE {name} {}:1", 1_000_000_000 + second);
+            assert_eq!(
+                reply(shared.execute(Command::Update, request.as_bytes())),
+                b"0 errors, enqueued 1 value(s).\n"
+            );
+        };
+        let value = cache::value_cost(b"1000000001:1");
+        let last = |name: &str| {
+            rondi::inspect_rrd_file(base.join(name))
+                .unwrap()
+                .last_update
+        };
+
+        let bound = 200 * value;
+        let half = 100;
+        let shared = open_bounded(&base, &journal, bound);
+        for second in 1..half {
+            update(&shared, "a.rrd", second);
+        }
+        assert!(shared.state().unwritten < bound / 2);
+        assert_eq!(shared.next_queued(), None);
+        update(&shared, "b.rrd", 1);
+        let queued = shared.next_queued().unwrap();
+        assert!(queued.ends_with(b"/b.rrd"));
+        update(&shared, "a.rrd", half);
+        shared.write_entry(&shared.next_queued().unwrap());
+        assert_eq!(last("a.rrd"), 1_000_000_000 + i64::from(half));
+        shared.finish(false);
+        drop(shared);
+
+        // A journal with more values than fit still replays in full.
+        let shared = open(&base, &journal);
+        for second in half + 1..half + 50 {
+            update(&shared, "a.rrd", second);
+        }
+        shared.finish(false);
+        drop(shared);
+        let replayed = open_bounded(&base, &journal, 8 * value);
+        assert!(replayed.state().unwritten <= 4 * value);
+        for name in replayed.pending_names() {
+            replayed.write_entry(&name);
+        }
+        assert_eq!(last("a.rrd"), 1_000_000_000 + i64::from(half + 49));
+        assert_eq!(last("b.rrd"), 1_000_000_001);
+        assert_eq!(replayed.state().unwritten, 0);
     }
 
     #[test]

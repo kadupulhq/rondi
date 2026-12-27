@@ -3,15 +3,29 @@
 
 use super::config::{LogFile, LogLevel};
 use std::io::Write;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+#[derive(Clone, Copy)]
 pub(crate) struct Log {
     level: LogLevel,
     text: Text,
 }
 
+/// The log of the running daemon, for code that is not handed one.
+static CURRENT: OnceLock<Log> = OnceLock::new();
+
+/// Writes `text` as [`Log::event`] writes its plain text. Before a daemon
+/// has started its log, nothing is written.
+pub(crate) fn report(level: LogLevel, text: &str) {
+    if let Some(log) = CURRENT.get()
+        && level <= log.level
+    {
+        log.plain(level, text);
+    }
+}
+
 /// Where the plain-text messages go.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Text {
     StandardError,
     Syslog,
@@ -58,7 +72,9 @@ impl Log {
                 .with_writer(Arc::new(file.file))
                 .try_init();
         }
-        Self { level, text }
+        let log = Self { level, text };
+        let _ = CURRENT.set(log);
+        log
     }
 
     /// Records a lifecycle event: `text` as plain text when `level` is
