@@ -330,19 +330,19 @@ impl Journal {
         started.is_ok()
     }
 
-    /// Removes the files older than the previous one, except those from
-    /// generation `oldest` on.
+    /// Removes the files older than the previous one, in replay order, so that
+    /// a `forget` never goes before what it drops.
     // Compatibility: each -f interval starts a new journal and deletes the
     // set before the previous one, so two generations remain (RCD-31,
     // rrdcached_journal_shutdown_and_rotation_match_upstream).
     // Provenance: rrdcached(1) and black-box compatibility test.
-    pub(crate) fn remove_old(&mut self, oldest: Option<u64>) {
-        let previous = self.generation.saturating_sub(1);
-        let keep = oldest.map_or(previous, |oldest| oldest.min(previous));
-        let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.files)
+    pub(crate) fn remove_old(&mut self) {
+        let keep = self.generation.saturating_sub(1);
+        let (mut old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.files)
             .into_iter()
             .partition(|(_, generation)| *generation < keep);
         self.files = kept;
+        old.sort();
         for (name, _) in old {
             self.remove(&name);
         }
@@ -418,7 +418,7 @@ mod tests {
     impl Journal {
         fn rotate(&mut self) {
             if self.begin_next() {
-                self.remove_old(None);
+                self.remove_old();
             }
         }
     }

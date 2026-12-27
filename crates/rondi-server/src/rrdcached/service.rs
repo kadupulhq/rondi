@@ -1578,14 +1578,34 @@ mod tests {
         let written = base.join("b.rrd");
         let written = written.as_os_str().as_bytes();
         shared.state().take_values(written);
+        let check = |label: &str| {
+            let copy = tempfile::tempdir_in(&root).unwrap();
+            for file in std::fs::read_dir(&journal).unwrap() {
+                let file = file.unwrap();
+                if file.file_type().unwrap().is_file() {
+                    std::fs::copy(file.path(), copy.path().join(file.file_name())).unwrap();
+                }
+            }
+            let replayed = open(&base, copy.path());
+            assert_eq!(
+                pending(&replayed).into_values().collect::<Vec<_>>(),
+                [vec!["1000000001:1", "1000000002:2"], vec!["1000000001:1"]],
+                "{label}"
+            );
+        };
         shared.flush_pass(3600);
+        check("one copy");
+        // Rotations that make no copy, because it fails or because the other
+        // file is being written too.
+        std::fs::create_dir(&blocker).unwrap();
+        shared.flush_pass(3600);
+        check("failed copy");
+        std::fs::remove_dir(&blocker).unwrap();
+        let other = base.join("a.rrd");
+        shared.state().take_values(other.as_os_str().as_bytes());
+        shared.flush_pass(3600);
+        check("nothing to copy");
         shared.finish(false);
-        drop(shared);
-        let replayed = open(&base, &journal);
-        assert_eq!(
-            pending(&replayed).into_values().collect::<Vec<_>>(),
-            [vec!["1000000001:1", "1000000002:2"], vec!["1000000001:1"]]
-        );
     }
 
     // Rondi policy (RCD-31): requests and writes go on during a rotation.

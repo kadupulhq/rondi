@@ -425,39 +425,35 @@ impl State {
     /// entry needs are removed.
     ///
     /// A copy repeats values of several older files, and a replay refuses a
-    /// value older than one it has. So next to a copy the older files go all
-    /// together or, when a file being written still needs one, not at all.
+    /// value older than one it has. So older files go all together or, when
+    /// a copy failed or a file being written still needs one, not at all.
     pub(crate) fn finish_rotation(&mut self, closed: u64, copied: &[Vec<u8>]) {
         let Some(journal) = &mut self.journal else {
             return;
         };
         let names = copied.iter().collect::<HashSet<_>>();
-        let oldest = |without: &HashSet<&Vec<u8>>| {
-            self.entries
-                .iter()
-                .filter(|(name, entry)| {
-                    (entry.writing || !entry.values.is_empty()) && !without.contains(name)
-                })
-                .map(|(_, entry)| entry.generation)
-                .min()
-        };
-        if copied.is_empty() {
-            journal.remove_old(oldest(&names));
-            return;
-        }
-        let supersedes = oldest(&names).is_none_or(|oldest| oldest >= closed);
-        if let Err(error) = journal.finish_copy(closed, supersedes) {
-            journal.abandon_copy(&error);
-            journal.remove_old(oldest(&HashSet::new()));
-            return;
-        }
-        for name in copied {
-            if let Some(entry) = self.entries.get_mut(name) {
-                entry.generation = entry.generation.max(closed);
+        let mut unneeded = !self.entries.iter().any(|(name, entry)| {
+            entry.generation < closed
+                && (entry.writing || !entry.values.is_empty())
+                && !names.contains(name)
+        });
+        if !copied.is_empty() {
+            match journal.finish_copy(closed, unneeded) {
+                Ok(()) => {
+                    for name in copied {
+                        if let Some(entry) = self.entries.get_mut(name) {
+                            entry.generation = entry.generation.max(closed);
+                        }
+                    }
+                }
+                Err(error) => {
+                    journal.abandon_copy(&error);
+                    unneeded = false;
+                }
             }
         }
-        if supersedes {
-            journal.remove_old(None);
+        if unneeded {
+            journal.remove_old();
         }
     }
 
