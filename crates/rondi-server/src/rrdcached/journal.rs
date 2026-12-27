@@ -20,6 +20,9 @@ use std::path::{Path, PathBuf};
 
 const PREFIX: &[u8] = b"rrd.journal";
 
+/// The name of an unfinished copy, which a replay does not read.
+const COPY: &str = "rondi.journal.copy";
+
 /// A replayed line longer than this is skipped, like an overlong request.
 const REPLAY_LINE_MAX: usize = 2 * 4096;
 
@@ -43,8 +46,6 @@ pub(crate) struct Journal {
     pub(crate) bytes: u64,
     /// Rotations since startup (`JournalRotate`).
     pub(crate) rotations: u64,
-    /// The current file could not be written.
-    failed: bool,
 }
 
 impl Journal {
@@ -74,7 +75,6 @@ impl Journal {
             block: 4096,
             bytes: 0,
             rotations: 0,
-            failed: false,
         };
         let replay = journal.existing()?;
         for name in &replay {
@@ -183,7 +183,6 @@ impl Journal {
         if let Some(file) = &mut self.current
             && let Err(error) = file.write_all(bytes)
         {
-            self.failed = true;
             log::report(
                 LogLevel::Err,
                 &format!(
@@ -211,12 +210,79 @@ impl Journal {
         self.generation
     }
 
+    /// Writes `lines` to a journal file that a replay reads after the files
+    /// older than the current one and before the current one. An entry's
+    /// values there are complete up to now, so the current file only repeats
+    /// them. The file gets its name once it is complete, so a replay sees all
+    /// of the lines or none. Returns whether that succeeded.
+    pub(crate) fn copy(&mut self, lines: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> bool {
+        self.close_current();
+        let copy = CString::new(COPY).expect("no NUL");
+        self.remove(&copy);
+        let written = open_at(
+            &self.directory,
+            &copy,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
+            Mode::from_raw_mode(0o600),
+        )
+        .and_then(|file| {
+            let mut file = io::BufWriter::with_capacity(1 << 16, file);
+            lines(&mut file)?;
+            let file = file.into_inner().map_err(io::IntoInnerError::into_error)?;
+            // The older files, which may be on disk by now, are removed for
+            // this one.
+            file.sync_data()
+        })
+        .and_then(|()| self.name_copy(&copy));
+        match written {
+            Ok(name) => {
+                self.files.push((name, self.generation));
+                true
+            }
+            Err(error) => {
+                self.remove(&copy);
+                log::report(
+                    LogLevel::Err,
+                    &format!(
+                        "cannot copy waiting updates to a new journal file in {}: {error}; \
+                         older files are kept",
+                        self.path.display()
+                    ),
+                );
+                tracing::error!(
+                    journal = %self.path.display(),
+                    error = %error,
+                    "rrdcached_journal_copy_failed"
+                );
+                false
+            }
+        }
+    }
+
+    fn name_copy(&self, copy: &CString) -> io::Result<CString> {
+        let (old, kept): (Vec<_>, Vec<_>) = self
+            .files
+            .iter()
+            .partition(|(_, generation)| *generation < self.generation);
+        let last = old.iter().map(|(name, _)| name).max();
+        let mut name = last
+            .map_or(&b"rrd.journal.0"[..], |name| name.as_bytes())
+            .to_vec();
+        name.extend_from_slice(b".copy");
+        let name = CString::new(name).expect("no NUL");
+        if kept.iter().any(|(kept, _)| *kept <= name) {
+            // The clock went back between the files.
+            return Err(io::Error::other("journal files are not in order"));
+        }
+        rustix::fs::renameat(&self.directory, copy, &self.directory, &name)?;
+        Ok(name)
+    }
+
     /// Starts a new file. Returns whether there is one.
     pub(crate) fn begin_next(&mut self) -> bool {
         self.close_current();
         self.generation += 1;
         self.rotations += 1;
-        self.failed = false;
         let started = self.begin_file();
         if let Err(error) = &started {
             log::report(
@@ -235,19 +301,13 @@ impl Journal {
         started.is_ok()
     }
 
-    /// Writes out the buffer and removes the files older than the previous
-    /// one, except those from generation `oldest` on. Nothing is removed
-    /// when the new file could not be written.
+    /// Removes the files older than the previous one, except those from
+    /// generation `oldest` on.
     // Compatibility: each -f interval starts a new journal and deletes the
     // set before the previous one, so two generations remain (RCD-31,
     // rrdcached_journal_shutdown_and_rotation_match_upstream).
     // Provenance: rrdcached(1) and black-box compatibility test.
     pub(crate) fn remove_old(&mut self, oldest: Option<u64>) {
-        let rest = std::mem::take(&mut self.buffer);
-        self.write(&rest);
-        if self.failed {
-            return;
-        }
         let previous = self.generation.saturating_sub(1);
         let keep = oldest.map_or(previous, |oldest| oldest.min(previous));
         let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.files)

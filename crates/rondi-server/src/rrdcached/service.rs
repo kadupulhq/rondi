@@ -1322,7 +1322,7 @@ mod tests {
     }
 
     // Rondi policy (RCD-31): rotation keeps the values not yet written,
-    // however long that takes, in no more than two journal files.
+    // however long that takes, in no more than three journal files.
     #[test]
     fn rotation_keeps_unwritten_values() {
         let temp = tempfile::tempdir().unwrap();
@@ -1345,10 +1345,9 @@ mod tests {
         shared.execute(Command::Update, b"UPDATE a.rrd 1000000001:1");
         shared.flush_pass(3600);
         shared.execute(Command::Update, b"UPDATE a.rrd 1000000002:2");
-        // Copied once at the second pass here, and again two passes later.
         for _ in 0..4 {
             shared.flush_pass(3600);
-            assert_eq!(count(), 2);
+            assert!(count() <= 3);
             let copy = root.join("copy");
             std::fs::create_dir(&copy).unwrap();
             std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -1379,6 +1378,106 @@ mod tests {
         }
         assert_eq!(count(), 2, "written values need no old journals");
         shared.finish(false);
+    }
+
+    // Rondi policy (RCD-31): a crash at any point of a rotation loses no
+    // waiting value and stores no wrong one, whether the replay keeps the
+    // values or writes them early, and also when a copy failed before.
+    #[test]
+    fn interrupted_journal_copies_lose_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let (base, journal) = (root.join("b"), root.join("j"));
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&journal).unwrap();
+        std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = base.join("a\\ b.rrd");
+        let create = || {
+            let _ = std::fs::remove_file(&path);
+            rondi::create_rrd_file(
+                &path,
+                1_000_000_000,
+                1,
+                &["DS:x:GAUGE:600:U:U".to_owned()],
+                &["RRA:AVERAGE:0.5:1:100".to_owned()],
+                false,
+            )
+            .unwrap();
+        };
+        let files = || {
+            std::fs::read_dir(&journal)
+                .unwrap()
+                .map(|file| file.unwrap())
+                .filter(|file| file.file_type().unwrap().is_file())
+                .map(|file| (file.file_name(), std::fs::read(file.path()).unwrap()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        // Replays `files` as a crash would leave them. The file must then
+        // hold the values 1 to `last`.
+        let check = |files: &BTreeMap<std::ffi::OsString, Vec<u8>>, last: u32, label: &str| {
+            for bound in [1 << 20, 700, 600, 500, 1] {
+                create();
+                let crashed = tempfile::tempdir_in(&root).unwrap();
+                for (name, contents) in files {
+                    std::fs::write(crashed.path().join(name), contents).unwrap();
+                }
+                let shared = open_bounded(&base, crashed.path(), bound);
+                for name in shared.pending_names() {
+                    shared.write_entry(&name);
+                }
+                let end = 1_000_000_000 + i64::from(last);
+                let rows = rondi::fetch_rrd_file(&path, "AVERAGE", 1_000_000_000, end, 1).unwrap();
+                let values = rows.rows.iter().map(|row| row.values[0]);
+                assert_eq!(
+                    values.take(last as usize).collect::<Vec<_>>(),
+                    (1..=last).map(|n| Some(f64::from(n))).collect::<Vec<_>>(),
+                    "{label}, bound {bound}"
+                );
+            }
+        };
+        create();
+        let shared = open(&base, &journal);
+        let mut last = 0;
+        let mut update = |count: u32| {
+            let mut request = b"UPDATE a\\\\\\ b.rrd".to_vec();
+            for n in last + 1..=last + count {
+                request.extend(format!(" {}:{n}", 1_000_000_000 + n).into_bytes());
+            }
+            last += count;
+            assert!(reply(shared.execute(Command::Update, &request)).starts_with(b"0 "));
+            last
+        };
+        update(1);
+        let blocker = journal.join("rondi.journal.copy");
+        for pass in 0..8 {
+            // Values of one and of several lines in every file.
+            update(2);
+            let last = update(1);
+            // The buffer reaches the closed file with the rotation.
+            let before = files();
+            if (2..5).contains(&pass) {
+                let _ = std::fs::create_dir(&blocker);
+            } else {
+                let _ = std::fs::remove_dir(&blocker);
+            }
+            shared.flush_pass(3600);
+            let after = files();
+            check(&after, last, &format!("after pass {pass}"));
+            // Before the old files are removed, with an unfinished copy.
+            let mut both = before.clone();
+            both.extend(after.clone());
+            check(&both, last, &format!("before removal in pass {pass}"));
+            both.retain(|name, _| {
+                before.contains_key(name) || !name.as_bytes().ends_with(b".copy")
+            });
+            both.insert("rondi.journal.copy".into(), b"update a".to_vec());
+            check(&both, last, &format!("before the copy in pass {pass}"));
+            if !(2..5).contains(&pass) {
+                assert!(after.len() <= 3, "{:?}", after.keys());
+            }
+        }
+        shared.finish(true);
+        assert_eq!(files().len(), 0);
     }
 
     // Rondi policy (RCD-60): files that wait without being queued, here

@@ -6,15 +6,13 @@ use super::depth::Depth;
 use super::journal::Journal;
 use super::protocol;
 use std::collections::{HashMap, VecDeque};
+use std::io::{self, Write};
 
 /// Estimated memory of one queued value beyond its text.
 const VALUE_OVERHEAD: usize = 48;
 
 /// Estimated memory of one entry beyond its name.
 const ENTRY_OVERHEAD: usize = 160;
-
-/// Length above which values copied to a new journal start another line.
-const COPIED_LINE: usize = 4096;
 
 /// The counters of `STATS` that are not derived from the cache.
 #[derive(Debug, Default)]
@@ -400,46 +398,35 @@ impl State {
 
     /// Starts a new journal file and removes the files before the previous
     /// one.
-    // Rondi policy (RCD-31): values that only those files hold are copied to
-    // the new one first, so a crash does not lose them, and a file that is
-    // never written, such as a suspended one, cannot keep every journal.
+    // Rondi policy (RCD-31): a value that only those files hold is copied
+    // first, so a crash does not lose it, and a file that is never written,
+    // such as a suspended one, cannot keep every journal. When the copy
+    // fails the files stay, and the next pass tries again.
     pub(crate) fn rotate_journal(&mut self) {
         let Some(journal) = &mut self.journal else {
             return;
         };
-        if !journal.begin_next() {
-            return;
-        }
-        let generation = journal.generation();
-        let mut oldest = None;
-        for (name, entry) in &mut self.entries {
-            if entry.generation + 1 >= generation {
-                continue;
-            }
-            if entry.writing {
-                oldest =
-                    Some(oldest.map_or(entry.generation, |old: u64| old.min(entry.generation)));
-            } else if !entry.values.is_empty() {
-                // `forget` makes a replay drop what the older files said, so
-                // that the copies are not refused as repeated.
-                let name = protocol::escape(name);
-                journal.append(&[b"forget ", name.as_slice()].concat());
-                let start = [b"update ", name.as_slice()].concat();
-                let mut line = start.clone();
-                for value in &entry.values {
-                    let value = protocol::escape(value);
-                    if line.len() > start.len() && line.len() + value.len() >= COPIED_LINE {
-                        journal.append(&line);
-                        line.clone_from(&start);
-                    }
-                    line.push(b' ');
-                    line.extend_from_slice(&value);
-                }
-                journal.append(&line);
-                entry.generation = generation;
+        let current = journal.generation();
+        let waits = |entry: &Entry| {
+            entry.generation < current && (entry.writing || !entry.values.is_empty())
+        };
+        let copied = |entry: &Entry| waits(entry) && !entry.writing;
+        if self.entries.values().any(copied)
+            && journal.copy(|file| {
+                self.entries
+                    .iter()
+                    .filter(|(_, entry)| copied(entry))
+                    .try_for_each(|(name, entry)| copy_lines(name, &entry.values, file))
+            })
+        {
+            for entry in self.entries.values_mut().filter(|entry| copied(entry)) {
+                entry.generation = current;
             }
         }
-        journal.remove_old(oldest);
+        if journal.begin_next() {
+            let waiting = self.entries.values().filter(|entry| waits(entry));
+            journal.remove_old(waiting.map(|entry| entry.generation).min());
+        }
     }
 
     /// Closes the journal, removing its files when every value is
@@ -468,6 +455,26 @@ pub(super) fn next_random(mut state: u64) -> u64 {
     state ^= state << 25;
     state ^= state >> 27;
     state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+}
+
+/// Writes journal lines that queue `values`. Each value has a line of its
+/// own, because a replay may meet some of them again and refuses the whole
+/// rest of a line with a repeated one.
+fn copy_lines(name: &[u8], values: &[Vec<u8>], file: &mut dyn Write) -> io::Result<()> {
+    let name = protocol::escape(name);
+    for value in values {
+        let value = protocol::escape(value);
+        for part in [
+            b"update ".as_slice(),
+            name.as_slice(),
+            b" ",
+            value.as_slice(),
+            b"\n",
+        ] {
+            file.write_all(part)?;
+        }
+    }
+    Ok(())
 }
 
 fn seed() -> u64 {

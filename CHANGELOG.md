@@ -21,7 +21,7 @@ follows [Semantic Versioning](VERSIONING.md).
 ### Fixed
 
 - A journal replay no longer loses values that arrived while their file was being written. Their journal lines now follow the file's `wrote` line; before, a stop with `-j` or a crash could leave unknown rows (RCD-30).
-- `rrdcached` copies values that are still not written into the new journal file before rotation removes the old one. When writing took longer than two `-f` intervals, a crash lost acknowledged updates (RCD-31).
+- `rrdcached` copies values that are still not written into a new journal file before rotation removes the old one. When writing took longer than two `-f` intervals, a crash lost acknowledged updates (RCD-31).
 - `rrdcached -z` spreads the times at which files are written, as RRDtool's does. Each write thread slept for the delay instead, so four threads with `-z 300` wrote about two files a minute and the queue grew without end (RCD-42).
 - `rrdcached` starts again after a stop with a full cache. The replay failed with `journal replay exceeds the pending value memory limit` when the journal held more values than the limit; it now writes files as it goes (RCD-60).
 - `rrdcached` logs failed writes at `LOG_NOTICE`, the level RRDtool uses, and journal failures at `LOG_ERR`, on standard error or in syslog. They were only written to a `-o` file, so a daemon under systemd dropped values without a message (RCD-50).
