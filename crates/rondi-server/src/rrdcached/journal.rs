@@ -330,6 +330,22 @@ impl Journal {
         started.is_ok()
     }
 
+    /// Says that no file was removed, because they add up while this lasts.
+    pub(crate) fn report_kept(&self) {
+        log::report(
+            LogLevel::Warning,
+            &format!(
+                "older journal files in {} are kept: updates in them are not written yet",
+                self.path.display()
+            ),
+        );
+        tracing::warn!(
+            journal = %self.path.display(),
+            files = self.files.len(),
+            "rrdcached_journal_files_kept"
+        );
+    }
+
     /// Removes the files older than the previous one, in replay order, so that
     /// a `forget` never goes before what it drops.
     // Compatibility: each -f interval starts a new journal and deletes the

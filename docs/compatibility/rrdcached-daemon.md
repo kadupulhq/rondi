@@ -389,7 +389,8 @@ replay then reads the older files too. When that fails, the old files stay
 and the next pass tries again. A new file is named one microsecond after
 the newest one when the clock went back, so that name order stays the order
 of writing for files the daemon named. Requests are answered while the copy
-is written.
+is written. Whenever older files stay, `LOG_WARNING` says so: they add up
+while writing takes longer than `-f`.
 
 **RCD-32** (black-box; must). Replay reads each LF-terminated line as a
 request: `update` (any case) queues values as an `UPDATE` would, with a

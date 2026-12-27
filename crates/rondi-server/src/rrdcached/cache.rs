@@ -454,6 +454,8 @@ impl State {
         }
         if unneeded {
             journal.remove_old();
+        } else {
+            journal.report_kept();
         }
     }
 
