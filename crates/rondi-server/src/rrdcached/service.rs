@@ -807,7 +807,11 @@ impl Shared {
     /// replayed.
     pub(crate) fn replay(&self, files: &[std::ffi::CString]) -> Result<bool, String> {
         let mut replayed = false;
-        for name in journal::to_replay(files) {
+        let files = match &self.state().journal {
+            Some(journal) => journal.to_replay(files),
+            None => return Ok(false),
+        };
+        for name in files {
             let opened = {
                 let state = self.state();
                 let Some(journal) = state.journal.as_ref() else {

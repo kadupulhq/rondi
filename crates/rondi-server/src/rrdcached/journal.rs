@@ -53,15 +53,6 @@ pub(crate) struct Journal {
 /// files before it.
 const SUPERSEDES: &[u8] = b".full";
 
-/// The files to replay: those from the last copy that supersedes the older
-/// ones on.
-pub(crate) fn to_replay(files: &[CString]) -> &[CString] {
-    let last = files
-        .iter()
-        .rposition(|name| name.as_bytes().ends_with(SUPERSEDES));
-    &files[last.unwrap_or(0)..]
-}
-
 fn copy_name() -> CString {
     CString::new(COPY).expect("no NUL")
 }
@@ -158,6 +149,17 @@ impl Journal {
             return Ok(None);
         }
         Ok(Some(file))
+    }
+
+    /// The files to replay: those from the last copy that supersedes the
+    /// older ones on. Only a file that would itself be replayed counts, or
+    /// another account could hide the journals of a shared directory.
+    pub(crate) fn to_replay<'a>(&self, files: &'a [CString]) -> &'a [CString] {
+        let last = files.iter().rposition(|name| {
+            name.as_bytes().ends_with(SUPERSEDES)
+                && matches!(self.open_for_replay(name), Ok(Some(_)))
+        });
+        &files[last.unwrap_or(0)..]
     }
 
     /// Starts the first journal file.
@@ -562,6 +564,24 @@ mod tests {
         for name in &replay {
             assert!(journal.open_for_replay(name).unwrap().is_none());
         }
+    }
+
+    // A file that is not replayed must not make a replay skip others.
+    #[test]
+    fn only_a_replayable_copy_supersedes_older_files() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["1.000000", "1.000000.full", "2.000000"] {
+            std::fs::write(temp.path().join(format!("rrd.journal.{name}")), b"x\n").unwrap();
+        }
+        let link = temp.path().join("rrd.journal.2.000000.full");
+        std::os::unix::fs::symlink("rrd.journal.1.000000", &link).unwrap();
+        std::fs::create_dir(temp.path().join("rrd.journal.3.full")).unwrap();
+        let (journal, files) = Journal::open(temp.path()).unwrap();
+        assert_eq!(files.len(), 5);
+        assert_eq!(journal.to_replay(&files), &files[1..]);
+        std::fs::remove_file(temp.path().join("rrd.journal.1.000000.full")).unwrap();
+        let (journal, files) = Journal::open(temp.path()).unwrap();
+        assert_eq!(journal.to_replay(&files), files);
     }
 
     #[test]
