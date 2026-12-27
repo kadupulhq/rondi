@@ -1,0 +1,406 @@
+.\" SPDX-License-Identifier: MIT OR Apache-2.0
+.Dd December 27, 2026
+.Dt RONDI-RRDCACHED 1
+.Os
+.Sh NAME
+.Nm rrdcached
+.Nd Rondi's RRDtool-compatible caching daemon
+.Sh SYNOPSIS
+.Nm
+.Op Fl BFgLOR
+.Op Fl a Ar size
+.Op Fl b Ar directory
+.Op Fl f Ar interval
+.Op Fl G Ar group
+.Op Fl j Ar directory
+.Op Fl l Ar address
+.Op Fl m Ar mode
+.Op Fl o Ar file
+.Op Fl P Ar commands
+.Op Fl p Ar file
+.Op Fl s Ar group
+.Op Fl t Ar threads
+.Op Fl U Ar user
+.Op Fl V Ar level
+.Op Fl w Ar interval
+.Op Fl z Ar delay
+.Nm
+.Fl h
+.Sh DESCRIPTION
+.Nm
+collects updates to
+.Pa .rrd
+files in memory and writes them later, several at a time,
+which saves disk operations when many files are updated often.
+Clients such as
+.Xr rondi-rrdtool 1
+talk to it over a Unix or TCP socket.
+A client that asks for a file's data gets the pending updates too.
+.Pp
+This page describes the daemon that
+.Xr rondi 1
+provides when it is started as
+.Nm .
+Options, protocol, journal format and signals follow rrdcached 1.11.0;
+.Sx COMPATIBILITY
+lists the differences.
+Linux packages install it as
+.Pa /usr/lib/rondi/bin/rrdcached ,
+beside any
+.Nm
+of the distribution.
+.Sh OPTIONS
+An
+.Ar interval
+is a number of seconds, or a number followed by
+.Cm s , m , h , d , w , M
+(31 days) or
+.Cm y
+(366 days).
+.Ss Process
+.Bl -tag -width Ds
+.It Fl g
+Stay in the foreground and log to standard error.
+Use this under
+.Xr systemd 1
+and in containers.
+Without it the command returns once the daemon is ready,
+and the daemon logs to
+.Xr syslog 3 .
+.It Fl U Ar user
+.It Fl G Ar group
+Switch to this account, by name or number, after the sockets are open.
+.It Fl p Ar file
+Write the process ID to
+.Ar file
+and remove it at shutdown.
+A file left by a dead process is replaced;
+a file naming a running process stops startup.
+There is no default.
+.It Fl o Ar file
+Append the log to
+.Ar file .
+Records are JSON, one per line.
+The daemon does not reopen the file, so rotate it by copying and truncating.
+.It Fl V Ar level
+Log messages up to this level, from
+.Cm LOG_EMERG
+to
+.Cm LOG_DEBUG .
+The default is
+.Cm LOG_ERR .
+Use
+.Cm LOG_NOTICE
+to see failed writes, whose values are lost.
+.It Fl h , Fl -help
+Print a summary of the options and exit with status 1.
+.El
+.Ss Files
+.Bl -tag -width Ds
+.It Fl b Ar directory
+Base directory.
+Relative file names in requests start here.
+It must be given as a real path, without symbolic links,
+and is created when missing.
+Rondi locks it, so two daemons cannot share one.
+.It Fl B
+Refuse file names outside the base directory, and symbolic links below it.
+Without
+.Fl b
+this has no effect: the daemon prints a warning and starts unrestricted.
+.It Fl R
+Let
+.Cm CREATE
+make missing directories below the base directory.
+Works only with
+.Fl B .
+.It Fl O
+Never let
+.Cm CREATE
+replace an existing file.
+.El
+.Ss Writing
+.Bl -tag -width Ds
+.It Fl w Ar interval
+Write a file's updates once the oldest is this old.
+The default is 300.
+.It Fl z Ar delay
+Spread writes by a random delay of up to this long.
+Should not be larger than
+.Fl w .
+.It Fl f Ar interval
+How often to look for files that stopped receiving updates,
+and to start a new journal file.
+The default is 3600; use at least twice
+.Fl w .
+.It Fl t Ar threads
+Number of threads that write files.
+The default is 4.
+.It Fl a Ar size
+Number of values to make room for at a time in each file's list of updates.
+The default is 1.
+.It Fl j Ar directory
+Keep a journal of accepted updates in this existing directory
+and replay it at startup.
+See
+.Sx DURABILITY .
+.It Fl F
+Write every pending update at shutdown, even with
+.Fl j .
+.El
+.Ss Listening
+.Fl m ,
+.Fl s
+and
+.Fl P
+apply to the sockets named after them,
+so each socket can have its own settings.
+.Bl -tag -width Ds
+.It Fl l Ar address
+Listen on
+.Ar address :
+.Sm off
+.Cm unix : Ar path
+.Sm on
+or an absolute path for a Unix socket, otherwise
+.Ar host ,
+.Sm off
+.Ar host : Ar port
+.Sm on
+or
+.Sm off
+.Cm \&[ Ar IPv6 Cm \&] : Ar port
+.Sm on
+for TCP.
+May be repeated.
+The default port is 42217, and without
+.Fl l
+or
+.Fl L
+the daemon listens on
+.Pa unix:/tmp/rrdcached.sock .
+.It Fl L
+Listen on the default port on every interface.
+.It Fl m Ar mode
+Permissions, in octal, of the Unix sockets that follow.
+Rondi's default is 0600.
+.It Fl s Ar group
+Group, by name or number, of the Unix sockets that follow.
+Sets mode 0760 unless
+.Fl m
+is given too.
+.It Fl P Ar commands
+Allow only these commands, separated by commas, on the sockets that follow.
+.Cm HELP
+and
+.Cm QUIT
+are always allowed.
+.El
+.Sh SIGNALS
+.Bl -tag -width "SIGTERM, SIGINT"
+.It Dv SIGTERM , SIGINT
+Stop.
+Pending updates are written, unless
+.Fl j
+is given without
+.Fl F :
+then they stay in the journal for the next start.
+.It Dv SIGUSR1
+Write every pending update, then stop.
+.It Dv SIGUSR2
+Stop without writing.
+Without
+.Fl j ,
+pending updates are lost.
+.It Dv SIGHUP
+Ignored.
+.El
+.Pp
+Files suspended with
+.Cm SUSPEND
+are not written by any of these.
+When the journal is removed, as after
+.Dv SIGUSR1 ,
+their updates are lost; send
+.Cm RESUMEALL
+first.
+.Sh PROTOCOL
+Each request is one line; words are separated by spaces,
+and a backslash keeps the next character literal.
+A reply starts with a number and a message.
+A negative number is an error, and a positive number says how many lines follow.
+.Bl -tag -width "SUSPENDALL, RESUMEALL"
+.It Cm UPDATE
+Queue values for a file.
+.It Cm FLUSH , FLUSHALL
+Write one file's updates now, or start writing all of them.
+.It Cm PENDING , QUEUE , FORGET
+Show a file's updates, show the files waiting to be written,
+or drop a file's updates.
+.It Cm FETCH , FETCHBIN
+Return rows as text or binary.
+.It Cm FIRST , LAST , INFO , DUMP , LIST
+Read a file's times, properties or XML, or list files.
+.It Cm CREATE , TUNE
+Create a file or change its definition.
+.It Cm SUSPEND , RESUME
+Stop and restart writing one file.
+.It Cm SUSPENDALL , RESUMEALL
+The same for every known file.
+.It Cm BATCH
+Send several commands and get their errors together.
+End the list with a line holding a single dot.
+.It Cm STATS
+Return counters; see
+.Sx MONITORING .
+.It Cm PING , HELP , QUIT
+Check the connection, describe commands, close the connection.
+.El
+.Sh MONITORING
+.Cm PING
+answers
+.Ql 0 PONG .
+.Cm STATS
+returns:
+.Bl -tag -width "TreeNodesNumber"
+.It Va QueueLength
+Files waiting to be written.
+If it keeps growing, the disk is not keeping up.
+.It Va UpdatesReceived
+.Cm UPDATE
+requests received.
+.It Va FlushesReceived
+.Cm FLUSH
+requests received.
+.It Va UpdatesWritten
+Writes to files.
+.It Va DataSetsWritten
+Values written.
+Divided by
+.Va UpdatesWritten ,
+this shows how many updates each write combines.
+.It Va TreeNodesNumber , TreeDepth
+Number of files known, and the depth of the index that holds them.
+.It Va JournalBytes , JournalRotate
+Bytes written to the journal, and new journal files started.
+.El
+.Sh DURABILITY
+A positive reply to
+.Cm UPDATE
+means that the values are queued, not that they are on disk.
+.Pp
+With
+.Fl j ,
+values are also written to a journal, which is replayed at the next start.
+The journal is buffered and not synced, as in RRDtool,
+so a crash of the daemon or the machine can still lose the latest updates.
+Without
+.Fl j ,
+a crash loses everything that is pending,
+which can be up to
+.Fl w
+plus
+.Fl f
+seconds of data.
+.Sh SECURITY
+Anyone who can connect can use every allowed command.
+There are no passwords and no encryption.
+.Pp
+Prefer a Unix socket and control access with
+.Fl m
+and
+.Fl s .
+If TCP is needed, bind a private address, restrict it with a firewall,
+and limit the commands with
+.Fl P .
+Always use
+.Fl B
+with
+.Fl b
+when clients are not fully trusted;
+.Nm
+refuses to run as root without them.
+.Pp
+Journal files are created with mode 0600.
+A journal directory that others can write to is not used
+unless it is sticky and owned by the daemon's user.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /usr/lib/systemd/system/rondi-rrdcached.service
+Service installed, but not enabled, by the Linux packages.
+.It Pa /var/lib/rondi
+Base directory of that service.
+.It Pa /var/lib/rondi-journal
+Its journal.
+.It Pa /run/rondi/rrdcached.sock
+Its socket, for members of the group
+.Dq rondi .
+.El
+.Sh EXIT STATUS
+0 after a normal shutdown.
+Invalid options and failed starts give a nonzero status and
+a message on standard error, with two exceptions that rrdcached has too:
+an unknown option and an option without its argument exit 0.
+.Sh EXAMPLES
+Run in the foreground with a journal, confined to one directory:
+.Bd -literal -offset indent
+rrdcached -g -V LOG_NOTICE -B -b /srv/rrd -j /srv/rrd-journal \e
+    -m 0660 -s www-data -l unix:/run/rrd/rrdcached.sock
+.Ed
+.Pp
+Allow everything on a Unix socket, but only reading over TCP:
+.Bd -literal -offset indent
+rrdcached -g -B -b /srv/rrd -l unix:/run/rrd/rrdcached.sock \e
+    -P FETCH,FLUSH,INFO,FIRST,LAST,PING -l 10.0.0.5
+.Ed
+.Pp
+Start the packaged service and read its counters:
+.Bd -literal -offset indent
+systemctl enable --now rondi-rrdcached
+printf 'STATS\enQUIT\en' | socat - UNIX:/run/rondi/rrdcached.sock
+.Ed
+.Sh COMPATIBILITY
+Rondi differs from rrdcached 1.11.0 on purpose in these ways:
+.Bl -bullet
+.It
+Unix sockets have mode 0600 unless
+.Fl m
+or
+.Fl s
+is given.
+.It
+Running as root requires
+.Fl B
+and
+.Fl b .
+.It
+A socket that is in use is not taken over,
+and a listener that cannot be opened stops startup.
+.It
+With
+.Fl B ,
+symbolic links below the base directory are refused.
+Writes refuse them always.
+.It
+Memory for file names and pending updates is limited to about 256 MiB.
+From half of that on, files are written before
+.Fl w
+has passed.
+At the limit,
+.Cm UPDATE
+waits while files are written, and is refused if none can be.
+.It
+.Cm FETCH
+returns at most 10 million rows.
+.El
+.Pp
+Sockets passed by
+.Xr systemd 1
+socket activation are not supported, and
+.Fl o
+writes a different log format.
+.Sh SEE ALSO
+.Xr rondi 1 ,
+.Xr rondi-rrdtool 1
+.Pp
+.Lk https://github.com/kadupulhq/rondi/blob/main/docs/operations.md "Operations guide"

@@ -54,7 +54,7 @@ The same create, update and fetch run through RRDtool 1.11.0 returns the same ro
 
 The contract is the behavior of RRDtool 1.11.0: file bytes, values, and error text. Rondi checks this by running the same input through both implementations. The tested subset covers version 0001 to 0005 `.rrd` layouts on 64-bit little-endian targets, the GAUGE, COUNTER, DERIVE, ABSOLUTE, DCOUNTER, DDERIVE and COMPUTE source types, and AVERAGE, MIN, MAX, LAST and Holt-Winters archives, through create, update, fetch, info, dump, restore, tune and resize. `update` refuses Holt-Winters files whose archive links it does not model. The [compatibility matrix](https://github.com/kadupulhq/rondi/blob/main/docs/compatibility.md) lists what is tested and what is not, and the [defect register](https://github.com/kadupulhq/rondi/blob/main/docs/COMPATIBILITY_DEFECTS.md) lists known differences.
 
-Rondi is pre-alpha and not a drop-in replacement for librrd.
+Rondi is before 1.0 and not a drop-in replacement for librrd.
 
 ## Stability
 
