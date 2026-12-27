@@ -43,6 +43,8 @@ pub(crate) struct Journal {
     pub(crate) bytes: u64,
     /// Rotations since startup (`JournalRotate`).
     pub(crate) rotations: u64,
+    /// The current file could not be written.
+    failed: bool,
 }
 
 impl Journal {
@@ -72,6 +74,7 @@ impl Journal {
             block: 4096,
             bytes: 0,
             rotations: 0,
+            failed: false,
         };
         let replay = journal.existing()?;
         for name in &replay {
@@ -180,6 +183,7 @@ impl Journal {
         if let Some(file) = &mut self.current
             && let Err(error) = file.write_all(bytes)
         {
+            self.failed = true;
             log::report(
                 LogLevel::Err,
                 &format!(
@@ -207,19 +211,14 @@ impl Journal {
         self.generation
     }
 
-    /// Starts a new file and removes the files older than the previous
-    /// one, except those from generation `oldest` on.
-    // Compatibility: each -f interval starts a new journal and deletes the
-    // set before the previous one, so two generations remain (RCD-31,
-    // rrdcached_journal_shutdown_and_rotation_match_upstream).
-    // Provenance: rrdcached(1) and black-box compatibility test.
-    // Rondi policy: files from `oldest` on hold values not yet written, which
-    // a crash would lose with them (RCD-31).
-    pub(crate) fn rotate(&mut self, oldest: Option<u64>) {
+    /// Starts a new file. Returns whether there is one.
+    pub(crate) fn begin_next(&mut self) -> bool {
         self.close_current();
         self.generation += 1;
         self.rotations += 1;
-        if let Err(error) = self.begin_file() {
+        self.failed = false;
+        let started = self.begin_file();
+        if let Err(error) = &started {
             log::report(
                 LogLevel::Err,
                 &format!(
@@ -232,6 +231,21 @@ impl Journal {
                 error = %error,
                 "rrdcached_journal_rotate_failed"
             );
+        }
+        started.is_ok()
+    }
+
+    /// Writes out the buffer and removes the files older than the previous
+    /// one, except those from generation `oldest` on. Nothing is removed
+    /// when the new file could not be written.
+    // Compatibility: each -f interval starts a new journal and deletes the
+    // set before the previous one, so two generations remain (RCD-31,
+    // rrdcached_journal_shutdown_and_rotation_match_upstream).
+    // Provenance: rrdcached(1) and black-box compatibility test.
+    pub(crate) fn remove_old(&mut self, oldest: Option<u64>) {
+        let rest = std::mem::take(&mut self.buffer);
+        self.write(&rest);
+        if self.failed {
             return;
         }
         let previous = self.generation.saturating_sub(1);
@@ -311,6 +325,14 @@ pub(crate) fn each_line(reader: impl Read, mut each: impl FnMut(&[u8])) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Journal {
+        fn rotate(&mut self) {
+            if self.begin_next() {
+                self.remove_old(None);
+            }
+        }
+    }
     use std::os::unix::fs::PermissionsExt;
 
     fn lines(text: &[u8]) -> Vec<Vec<u8>> {
@@ -391,10 +413,10 @@ mod tests {
                 .count()
         };
         assert_eq!(count(), 2);
-        journal.rotate(None);
+        journal.rotate();
         assert_eq!(count(), 3);
         std::thread::sleep(std::time::Duration::from_millis(2));
-        journal.rotate(None);
+        journal.rotate();
         assert_eq!(count(), 2);
         assert_eq!(journal.rotations, 2);
         journal.finish(true);
@@ -442,7 +464,7 @@ mod tests {
         journal.start().unwrap();
         journal.append(b"update a.rrd 1:1");
         std::thread::sleep(std::time::Duration::from_millis(2));
-        journal.rotate(None);
+        journal.rotate();
         journal.append(b"update a.rrd 2:2");
         let count_journals = || {
             std::fs::read_dir(temp.path())
@@ -460,7 +482,7 @@ mod tests {
 
         // Revoke write permission so begin_file() fails during rotate().
         std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
-        journal.rotate(None);
+        journal.rotate();
         let recorded = journal.bytes;
         journal.append(b"update a.rrd 3:3");
         assert_eq!(journal.bytes, recorded);

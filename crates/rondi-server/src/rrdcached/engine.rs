@@ -109,6 +109,10 @@ impl Engine for ProtocolEngine {
             .flush_pass(i64::try_from(idle_seconds).unwrap_or(i64::MAX));
     }
 
+    fn close(&self) {
+        self.shared.close();
+    }
+
     fn pending(&self) -> Vec<PathBuf> {
         self.shared
             .pending_names()

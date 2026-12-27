@@ -297,7 +297,7 @@ impl Shared {
                     break state;
                 }
                 drop(state);
-                if self.make_room(&joined) {
+                if self.make_room() {
                     continue;
                 }
                 return Answer::failed(FULL);
@@ -307,7 +307,7 @@ impl Shared {
             };
             if !fits(&state, cache::entry_cost(&joined)) {
                 drop(state);
-                if self.make_room(&joined) {
+                if self.make_room() {
                     continue;
                 }
                 return Answer::failed(FULL);
@@ -315,6 +315,10 @@ impl Shared {
             state.insert(&joined, time, now());
             break state;
         };
+        // A request can outlast the time connections get to finish.
+        if source == Source::Client && state.closed {
+            return Answer::failed("Daemon is shutting down");
+        }
         let now = now();
         let (count, refused) = state.add_values(&joined, values.iter().map(Vec::as_slice), now);
         if source == Source::Client {
@@ -342,26 +346,39 @@ impl Shared {
         }
     }
 
-    /// Writes one waiting file, or the file `joined` when none is queued.
-    /// Returns whether there was one to write.
-    fn make_room(&self, joined: &[u8]) -> bool {
-        loop {
-            let queued = self.next_queued();
-            let last = queued.is_none();
-            let name = queued.unwrap_or_else(|| joined.to_vec());
-            let writable = self
-                .state()
-                .entries
-                .get(&name)
-                .is_some_and(|entry| !entry.values.is_empty() && !entry.suspended);
-            if writable {
-                self.write_entry(&name);
+    /// Writes one waiting file, or waits for a write in progress. Returns
+    /// false when neither is possible, so that no memory can be freed.
+    fn make_room(&self) -> bool {
+        while let Some(name) = self.next_queued() {
+            if self.write_entry(&name) == Written::Done {
                 return true;
             }
-            if last {
-                return false;
-            }
         }
+        // Some files wait without being queued, for example after RESUME.
+        let state = self.state();
+        let waiting = state
+            .entries
+            .iter()
+            .find(|(_, entry)| !entry.values.is_empty() && !entry.suspended && !entry.writing);
+        if let Some(name) = waiting.map(|(name, _)| name.clone()) {
+            drop(state);
+            self.write_entry(&name);
+            return true;
+        }
+        if state.entries.values().any(|entry| entry.writing) {
+            drop(
+                self.written
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            return true;
+        }
+        false
+    }
+
+    /// Refuses updates from now on: the final write is about to start.
+    pub(crate) fn close(&self) {
+        self.state().closed = true;
     }
 
     /// The last update time of a file about to get a cache entry.
@@ -658,6 +675,9 @@ impl Shared {
         // Rondi policy: values that arrived during the write are journaled
         // now, so that a replay does not drop them with the written ones.
         state.finish_write(name, &line, now());
+        if state.is_crowded(self.settings.max_pending_bytes) && state.enqueue(name) {
+            self.queued.notify_one();
+        }
         drop(state);
         self.written.notify_all();
         Written::Done
@@ -1272,8 +1292,13 @@ mod tests {
             for start in (3..900).step_by(100) {
                 update(start..=start + 99);
             }
+            let held = shared.state().held;
             shared.apply(name, &written);
             shared.state().finish_write(name, b"wrote a.rrd", now());
+            let state = shared.state();
+            assert!(held > state.held, "waiting journal lines count as memory");
+            assert_eq!(state.held, state.unwritten + cache::entry_cost(name));
+            drop(state);
             update(903..=903);
             shared.finish(false);
             drop(shared);
@@ -1296,10 +1321,10 @@ mod tests {
         }
     }
 
-    // Rondi policy (RCD-31): rotation keeps the journal files that hold
-    // values not yet written, however long the disk takes.
+    // Rondi policy (RCD-31): rotation keeps the values not yet written,
+    // however long that takes, in no more than two journal files.
     #[test]
-    fn rotation_keeps_journals_of_unwritten_values() {
+    fn rotation_keeps_unwritten_values() {
         let temp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(temp.path()).unwrap();
         let (base, journal) = (root.join("b"), root.join("j"));
@@ -1318,10 +1343,27 @@ mod tests {
         let count = || std::fs::read_dir(&journal).unwrap().count();
         let shared = open(&base, &journal);
         shared.execute(Command::Update, b"UPDATE a.rrd 1000000001:1");
+        shared.flush_pass(3600);
+        shared.execute(Command::Update, b"UPDATE a.rrd 1000000002:2");
+        // Copied once at the second pass here, and again two passes later.
         for _ in 0..4 {
             shared.flush_pass(3600);
+            assert_eq!(count(), 2);
+            let copy = root.join("copy");
+            std::fs::create_dir(&copy).unwrap();
+            std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o700)).unwrap();
+            for file in std::fs::read_dir(&journal).unwrap() {
+                let file = file.unwrap();
+                std::fs::copy(file.path(), copy.join(file.file_name())).unwrap();
+            }
+            let crashed = open(&base, &copy);
+            assert_eq!(
+                pending(&crashed).into_values().collect::<Vec<_>>(),
+                [["1000000001:1", "1000000002:2"]]
+            );
+            drop(crashed);
+            std::fs::remove_dir_all(&copy).unwrap();
         }
-        shared.execute(Command::Update, b"UPDATE a.rrd 1000000002:2");
         shared.finish(false);
         drop(shared);
         let shared = open(&base, &journal);
@@ -1336,6 +1378,47 @@ mod tests {
             shared.flush_pass(3600);
         }
         assert_eq!(count(), 2, "written values need no old journals");
+        shared.finish(false);
+    }
+
+    // Rondi policy (RCD-60): files that wait without being queued, here
+    // after RESUMEALL, are written to make room too.
+    #[test]
+    fn resumed_files_make_room() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let (base, journal) = (root.join("b"), root.join("j"));
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&journal).unwrap();
+        std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+        for name in ["a.rrd", "b.rrd"] {
+            rondi::create_rrd_file(
+                base.join(name),
+                1_000_000_000,
+                1,
+                &["DS:x:GAUGE:600:U:U".to_owned()],
+                &["RRA:AVERAGE:0.5:1:10".to_owned()],
+                false,
+            )
+            .unwrap();
+        }
+        let entry = cache::entry_cost(base.join("a.rrd").as_os_str().as_bytes());
+        let bound = 2 * entry + 3 * cache::value_cost(b"1000000001:1");
+        let shared = open_bounded(&base, &journal, bound);
+        let update = |request: &[u8]| reply(shared.execute(Command::Update, request));
+        let full = [b"-1 ", FULL.as_bytes()].concat();
+        update(b"UPDATE a.rrd 1000000001:1");
+        shared.execute(Command::SuspendAll, b"SUSPENDALL");
+        assert!(update(b"UPDATE a.rrd 1000000002:1 1000000003:1").starts_with(b"0 "));
+        assert_eq!(update(b"UPDATE b.rrd 1000000001:1"), full);
+        shared.execute(Command::ResumeAll, b"RESUMEALL");
+        assert_eq!(shared.next_queued(), None);
+        assert!(update(b"UPDATE b.rrd 1000000001:1").starts_with(b"0 "));
+        shared.close();
+        assert_eq!(
+            update(b"UPDATE b.rrd 1000000002:1"),
+            b"-1 Daemon is shutting down"
+        );
         shared.finish(false);
     }
 

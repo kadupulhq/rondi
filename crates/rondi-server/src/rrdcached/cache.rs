@@ -4,6 +4,7 @@
 
 use super::depth::Depth;
 use super::journal::Journal;
+use super::protocol;
 use std::collections::{HashMap, VecDeque};
 
 /// Estimated memory of one queued value beyond its text.
@@ -11,6 +12,9 @@ const VALUE_OVERHEAD: usize = 48;
 
 /// Estimated memory of one entry beyond its name.
 const ENTRY_OVERHEAD: usize = 160;
+
+/// Length above which values copied to a new journal start another line.
+const COPIED_LINE: usize = 4096;
 
 /// The counters of `STATS` that are not derived from the cache.
 #[derive(Debug, Default)]
@@ -56,6 +60,8 @@ pub(crate) struct State {
     /// The part of `held` that writing the values frees.
     pub(crate) unwritten: usize,
     pub(crate) journal: Option<Journal>,
+    /// The final write has begun; later updates would be lost.
+    pub(crate) closed: bool,
     /// `-z`, in seconds.
     jitter: i64,
     seed: u64,
@@ -69,6 +75,11 @@ pub(crate) fn value_cost(value: &[u8]) -> usize {
 /// The cost of an entry in the memory estimate.
 pub(crate) fn entry_cost(name: &[u8]) -> usize {
     name.len() + ENTRY_OVERHEAD
+}
+
+/// The cost of a journal line that waits for a write to end.
+fn deferred_cost(line: &[u8]) -> usize {
+    line.len() + std::mem::size_of::<Vec<u8>>()
 }
 
 /// Why a value was not queued.
@@ -190,6 +201,8 @@ impl State {
         self.queue.retain(|queued| queued != name);
         self.held = self.held.saturating_sub(entry_cost(name));
         self.release(&entry.values);
+        let deferred = entry.deferred.iter().map(|line| deferred_cost(line));
+        self.held = self.held.saturating_sub(deferred.sum());
         Some(entry)
     }
 
@@ -357,6 +370,7 @@ impl State {
             // and nothing would bound the memory such lines take here.
             Some(entry) if entry.writing => {
                 if accepted > 0 {
+                    self.held += deferred_cost(&line);
                     entry.deferred.push(line);
                 }
             }
@@ -375,6 +389,7 @@ impl State {
         entry.touched = now;
         entry.generation = generation;
         for line in std::mem::take(&mut entry.deferred) {
+            self.held = self.held.saturating_sub(deferred_cost(&line));
             self.journal(&line);
         }
     }
@@ -383,18 +398,48 @@ impl State {
         self.journal.as_ref().map_or(0, Journal::generation)
     }
 
-    /// Starts a new journal file and removes the files that hold only
-    /// written values.
+    /// Starts a new journal file and removes the files before the previous
+    /// one.
+    // Rondi policy (RCD-31): values that only those files hold are copied to
+    // the new one first, so a crash does not lose them, and a file that is
+    // never written, such as a suspended one, cannot keep every journal.
     pub(crate) fn rotate_journal(&mut self) {
-        let oldest = self
-            .entries
-            .values()
-            .filter(|entry| entry.writing || !entry.values.is_empty())
-            .map(|entry| entry.generation)
-            .min();
-        if let Some(journal) = &mut self.journal {
-            journal.rotate(oldest);
+        let Some(journal) = &mut self.journal else {
+            return;
+        };
+        if !journal.begin_next() {
+            return;
         }
+        let generation = journal.generation();
+        let mut oldest = None;
+        for (name, entry) in &mut self.entries {
+            if entry.generation + 1 >= generation {
+                continue;
+            }
+            if entry.writing {
+                oldest =
+                    Some(oldest.map_or(entry.generation, |old: u64| old.min(entry.generation)));
+            } else if !entry.values.is_empty() {
+                // `forget` makes a replay drop what the older files said, so
+                // that the copies are not refused as repeated.
+                let name = protocol::escape(name);
+                journal.append(&[b"forget ", name.as_slice()].concat());
+                let start = [b"update ", name.as_slice()].concat();
+                let mut line = start.clone();
+                for value in &entry.values {
+                    let value = protocol::escape(value);
+                    if line.len() > start.len() && line.len() + value.len() >= COPIED_LINE {
+                        journal.append(&line);
+                        line.clone_from(&start);
+                    }
+                    line.push(b' ');
+                    line.extend_from_slice(&value);
+                }
+                journal.append(&line);
+                entry.generation = generation;
+            }
+        }
+        journal.remove_old(oldest);
     }
 
     /// Closes the journal, removing its files when every value is

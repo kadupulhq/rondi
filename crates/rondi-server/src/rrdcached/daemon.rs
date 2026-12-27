@@ -50,6 +50,9 @@ pub(crate) trait Engine: Send + Sync + 'static {
     /// `idle_seconds`, start a new journal file. Blocks.
     fn flush_pass(&self, idle_seconds: u64);
 
+    /// Refuses updates from now on: the final write is about to start.
+    fn close(&self);
+
     /// Entries holding pending values.
     fn pending(&self) -> Vec<PathBuf>;
 
@@ -161,6 +164,7 @@ impl<E: Engine> Daemon<E> {
         let written = shutdown.writes_pending(engine.flushes_at_shutdown());
         let finisher = Arc::clone(&engine);
         let finished = tokio::task::spawn_blocking(move || {
+            finisher.close();
             if written {
                 for path in finisher.pending() {
                     finisher.write(&path);
@@ -440,6 +444,8 @@ mod tests {
                 }
             }
         }
+
+        fn close(&self) {}
 
         fn next_queued(&self) -> Option<PathBuf> {
             self.state.lock().unwrap().queue.pop_front()

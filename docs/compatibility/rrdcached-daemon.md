@@ -374,9 +374,11 @@ journal file is started (`journal-007`). A file named exactly
 Each `-f` pass starts a new file and removes the files older than the
 previous one, so two generations remain; files replayed at startup belong
 to the first generation (`rrdcached_journal_shutdown_and_rotation_match_upstream`).
-*Rondi policy*: a journal file that holds values not yet written, and every
-file after it, stays until they are, however many passes that takes; a
-suspended file with waiting values keeps its journal files.
+*Rondi policy*: values that are still not written when their journal file is
+due for removal are first copied to the new file, as a `forget` line and
+`update` lines, so a slow disk or a suspended file loses nothing in a
+crash; the reference removes the file and the values with it. When the new
+file cannot be written, no file is removed.
 
 **RCD-32** (black-box; must). Replay reads each LF-terminated line as a
 request: `update` (any case) queues values as an `UPDATE` would, with a
@@ -453,7 +455,8 @@ the speed of the disk. It is refused, before it is journaled or
 acknowledged, only when nothing can be written: the cap is taken by file
 names (about a million files) or by suspended files. A journal replay is never refused: past half the
 cap it writes each file as it goes, so a daemon that stopped with a full
-cache starts again. The reference has no cap.
+cache starts again; values that a later `forget` line would drop may be
+written by then. The reference has no cap.
 
 ## Platform notes
 
