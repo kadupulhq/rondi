@@ -244,6 +244,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return rrdproxy_mode(&lossy_args(1));
     }
     let (args, locale) = parse_native_args();
+    if let Err(error) = run_native(args, locale) {
+        eprintln!("error: {error}");
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// Runs a `rondi` command under its own name.
+fn run_native(args: Args, locale: rondi::Locale) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(socket) = args.socket {
         return run_async(server_mode(socket, args.command, locale));
     }
@@ -4557,7 +4566,10 @@ fn parse_value(value: &str) -> Result<Option<f64>, Box<dyn std::error::Error>> {
     if value.eq_ignore_ascii_case("U") || value.eq_ignore_ascii_case("UNKNOWN") {
         return Ok(None);
     }
-    Ok(Some(value.parse()?))
+    let number = value
+        .parse()
+        .map_err(|error| format!("invalid value '{value}': {error}"))?;
+    Ok(Some(number))
 }
 
 fn parse_rrd_resolution(value: &str) -> Result<u64, Box<dyn std::error::Error>> {
@@ -4613,7 +4625,9 @@ async fn server_mode(
         Command::Health => ("GET", "/v1/health".to_string(), serde_json::Value::Null),
         Command::Server { .. } => return Err(cat.native_err_server_client_request.into()),
     };
-    let stream = UnixStream::connect(socket).await?;
+    let stream = UnixStream::connect(&socket)
+        .await
+        .map_err(|error| format!("cannot connect to {}: {error}", socket.display()))?;
     let encoded = if body.is_null() {
         Vec::new()
     } else {
