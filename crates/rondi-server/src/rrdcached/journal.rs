@@ -49,6 +49,10 @@ pub(crate) struct Journal {
     pub(crate) rotations: u64,
 }
 
+fn copy_name() -> CString {
+    CString::new(COPY).expect("no NUL")
+}
+
 /// The time in a journal file's name. Names with another number of digits
 /// do not sort by time and give none.
 fn named_time(name: &CString) -> Option<Duration> {
@@ -92,7 +96,7 @@ impl Journal {
             rotations: 0,
         };
         // Left by a daemon that stopped while it copied.
-        journal.remove(&CString::new(COPY).expect("no NUL"));
+        journal.remove(&copy_name());
         let replay = journal.existing()?;
         for name in &replay {
             journal.files.push((name.clone(), 0));
@@ -232,60 +236,27 @@ impl Journal {
         self.generation
     }
 
-    /// Writes `lines` to a journal file that a replay reads after the files
-    /// older than the current one and before the current one. An entry's
-    /// values there are complete up to now, so the current file only repeats
-    /// them. The file gets its name once it is complete, so a replay sees all
-    /// of the lines or none. Returns whether that succeeded.
-    pub(crate) fn copy(&mut self, lines: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> bool {
-        self.close_current();
-        let copy = CString::new(COPY).expect("no NUL");
+    /// Starts a copy of waiting values, which `finish_copy` names.
+    pub(crate) fn start_copy(&self) -> io::Result<File> {
+        let copy = copy_name();
         self.remove(&copy);
-        let written = open_at(
+        open_at(
             &self.directory,
             &copy,
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
             Mode::from_raw_mode(0o600),
         )
-        .and_then(|file| {
-            let mut file = io::BufWriter::with_capacity(1 << 16, file);
-            lines(&mut file)?;
-            let file = file.into_inner().map_err(io::IntoInnerError::into_error)?;
-            // The older files, which may be on disk by now, are removed for
-            // this one.
-            file.sync_data()
-        })
-        .and_then(|()| self.name_copy(&copy));
-        match written {
-            Ok(name) => {
-                self.files.push((name, self.generation));
-                true
-            }
-            Err(error) => {
-                self.remove(&copy);
-                log::report(
-                    LogLevel::Err,
-                    &format!(
-                        "cannot copy waiting updates to a new journal file in {}: {error}; \
-                         older files are kept",
-                        self.path.display()
-                    ),
-                );
-                tracing::error!(
-                    journal = %self.path.display(),
-                    error = %error,
-                    "rrdcached_journal_copy_failed"
-                );
-                false
-            }
-        }
     }
 
-    fn name_copy(&self, copy: &CString) -> io::Result<CString> {
+    /// Names a complete copy, so that a replay reads it after the files older
+    /// than generation `closed` and before that generation. The values an
+    /// entry had when `closed` ended are all there or written, so that file
+    /// only repeats them. Until the copy has its name a replay ignores it.
+    pub(crate) fn finish_copy(&mut self, closed: u64) -> io::Result<()> {
         let (old, kept): (Vec<_>, Vec<_>) = self
             .files
             .iter()
-            .partition(|(_, generation)| *generation < self.generation);
+            .partition(|(_, generation)| *generation < closed);
         let last = old.iter().map(|(name, _)| name).max();
         let mut name = last
             .map_or(&b"rrd.journal.0"[..], |name| name.as_bytes())
@@ -293,11 +264,30 @@ impl Journal {
         name.extend_from_slice(b".copy");
         let name = CString::new(name).expect("no NUL");
         if kept.iter().any(|(kept, _)| *kept <= name) {
-            // The clock went back between the files.
+            // Files named by something else are in the directory.
             return Err(io::Error::other("journal files are not in order"));
         }
-        rustix::fs::renameat(&self.directory, copy, &self.directory, &name)?;
-        Ok(name)
+        rustix::fs::renameat(&self.directory, copy_name(), &self.directory, &name)?;
+        self.files.push((name, closed));
+        Ok(())
+    }
+
+    /// Reports a copy that failed and removes what there is of it.
+    pub(crate) fn abandon_copy(&self, error: &io::Error) {
+        self.remove(&copy_name());
+        log::report(
+            LogLevel::Err,
+            &format!(
+                "cannot copy waiting updates to a new journal file in {}: {error}; older files \
+                 are kept",
+                self.path.display()
+            ),
+        );
+        tracing::error!(
+            journal = %self.path.display(),
+            error = %error,
+            "rrdcached_journal_copy_failed"
+        );
     }
 
     /// Starts a new file. Returns whether there is one.

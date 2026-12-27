@@ -385,7 +385,8 @@ added, so that a replay reads it before the files that stay and refuses what
 they repeat. When that fails, the old files stay and the next pass tries
 again.
 A new file is named one microsecond after the newest one when the clock went
-back, so that name order stays the order of writing.
+back, so that name order stays the order of writing for files the daemon
+named. Requests are answered while the copy is written.
 
 **RCD-32** (black-box; must). Replay reads each LF-terminated line as a
 request: `update` (any case) queues values as an `UPDATE` would, with a
