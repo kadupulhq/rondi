@@ -110,7 +110,7 @@ class Soak:
         self.daemon = subprocess.Popen(
             [self.options.daemon, "-g", "-B", "-b", self.base, "-j", self.journal,
              "-l", f"unix:{self.socket}", "-p", self.socket + ".pid",
-             "-w", "5", "-z", "3", "-f", "15", "-V", "LOG_NOTICE"],
+             "-w", str(self.options.write_after), "-z", "3", "-f", "15", "-V", "LOG_NOTICE"],
             env=self.environment, stdout=self.log, stderr=self.log,
         )
         while True:
@@ -291,6 +291,8 @@ def main():
     parser.add_argument("--files", type=int, default=2000)
     parser.add_argument("--clients", type=int, default=8)
     parser.add_argument("--cycle", type=float, default=15, help="longest time between stops")
+    parser.add_argument("--write-after", type=int, default=5,
+                        help="the daemon's -w; a long one, such as 3600, fills Rondi's memory limit")
     parser.add_argument("--no-kill", action="store_true", help="only stop with SIGTERM")
     parser.add_argument("--seed", type=int, default=1)
     options = parser.parse_args()

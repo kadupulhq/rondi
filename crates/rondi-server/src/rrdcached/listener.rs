@@ -710,6 +710,12 @@ fn bind_tcp(address: &libc::addrinfo, text: &str) -> Result<std::net::TcpListene
 mod tests {
     use super::super::config::SocketAccess;
     use super::*;
+
+    fn no_child() -> std::sync::RwLockReadGuard<'static, ()> {
+        super::super::detach::spawning()
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+    }
     use std::os::unix::fs::PermissionsExt;
 
     // Tests run on many threads, so they never narrow the umask.
@@ -759,6 +765,7 @@ mod tests {
 
     #[test]
     fn unix_socket_is_published_with_its_mode_and_removed_on_drop() {
+        let _no_child = no_child();
         let (_dir, root) = private_dir();
         let path = root.join("missing/s.sock");
         let mut notes = Vec::new();
@@ -790,6 +797,7 @@ mod tests {
 
     #[test]
     fn an_overlong_path_is_served_at_its_cut() {
+        let _no_child = no_child();
         use std::os::unix::ffi::OsStrExt;
         let (_dir, root) = private_dir();
         let capacity = socket_path_capacity();
@@ -813,6 +821,7 @@ mod tests {
 
     #[test]
     fn a_cut_that_names_a_directory_fails_with_the_whole_path() {
+        let _no_child = no_child();
         let (_dir, root) = private_dir();
         let capacity = socket_path_capacity();
         // The cut ends with the slash after a directory that is created.
@@ -834,6 +843,7 @@ mod tests {
 
     #[test]
     fn live_sockets_and_other_files_are_not_replaced() {
+        let _no_child = no_child();
         let (_dir, root) = private_dir();
         let path = root.join("s.sock");
         let live = UnixListener::bind(&path).unwrap();
@@ -877,6 +887,7 @@ mod tests {
 
     #[test]
     fn shared_socket_directories_are_refused_unless_sticky() {
+        let _no_child = no_child();
         let (_dir, root) = private_dir();
         for (mode, accepted) in [
             (0o777, false),
@@ -907,6 +918,7 @@ mod tests {
 
     #[test]
     fn a_failing_listener_removes_the_sockets_already_published() {
+        let _no_child = no_child();
         let (_dir, root) = private_dir();
         let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = busy.local_addr().unwrap().to_string();
@@ -930,6 +942,7 @@ mod tests {
 
     #[test]
     fn network_listener_binds_loopback_and_reports_lookup_failures() {
+        let _no_child = no_child();
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = probe.local_addr().unwrap().port();
         drop(probe);
@@ -944,6 +957,7 @@ mod tests {
 
     #[test]
     fn an_address_resolved_twice_is_reported_and_skipped() {
+        let _no_child = no_child();
         let resolve = |port: u16| {
             let service = CString::new(port.to_string()).unwrap();
             AddressList::resolve(Some(c"127.0.0.1"), &service).unwrap()
@@ -987,6 +1001,7 @@ mod tests {
     /// must be the one that was bound.
     #[test]
     fn swapping_the_staged_socket_never_touches_its_target() {
+        let _no_child = no_child();
         use std::sync::atomic::{AtomicBool, Ordering};
         let (_dir, root) = private_dir();
         let victim = root.join("victim");
@@ -1028,6 +1043,7 @@ mod tests {
 
     #[test]
     fn empty_unix_path_fails_like_bind() {
+        let _no_child = no_child();
         let reason = open_unix(Path::new(""), 0o600, None, false).unwrap_err();
         assert_eq!(reason, "bind() failed: No such file or directory.");
     }

@@ -383,9 +383,9 @@ The copy is written as `rondi.journal.copy`, which a replay ignores. When it
 is complete it gets the name of the newest file to be removed with `.copy`
 added, so that a replay reads it before the files that stay and refuses what
 they repeat. When that fails, the old files stay and the next pass tries
-again. Replay order is name order, so after the clock went back between two
-files, copying waits until it has caught up, and a crash before then can lose
-values of the older files.
+again.
+A new file is named one microsecond after the newest one when the clock went
+back, so that name order stays the order of writing.
 
 **RCD-32** (black-box; must). Replay reads each LF-terminated line as a
 request: `update` (any case) queues values as an `UPDATE` would, with a

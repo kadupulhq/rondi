@@ -519,7 +519,9 @@ impl Writes {
 
     /// Stores the held writes: the rows in order, then the header. A process
     /// killed in between leaves a file that says the update did not happen,
-    /// so repeating it, as a journal replay does, stores the same rows again.
+    /// so repeating it, as a journal replay does, stores its rows. They are
+    /// the same rows except in Holt-Winters seasonal archives, whose stored
+    /// rows feed the next ones and are then adapted twice.
     /// The other order leaves a file that refuses the repeat and lacks the
     /// rows.
     /// Ranges that continue the previous range of their archive in ring

@@ -17,6 +17,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const PREFIX: &[u8] = b"rrd.journal";
 
@@ -46,6 +47,20 @@ pub(crate) struct Journal {
     pub(crate) bytes: u64,
     /// Rotations since startup (`JournalRotate`).
     pub(crate) rotations: u64,
+}
+
+/// The time in a journal file's name. Names with another number of digits
+/// do not sort by time and give none.
+fn named_time(name: &CString) -> Option<Duration> {
+    let text = name.to_str().ok()?.strip_prefix("rrd.journal.")?;
+    let (seconds, rest) = text.split_once('.')?;
+    let micros = rest.split('.').next()?;
+    if seconds.len() != 10 || micros.len() != 6 {
+        return None;
+    }
+    let seconds = Duration::from_secs(seconds.parse().ok()?);
+    let time = seconds + Duration::from_micros(micros.parse().ok()?);
+    (time.as_secs() < 9_999_999_999).then_some(time)
 }
 
 impl Journal {
@@ -133,16 +148,21 @@ impl Journal {
         self.begin_file()
     }
 
+    // Rondi policy (RCD-31): a replay reads the files in name order, so a
+    // new file is named later than every other one even when the clock went
+    // back.
     fn begin_file(&mut self) -> io::Result<()> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default();
-        let mut micros = now.subsec_micros();
+        let tick = Duration::from_micros(1);
+        let newest = self.files.iter().filter_map(|(name, _)| named_time(name));
+        let mut time = newest.max().map_or(now, |newest| now.max(newest + tick));
         for _ in 0..1000 {
             let name = CString::new(format!(
                 "rrd.journal.{}.{:06}",
-                now.as_secs(),
-                micros % 1_000_000
+                time.as_secs(),
+                time.subsec_micros()
             ))
             .expect("no NUL");
             match open_at(
@@ -160,7 +180,7 @@ impl Journal {
                     self.current = Some(file);
                     return Ok(());
                 }
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => micros += 1,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => time += tick,
                 Err(error) => return Err(error),
             }
         }
@@ -404,6 +424,29 @@ mod tests {
         })
         .unwrap();
         found
+    }
+
+    // Rondi policy (RCD-31): files from a clock that ran ahead still sort
+    // before the ones started after it was corrected.
+    #[test]
+    fn new_files_sort_last_when_the_clock_went_back() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["rrd.journal.0001", "rrd.journal.5000000000.999999"] {
+            std::fs::write(temp.path().join(name), b"").unwrap();
+        }
+        let (mut journal, _) = Journal::open(temp.path()).unwrap();
+        journal.start().unwrap();
+        journal.rotate();
+        let names = journal.files.iter().map(|(name, _)| name.to_str().unwrap());
+        assert_eq!(
+            names.collect::<Vec<_>>(),
+            [
+                "rrd.journal.0001",
+                "rrd.journal.5000000000.999999",
+                "rrd.journal.5000000001.000000",
+                "rrd.journal.5000000001.000001",
+            ]
+        );
     }
 
     #[test]
