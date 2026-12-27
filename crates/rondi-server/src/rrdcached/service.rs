@@ -773,11 +773,11 @@ impl Shared {
                     .sync_data()
             };
             let written: std::io::Result<()> = copy();
-            if let Some(journal) = &mut self.state().journal
-                && let Err(error) = written.and_then(|()| journal.finish_copy(closed))
-            {
-                journal.abandon_copy(&error);
+            if let Err(error) = written {
                 copied.clear();
+                if let Some(journal) = &self.state().journal {
+                    journal.abandon_copy(&error);
+                }
             }
         }
         self.state().finish_rotation(closed, &copied);
@@ -807,7 +807,7 @@ impl Shared {
     /// replayed.
     pub(crate) fn replay(&self, files: &[std::ffi::CString]) -> Result<bool, String> {
         let mut replayed = false;
-        for name in files {
+        for name in journal::to_replay(files) {
             let opened = {
                 let state = self.state();
                 let Some(journal) = state.journal.as_ref() else {
@@ -1512,8 +1512,23 @@ mod tests {
             let mut both = before.clone();
             both.extend(after.clone());
             check(&both, last, &format!("before removal in pass {pass}"));
+            // A kill between two removals leaves any part of the old files.
+            let old = before
+                .keys()
+                .filter(|name| !after.contains_key(*name))
+                .collect::<Vec<_>>();
+            for kept in 0..1_u32 << old.len() {
+                let mut some = both.clone();
+                some.retain(|name, _| {
+                    old.iter()
+                        .position(|old| *old == name)
+                        .is_none_or(|at| kept & (1 << at) != 0)
+                });
+                check(&some, last, &format!("removal {kept:b} in pass {pass}"));
+            }
             both.retain(|name, _| {
-                before.contains_key(name) || !name.as_bytes().ends_with(b".copy")
+                let name_is_new = !before.contains_key(name);
+                !(name_is_new && name.as_bytes().ends_with(b".full"))
             });
             both.insert("rondi.journal.copy".into(), b"update a".to_vec());
             check(&both, last, &format!("before the copy in pass {pass}"));
@@ -1523,6 +1538,50 @@ mod tests {
         }
         shared.finish(true);
         assert_eq!(files().len(), 0);
+    }
+
+    // Rondi policy (RCD-31): when a file being written keeps an old journal,
+    // the ones before it stay too: without them the replay of another file
+    // would start in the middle.
+    #[test]
+    fn a_write_in_progress_keeps_every_old_journal() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let (base, journal) = (root.join("b"), root.join("j"));
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&journal).unwrap();
+        std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+        for name in ["a.rrd", "b.rrd"] {
+            rondi::create_rrd_file(
+                base.join(name),
+                1_000_000_000,
+                1,
+                &["DS:x:GAUGE:600:U:U".to_owned()],
+                &["RRA:AVERAGE:0.5:1:10".to_owned()],
+                false,
+            )
+            .unwrap();
+        }
+        let blocker = journal.join("rondi.journal.copy");
+        let shared = open(&base, &journal);
+        std::fs::create_dir(&blocker).unwrap();
+        shared.execute(Command::Update, b"UPDATE a.rrd 1000000001:1");
+        shared.flush_pass(3600);
+        shared.execute(Command::Update, b"UPDATE a.rrd 1000000002:2");
+        shared.execute(Command::Update, b"UPDATE b.rrd 1000000001:1");
+        shared.flush_pass(3600);
+        std::fs::remove_dir(&blocker).unwrap();
+        let written = base.join("b.rrd");
+        let written = written.as_os_str().as_bytes();
+        shared.state().take_values(written);
+        shared.flush_pass(3600);
+        shared.finish(false);
+        drop(shared);
+        let replayed = open(&base, &journal);
+        assert_eq!(
+            pending(&replayed).into_values().collect::<Vec<_>>(),
+            [vec!["1000000001:1", "1000000002:2"], vec!["1000000001:1"]]
+        );
     }
 
     // Rondi policy (RCD-31): requests and writes go on during a rotation.

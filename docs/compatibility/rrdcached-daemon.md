@@ -375,18 +375,21 @@ Each `-f` pass starts a new file and removes the files older than the
 previous one, so two generations remain, with Rondi's copy below next to
 them; files replayed at startup belong
 to the first generation (`rrdcached_journal_shutdown_and_rotation_match_upstream`).
-*Rondi policy*: values that are still not written when their journal file is
-due for removal are first copied to a journal file of their own, one
+*Rondi policy*: values that are still not written when their journal file
+is due for removal are first copied to a journal file of their own, one
 `update` line for each value, so a slow disk or a suspended file loses
-nothing in a crash but the lines still in memory (RCD-30); the reference removes the file and the values with it.
-The copy is written as `rondi.journal.copy`, which a replay ignores. When it
-is complete it gets the name of the newest file to be removed with `.copy`
-added, so that a replay reads it before the files that stay and refuses what
-they repeat. When that fails, the old files stay and the next pass tries
-again.
-A new file is named one microsecond after the newest one when the clock went
-back, so that name order stays the order of writing for files the daemon
-named. Requests are answered while the copy is written.
+nothing in a crash but the lines still in memory (RCD-30); the reference
+removes the file and the values with it. The copy is written as
+`rondi.journal.copy`, which a replay ignores. When it is complete it gets
+the name of the newest file to be removed with `.full` added, so that a
+replay ignores the older files, reads it before the files that stay and
+refuses what they repeat. While a file that is being written still needs an
+older journal, all of them stay and the copy's name ends in `.copy`: a
+replay then reads the older files too. When that fails, the old files stay
+and the next pass tries again. A new file is named one microsecond after
+the newest one when the clock went back, so that name order stays the order
+of writing for files the daemon named. Requests are answered while the copy
+is written.
 
 **RCD-32** (black-box; must). Replay reads each LF-terminated line as a
 request: `update` (any case) queues values as an `UPDATE` would, with a

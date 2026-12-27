@@ -5,7 +5,7 @@
 use super::depth::Depth;
 use super::journal::Journal;
 use super::protocol;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Estimated memory of one queued value beyond its text.
 const VALUE_OVERHEAD: usize = 48;
@@ -420,23 +420,44 @@ impl State {
             .then(|| copy_lines(name, &entry.values))
     }
 
-    /// Ends a rotation: the values of the entries `copied` are in a journal
-    /// file of generation `closed` now, and older files that no entry needs
-    /// are removed.
+    /// Ends a rotation. `copied` are the entries whose values are in the
+    /// copy, if one was written. It gets its name, and older files that no
+    /// entry needs are removed.
+    ///
+    /// A copy repeats values of several older files, and a replay refuses a
+    /// value older than one it has. So next to a copy the older files go all
+    /// together or, when a file being written still needs one, not at all.
     pub(crate) fn finish_rotation(&mut self, closed: u64, copied: &[Vec<u8>]) {
+        let Some(journal) = &mut self.journal else {
+            return;
+        };
+        let names = copied.iter().collect::<HashSet<_>>();
+        let oldest = |without: &HashSet<&Vec<u8>>| {
+            self.entries
+                .iter()
+                .filter(|(name, entry)| {
+                    (entry.writing || !entry.values.is_empty()) && !without.contains(name)
+                })
+                .map(|(_, entry)| entry.generation)
+                .min()
+        };
+        if copied.is_empty() {
+            journal.remove_old(oldest(&names));
+            return;
+        }
+        let supersedes = oldest(&names).is_none_or(|oldest| oldest >= closed);
+        if let Err(error) = journal.finish_copy(closed, supersedes) {
+            journal.abandon_copy(&error);
+            journal.remove_old(oldest(&HashSet::new()));
+            return;
+        }
         for name in copied {
             if let Some(entry) = self.entries.get_mut(name) {
                 entry.generation = entry.generation.max(closed);
             }
         }
-        let oldest = self
-            .entries
-            .values()
-            .filter(|entry| entry.writing || !entry.values.is_empty())
-            .map(|entry| entry.generation)
-            .min();
-        if let Some(journal) = &mut self.journal {
-            journal.remove_old(oldest);
+        if supersedes {
+            journal.remove_old(None);
         }
     }
 

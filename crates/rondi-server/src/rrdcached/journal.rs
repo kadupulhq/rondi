@@ -49,6 +49,19 @@ pub(crate) struct Journal {
     pub(crate) rotations: u64,
 }
 
+/// The end of the name of a copy that holds everything still needed from the
+/// files before it.
+const SUPERSEDES: &[u8] = b".full";
+
+/// The files to replay: those from the last copy that supersedes the older
+/// ones on.
+pub(crate) fn to_replay(files: &[CString]) -> &[CString] {
+    let last = files
+        .iter()
+        .rposition(|name| name.as_bytes().ends_with(SUPERSEDES));
+    &files[last.unwrap_or(0)..]
+}
+
 fn copy_name() -> CString {
     CString::new(COPY).expect("no NUL")
 }
@@ -252,7 +265,9 @@ impl Journal {
     /// than generation `closed` and before that generation. The values an
     /// entry had when `closed` ended are all there or written, so that file
     /// only repeats them. Until the copy has its name a replay ignores it.
-    pub(crate) fn finish_copy(&mut self, closed: u64) -> io::Result<()> {
+    /// With `supersedes` a replay ignores the older files from then on, so
+    /// they can be removed one after the other.
+    pub(crate) fn finish_copy(&mut self, closed: u64, supersedes: bool) -> io::Result<()> {
         let (old, kept): (Vec<_>, Vec<_>) = self
             .files
             .iter()
@@ -261,7 +276,7 @@ impl Journal {
         let mut name = last
             .map_or(&b"rrd.journal.0"[..], |name| name.as_bytes())
             .to_vec();
-        name.extend_from_slice(b".copy");
+        name.extend_from_slice(if supersedes { SUPERSEDES } else { b".copy" });
         let name = CString::new(name).expect("no NUL");
         if kept.iter().any(|(kept, _)| *kept <= name) {
             // Files named by something else are in the directory.
