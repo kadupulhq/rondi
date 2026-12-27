@@ -50,6 +50,8 @@ pub(crate) struct Shared {
     /// Slots for `CREATE` requests that read `-r` and `-t` files; a
     /// connection waits for one before the request runs.
     pub(crate) create_inputs: Arc<tokio::sync::Semaphore>,
+    /// Slots for `DUMP` requests, held until the reply is sent.
+    pub(crate) dumps: Arc<tokio::sync::Semaphore>,
 }
 
 /// What a handler answers.
@@ -146,6 +148,7 @@ impl Shared {
             written: Condvar::new(),
             queued: Arc::new(Notify::new()),
             create_inputs: Arc::new(tokio::sync::Semaphore::new(super::create::INPUT_SLOTS)),
+            dumps: Arc::new(tokio::sync::Semaphore::new(super::DUMP_SLOTS)),
         }
     }
 
@@ -641,7 +644,13 @@ impl Shared {
             Ok(file) => file,
             Err(error) => return failed("failed to stat", super::error_text(&error)),
         };
-        match rondi::RrdDump::open(file, as_path(&joined)) {
+        // Rondi policy (RC-95): the lock goes before anything is sent, so a
+        // client that stops reading does not keep the file from updates.
+        let dump = rondi::RrdDump::open(file, as_path(&joined)).and_then(|mut dump| {
+            dump.release_lock()?;
+            Ok(dump)
+        });
+        match dump {
             Ok(dump) => Answer::Dump(Box::new(dump)),
             Err(error) => failed("failed to relay dump", error.to_string()),
         }
@@ -1073,6 +1082,43 @@ mod tests {
             Answer::Failed(text) | Answer::FailedThenClose(text) => [b"-1 ", &text[..]].concat(),
             Answer::Fetch(_) => b"fetch".to_vec(),
         }
+    }
+
+    // Rondi policy (RC-95): a DUMP whose reply is not read yet does not keep
+    // the file from updates and writes.
+    #[test]
+    fn an_unread_dump_does_not_hold_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let (base, journal) = (root.join("b"), root.join("j"));
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&journal).unwrap();
+        std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+        rondi::create_rrd_file(
+            base.join("a.rrd"),
+            1_000_000_000,
+            1,
+            &["DS:x:GAUGE:600:U:U".to_owned()],
+            &["RRA:AVERAGE:0.5:1:10".to_owned()],
+            false,
+        )
+        .unwrap();
+        let shared = Arc::new(open(&base, &journal));
+        let unread = shared.execute(Command::Dump, b"DUMP a.rrd");
+        assert!(matches!(unread, Answer::Dump(_)));
+        let (done, finished) = std::sync::mpsc::channel();
+        let worker = Arc::clone(&shared);
+        std::thread::spawn(move || {
+            worker.execute(Command::Update, b"UPDATE a.rrd 1000000001:1");
+            worker.execute(Command::Flush, b"FLUSH a.rrd");
+            done.send(()).unwrap();
+        });
+        finished
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the update waits for the dump");
+        drop(unread);
+        let info = rondi::inspect_rrd_file(base.join("a.rrd")).unwrap();
+        assert_eq!(info.last_update, 1_000_000_001);
     }
 
     // Rondi policy (RC-80): CREATE inputs are confined under -B, and a FIFO,

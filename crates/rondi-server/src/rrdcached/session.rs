@@ -199,6 +199,14 @@ async fn handle<W: AsyncWrite + Unpin>(
     } else {
         None
     };
+    // Rondi policy (RC-95): a DUMP holds a copy of the file and a blocking
+    // thread until its reply is sent, so only a few run at once.
+    let _dumping = if command == Command::Dump {
+        let slots = Arc::clone(&shared.dumps);
+        Some(slots.acquire_owned().await.map_err(std::io::Error::other)?)
+    } else {
+        None
+    };
     let worker = Arc::clone(shared);
     let owned = line.to_vec();
     let answer = tokio::task::spawn_blocking(move || {

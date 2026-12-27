@@ -831,6 +831,11 @@ on macOS, `Success` on glibc); this is a reference defect that the vectors
 pin per platform. Without a
 name: `-1 Usage: DUMP <filename> [-h none|xsd|dtd]`. The reference does not
 apply `-B` to `DUMP` (`pB-dump-007`); Rondi does (RC-31).
+*Rondi policy*: the file is copied and unlocked before the reply starts, to
+memory up to 16 MiB and to an unnamed file in the temporary directory above
+that (or to memory if none can be made), so a client that stops reading does not hold up updates to the file.
+At most 16 `DUMP` requests run at once and further ones wait; other commands
+do not.
 
 ## 12. LIST
 

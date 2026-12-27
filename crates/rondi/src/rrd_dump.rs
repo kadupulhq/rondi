@@ -12,7 +12,7 @@
 //! and the rows are read and written a batch at a time.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use crate::format_value::{data_value, push_data_value};
@@ -119,6 +119,33 @@ pub fn rrd_name_error(info: &RrdInfo) -> Option<Vec<u8>> {
     )
 }
 
+/// A new file in the temporary directory, readable by this account only,
+/// whose name is already removed.
+fn unnamed_file() -> std::io::Result<File> {
+    use std::hash::{BuildHasher, Hasher};
+    let mut options = File::options();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut tries = 0;
+    loop {
+        let random = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        let path = std::env::temp_dir().join(format!("rondi-dump.{random:016x}"));
+        match options.open(&path) {
+            Ok(file) => {
+                std::fs::remove_file(&path)?;
+                return Ok(file);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && tries < 16 => {
+                tries += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 fn last_unknown<'a>(
     kinds: impl DoubleEndedIterator<Item = &'a [u8]>,
     functions: impl DoubleEndedIterator<Item = &'a [u8]>,
@@ -184,11 +211,32 @@ const NAME_FIELD_LEN: usize = 20;
 /// The longest line that shows a text item (DU-15).
 const TEXT_LINE_LIMIT: usize = 255;
 
+/// A file of at most this many bytes is copied to memory by
+/// [`RrdDump::release_lock`], a larger one to a temporary file.
+const COPY_IN_MEMORY: u64 = 16 << 20;
+
+/// Where a dump reads the rows.
+trait DumpSource: Read + Seek + Send {}
+
+impl<T: Read + Seek + Send> DumpSource for T {}
+
+impl Read for RrdFileLock {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        File::read(self, out)
+    }
+}
+
+impl Seek for RrdFileLock {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        File::seek(self, to)
+    }
+}
+
 /// An `.rrd` file opened and checked for `dump`: its header is read, every
 /// condition that would fail the dump has been checked, and the shared
-/// lock is held until it is dropped.
+/// lock is held until it is dropped or [`RrdDump::release_lock`] is called.
 pub struct RrdDump {
-    file: RrdFileLock,
+    file: Box<dyn DumpSource>,
     info: RrdInfo,
     header: Vec<u8>,
     file_len: u64,
@@ -255,7 +303,7 @@ impl RrdDump {
         }
 
         let mut dump = RrdDump {
-            file,
+            file: Box::new(file),
             info,
             header,
             file_len,
@@ -375,6 +423,32 @@ impl RrdDump {
     /// consolidation function (DU-13), or `None`.
     pub fn name_error(&self) -> Option<&[u8]> {
         self.name_error.as_deref()
+    }
+
+    /// Copies the file and releases its lock, so that writing the document
+    /// to a slow reader does not keep others from the file.
+    pub fn release_lock(&mut self) -> Result<(), StoreError> {
+        self.release_lock_within(COPY_IN_MEMORY)
+    }
+
+    fn release_lock_within(&mut self, in_memory: u64) -> Result<(), StoreError> {
+        self.file.seek(SeekFrom::Start(0))?;
+        let mut rows = (&mut self.file).take(self.file_len);
+        let on_disk = if self.file_len > in_memory {
+            // A container image may have no temporary directory.
+            unnamed_file().ok()
+        } else {
+            None
+        };
+        self.file = if let Some(mut copy) = on_disk {
+            std::io::copy(&mut rows, &mut copy)?;
+            Box::new(copy)
+        } else {
+            let mut copy = Vec::new();
+            rows.read_to_end(&mut copy)?;
+            Box::new(Cursor::new(copy))
+        };
+        Ok(())
     }
 
     /// Writes the whole document to `out`.
@@ -1104,5 +1178,44 @@ mod tests {
         wrapped[STAT_HEAD_LEN + DS_DEF_LEN + 32..STAT_HEAD_LEN + DS_DEF_LEN + 40]
             .copy_from_slice(&(1_u64 << 63).to_le_bytes());
         assert!(dump(&wrapped).is_err());
+    }
+
+    // Rondi policy: a dump whose lock was released prints the file as it
+    // was, from memory or from a temporary file, and others can write it.
+    #[cfg(unix)]
+    #[test]
+    fn a_released_dump_prints_the_file_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.rrd");
+        crate::create_rrd_file(
+            &path,
+            1_000_000_000,
+            1,
+            &["DS:x:GAUGE:600:U:U".to_owned()],
+            &["RRA:AVERAGE:0.5:1:5000".to_owned()],
+            false,
+        )
+        .unwrap();
+        for in_memory in [u64::MAX, 0] {
+            let before = crate::dump_rrd_file(&path).unwrap();
+            let mut dump = RrdDump::open_path(&path).unwrap();
+            dump.release_lock_within(in_memory).unwrap();
+            // Taking the lock again would wait for ever if it were held.
+            let file = File::options().read(true).write(true).open(&path).unwrap();
+            let mut locked = RrdFileLock::exclusive(file).unwrap();
+            locked.seek(SeekFrom::Start(0)).unwrap();
+            let mut bytes = Vec::new();
+            locked.read_to_end(&mut bytes).unwrap();
+            let at = bytes.len() - 8;
+            locked.seek(SeekFrom::Start(at as u64)).unwrap();
+            locked
+                .write_all(&(in_memory as f64 + 1.0).to_le_bytes())
+                .unwrap();
+            drop(locked);
+            let mut text = Vec::new();
+            dump.write_to(RrdDumpHeader::Dtd, &mut text).unwrap();
+            assert_eq!(text, before.as_bytes());
+            assert_ne!(crate::dump_rrd_file(&path).unwrap(), before);
+        }
     }
 }
