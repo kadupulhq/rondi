@@ -434,13 +434,14 @@ impl RrdDump {
     fn release_lock_within(&mut self, in_memory: u64) -> Result<(), StoreError> {
         self.file.seek(SeekFrom::Start(0))?;
         let mut rows = (&mut self.file).take(self.file_len);
-        let on_disk = if self.file_len > in_memory {
-            // A container image may have no temporary directory.
-            unnamed_file().ok()
-        } else {
-            None
-        };
-        self.file = if let Some(mut copy) = on_disk {
+        self.file = if self.file_len > in_memory {
+            let mut copy = unnamed_file().map_err(|error| {
+                let directory = std::env::temp_dir();
+                std::io::Error::new(
+                    error.kind(),
+                    format!("cannot make a file in {}: {error}", directory.display()),
+                )
+            })?;
             std::io::copy(&mut rows, &mut copy)?;
             Box::new(copy)
         } else {
