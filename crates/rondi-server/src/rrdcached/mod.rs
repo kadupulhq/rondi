@@ -100,6 +100,9 @@ const SHARED_WRITE: u32 = 0o022;
 /// How many `DUMP` requests run at once.
 const DUMP_SLOTS: usize = 16;
 
+/// How many `DUMP` requests run or wait; further ones are refused.
+const DUMP_PLACES: usize = 80;
+
 /// Removes group and other write permission from an open file.
 pub(crate) fn drop_shared_write(file: &std::fs::File) -> std::io::Result<()> {
     use rustix::fs::{Mode, RawMode};

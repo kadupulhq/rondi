@@ -201,10 +201,16 @@ async fn handle<W: AsyncWrite + Unpin>(
         None
     };
     // Rondi policy (RC-95): a DUMP holds a copy of the file and a blocking
-    // thread until its reply is sent, so only a few run at once.
+    // thread until its reply is sent, so only a few run at once. A waiting
+    // one holds its connection even if the client has left, so only a
+    // limited number wait.
     let _dumping = if command == Command::Dump {
+        let Ok(place) = Arc::clone(&shared.dump_queue).try_acquire_owned() else {
+            return fail(batch, b"Too many DUMP requests are waiting.", writer).await;
+        };
         let slots = Arc::clone(&shared.dumps);
-        Some(slots.acquire_owned().await.map_err(std::io::Error::other)?)
+        let slot = slots.acquire_owned().await.map_err(std::io::Error::other)?;
+        Some((slot, place))
     } else {
         None
     };
@@ -428,6 +434,29 @@ mod tests {
         assert_eq!(
             shared.create_inputs.available_permits(),
             super::super::create::INPUT_SLOTS
+        );
+
+        // DUMP waits for a slot too, and is refused when too many wait.
+        let slots = Arc::clone(&shared.dumps)
+            .acquire_many_owned(super::super::DUMP_SLOTS as u32)
+            .await
+            .unwrap();
+        let mut waiting = request("DUMP a.rrd".to_owned());
+        let blocked = tokio::time::timeout(Duration::from_millis(200), &mut waiting).await;
+        assert!(blocked.is_err(), "DUMP ran without a slot");
+        let places = super::super::DUMP_PLACES as u32 - 1;
+        let places = Arc::clone(&shared.dump_queue)
+            .try_acquire_many_owned(places)
+            .unwrap();
+        assert_eq!(
+            request("DUMP a.rrd".to_owned()).await.unwrap(),
+            b"-1 Too many DUMP requests are waiting.\n"
+        );
+        drop((slots, places));
+        assert!(waiting.await.unwrap().ends_with(b"</rrd>\n"));
+        assert_eq!(
+            shared.dump_queue.available_permits(),
+            super::super::DUMP_PLACES
         );
     }
 

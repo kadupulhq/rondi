@@ -835,9 +835,10 @@ apply `-B` to `DUMP` (`pB-dump-007`); Rondi does (RC-31).
 a client that stops reading does not hold up updates to the file. The copy is
 in memory up to 16 MiB; above that it is an unnamed file in the temporary
 directory (`TMPDIR`, else `/tmp`), and the request fails if none can be made.
-At most 16 `DUMP` requests run at once and further ones wait; other commands
-do not. While all 16 are taken, a client that takes more than 60 seconds over
-64 KiB of its reply is disconnected.
+At most 16 `DUMP` requests run at once and 64 more wait; further ones are
+answered `-1 Too many DUMP requests are waiting.` Other commands do not wait.
+While all 16 are taken, a client whose connection takes more than 60 seconds
+to accept 64 KiB of the reply is disconnected.
 
 ## 12. LIST
 

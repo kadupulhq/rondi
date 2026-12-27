@@ -432,6 +432,14 @@ impl RrdDump {
     }
 
     fn release_lock_within(&mut self, in_memory: u64) -> Result<(), StoreError> {
+        // Bytes past the last archive are not printed, except where a text
+        // with no NUL runs on into them, and a sparse file can have many.
+        let row_len = (self.info.data_sources.len() * VALUE_LEN) as u64;
+        let archives = self.info.archives.iter();
+        let used = archives
+            .map(|archive| archive.data_offset + archive.rows * row_len)
+            .fold(self.header.len() as u64, u64::max);
+        self.file_len = self.file_len.min(used + HELD_TEXT_LIMIT as u64);
         self.file.seek(SeekFrom::Start(0))?;
         let mut rows = (&mut self.file).take(self.file_len);
         self.file = if self.file_len > in_memory {
@@ -1179,6 +1187,31 @@ mod tests {
         wrapped[STAT_HEAD_LEN + DS_DEF_LEN + 32..STAT_HEAD_LEN + DS_DEF_LEN + 40]
             .copy_from_slice(&(1_u64 << 63).to_le_bytes());
         assert!(dump(&wrapped).is_err());
+    }
+
+    // Rondi policy: a sparse tail is not copied.
+    #[test]
+    fn a_released_dump_copies_only_what_it_prints() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.rrd");
+        crate::create_rrd_file(
+            &path,
+            1_000_000_000,
+            1,
+            &["DS:x:GAUGE:600:U:U".to_owned()],
+            &["RRA:AVERAGE:0.5:1:10".to_owned()],
+            false,
+        )
+        .unwrap();
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_len(1 << 32).unwrap();
+        drop(file);
+        let mut dump = RrdDump::open_path(&path).unwrap();
+        dump.release_lock().unwrap();
+        assert!(dump.file_len < 2 << 20);
+        let mut text = Vec::new();
+        dump.write_to(RrdDumpHeader::Dtd, &mut text).unwrap();
+        assert!(text.ends_with(b"</rrd>\n"));
     }
 
     // Rondi policy: a dump whose lock was released prints the file as it

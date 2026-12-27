@@ -52,6 +52,8 @@ pub(crate) struct Shared {
     pub(crate) create_inputs: Arc<tokio::sync::Semaphore>,
     /// Slots for `DUMP` requests, held until the reply is sent.
     pub(crate) dumps: Arc<tokio::sync::Semaphore>,
+    /// Places for `DUMP` requests that run or wait for a slot.
+    pub(crate) dump_queue: Arc<tokio::sync::Semaphore>,
 }
 
 /// What a handler answers.
@@ -149,6 +151,7 @@ impl Shared {
             queued: Arc::new(Notify::new()),
             create_inputs: Arc::new(tokio::sync::Semaphore::new(super::create::INPUT_SLOTS)),
             dumps: Arc::new(tokio::sync::Semaphore::new(super::DUMP_SLOTS)),
+            dump_queue: Arc::new(tokio::sync::Semaphore::new(super::DUMP_PLACES)),
         }
     }
 
