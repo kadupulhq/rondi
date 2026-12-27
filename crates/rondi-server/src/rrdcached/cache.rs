@@ -35,9 +35,13 @@ pub(crate) struct Entry {
     pub(crate) queued: bool,
     /// A write of this entry's values is in progress.
     pub(crate) writing: bool,
-    /// During a replay: `last` comes from values a `wrote` line dropped,
-    /// and has not been compared with the file.
-    pub(crate) unchecked: bool,
+    /// How much longer than `-w` the oldest value may wait, for `-z`.
+    jitter: i64,
+    /// The journal generation that holds the oldest value not yet written.
+    generation: u64,
+    /// Journal lines of values accepted while `writing`. They follow the
+    /// `wrote` line, which drops every value before it at a replay.
+    deferred: Vec<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -52,6 +56,9 @@ pub(crate) struct State {
     /// The part of `held` that writing the values frees.
     pub(crate) unwritten: usize,
     pub(crate) journal: Option<Journal>,
+    /// `-z`, in seconds.
+    jitter: i64,
+    seed: u64,
 }
 
 /// The cost of a value in the memory estimate.
@@ -137,9 +144,11 @@ pub(crate) fn timestamp(value: &[u8]) -> Option<f64> {
 }
 
 impl State {
-    pub(crate) fn with_journal(journal: Option<Journal>) -> Self {
+    pub(crate) fn new(journal: Option<Journal>, jitter: i64) -> Self {
         Self {
             journal,
+            jitter,
+            seed: seed(),
             ..Self::default()
         }
     }
@@ -165,7 +174,9 @@ impl State {
                 suspended: false,
                 queued: false,
                 writing: false,
-                unchecked: false,
+                jitter: 0,
+                generation: 0,
+                deferred: Vec::new(),
             },
         );
         self.depth.insert(name);
@@ -197,6 +208,7 @@ impl State {
         values: impl IntoIterator<Item = &'a [u8]>,
         now: i64,
     ) -> (usize, Option<Refused>) {
+        let generation = self.generation();
         let Some(entry) = self.entries.get_mut(name) else {
             return (0, None);
         };
@@ -213,6 +225,13 @@ impl State {
             }
             if entry.values.is_empty() {
                 entry.first_at = now;
+                if self.jitter > 0 {
+                    self.seed = next_random(self.seed);
+                    entry.jitter = (self.seed % self.jitter.unsigned_abs()) as i64;
+                }
+                if !entry.writing {
+                    entry.generation = generation;
+                }
             }
             entry.last = time;
             entry.values.push(value.to_vec());
@@ -236,6 +255,24 @@ impl State {
         entry.queued = true;
         self.queue.push_back(name.to_vec());
         true
+    }
+
+    /// Whether an entry's oldest value has waited `interval` seconds and
+    /// the entry's share of `-z`.
+    // Compatibility: `-z` spreads the times at which files become due and
+    // does not slow the write threads (RCD-42). Provenance: rrdcached(1)
+    // and black-box run.
+    pub(crate) fn is_due(&self, name: &[u8], now: i64, interval: i64) -> bool {
+        self.entries
+            .get(name)
+            .is_some_and(|entry| now - entry.first_at >= interval.saturating_add(entry.jitter))
+    }
+
+    /// Whether the values take half of the memory that `bound` leaves
+    /// after the entries themselves.
+    pub(crate) fn is_crowded(&self, bound: usize) -> bool {
+        let entries = self.held.saturating_sub(self.unwritten);
+        self.unwritten >= bound.saturating_sub(entries) / 2
     }
 
     /// Queues every entry whose oldest value is at least `age` seconds old
@@ -309,11 +346,118 @@ impl State {
             journal.append(line);
         }
     }
+
+    /// Journals an `update` line of which `accepted` values were queued.
+    pub(crate) fn journal_update(&mut self, name: &[u8], line: Vec<u8>, accepted: usize) {
+        if self.journal.is_none() {
+            return;
+        }
+        match self.entries.get_mut(name) {
+            // A line without accepted values changes nothing at a replay,
+            // and nothing would bound the memory such lines take here.
+            Some(entry) if entry.writing => {
+                if accepted > 0 {
+                    entry.deferred.push(line);
+                }
+            }
+            _ => self.journal(&line),
+        }
+    }
+
+    /// Records that the write of an entry's values has finished.
+    pub(crate) fn finish_write(&mut self, name: &[u8], line: &[u8], now: i64) {
+        self.journal(line);
+        let generation = self.generation();
+        let Some(entry) = self.entries.get_mut(name) else {
+            return;
+        };
+        entry.writing = false;
+        entry.touched = now;
+        entry.generation = generation;
+        for line in std::mem::take(&mut entry.deferred) {
+            self.journal(&line);
+        }
+    }
+
+    fn generation(&self) -> u64 {
+        self.journal.as_ref().map_or(0, Journal::generation)
+    }
+
+    /// Starts a new journal file and removes the files that hold only
+    /// written values.
+    pub(crate) fn rotate_journal(&mut self) {
+        let oldest = self
+            .entries
+            .values()
+            .filter(|entry| entry.writing || !entry.values.is_empty())
+            .map(|entry| entry.generation)
+            .min();
+        if let Some(journal) = &mut self.journal {
+            journal.rotate(oldest);
+        }
+    }
+
+    /// Closes the journal, removing its files when every value is
+    /// `written`.
+    pub(crate) fn finish_journal(&mut self, written: bool) {
+        let deferred = self
+            .entries
+            .values_mut()
+            .flat_map(|entry| std::mem::take(&mut entry.deferred))
+            .collect::<Vec<_>>();
+        for line in deferred {
+            self.journal(&line);
+        }
+        if let Some(journal) = &mut self.journal {
+            journal.finish(written);
+        }
+    }
+}
+
+/// xorshift64*: enough to spread writes, not for anything secret.
+pub(super) fn next_random(mut state: u64) -> u64 {
+    if state == 0 {
+        state = 0x2545_f491_4f6c_dd1d;
+    }
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+}
+
+fn seed() -> u64 {
+    let clock = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+    (clock ^ u64::from(std::process::id()).rotate_left(32)) | 1
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // `-z` spreads files over the interval after `-w` (RCD-42).
+    #[test]
+    fn jitter_spreads_when_entries_become_due() {
+        let mut state = State::new(None, 10);
+        let names = (0..200_u32)
+            .map(|n| n.to_string().into_bytes())
+            .collect::<Vec<_>>();
+        for name in &names {
+            state.insert(name, 0.0, 100);
+            state.add_values(name, [&b"1:1"[..]], 100);
+        }
+        let due = |now| {
+            names
+                .iter()
+                .filter(|name| state.is_due(name, now, 5))
+                .count()
+        };
+        assert_eq!(due(104), 0);
+        assert!((1..100).contains(&due(105)));
+        assert!((50..150).contains(&due(109)));
+        assert_eq!(due(114), 200);
+    }
 
     #[test]
     fn timestamps_need_a_number_and_a_colon() {

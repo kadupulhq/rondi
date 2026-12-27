@@ -203,13 +203,19 @@ impl Journal {
         self.current = None;
     }
 
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Starts a new file and removes the files older than the previous
-    /// one.
+    /// one, except those from generation `oldest` on.
     // Compatibility: each -f interval starts a new journal and deletes the
     // set before the previous one, so two generations remain (RCD-31,
     // rrdcached_journal_shutdown_and_rotation_match_upstream).
     // Provenance: rrdcached(1) and black-box compatibility test.
-    pub(crate) fn rotate(&mut self) {
+    // Rondi policy: files from `oldest` on hold values not yet written, which
+    // a crash would lose with them (RCD-31).
+    pub(crate) fn rotate(&mut self, oldest: Option<u64>) {
         self.close_current();
         self.generation += 1;
         self.rotations += 1;
@@ -228,7 +234,8 @@ impl Journal {
             );
             return;
         }
-        let keep = self.generation.saturating_sub(1);
+        let previous = self.generation.saturating_sub(1);
+        let keep = oldest.map_or(previous, |oldest| oldest.min(previous));
         let (old, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.files)
             .into_iter()
             .partition(|(_, generation)| *generation < keep);
@@ -384,10 +391,10 @@ mod tests {
                 .count()
         };
         assert_eq!(count(), 2);
-        journal.rotate();
+        journal.rotate(None);
         assert_eq!(count(), 3);
         std::thread::sleep(std::time::Duration::from_millis(2));
-        journal.rotate();
+        journal.rotate(None);
         assert_eq!(count(), 2);
         assert_eq!(journal.rotations, 2);
         journal.finish(true);
@@ -435,7 +442,7 @@ mod tests {
         journal.start().unwrap();
         journal.append(b"update a.rrd 1:1");
         std::thread::sleep(std::time::Duration::from_millis(2));
-        journal.rotate();
+        journal.rotate(None);
         journal.append(b"update a.rrd 2:2");
         let count_journals = || {
             std::fs::read_dir(temp.path())
@@ -453,7 +460,7 @@ mod tests {
 
         // Revoke write permission so begin_file() fails during rotate().
         std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
-        journal.rotate();
+        journal.rotate(None);
         let recorded = journal.bytes;
         journal.append(b"update a.rrd 3:3");
         assert_eq!(journal.bytes, recorded);

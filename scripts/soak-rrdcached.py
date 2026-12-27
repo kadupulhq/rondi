@@ -8,7 +8,8 @@ At random moments the daemon gets SIGKILL or SIGTERM and is started again on
 the same journal. After each stop every file is checked: the stored values
 must be an unbroken run of the values sent, ending at the file's last update.
 What a crash may lose is updates at the end, because the journal is buffered;
-the script counts them. After SIGTERM and SIGUSR1 nothing may be missing.
+the script counts them and fails when a crash loses more than MAX_LOST. After
+SIGTERM and SIGUSR1 nothing may be missing.
 
 The daemon is any rrdcached, so the script can also run RRDtool's. That one
 fails the check now and then: its journal drops a value that arrives while
@@ -29,7 +30,12 @@ import threading
 import time
 
 START = 1700000000
-ROWS = 2000
+ROWS = 5000
+# Most updates a file gets between two checks, so that the archive holds them all.
+MAX_UNCHECKED = ROWS - 1000
+# The journal's buffer of 4 KiB holds about 150 updates of this size. Updates that
+# arrive while their file is being written also wait in memory.
+MAX_LOST = 1000
 
 
 def value(index, timestamp):
@@ -69,6 +75,8 @@ class Soak:
         self.environment.pop("RRDCACHED_ADDRESS", None)
         # Last timestamp acknowledged for each file; one client owns a file.
         self.sent = [START] * options.files
+        # Last timestamp compared with the file after a stop.
+        self.checked = [START] * options.files
         self.stopping = threading.Event()
         self.failures = []
         self.updates = self.reads = self.lost = self.kills = self.stops = 0
@@ -122,7 +130,11 @@ class Soak:
         try:
             client = Client(self.socket)
             while not self.stopping.is_set():
-                chosen = rng.sample(mine, min(len(mine), 100))
+                chosen = [i for i in rng.sample(mine, min(len(mine), 100))
+                          if self.sent[i] - self.checked[i] < MAX_UNCHECKED]
+                if not chosen:
+                    self.stopping.wait(0.05)
+                    continue
                 script = ["BATCH\n"]
                 for index in chosen:
                     first = self.sent[index] + 1
@@ -175,7 +187,7 @@ class Soak:
         """Reads the files directly and compares them with what was sent."""
         lost = 0
         script = "".join(
-            f"last {i}.rrd\nfetch {i}.rrd AVERAGE -s {max(START + 1, self.sent[i] - 1500)} -e {self.sent[i]}\n"
+            f"last {i}.rrd\nfetch {i}.rrd AVERAGE -s {self.checked[i]} -e {self.sent[i] + 300}\n"
             for i in range(self.options.files))
         output = subprocess.run([self.options.rrdtool, "-"], input=script, cwd=self.base,
                                 env=self.environment, capture_output=True, text=True, check=True).stdout
@@ -189,16 +201,30 @@ class Soak:
             elif missing and exact:
                 self.fail(f"{label}: {index}.rrd lacks {missing} updates")
             lost += max(missing, 0)
+            compared = 0
             for line in replies[2 * index + 1].splitlines():
                 stamp, _, number = line.partition(": ")
                 # The first interval after the start has no earlier update.
-                if stamp.isdigit() and START + 1 < int(stamp) <= last:
+                if stamp.isdigit() and self.checked[index] < int(stamp) <= last:
+                    compared += 1
+                    if int(stamp) == START + 1:
+                        continue
                     number = float(number)
                     if math.isnan(number) or number != value(index, int(stamp)):
                         self.fail(f"{label}: {index}.rrd {line} is wrong")
                         break
-            self.sent[index] = last
+            else:
+                if compared != last - self.checked[index]:
+                    self.fail(f"{label}: {index}.rrd has {compared} of {last - self.checked[index]} rows")
+            self.sent[index] = self.checked[index] = last
+        if lost > MAX_LOST:
+            self.fail(f"{label}: {lost} acknowledged updates lost")
         return lost
+
+    def stop(self, name):
+        self.daemon.send_signal(getattr(signal, name))
+        if self.daemon.wait(120) != 0:
+            self.fail(f"{name} exit status {self.daemon.returncode}")
 
     def run(self):
         self.create()
@@ -215,23 +241,22 @@ class Soak:
             while time.monotonic() < until and not self.failures:
                 self.sample()
                 time.sleep(0.5)
-            crash = not self.options.no_kill and rng.random() < 0.7
+            # Kinds alternate by chance, but both occur in any run of two cycles.
+            crash = not self.options.no_kill and (self.kills == 0 or self.stops > 0 and rng.random() < 0.7)
             self.stopping.set()
             if crash:
                 self.daemon.send_signal(signal.SIGKILL)
             else:
                 for thread in clients:
                     thread.join()
-                self.daemon.send_signal(signal.SIGTERM)
+                self.stop("SIGTERM")
             self.daemon.wait(120)
             for thread in clients:
                 thread.join()
             # The journal now holds what the files lack; replay it, then stop
             # with SIGUSR1, which writes everything.
             slowest = max(slowest, self.start())
-            self.daemon.send_signal(signal.SIGUSR1)
-            if self.daemon.wait(120) != 0:
-                self.fail(f"SIGUSR1 exit status {self.daemon.returncode}")
+            self.stop("SIGUSR1")
             if crash:
                 self.kills += 1
                 self.lost += self.check("SIGKILL", False)
@@ -239,8 +264,9 @@ class Soak:
                 self.stops += 1
                 self.check("SIGTERM", True)
             self.start()
-        self.daemon.send_signal(signal.SIGTERM)
-        self.daemon.wait(120)
+        self.stop("SIGTERM")
+        if not self.stops:
+            self.fail("no SIGTERM cycle ran, so nothing was checked exactly; raise --seconds")
         third = max(1, len(self.samples) // 3)
         print(f"{self.updates} updates and {self.reads} reads in {self.options.seconds} s, "
               f"{self.options.files} files, {self.options.clients} clients")

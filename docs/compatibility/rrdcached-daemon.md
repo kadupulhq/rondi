@@ -350,8 +350,13 @@ replayed nor written unless it is sticky and owned by the daemon user.
 Every journal case records this as a `policy` divergence on the file mode.
 `wrote` and `forget` lines escape a space or backslash in the name as a
 request field would, so a name holding a space replays as itself (the
-reference writes it raw); values accepted while an entry was being written
-are journaled again after its `wrote` line.
+reference writes it raw). An `update` line that arrives while its file is
+being written is journaled after the file's `wrote` line instead of before
+it, because a replay drops every value before that line; the reference
+journals it at once and loses it in a replay. Until the write ends such a
+line is only in memory, so a crash during the write loses it, like the
+lines in the journal's buffer; a line none of whose values was accepted is
+not journaled in that case.
 
 A `-j` directory the daemon cannot read, write and search exits 6 while the
 options are read, with `Must specify a writable directory with -j!
@@ -369,6 +374,9 @@ journal file is started (`journal-007`). A file named exactly
 Each `-f` pass starts a new file and removes the files older than the
 previous one, so two generations remain; files replayed at startup belong
 to the first generation (`rrdcached_journal_shutdown_and_rotation_match_upstream`).
+*Rondi policy*: a journal file that holds values not yet written, and every
+file after it, stays until they are, however many passes that takes; a
+suspended file with waiting values keeps its journal files.
 
 **RCD-32** (black-box; must). Replay reads each LF-terminated line as a
 request: `update` (any case) queues values as an `UPDATE` would, with a
@@ -397,6 +405,13 @@ With `-w 1 -f 2` a single update is written within 3.5 s (`timer-001`,
 **RCD-41** (documentation, black-box; should). The `-f` pass alone does
 not write values younger than `-w` (`timer-003`). Timing cases carry the
 tag `timing` and are retried once by the replay test.
+
+**RCD-42** (documentation, black-box; should). With `-z`, an entry that
+receives a value is queued when its oldest pending value is older than `-w`
+plus a random time below `-z`, chosen for each set of pending values. The
+delay does not hold up a write thread: with `-w 2 -z 6` and 300 files
+updated every second, the reference writes about 60 files a second with an
+empty queue (black-box run).
 
 ## 8. Logging
 
@@ -429,11 +444,14 @@ most 64 MiB (RC-80), and no request may make the daemon panic, hang a
 connection or stop answering signals (RC-91).
 
 The cap in Rondi is an estimated 256 MiB for cached file names and values
-(`DEFAULT_RRDCACHED_QUEUE_BYTES`). Once the values take half of it, each file
+(`DEFAULT_RRDCACHED_QUEUE_BYTES`). Once the values take half of
+what the names leave, each file
 that receives an update is queued for writing without waiting for `-w`, so
-the daemon writes more often instead of growing. Only when the disk cannot
-keep up and the cap is reached are updates refused, before they are
-journaled or acknowledged. A journal replay is never refused: past half the
+the daemon writes more often instead of growing. At the cap an `UPDATE`
+writes waiting files itself before it is answered, which slows clients to
+the speed of the disk. It is refused, before it is journaled or
+acknowledged, only when nothing can be written: the cap is taken by file
+names (about a million files) or by suspended files. A journal replay is never refused: past half the
 cap it writes each file as it goes, so a daemon that stopped with a full
 cache starts again. The reference has no cap.
 
