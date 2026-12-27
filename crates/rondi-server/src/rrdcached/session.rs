@@ -5,6 +5,7 @@ use super::commands::Command;
 use super::protocol::{self, LINE_MAX};
 use super::service::{Answer, Shared};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::watch;
 
@@ -199,6 +200,20 @@ async fn handle<W: AsyncWrite + Unpin>(
     } else {
         None
     };
+    // Rondi policy (RC-95): a DUMP holds a copy of the file and a blocking
+    // thread until its reply is sent, so only a few run at once. A waiting
+    // one holds its connection even if the client has left, so only a
+    // limited number wait.
+    let _dumping = if command == Command::Dump {
+        let Ok(place) = Arc::clone(&shared.dump_queue).try_acquire_owned() else {
+            return fail(batch, b"Too many DUMP requests are waiting.", writer).await;
+        };
+        let slots = Arc::clone(&shared.dumps);
+        let slot = slots.acquire_owned().await.map_err(std::io::Error::other)?;
+        Some((slot, place))
+    } else {
+        None
+    };
     let worker = Arc::clone(shared);
     let owned = line.to_vec();
     let answer = tokio::task::spawn_blocking(move || {
@@ -226,7 +241,7 @@ async fn handle<W: AsyncWrite + Unpin>(
             Ok(Next::Close)
         }
         Answer::Dump(dump) => {
-            stream_dump(dump, writer).await?;
+            stream_dump(dump, writer, &shared.dumps, DUMP_STALL).await?;
             Ok(Next::Close)
         }
         Answer::Fetch(reply) => {
@@ -238,12 +253,18 @@ async fn handle<W: AsyncWrite + Unpin>(
     }
 }
 
+/// How long a client may take over one chunk of a `DUMP` while every slot is
+/// taken.
+const DUMP_STALL: Duration = Duration::from_secs(60);
+
 /// Streams a validated [`rondi::RrdDump`] to `writer` in [`FETCH_CHUNK`]
 /// blocks over a bounded channel so peak memory per `DUMP` connection stays
 /// constant regardless of archive row count.
 async fn stream_dump<W: AsyncWrite + Unpin>(
     mut dump: Box<rondi::RrdDump>,
     writer: &mut W,
+    slots: &tokio::sync::Semaphore,
+    stall: Duration,
 ) -> std::io::Result<()> {
     struct ChunkWriter {
         tx: tokio::sync::mpsc::Sender<Vec<u8>>,
@@ -288,7 +309,19 @@ async fn stream_dump<W: AsyncWrite + Unpin>(
         written.map_err(std::io::Error::other).and(flushed)
     });
     while let Some(chunk) = rx.recv().await {
-        writer.write_all(&chunk).await?;
+        // Rondi policy (RC-95): a client that takes too long over a chunk
+        // loses its slot, but only while all of them are taken.
+        let mut sent = std::pin::pin!(writer.write_all(&chunk));
+        loop {
+            match tokio::time::timeout(stall, &mut sent).await {
+                Ok(result) => break result?,
+                Err(_) if slots.available_permits() == 0 => {
+                    tracing::warn!("rrdcached_dump_stalled");
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
+                Err(_) => {}
+            }
+        }
     }
     producer.await.map_err(std::io::Error::other)??;
     Ok(())
@@ -402,6 +435,29 @@ mod tests {
             shared.create_inputs.available_permits(),
             super::super::create::INPUT_SLOTS
         );
+
+        // DUMP waits for a slot too, and is refused when too many wait.
+        let slots = Arc::clone(&shared.dumps)
+            .acquire_many_owned(super::super::DUMP_SLOTS as u32)
+            .await
+            .unwrap();
+        let mut waiting = request("DUMP a.rrd".to_owned());
+        let blocked = tokio::time::timeout(Duration::from_millis(200), &mut waiting).await;
+        assert!(blocked.is_err(), "DUMP ran without a slot");
+        let places = super::super::DUMP_PLACES as u32 - 1;
+        let places = Arc::clone(&shared.dump_queue)
+            .try_acquire_many_owned(places)
+            .unwrap();
+        assert_eq!(
+            request("DUMP a.rrd".to_owned()).await.unwrap(),
+            b"-1 Too many DUMP requests are waiting.\n"
+        );
+        drop((slots, places));
+        assert!(waiting.await.unwrap().ends_with(b"</rrd>\n"));
+        assert_eq!(
+            shared.dump_queue.available_permits(),
+            super::super::DUMP_PLACES
+        );
     }
 
     #[test]
@@ -478,7 +534,10 @@ mod tests {
 
         let dump = rondi::RrdDump::open_path(&path).unwrap();
         let mut full = Vec::new();
-        stream_dump(Box::new(dump), &mut full).await.unwrap();
+        let slots = tokio::sync::Semaphore::new(1);
+        stream_dump(Box::new(dump), &mut full, &slots, DUMP_STALL)
+            .await
+            .unwrap();
         assert_eq!(full, expected.as_bytes());
 
         // Disconnecting after one chunk returns BrokenPipe cleanly without deadlock.
@@ -487,9 +546,21 @@ mod tests {
             limit: FETCH_CHUNK,
             written: 0,
         };
-        let err = stream_dump(Box::new(dump), &mut truncated)
+        let err = stream_dump(Box::new(dump), &mut truncated, &slots, DUMP_STALL)
             .await
             .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+
+        // A client that stops reading is dropped only once no slot is free.
+        let dump = rondi::RrdDump::open_path(&path).unwrap();
+        let (_unread, mut stalled) = tokio::io::duplex(16);
+        let stall = Duration::from_millis(20);
+        let mut sending = std::pin::pin!(stream_dump(Box::new(dump), &mut stalled, &slots, stall));
+        tokio::time::timeout(stall * 10, &mut sending)
+            .await
+            .expect_err("a slot is free");
+        let _taken = slots.acquire().await.unwrap();
+        let err = sending.await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
     }
 }
