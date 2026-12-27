@@ -92,6 +92,9 @@ jobs:
         with:
           fail-on-severity: moderate
           comment-summary-in-pr: on-failure
+          # The SonarQube scanner runs only in CI. Rondi ships no scanner code.
+          # This exception covers the action's license across versions.
+          allow-dependencies-licenses: pkg:githubactions/SonarSource/sonarqube-scan-action
           # Copyleft and source-available licenses conflict with distributing
           # Rondi under MIT OR Apache-2.0 (enforced identically by deny.toml).
           deny-licenses: GPL-2.0-only, GPL-2.0-or-later, GPL-3.0-only, GPL-3.0-or-later, LGPL-2.1-only, LGPL-2.1-or-later, LGPL-3.0-only, LGPL-3.0-or-later, AGPL-1.0-or-later, AGPL-3.0-or-later, SSPL-1.0, BUSL-1.1, Elastic-2.0
