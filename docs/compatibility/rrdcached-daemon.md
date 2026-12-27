@@ -390,7 +390,7 @@ and the next pass tries again. A new file is named one microsecond after
 the newest one when the clock went back, so that name order stays the order
 of writing for files the daemon named. Requests are answered while the copy
 is written. Whenever older files stay, `LOG_WARNING` says so: they add up
-while writing takes longer than `-f`.
+while writing takes longer than `-f` or copies fail.
 
 **RCD-32** (black-box; must). Replay reads each LF-terminated line as a
 request: `update` (any case) queues values as an `UPDATE` would, with a
@@ -458,19 +458,19 @@ most 64 MiB (RC-80), and no request may make the daemon panic, hang a
 connection or stop answering signals (RC-91).
 
 The cap in Rondi is an estimated 256 MiB for cached file names and values
-(`DEFAULT_RRDCACHED_QUEUE_BYTES`). Once the values take half of
-what the names leave, each file
-that receives an update is queued for writing without waiting for `-w`, so
-the daemon writes more often instead of growing. At the cap an `UPDATE`
-writes waiting files itself before it is answered, which slows clients to
-the speed of the disk. It is refused, before it is journaled or
-acknowledged, only when nothing can be written: the cap is taken by file
-names (about a million files) or by suspended files. An `UPDATE` that is
-still waiting when the final write of a shutdown starts is answered with
-`-1 Daemon is shutting down`. A journal replay is never refused: past half the
-cap it writes each file as it goes, so a daemon that stopped with a full
-cache starts again; values that a later `forget` line would drop may be
-written by then. The reference has no cap.
+(`DEFAULT_RRDCACHED_QUEUE_BYTES`). Once the values take half of what the
+names leave, each file that receives an update is queued for writing
+without waiting for `-w`, so the daemon writes more often instead of
+growing. At the cap an `UPDATE` writes waiting files itself before it is
+answered, which slows clients to the speed of the disk. It is refused,
+before it is journaled or acknowledged, only when nothing can be written:
+the cap is taken by file names (about a million files) or by suspended
+files. An `UPDATE` that is still waiting when the final write of a shutdown
+starts is answered with `-1 Daemon is shutting down`. A journal replay is
+never refused: past half the cap it writes every waiting file and goes on,
+so a daemon that stopped with a full cache starts again; values that a
+later `forget` line would drop may be written by then. The reference has no
+cap.
 
 ## Platform notes
 

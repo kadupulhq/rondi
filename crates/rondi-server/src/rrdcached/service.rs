@@ -329,9 +329,13 @@ impl Shared {
         // written as soon as it is updated.
         let crowded = state.is_crowded(self.settings.max_pending_bytes);
         if crowded && source == Source::Journal {
-            // No write thread runs during a replay.
+            // No write thread runs during a replay. Writing every file here
+            // frees half of the room at once; writing only this one would
+            // leave the cache crowded and cost a write for each line after.
             drop(state);
-            self.write_entry(&joined);
+            for name in self.pending_names() {
+                self.write_entry(&name);
+            }
         } else {
             let due = crowded || state.is_due(&joined, now, self.settings.write_interval);
             if due && state.enqueue(&joined) {
@@ -1683,6 +1687,52 @@ mod tests {
                     "file {file}"
                 );
             }
+        }
+    }
+
+    // Rondi policy (RCD-60): a replay past half the memory bound writes every
+    // waiting file, not one file for each line, which would make the start
+    // after a full cache take minutes.
+    #[test]
+    fn a_crowded_replay_writes_files_together() {
+        const FILES: u32 = 20;
+        const VALUES: u32 = 50;
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let (base, journal) = (root.join("b"), root.join("j"));
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&journal).unwrap();
+        std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut lines = String::new();
+        for file in 0..FILES {
+            rondi::create_rrd_file(
+                base.join(format!("{file}.rrd")),
+                1_000_000_000,
+                1,
+                &["DS:x:GAUGE:600:U:U".to_owned()],
+                &["RRA:AVERAGE:0.5:1:100".to_owned()],
+                false,
+            )
+            .unwrap();
+            // One file after the other, as a journal copy has them.
+            for n in 1..=VALUES {
+                lines += &format!("update {file}.rrd {}:{n}\n", 1_000_000_000 + n);
+            }
+        }
+        std::fs::write(journal.join("rrd.journal.1000000000.000001"), lines).unwrap();
+        let entry = cache::entry_cost(base.join("10.rrd").as_os_str().as_bytes());
+        let value = cache::value_cost(b"1000000001:10");
+        // Room for half of the values, so the replay is crowded at a quarter.
+        let bound = FILES as usize * (entry + VALUES as usize * value / 2);
+        let shared = open_bounded(&base, &journal, bound);
+        let written = shared.state().stats.updates_written;
+        assert!((1..=u64::from(3 * FILES)).contains(&written), "{written}");
+        for name in shared.pending_names() {
+            shared.write_entry(&name);
+        }
+        for file in 0..FILES {
+            let info = rondi::inspect_rrd_file(base.join(format!("{file}.rrd"))).unwrap();
+            assert_eq!(info.last_update, 1_000_000_000 + i64::from(VALUES));
         }
     }
 
