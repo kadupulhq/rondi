@@ -109,6 +109,12 @@ printf 'STATS\nQUIT\n' | socat - UNIX:/run/rondi/rrdcached.sock
 
 The packaged service logs to the systemd journal (`journalctl -u rondi-rrdcached`). Failed writes are logged at `LOG_NOTICE`, as in RRDtool, and the default level hides them, so give `-V LOG_NOTICE` when you start the daemon yourself. A file given to `-o` is not reopened; rotate it with logrotate's `copytruncate`.
 
+### DUMP and temporary space
+
+`DUMP` copies the file before it answers, so that a slow client does not hold up updates. A file above 16 MiB is copied to `TMPDIR`, else `/tmp`, and at most 16 copies exist at once. If your files are large, or `/tmp` is in memory, point `TMPDIR` at a disk with room for them; if a copy does not fit, that `DUMP` fails.
+
+At most 16 `DUMP` requests run and 64 wait. `Too many DUMP requests are waiting.` means that clients are not reading their replies, or that too many dump at once.
+
 ## Security
 
 - Use a Unix socket. `rrdcached` on TCP has no authentication or encryption; if you need it, bind a private address, restrict it with a firewall, and allow only the needed commands with `-P`.
