@@ -153,6 +153,7 @@ pub mod server {
             journal,
             max_pending_bytes: 1 << 20,
             write_interval: 0,
+            write_jitter: 0,
             flush_at_shutdown: false,
             no_overwrite: false,
             recursive_create: true,
