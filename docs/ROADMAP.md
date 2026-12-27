@@ -26,7 +26,7 @@ The maintainer has decided the following. The work is in progress.
 
 ## Where Rondi stands
 
-EXECUTED: `RONDI_REQUIRE_ORACLE=1 cargo test --workspace --locked` at `0484ce4` on macOS arm64 (Rust 1.98.0 from `.mise.toml`, Homebrew rrdtool 1.11.0): 1,533 passed, 0 failed, 3 ignored. CI run #801 of the Rust workflow on the same commit: 1,539 passed on Linux x86_64 and 1,539 on Linux aarch64, with none failed and three ignored. Linux runs six root-only rrdcached privilege tests and one Linux font test that macOS does not, and macOS runs one text test of its own. Details are in [compatibility.md](compatibility.md#test-evidence).
+EXECUTED: `RONDI_REQUIRE_ORACLE=1 cargo test --workspace --locked` at `77130b5` on macOS arm64 (Rust 1.98.0 from `.mise.toml`, Homebrew rrdtool 1.11.0): 1,597 passed, 0 failed, 3 ignored. CI run #835 of the Rust workflow on the same commit: 1,604 passed on Linux x86_64 and 1,604 on Linux aarch64, with none failed and three ignored. Linux runs six root-only rrdcached privilege tests, one syslog test and one font test that macOS does not, and macOS runs one text test of its own. Details are in [compatibility.md](compatibility.md#test-evidence).
 
 ### Done in #79 and #86 to #100
 
@@ -140,7 +140,7 @@ Estimated at `de820e9`: 9 to 12 engineer-weeks, of which pipe mode, the tokenize
 
 ### What Rondi does
 
-- PNG drawn from the SVG writer's scene by Rondi's own rasteriser and written through the `png` crate ([compatibility/graph-png.md](compatibility/graph-png.md)); CSV, TSV, SSV, XML and JSON data output. `--imgformat SVG` writes the document [compatibility/graph-svg.md](compatibility/graph-svg.md) specifies, from the same layout, with glyphs drawn from the host's default face through `skrifa` and `harfrust` when installed and from the bitmap face otherwise; font names in `--font` and `RRD_DEFAULT_FONT` select faces from one per-process walk of the host's font directories; 273 of its 275 SVG vectors match on macOS and 266 on Linux x86_64 and Linux aarch64 and `graph_svg_vectors.rs` lists the rest as pending with reasons. `PDF` and `EPS` exit 1 with `RRDtool graph format X is unsupported`; the same file has PDF and EPS samples and a feasibility estimate.
+- PNG drawn from the SVG writer's scene by Rondi's own rasteriser and written through the `png` crate ([compatibility/graph-png.md](compatibility/graph-png.md)); CSV, TSV, SSV, XML and JSON data output. `--imgformat SVG` writes the document [compatibility/graph-svg.md](compatibility/graph-svg.md) specifies, from the same layout, with glyphs drawn from the host's default face through `skrifa` and `harfrust` when installed and from the bitmap face otherwise; font names in `--font` and `RRD_DEFAULT_FONT` select faces from one per-process walk of the host's font directories; 273 of its 275 SVG vectors match on macOS and 266 on Linux x86_64 and Linux aarch64 and `graph_svg_vectors.rs` lists the rest as pending with reasons. `--imgformat PDF` and `EPS` write the documents [compatibility/graph-pdf.md](compatibility/graph-pdf.md) specifies, from the same scene (#278).
 - Every option in the RRDtool 1.11.0 table is accepted and validated. EXECUTED (macOS probe): `--logarithmic --slope-mode --right-axis 1:0 --watermark w --utc --x-grid none --units-exponent 0 --no-gridfit --legend-position=east --dynamic-labels` succeed for both and print the same `585x126`.
 - `graphv` output for a 400x100 LINE graph is identical to upstream; the PNG has the same size but different bytes. EXECUTED (macOS probe).
 - Elements parse through an implementation compatible with RRDtool 1.11.0; data preparation and PRINT values follow `data_fetch`, `data_calc` and `print_calc` (#92).
@@ -156,9 +156,9 @@ Rondi is pure Rust, so the renderer is a Rust rasterizer and font stack in its o
 
 ### Gaps
 
-EPS and PDF (samples and estimates only); PNG pixels and fonts (tier 2, perceptual); legend `coords` under `--zoom` on Linux (reported in #93); the width of Pango markup strike-through lines on Linux and text in families with many weights; text hinting and thin pens at small zoom in PNG.
+The pending PDF and EPS vectors of [compatibility/graph-pdf.md](compatibility/graph-pdf.md); PNG pixels and fonts (tier 2, perceptual); legend `coords` under `--zoom` on Linux (reported in #93); the width of Pango markup strike-through lines on Linux and text in families with many weights; text hinting and thin pens at small zoom in PNG.
 
-The clean-room specification of the graph front end is [compatibility/graph.md](compatibility/graph.md), with 2,213 frozen cases in `crates/rondi-cli/tests/data/graph_spec_vectors.json` replayed against the live oracle by `graph_spec_vectors.rs`. Its `KNOWN_DIVERGENCES` list holds 4 defect cases (`graph-layout-026` to `-028` on Linux and `graph-legend-030` on macOS) and 4 policy cases for PDF and EPS (READ-ONLY: counted in `crates/rondi-cli/tests/graph_spec_vectors.rs`). The option parser was replaced by the clean-room `graph_args.rs` (#125) and the layout by the `layout` module (#128); `graph.rs`, which parsed the elements and prepared the data, was replaced by the clean-room `graph/` modules. The specification lists its remaining unsettled questions.
+The clean-room specification of the graph front end is [compatibility/graph.md](compatibility/graph.md), with 2,213 frozen cases in `crates/rondi-cli/tests/data/graph_spec_vectors.json` replayed against the live oracle by `graph_spec_vectors.rs`. Its `KNOWN_DIVERGENCES` list holds 4 defect cases (`graph-layout-026` to `-028` on Linux and `graph-legend-030` on macOS) (READ-ONLY: counted in `crates/rondi-cli/tests/graph_spec_vectors.rs`). The option parser was replaced by the clean-room `graph_args.rs` (#125) and the layout by the `layout` module (#128); `graph.rs`, which parsed the elements and prepared the data, was replaced by the clean-room `graph/` modules. The specification lists its remaining unsettled questions.
 
 ### Effort
 
@@ -259,7 +259,7 @@ Socket activation; the `-o` format; FLUSH/FLUSHALL worker-queue scheduling; the 
 
 RRDtool ships `rrdtool`, `rrdupdate`, optional `rrdcgi` and `rrdcached`; `librrd.so.8`, `librrd.pc`, and three headers; 38 POD man pages.
 
-Rondi ships one `rondi` executable with symlinks `rrdtool`, `rrdcached`, `rrdupdate`, `rrdcreate`, `rrdinfo`, `rrdtool-proxy` and `rrdproxy` (`scripts/install-compat-links.sh`), and a systemd unit (`packaging/systemd/rondi-rrdcached.service`). It ships no man pages, no `.pc`, no headers and no library. Releases after 0.1.0 also publish `rondi` `.deb` and `.rpm` packages (`packaging/nfpm.yaml`) that installs only `/usr/bin/rondi` on `PATH`, keeps the compatibility names in `/usr/lib/rondi/bin`, and installs the unit there disabled with a `rondi` sysusers.d account; it coexists with the distribution `rrdtool` package. Plan item 4 still applies to packages that take the upstream names.
+Rondi ships one `rondi` executable with symlinks `rrdtool`, `rrdcached`, `rrdupdate`, `rrdcreate`, `rrdinfo`, `rrdtool-proxy` and `rrdproxy` (`scripts/install-compat-links.sh`), and a systemd unit (`packaging/systemd/rondi-rrdcached.service`). It ships manual pages for its own names (`man/rondi.1`, `man/rondi-rrdtool.1`, `man/rondi-rrdcached.1`), checked against the accepted options by `man_pages.rs`. It ships no `.pc`, no headers and no library. Releases after 0.1.0 also publish `rondi` `.deb` and `.rpm` packages (`packaging/nfpm.yaml`) that install only `/usr/bin/rondi` on `PATH`, keep the compatibility names in `/usr/lib/rondi/bin`, and install the unit disabled with a `rondi` sysusers.d account; they coexist with the distribution `rrdtool` package. Plan item 4 still applies to packages that take the upstream names.
 
 Plan:
 
@@ -311,7 +311,7 @@ Status: not started; the license question in the C ABI section is open.
 Status: data preparation, options and `graphv` layout match for the tested cases (#92, #93); the front end is specified in [compatibility/graph.md](compatibility/graph.md). The option parser and layout were replaced from it (#125, #128). The element parser and data preparation were replaced by the clean-room `graph/` modules, SVG is written from [compatibility/graph-svg.md](compatibility/graph-svg.md) (#222 and later), PNG is drawn from the same scene by a pure Rust rasteriser (#264), PDF and EPS are written in pure Rust from [compatibility/graph-pdf.md](compatibility/graph-pdf.md), and RD-020 is closed (#245). Open: text hinting in PNG, the pending SVG and PDF/EPS vectors, and the corpus.
 
 **M6: packaging and release (2 to 3 weeks, partly parallel).** Distro packages with alternatives, man pages, tested rollback. Exit: install, run all suites, uninstall, reinstall upstream, in clean containers for four distributions.
-Status: partly done. Releases publish archives, `.deb` and `.rpm` packages, a container image and the crates. Not started: packages that take the upstream names with alternatives, man pages, and the rollback test.
+Status: partly done. Releases publish archives, `.deb` and `.rpm` packages, a container image and the crates, and the archives and packages include manual pages. Not started: packages that take the upstream names with alternatives, and the rollback test.
 
 ### Next steps
 

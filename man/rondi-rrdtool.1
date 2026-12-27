@@ -1,0 +1,1100 @@
+.\" SPDX-License-Identifier: MIT OR Apache-2.0
+.\" crates/rondi-cli/tests/man_pages.rs compares the options listed under
+.\" COMMANDS with the ones each command accepts.
+.Dd December 27, 2026
+.Dt RONDI-RRDTOOL 1
+.Os
+.Sh NAME
+.Nm rrdtool
+.Nd Rondi's RRDtool-compatible command line
+.Sh SYNOPSIS
+.Nm
+.Ar command
+.Op Ar options
+.Op Ar arguments
+.Nm
+.Fl
+.Op Ar directory
+.Sh DESCRIPTION
+.Nm
+creates, updates, reads and draws round-robin databases:
+.Pa .rrd
+files of fixed size that hold recent readings in detail and
+older ones as averages, minimums, maximums or last values.
+.Pp
+This page describes the command line that
+.Xr rondi 1
+provides when it is started as
+.Nm .
+It follows RRDtool 1.11.0, including file contents, output, error messages
+and exit status;
+.Sx COMPATIBILITY
+lists the differences.
+Linux packages install it as
+.Pa /usr/lib/rondi/bin/rrdtool ,
+beside any
+.Nm
+of the distribution.
+.Pp
+Options may come before, between or after the arguments.
+Long names must be written in full.
+A value follows as the next word, after
+.Ql =
+for a long option, or directly after a short one.
+.Ql --
+ends the options.
+A command given no arguments prints its usage.
+.Sh COMMANDS
+.Ss create
+.Nm
+.Cm create
+.Ar file
+.Op Ar options
+.Ar DS:... RRA:...
+.Pp
+Create a database from the data sources and archives described in
+.Sx DEFINITIONS .
+.Bl -tag -width Ds
+.It Fl b , Fl -start Ar time
+Time of the last update; the first sample must be later.
+The default is ten seconds ago.
+.It Fl s , Fl -step Ar duration
+Interval between primary data points.
+The default is 300 seconds.
+.It Fl t , Fl -template Ar file
+Copy the step, last update time and definitions of another database.
+.It Fl r , Fl -source Ar file
+Fill the new database with the data of an existing one.
+May be repeated.
+.It Fl O , Fl -no-overwrite
+Fail if
+.Ar file
+exists.
+Otherwise it is replaced.
+.It Fl d , Fl -daemon Ar address
+Have a caching daemon create the file.
+.El
+.Ss update
+.Nm
+.Cm update
+.Ar file
+.Op Ar options
+.Ar time Ns Cm \&: Ns Ar value Ns Op Cm \&: Ns Ar value ...
+.Ar ...
+.Pp
+Add samples, with one value for each data source in file order,
+leaving out
+.Cm COMPUTE
+sources.
+.Cm U
+is an unknown value.
+.Ar time
+is in seconds since the epoch, and may have a fraction,
+.Cm N
+for now, or a negative number of seconds before now;
+put
+.Fl -
+before the first such value, or it is read as an option.
+A time described in
+.Sx TIMES
+is separated from the values by
+.Ql @ .
+Each time must be later than the last update.
+.Bl -tag -width Ds
+.It Fl t , Fl -template Ar name Ns Op Cm \&: Ns Ar name ...
+Names of the data sources the values are for, in order.
+Sources left out become unknown.
+.It Fl s , Fl -skip-past-updates
+Skip samples that are not later than the last update instead of failing.
+.It Fl L , Fl -locking Ar mode
+Locking mode; see
+.Ev RRD_LOCKING .
+.It Fl d , Fl -daemon Ar address
+Queue the samples in a caching daemon.
+.El
+.Ss updatev
+Like
+.Cm update ,
+and print the values stored in each archive.
+It always writes the file itself.
+.Bl -tag -width Ds
+.It Fl t , Fl -template Ar name Ns Op Cm \&: Ns Ar name ...
+.It Fl s , Fl -skip-past-updates
+.It Fl L , Fl -locking Ar mode
+As for
+.Cm update .
+.El
+.Ss fetch
+.Nm
+.Cm fetch
+.Ar file CF
+.Op Ar options
+.Pp
+Print the rows of the archive that suits the time range and resolution best.
+.Ar CF
+is a consolidation function, such as
+.Cm AVERAGE .
+Each row shows the time at which its interval ends.
+.Bl -tag -width Ds
+.It Fl r , Fl -resolution Ar duration
+Interval wanted between rows.
+The default is the finest available.
+.It Fl s , Fl -start Ar time
+.It Fl e , Fl -end Ar time
+Range to print.
+The default is the last day.
+.It Fl a , Fl -align-start
+Move the start back to a multiple of the resolution.
+.It Fl d , Fl -daemon Ar address
+Read through a caching daemon.
+.El
+.Ss info
+Print the definitions and state of a database, one item per line.
+.Bl -tag -width Ds
+.It Fl d , Fl -daemon Ar address
+Read through a caching daemon.
+.It Fl F , Fl -noflush
+Do not write pending updates first.
+.El
+.Ss first
+Print the time of the oldest row in an archive.
+.Bl -tag -width Ds
+.It Fl -rraindex Ar number
+Archive to look at, counting from 0.
+The default is 0.
+.It Fl d , Fl -daemon Ar address
+Read through a caching daemon.
+.El
+.Ss last
+Print the time of the last update.
+.Bl -tag -width Ds
+.It Fl d , Fl -daemon Ar address
+Read through a caching daemon.
+.El
+.Ss lastupdate
+Print the time and values of the last update.
+.Bl -tag -width Ds
+.It Fl d , Fl -daemon Ar address
+Have a caching daemon write pending updates first.
+.El
+.Ss dump
+.Nm
+.Cm dump
+.Op Ar options
+.Ar file.rrd
+.Op Ar file.xml
+.Pp
+Write a database as XML, to standard output without a second name.
+Use it with
+.Cm restore
+to move a database to a machine of another architecture.
+.Bl -tag -width Ds
+.It Fl h , Fl -header Cm none | dtd | xsd
+Document header.
+The default is
+.Cm dtd .
+.It Fl n , Fl -no-header
+The same as
+.Fl -header Cm none .
+.It Fl d , Fl -daemon Ar address
+Read through a caching daemon.
+.El
+.Ss restore
+.Nm
+.Cm restore
+.Op Ar options
+.Ar file.xml file.rrd
+.Pp
+Create a database from XML that
+.Cm dump
+wrote.
+The XML file may be
+.Ql -
+for standard input.
+.Bl -tag -width Ds
+.It Fl r , Fl -range-check
+Replace values outside a data source's minimum and maximum by unknown.
+.It Fl f , Fl -force-overwrite
+Replace
+.Ar file.rrd
+if it exists.
+.El
+.Ss tune
+.Nm
+.Cm tune
+.Ar file
+.Op Ar options
+.Op Ar changes
+.Pp
+Change a database.
+Options are applied first, in order, and stay applied if a later one fails.
+.Bl -tag -width Ds
+.It Fl h , Fl -heartbeat Ar name Ns Cm \&: Ns Ar seconds
+.It Fl i , Fl -minimum Ar name Ns Cm \&: Ns Ar value
+.It Fl a , Fl -maximum Ar name Ns Cm \&: Ns Ar value
+Set the heartbeat or a limit of a data source.
+.Cm U
+removes a limit.
+Stored rows are not checked again.
+.It Fl d , Fl -data-source-type Ar name Ns Cm \&: Ns Ar type
+Change the type of a data source.
+.It Fl r , Fl -data-source-rename Ar old Ns Cm \&: Ns Ar new
+Rename a data source.
+.It Fl x , Fl -alpha Ar number
+.It Fl y , Fl -beta Ar number
+Set the Holt-Winters baseline or slope adaptation,
+between 0 and 1.
+.It Fl z , Fl -gamma Ar number
+.It Fl v , Fl -gamma-deviation Ar number
+Set the seasonal adaptation of the prediction or the deviation,
+between 0 and 1.
+.It Fl s , Fl -smoothing-window Ar fraction
+.It Fl S , Fl -smoothing-window-deviation Ar fraction
+Set the part of a season that is smoothed, from 0 to 1.
+.It Fl p , Fl -deltapos Ar number
+.It Fl n , Fl -deltaneg Ar number
+Set how many deviations above or below the prediction count as a violation.
+.It Fl f , Fl -failure-threshold Ar count
+.It Fl w , Fl -window-length Ar count
+Report a failure when
+.Ar threshold
+of the last
+.Ar window
+values are violations.
+Both are from 1 to 28.
+.It Fl b , Fl -aberrant-reset Ar name
+Forget what Holt-Winters prediction learned about a data source.
+.It Fl t , Fl -step Ar duration
+Change the step.
+Without one of the changes below, nothing is changed.
+.It Fl D , Fl -daemon Ar address
+Have a caching daemon make the changes.
+.El
+.Pp
+These changes rewrite the file:
+.Bl -tag -width Ds
+.It Cm DEL: Ns Ar name
+Remove a data source.
+.It Cm DS: Ns Ar definition
+Add a data source.
+.It Cm DELRRA: Ns Ar index
+Remove an archive, counting from 0.
+.It Cm RRA: Ns Ar definition
+Add an archive.
+.It Cm RRA# Ns Ar index Ns Cm \&: Ns Bro Cm + | - | = Brc Ns Ar rows
+Add rows to an archive, remove its oldest rows, or set their number.
+.El
+.Ss resize
+.Nm
+.Cm resize
+.Ar file index
+.Cm GROW | SHRINK
+.Ar rows
+.Pp
+Write a copy with a longer or shorter archive to
+.Pa resize.rrd
+in the current directory.
+Prefer
+.Cm tune ,
+which changes the file itself.
+.Ss list
+.Nm
+.Cm list
+.Op Ar options
+.Ar directory
+.Pp
+List the databases and directories in a directory.
+.Bl -tag -width Ds
+.It Fl r , Fl -recursive
+List the databases below its subdirectories too.
+.It Fl d , Fl -daemon Ar address
+List the base directory of a caching daemon.
+.It Fl F , Fl -noflush
+Do not have the daemon write pending updates first.
+.El
+.Ss flushcached
+Have a caching daemon write the pending updates of one or more files.
+.Bl -tag -width Ds
+.It Fl d , Fl -daemon Ar address
+The daemon.
+Needed unless
+.Ev RRDCACHED_ADDRESS
+is set.
+.El
+.Ss xport
+.Nm
+.Cm xport
+.Op Ar options
+.Ar DEF:... CDEF:... XPORT:...
+.Pp
+Print series as XML or JSON.
+The elements are those of
+.Sx GRAPH ELEMENTS .
+.Bl -tag -width Ds
+.It Fl s , Fl -start Ar time
+.It Fl e , Fl -end Ar time
+Range to print.
+The default is the last day.
+.It Fl S , Fl -step Ar seconds
+Smallest interval between rows.
+.It Fl m , Fl -maxrows Ar count
+Combine rows so that about this many remain.
+The default is 400.
+.It Fl -json
+Print JSON instead of XML.
+.It Fl t , Fl -showtime
+Include the time of each row.
+.It Fl -enumds
+Number the value elements in XML.
+.It Fl d , Fl -daemon Ar address
+Read through a caching daemon.
+.El
+.Ss graph
+.Nm
+.Cm graph
+.Ar file
+.Op Ar options
+.Ar elements
+.Pp
+Draw a graph and print its size, then the text of each
+.Cm PRINT .
+The file
+.Ql -
+is standard output.
+.Pp
+Time and data:
+.Bl -tag -width Ds
+.It Fl s , Fl -start Ar time
+.It Fl e , Fl -end Ar time
+Range to draw.
+The default is the last day.
+.It Fl S , Fl -step Ar seconds
+Smallest interval between values.
+Less than one pixel has no effect.
+.It Fl d , Fl -daemon Ar address
+Read through a caching daemon.
+.It Fl Z , Fl -use-nan-for-all-missing-data
+Treat missing files and data sources as unknown values.
+.It Fl z , Fl -lazy
+Draw only if the existing image is out of date.
+.It Fl -utc
+Show times in UTC.
+.El
+.Pp
+Output:
+.Bl -tag -width Ds
+.It Fl a , Fl -imgformat Ar format
+.Cm PNG
+(the default),
+.Cm SVG , PDF
+or
+.Cm EPS
+for an image;
+.Cm XML , XMLENUM , JSON , JSONTIME , CSV , TSV
+or
+.Cm SSV
+for the data.
+.It Fl f , Fl -imginfo Ar format
+Print this text about the image instead of its size, in the manner of
+.Xr printf 3
+with the file name, width and height.
+.It Fl -add-jsontime
+Print the exported data as JSON as well.
+.It Fl i , Fl -interlaced
+Accepted and ignored.
+.El
+.Pp
+Size and labels:
+.Bl -tag -width Ds
+.It Fl w , Fl -width Ar pixels
+.It Fl h , Fl -height Ar pixels
+Size of the drawing area.
+The defaults are 400 and 100; the minimum is 10.
+.It Fl D , Fl -full-size-mode
+Use the width and height for the whole image.
+.It Fl j , Fl -only-graph
+Draw only the drawing area.
+.It Fl m , Fl -zoom Ar factor
+Enlarge the image.
+.It Fl t , Fl -title Ar text
+Title above the graph.
+.It Fl v , Fl -vertical-label Ar text
+Label beside the left axis.
+.It Fl -vertical-label-angle Ar degrees
+Angle of that label.
+.It Fl W , Fl -watermark Ar text
+Small text at the bottom.
+.It Fl -disable-rrdtool-tag
+Leave out the tag at the right edge.
+.El
+.Pp
+Value axis:
+.Bl -tag -width Ds
+.It Fl u , Fl -upper-limit Ar value
+.It Fl l , Fl -lower-limit Ar value
+Limits of the axis.
+It still grows to fit the data.
+.It Fl r , Fl -rigid
+Keep to the limits.
+.It Fl -allow-shrink
+Let the axis be smaller than the limits.
+.It Fl A , Fl -alt-autoscale
+Fit the axis closely to the data.
+.It Fl J , Fl -alt-autoscale-min
+.It Fl M , Fl -alt-autoscale-max
+Fit only its lower or upper end closely.
+.It Fl o , Fl -logarithmic
+Use a logarithmic axis.
+.It Fl b , Fl -base Cm 1000 | 1024
+Base for unit prefixes such as k and M.
+.It Fl X , Fl -units-exponent Ar number
+Power of ten to use for the axis labels.
+.It Fl L , Fl -units-length Ar count
+Room for the axis labels, in characters.
+.It Fl -units Cm si
+Use unit prefixes on a logarithmic axis.
+.It Fl -left-axis-formatter Cm numeric | timestamp | duration
+.It Fl -left-axis-format Ar format
+How the labels are written.
+.It Fl -right-axis Ar scale Ns Cm \&: Ns Ar shift
+Add a right axis whose values are the left ones times
+.Ar scale
+plus
+.Ar shift .
+.It Fl -right-axis-label Ar text
+.It Fl -right-axis-label-angle Ar degrees
+.It Fl -right-axis-formatter Cm numeric | timestamp | duration
+.It Fl -right-axis-format Ar format
+As for the left axis.
+.It Fl -right-axis-range Ar min Ns Cm \&: Ns Ar max
+Set
+.Ar scale
+and
+.Ar shift
+so that the right axis covers this range.
+.El
+.Pp
+Grid:
+.Bl -tag -width Ds
+.It Fl x , Fl -x-grid Ar specification
+.Cm none ,
+or
+.Ar unit Ns Cm \&: Ns Ar n
+for the grid lines, the major lines and the labels in turn,
+then the seconds a label covers and a
+.Xr strftime 3
+format:
+.Ql MINUTE:10:HOUR:1:HOUR:4:0:%H:%M .
+.It Fl -week-fmt Ar format
+.Xr strftime 3
+format for week labels.
+.It Fl y , Fl -y-grid Ar step Ns Cm \&: Ns Ar factor
+A line every
+.Ar step ,
+with a label on every
+.Ar factor Ns th ,
+or
+.Cm none .
+.It Fl Y , Fl -alt-y-grid
+Choose grid lines that suit a small range of values.
+.It Fl -alt-y-mrtg
+Accepted, without effect.
+.It Fl -no-minor
+Leave out minor grid lines.
+.It Fl N , Fl -no-gridfit
+Do not move lines to whole pixels.
+.It Fl -grid-dash Ar on Ns Cm \&: Ns Ar off
+Dash pattern of the grid.
+.El
+.Pp
+Legend:
+.Bl -tag -width Ds
+.It Fl g , Fl -no-legend
+Leave out the legend.
+.It Fl F , Fl -force-rules-legend
+Show the legend of vertical rules that lie outside the graph.
+.It Fl -legend-position Cm north | south | east | west
+Where to put the legend.
+.It Fl -legend-direction Cm topdown | bottomup | bottomup2
+Order of its lines.
+.It Fl -dynamic-labels
+Draw legend symbols in the shape of their element.
+.It Fl T , Fl -tabwidth Ar pixels
+Distance between tab stops.
+The default is 40.
+.El
+.Pp
+Appearance:
+.Bl -tag -width Ds
+.It Fl c , Fl -color Ar TAG Ns Cm # Ns Ar rrggbb Ns Op Ar aa
+Set a colour.
+.Ar TAG
+is
+.Cm BACK , CANVAS , SHADEA , SHADEB , GRID , MGRID , FONT , AXIS , FRAME
+or
+.Cm ARROW .
+.It Fl -border Ar pixels
+Width of the bevel around the image.
+.It Fl n , Fl -font Ar TAG Ns Cm \&: Ns Ar size Ns Op Cm \&: Ns Ar name
+Set a font.
+.Ar TAG
+is
+.Cm DEFAULT , TITLE , AXIS , UNIT , LEGEND
+or
+.Cm WATERMARK .
+.It Fl P , Fl -pango-markup
+Read Pango markup, such as
+.Ql <b>bold</b> ,
+in texts.
+.It Fl R , Fl -font-render-mode Cm normal | light | mono
+.It Fl B , Fl -font-smoothing-threshold Ar size
+.It Fl G , Fl -graph-render-mode Cm normal | mono
+Accepted for compatibility.
+Rondi always smooths text and lines.
+.It Fl E , Fl -slope-mode
+Join values by sloping lines instead of steps.
+.It Fl -graph-type Cm TIME | XY
+Only
+.Cm TIME
+is implemented, as in RRDtool.
+.It Fl I
+Accepted, without effect.
+.El
+.Ss graphv
+Like
+.Cm graph ,
+with the same options, but print the results as
+.Ar name No = Ar value
+lines.
+They include the position of the drawing area, the limits of the axis,
+the legend and, when the file is
+.Ql - ,
+the image.
+.Sh DEFINITIONS
+A
+.Ar duration
+is a number of seconds, or a number followed by
+.Cm s , m , h , d , w , M
+(31 days) or
+.Cm y
+(366 days).
+.Ss Data sources
+.Bl -tag -width Ds
+.It Xo
+.Sm off
+.Cm DS: Ar name Cm \&: Ar type Cm \&: Ar heartbeat Cm \&: Ar min Cm \&: Ar max
+.Sm on
+.Xc
+.Ar name
+has 1 to 19 letters, digits,
+.Ql _
+or
+.Ql - .
+When two updates are more than
+.Ar heartbeat
+apart, the time between them is unknown.
+Values outside
+.Ar min
+and
+.Ar max
+are unknown;
+.Cm U
+means no limit.
+The
+.Ar type
+is
+.Bl -tag -width "DCOUNTER, DDERIVE"
+.It Cm GAUGE
+the value itself.
+.It Cm COUNTER
+the rate of a counter that only grows.
+A decrease is taken as an overflow at 32 or 64 bits.
+.It Cm DERIVE
+the rate of change, which may be negative.
+.It Cm DCOUNTER , DDERIVE
+the same for values with fractions.
+.It Cm ABSOLUTE
+the rate of a counter that is reset when read.
+.El
+.It Xo
+.Sm off
+.Cm DS: Ar name Cm :COMPUTE: Ar expression
+.Sm on
+.Xc
+A value calculated from the sources before it; see
+.Sx EXPRESSIONS .
+.El
+.Pp
+With
+.Cm create Fl -source ,
+.Sm off
+.Ar name Cm = Ar other Op Cm \&[ Ar n Cm \&]
+.Sm on
+takes the data of source
+.Ar other ,
+in the
+.Ar n Ns th
+source file.
+.Ss Archives
+.Bl -tag -width Ds
+.It Xo
+.Sm off
+.Cm RRA: Ar CF Cm \&: Ar xff Cm \&: Ar steps Cm \&: Ar rows
+.Sm on
+.Xc
+Combine
+.Ar steps
+intervals into each row and keep
+.Ar rows
+rows.
+.Ar CF
+is
+.Cm AVERAGE , MIN , MAX
+or
+.Cm LAST .
+.Ar xff
+is the part of a row that may be unknown before the row is, from 0 to below 1.
+.Ar steps
+and
+.Ar rows
+may be durations with a unit, as in
+.Ql RRA:AVERAGE:0.5:5m:30d .
+.It Xo
+.Sm off
+.Cm RRA:HWPREDICT: Ar rows Cm \&: Ar alpha Cm \&: Ar beta Cm \&: Ar period Op Cm \&: Ar index
+.Sm on
+.Xc
+Holt-Winters prediction with a season of
+.Ar period
+intervals.
+Without
+.Ar index ,
+the seasonal, deviation and failure archives are created as well.
+.Cm MHWPREDICT
+is the multiplicative form.
+.It Xo
+.Sm off
+.Cm RRA:SEASONAL: Ar period Cm \&: Ar gamma Cm \&: Ar index
+.Op Cm :smoothing-window= Ar fraction
+.Sm on
+.Xc
+.It Xo
+.Sm off
+.Cm RRA:DEVSEASONAL: Ar period Cm \&: Ar gamma Cm \&: Ar index
+.Op Cm :smoothing-window= Ar fraction
+.Sm on
+.Xc
+.It Xo
+.Sm off
+.Cm RRA:DEVPREDICT: Ar rows Cm \&: Ar index
+.Sm on
+.Xc
+.It Xo
+.Sm off
+.Cm RRA:FAILURES: Ar rows Cm \&: Ar threshold Cm \&: Ar window Cm \&: Ar index
+.Sm on
+.Xc
+The parts of a prediction, defined one by one.
+.Ar index
+is the archive each depends on, counting from 1.
+.El
+.Sh TIMES
+A time is a number of seconds since the epoch, or a reference time
+followed by an optional offset.
+The reference is
+.Cm now , start , end ,
+a time of day such as
+.Ql 14:30 ,
+.Cm noon
+or
+.Cm midnight ,
+or a date such as
+.Ql 12/31/2026 ,
+.Ql 31.12.2026 ,
+.Ql 20261231
+or
+.Ql Dec 31 2026 .
+A date in numbers means midnight;
+a date with the name of the month means the current time on that day,
+unless a time of day comes first.
+A day such as
+.Cm yesterday
+or
+.Cm monday
+follows a time of day, as in
+.Ql noon yesterday .
+The offset is
+.Ql +
+or
+.Ql -
+with numbers and units:
+.Ql now-1day ,
+.Ql end-6h ,
+.Ql noon yesterday -30min .
+.Pp
+A plain number up to 315360000 is not read as seconds since the epoch.
+.Sh GRAPH ELEMENTS
+In every element,
+.Ql \e:
+stands for a colon that is part of a value.
+.Ss Data
+.Bl -tag -width Ds
+.It Xo
+.Sm off
+.Cm DEF: Ar name Cm = Ar file Cm \&: Ar source Cm \&: Ar CF
+.Sm on
+.Op Ar options
+.Xc
+Read a data source.
+Options, each after a colon, are
+.Cm step= , start= , end= , reduce=
+and
+.Cm daemon= .
+.It Cm CDEF: Ns Ar name Ns Cm = Ns Ar expression
+Calculate a new series; see
+.Sx EXPRESSIONS .
+.It Xo
+.Sm off
+.Cm VDEF: Ar name Cm = Ar series Cm \&, Ar function
+.Sm on
+.Xc
+Reduce a series to one value and a time.
+.Ar function
+is
+.Cm AVERAGE , MINIMUM , MAXIMUM , FIRST , LAST , TOTAL , STDEV ,
+.Cm LSLSLOPE , LSLINT
+or
+.Cm LSLCORREL
+(slope, start value and correlation of a fitted line).
+.Sm off
+.Ar series Cm \&, Ar n Cm ,PERCENT
+.Sm on
+is the
+.Ar n Ns th
+percentile, and
+.Cm PERCENTNAN
+ignores unknown values.
+.It Cm SHIFT: Ns Ar series Ns Cm \&: Ns Ar seconds
+Move a series later, or earlier if negative.
+.El
+.Ss Drawing
+.Ar color
+is
+.Ar rrggbb
+or
+.Ar rrggbbaa ,
+where
+.Ar aa
+is the opacity.
+.Bl -tag -width Ds
+.It Xo
+.Sm off
+.Cm LINE Op Ar width
+.Cm \&: Ar value Op Cm # Ar color
+.Op Cm \&: Ar legend
+.Op Cm :STACK
+.Op Cm :skipscale
+.Op Cm :dashes Op Cm = Ar list
+.Op Cm :dash-offset= Ar n
+.Sm on
+.Xc
+Draw a line.
+.Cm STACK
+draws on top of the element before,
+and
+.Cm skipscale
+keeps the element from changing the axis.
+.It Xo
+.Sm off
+.Cm AREA: Ar value Op Cm # Ar color
+.Op Cm # Ar color2
+.Op Cm \&: Ar legend
+.Op Cm :STACK
+.Op Cm :skipscale
+.Op Cm :gradheight= Ar n
+.Sm on
+.Xc
+Fill the area below a series, with a gradient if two colours are given.
+.It Xo
+.Sm off
+.Cm TICK: Ar series Cm # Ar color Cm \&: Ar fraction Op Cm \&: Ar legend
+.Sm on
+.Xc
+Draw a tick where the series is neither zero nor unknown.
+.It Xo
+.Sm off
+.Cm HRULE: Ar value Cm # Ar color Op Cm \&: Ar legend
+.Sm on
+.Xc
+.It Xo
+.Sm off
+.Cm VRULE: Ar time Cm # Ar color Op Cm \&: Ar legend
+.Sm on
+.Xc
+Draw a horizontal or vertical line at a number or the value of a
+.Cm VDEF .
+.El
+.Ss Text and export
+.Bl -tag -width Ds
+.It Xo
+.Sm off
+.Cm PRINT: Ar vdef Cm \&: Ar format
+.Op Cm :strftime | :valstrftime | :valstrfduration
+.Sm on
+.Xc
+.It Xo
+.Sm off
+.Cm GPRINT: Ar vdef Cm \&: Ar format
+.Op Cm :strftime | :valstrftime | :valstrfduration
+.Sm on
+.Xc
+Write a value to standard output or into the legend.
+.Ar format
+has one number as in
+.Ql %6.2lf
+.Pq the letter l is required ,
+and
+.Ql %s
+for its unit prefix;
+.Ql %S
+uses the prefix of the value before.
+The suffixes format the time of the value, a value that is a time,
+or a value that is a duration in milliseconds.
+.It Cm COMMENT: Ns Ar text
+Write text into the legend.
+.It Cm TEXTALIGN: Ns Cm left | right | center | justified
+Align the legend lines that follow.
+.It Cm XPORT: Ns Ar series Ns Op Cm \&: Ns Ar legend
+Export a series, for
+.Cm xport
+and the data formats of
+.Cm graph .
+.El
+.Pp
+At the end of a legend text,
+.Ql \en
+or
+.Ql \el
+ends a left-aligned line,
+.Ql \er
+a right-aligned,
+.Ql \ec
+a centred and
+.Ql \ej
+a justified one.
+.Sh EXPRESSIONS
+Expressions are written in reverse Polish notation, separated by commas:
+.Ql in,8,*
+multiplies
+.Va in
+by 8.
+Comparisons give 1 or 0.
+Calculations with an unknown value give unknown, unless noted.
+.Bl -tag -width Ds
+.It Cm + , - , * , / , % , POW , ADDNAN
+Arithmetic.
+.Cm ADDNAN
+counts one unknown value as 0.
+.It Cm ABS , CEIL , FLOOR , ROUND , SQRT , EXP , LOG
+.It Cm SIN , COS , ATAN , ATAN2 , DEG2RAD , RAD2DEG
+Functions of one value;
+.Cm ATAN2
+takes y and x.
+.It Cm LT , LE , GT , GE , EQ , NE , UN , ISINF
+Comparisons, and tests for unknown and infinite values.
+.It Cm IF
+.Ql a,b,c,IF
+is b if a is not 0, otherwise c; an unknown a counts as 0.
+.It Cm MIN , MAX , MINNAN , MAXNAN
+Smaller or larger of two values; the last two ignore one unknown value.
+.It Cm LIMIT
+.Ql a,low,high,LIMIT
+is a, or unknown if outside the limits.
+.It Cm SMIN , SMAX , AVG , MEDIAN , STDEV , PERCENT , SORT , REV
+Work on several values, given their number last, as in
+.Ql a,b,c,3,AVG .
+.Cm PERCENT
+takes the percentile before the number and counts unknown values as lowest;
+.Cm SMIN , SMAX , AVG , MEDIAN
+and
+.Cm STDEV
+leave them out.
+.It Cm TREND , TRENDNAN
+.Ql x,1800,TREND
+is the average of the last 1800 seconds.
+.Cm TRENDNAN
+ignores unknown values.
+.It Cm PREDICT , PREDICTSIGMA , PREDICTPERC
+Average, deviation or percentile of a window around the same time in the past.
+.It Cm UNKN , INF , NEGINF , COUNT , PREV , PREV( Ns Ar name Ns Cm \&)
+Unknown, infinities, the row number, and the previous value
+of this or another series.
+.It Cm NOW , TIME , LTIME , STEPWIDTH
+The current time, the time of the row, the same in local time, and
+the seconds between rows.
+.It Cm NEWDAY , NEWWEEK , NEWMONTH , NEWYEAR
+1 in the first row of a local day, week, month or year.
+.It Cm DUP , POP , EXC , DEPTH , COPY , INDEX , ROLL
+Rearrange the stack.
+.El
+.Pp
+.Cm COMPUTE
+data sources cannot use
+.Cm TIME , LTIME , STEPWIDTH , COUNT , PREV ,
+or the
+.Cm NEW ,
+.Cm TREND
+and
+.Cm PREDICT
+families.
+.Sh PIPE MODE
+.Nm
+.Fl
+reads commands from standard input, one per line without the leading
+.Nm ,
+which saves starting a process for each.
+.Ar directory
+becomes the current directory first.
+Words are separated by spaces and may be quoted with
+.Ql \(aq
+or
+.Ql \(dq ;
+there is no escape character.
+.Pp
+Each command ends with a line
+.Ql OK u:... s:... r:...
+giving user, system and elapsed seconds, or with a line that starts with
+.Ql ERROR: .
+Both go to standard output, and errors do not end the session.
+.Pp
+Additional commands are
+.Cm cd Ar directory ,
+.Cm mkdir Ar directory ,
+.Cm pwd ,
+.Cm ls
+and
+.Cm quit .
+.Sh CACHING DAEMON
+An
+.Ar address
+is an absolute path or
+.Cm unix: Ns Ar path
+for a Unix socket, or
+.Ar host Ns Op Cm \&: Ns Ar port
+for TCP, where the default port is 42217.
+An empty address means no daemon, even if
+.Ev RRDCACHED_ADDRESS
+is set.
+.Pp
+If the daemon cannot be reached, reading commands and
+.Cm graph
+use the file and print their result, then report the error and exit 1.
+.Cm create
+creates the file itself.
+.Cm update , tune , xport
+and
+.Cm flushcached
+fail.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev RRDCACHED_ADDRESS
+Caching daemon to use when
+.Fl -daemon
+is not given.
+.Cm updatev , resize
+and
+.Cm restore
+do not use it.
+.It Ev RRDCACHED_STRIPPATH
+Directory to remove from the start of absolute file names
+sent to a daemon over TCP.
+.It Ev RRD_LOCKING
+.Cm try
+(the default) fails if another process has locked the file,
+.Cm block
+waits, and
+.Cm none
+does not lock.
+.It Ev RRD_DEFAULT_FONT
+Default font of graphs.
+.It Ev TZ
+Time zone for times, graph labels and the comments of
+.Cm dump .
+.It Ev LC_ALL , LC_MESSAGES , LC_NUMERIC , LC_TIME , LANG
+Language of messages, decimal separator, and names of days and months.
+Use
+.Ql LC_ALL=C
+in scripts that read the output.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 on success and for help, and 1 after printing an
+.Ql ERROR:
+line on standard error.
+Pipe mode exits 0 even if commands failed; if it cannot enter
+.Ar directory ,
+the status is the system error number.
+.Sh EXAMPLES
+Create a database for a five-minute traffic counter that keeps
+averages for a day and hourly maximums for a month:
+.Bd -literal -offset indent
+rrdtool create router.rrd --step 300 \e
+    DS:in:COUNTER:600:0:U \e
+    RRA:AVERAGE:0.5:1:288 \e
+    RRA:MAX:0.5:12:744
+.Ed
+.Pp
+Add a reading and look at the last hour:
+.Bd -literal -offset indent
+rrdtool update router.rrd N:1234567
+rrdtool fetch router.rrd AVERAGE --start now-1h
+.Ed
+.Pp
+Draw a day of it in bits per second:
+.Bd -literal -offset indent
+rrdtool graph router.svg --imgformat SVG --title 'Router' \e
+    DEF:in=router.rrd:in:AVERAGE \e
+    CDEF:bits=in,8,* \e
+    VDEF:peak=bits,MAXIMUM \e
+    'AREA:bits#3366cc:Inbound' \e
+    'GPRINT:peak:Peak %6.2lf %sbit/s\el'
+.Ed
+.Pp
+Add a data source and keep 100 more rows in the first archive:
+.Bd -literal -offset indent
+rrdtool tune router.rrd DS:out:COUNTER:600:0:U RRA#0:+100
+.Ed
+.Sh COMPATIBILITY
+Known differences from RRDtool 1.11.0:
+.Bl -bullet
+.It
+Images have the same size and layout, but their bytes differ.
+The options that turn smoothing off have no effect.
+Text in PNG images is not hinted.
+.It
+Files of 32-bit and big-endian machines are not supported.
+Move them with
+.Cm dump
+and
+.Cm restore .
+.It
+.Cm update
+refuses some unusual Holt-Winters files.
+.It
+.Cm dump
+and
+.Cm resize
+refuse to write over their own input.
+.It
+There is no
+.Nm rrdcgi
+and no
+.Nm librrd
+library.
+.El
+.Pp
+The full list is in
+.Lk https://github.com/kadupulhq/rondi/blob/main/docs/COMPATIBILITY_DEFECTS.md "the defect register" .
+.Sh SEE ALSO
+.Xr rondi 1 ,
+.Xr rondi-rrdcached 1

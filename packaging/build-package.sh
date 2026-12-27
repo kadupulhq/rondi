@@ -56,12 +56,19 @@ if ! grep -q '^ExecStart=/usr/lib/rondi/bin/rrdcached ' "$unit"; then
     exit 65
 fi
 
+# Distribution packages install manual pages compressed; -n keeps the build
+# reproducible.
+for page in rondi rondi-rrdtool rondi-rrdcached; do
+    gzip -9n < "$root/man/$page.1" > "$work/$page.1.gz"
+done
+
 export NFPM_ARCH
 export RONDI_VERSION="$version"
 export RONDI_RELEASE="${RONDI_RELEASE:-1}"
 export RONDI_MAINTAINER="${RONDI_MAINTAINER:-Kadupul <https://github.com/kadupulhq/rondi/issues>}"
 export RONDI_BIN="$binary"
 export RONDI_UNIT="$unit"
+export RONDI_MAN="$work"
 
 # nfpm resolves relative src paths against its working directory.
 cd "$root"

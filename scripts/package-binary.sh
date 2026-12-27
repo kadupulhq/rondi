@@ -1,7 +1,7 @@
 #!/bin/sh
 # Package a built rondi executable as rondi-VERSION-TRIPLE.tar.gz plus a
 # .sha256 file in OUTDIR. The archive unpacks to one directory holding the
-# executable, the licenses and the compat-link installer.
+# executable, the manual pages, the licenses and the compat-link installer.
 set -eu
 
 if [ "$#" -ne 3 ]; then
@@ -25,10 +25,11 @@ staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
 dir="$staging/$stem"
 
-mkdir -p "$dir/bin" "$dir/scripts" "$outdir"
+mkdir -p "$dir/bin" "$dir/scripts" "$dir/share/man/man1" "$outdir"
 cp "$binary" "$dir/bin/rondi"
 chmod 0755 "$dir/bin/rondi"
 cp "$root/scripts/install-compat-links.sh" "$dir/scripts/"
+cp "$root"/man/*.1 "$dir/share/man/man1/"
 for file in README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE LICENSE-GPL-2.0 COPYRIGHT THIRD-PARTY-NOTICES.md; do
     cp "$root/$file" "$dir/"
 done

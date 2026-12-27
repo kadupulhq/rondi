@@ -14,6 +14,7 @@ on:
       - 'scripts/package-binary.sh'
       - 'scripts/install-compat-links.sh'
       - 'packaging/**'
+      - 'man/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.mise.toml'

@@ -1,0 +1,203 @@
+.\" SPDX-License-Identifier: MIT OR Apache-2.0
+.Dd December 27, 2026
+.Dt RONDI 1
+.Os
+.Sh NAME
+.Nm rondi
+.Nd round-robin time-series storage and RRDtool-compatible tools
+.Sh SYNOPSIS
+.Nm
+.Op Ar options
+.Cm create
+.Fl -step Ar seconds
+.Fl -heartbeat Ar seconds
+.Fl -rows Ar count
+.Fl -start Ar time
+.Ar name
+.Nm
+.Op Ar options
+.Cm update
+.Ar name timestamp value
+.Nm
+.Op Ar options
+.Cm fetch
+.Ar name
+.Nm
+.Op Ar options
+.Cm health
+.Nm
+.Op Ar options
+.Cm server
+.Op Fl -listen Ar path
+.Op Fl -queue-capacity Ar count
+.Sh DESCRIPTION
+.Nm
+is one executable that provides several command lines.
+Which one runs depends on the name it is started under:
+.Bl -tag -width "rrdtool-proxy, rrdproxy" -offset indent
+.It Nm rondi
+The native store described on this page.
+.It Nm rrdtool
+The RRDtool 1.11.0 command line; see
+.Xr rondi-rrdtool 1 .
+.It Nm rrdupdate , rrdcreate , rrdinfo
+The
+.Cm update ,
+.Cm create
+and
+.Cm info
+commands of
+.Nm rrdtool
+as separate programs.
+.It Nm rrdcached
+The caching daemon; see
+.Xr rondi-rrdcached 1 .
+.It Nm rrdtool-proxy , rrdproxy
+Help, version and option errors of Cacti's RRDProxy only.
+The proxy itself is not implemented.
+.El
+.Pp
+Under its own name,
+.Nm
+reads and writes databases in the
+.Pa .rondi
+format, one file per database below a storage root.
+These files are not
+.Pa .rrd
+files: RRDtool cannot read them, and the
+.Nm rrdtool
+commands do not work on them.
+.Pp
+Only one process can own a storage root.
+The commands below take the root's lock for as long as they run,
+and
+.Cm server
+holds it until it stops, so while a server is running use
+.Fl -socket
+to reach the databases through it.
+.Ss Global options
+These are accepted before or after the command name.
+.Bl -tag -width Ds
+.It Fl -lang Ar locale
+Language of help and error messages, for example
+.Cm de ,
+.Cm ja
+or
+.Cm zh-CN .
+The default comes from the environment.
+An unknown locale is an error.
+.It Fl -socket Ar path
+Send the command to the server listening on
+.Ar path
+instead of opening the storage root.
+.It Fl -root Ar directory
+Storage root.
+The default is
+.Pa ./data .
+.It Fl -max-rows Ar count
+Largest number of rows a new database may have.
+The default is 100000.
+A server applies its own limit to requests.
+.It Fl -idempotency-window Ar seconds
+How long a server remembers the request ID of an update,
+so that a repeated request is recognised.
+The default is 86400.
+.It Fl h , Fl -help
+Print help and exit.
+.It Fl V , Fl -version
+Print the version and exit.
+.El
+.Ss create
+Create a database with one
+.Cm GAUGE
+data source and one
+.Cm AVERAGE
+archive.
+.Bl -tag -width Ds
+.It Fl -step Ar seconds
+Length of one interval.
+.It Fl -heartbeat Ar seconds
+Longest gap between two updates before the time between them is unknown.
+.It Fl -rows Ar count
+Number of intervals to keep.
+.It Fl -start Ar time
+Start of the first interval, in seconds since the epoch.
+.El
+.Ss update
+Add one sample.
+.Ar timestamp
+is in seconds since the epoch and must be later than the last update.
+.Ss fetch
+Print the stored points as JSON.
+.Ss health
+Print the state of the store or server as JSON.
+It reports that the process answers, not disk space or latency.
+.Ss server
+Serve the storage root over a Unix socket as an HTTP and JSON API.
+.Bl -tag -width Ds
+.It Fl -listen Ar path
+Socket to create, with mode 0600.
+The default is
+.Pa ./run/rondi.sock .
+Its directory must exist, belong to the user running the server,
+and not be writable by others unless it is sticky.
+.It Fl -queue-capacity Ar count
+Number of updates that may wait to be written.
+When the queue is full, further updates are refused with HTTP status 429.
+The default is 256.
+.El
+.Pp
+A successful reply to an update means that both the journal and the
+database have been synced to disk.
+.Dv SIGINT
+and
+.Dv SIGTERM
+stop new connections, finish accepted writes (for up to 30 seconds)
+and remove the socket.
+.Sh ENVIRONMENT
+.Bl -tag -width "LC_ALL, LC_MESSAGES, LANG"
+.It Ev LC_ALL , LC_MESSAGES , LANG
+Message language, in that order, when
+.Fl -lang
+is not given.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa root Ns / Ns Ar name Ns Pa .rondi
+A database.
+.It Pa root Ns Pa /rondi.journal
+The server's journal.
+It is replayed when the server starts.
+.It Pa root Ns Pa /.rondi.lock
+The lock on the storage root.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 on success, 1 when a command fails and 2 for invalid arguments.
+.Sh EXAMPLES
+Create a database of ten-second readings, add two and read them back:
+.Bd -literal -offset indent
+rondi create temperature --step 10 --heartbeat 25 \e
+    --rows 6 --start 1700000000
+rondi update temperature 1700000010 21.5
+rondi update temperature 1700000020 22
+rondi fetch temperature
+.Ed
+.Pp
+Run the server and send it an update:
+.Bd -literal -offset indent
+mkdir -m 700 run
+rondi server --listen ./run/rondi.sock &
+rondi --socket ./run/rondi.sock update temperature 1700000030 22.5
+.Ed
+.Sh SEE ALSO
+.Xr rondi-rrdcached 1 ,
+.Xr rondi-rrdtool 1
+.Pp
+.Lk https://github.com/kadupulhq/rondi "Rondi"
+.Sh BUGS
+Report problems at
+.Lk https://github.com/kadupulhq/rondi/issues .
+Report vulnerabilities privately, as
+.Pa SECURITY.md
+in the source describes.
