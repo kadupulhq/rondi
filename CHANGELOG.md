@@ -6,7 +6,7 @@ follows [Semantic Versioning](VERSIONING.md).
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-27
+## [0.4.0] - 2026-12-28
 
 This release fixes several ways in which `rrdcached` and `update` could lose
 data in a crash or under load, so upgrade from 0.3.0 if you use either. It
