@@ -324,6 +324,16 @@ refuses to run as root without them.
 Journal files are created with mode 0600.
 A journal directory that others can write to is not used
 unless it is sticky and owned by the daemon's user.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev TMPDIR
+Directory for the temporary copy that
+.Cm DUMP
+makes of a file larger than 16 MiB, instead of
+.Pa /tmp .
+The request fails if the copy cannot be made there.
+At most 16 copies exist at once, and they have no size limit.
+.El
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa /usr/lib/systemd/system/rondi-rrdcached.service

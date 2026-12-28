@@ -6,6 +6,13 @@ follows [Semantic Versioning](VERSIONING.md).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+This release fixes several ways in which `rrdcached` and `update` could lose
+data in a crash or under load, so upgrade from 0.3.0 if you use either. It
+adds PDF and EPS graphs, manual pages and an operations guide. It has breaking
+changes in how `rrdcached` starts and in the library API, marked below.
+
 ### Added
 
 - Manual pages: `rondi(1)`, `rondi-rrdtool(1)` and `rondi-rrdcached(1)`, in the release archives and the Linux packages. A test compares the options they list with those the program accepts.
@@ -18,6 +25,10 @@ follows [Semantic Versioning](VERSIONING.md).
 ### Changed
 
 - `rrdcached` writes files early when waiting values take half of its memory limit, and the limit is 256 MiB instead of 64 MiB (`docs/compatibility/rrdcached-daemon.md` RCD-60). At the limit an `UPDATE` waits while files are written, and is refused only when none can be. Before, a large installation with a long `-w` could reach the limit, and the daemon refused updates that clients do not send again.
+- Breaking for the `rondi` library: `StoreError` has two more variants, `RrdBytes` and `RrdExpressionBytes`, for messages that hold bytes that are not UTF-8. `create_rrd` takes any `AsRef<Path>` instead of `&str`, which can break callers that relied on type inference or on a `&Cow<str>` turning into `&str`.
+- The HTTP API serves at most 1,024 connections at once and closes a connection after 30 seconds. A database path with an extra segment or slash, such as `/v1/databases/a//updates`, is no longer accepted.
+- The native store refuses a database file above its size limit (64 MiB, or more with a larger `max_rows`, up to 1 GiB) and a journal above 512 MiB, instead of reading it whole.
+- The container image includes the DejaVu fonts, so graph text is drawn with them instead of the built-in bitmap face, and the license files.
 - The packaged `rondi-rrdcached.service` runs with `-V LOG_NOTICE`, so failed writes appear in the systemd journal.
 - `rrdcached` without `-g` goes to the background, as RRDtool 1.11.0's does (`docs/compatibility/rrdcached-daemon.md` RCD-12): the command returns 0 once the daemon is ready to serve (pid file, listeners, `-U`/`-G` identity, Rondi's base-directory lock and journal replay done), and the daemon runs on in a session of its own with its standard input, output and error on `/dev/null`. Option, pid-file, listener, base-directory lock and journal errors are printed by the command, with its exit status; only a failed `-U` or `-G` identity change is logged after the command has returned 0, as with RRDtool. That failure and the messages within `-V` go to syslog as `rrdcached[<pid>]` with the `daemon` facility, or to the `-o` file (RCD-50). Rondi used to stay in the foreground whatever the options: a supervisor that runs it without `-g` and expects it to stay must now pass `-g`, as the packaged systemd unit and the container example already do. Breaking for the `rondi-server` library: `rrdcached::DaemonConfig` has a `foreground` field, and `rrdcached::run` forks unless it is set.
 
@@ -35,6 +46,23 @@ follows [Semantic Versioning](VERSIONING.md).
 - `rrdcached -l localhost:<port>` and `-l localhost` start where the resolver returns one address twice, as glibc does for `localhost` on a host whose only IPv6 address is loopback (a container on Docker's default network). Rondi counted the second bind of `127.0.0.1` as a failed listener and exited 1; it now prints `rrdcached: bind(localhost:<port>) failed: Address already in use.` and serves, as RRDtool 1.11.0 does (`docs/compatibility/rrdcached-daemon.md` RCD-4a). Every other listener failure still stops startup.
 - rrdcached `CREATE` writes the values the daemon holds for a `-r` or `-t` file before reading it, when the option names the file's cache entry (its absolute path), as RRDtool 1.11.0's rrdcached does and `docs/compatibility/rrdcached.md` RC-83 specifies. `create --source` and `create --template` through a Rondi daemon used to miss updates that were not yet written, so a file filled from `--source /data/a.rrd` lacked the latest values and one made with `--template /data/a.rrd` started at the old last update. The write also happens when the request then fails, and a relative name leaves the values pending, as in RRDtool.
 - `rrdcached -l <path>` with a Unix socket path longer than a socket address holds (107 bytes on Linux, 103 on macOS) serves the socket at the path cut to that length, as RRDtool 1.11.0's rrdcached does (`docs/compatibility/rrdcached-daemon.md` RCD-4b). Clients cut the address the same way, so a client given the whole path connects. Rondi used to publish the socket under the whole path, where no client could reach it: commands fell back to working on the files themselves, and `update` failed, so its values were lost.
+- The native store no longer lets a reader see an update that is half written (#275).
+- `rrdcached` sends `DUMP` replies in chunks of 64 KiB instead of holding the whole document in memory, runs at most 16 of them at once and lets 64 more wait (RC-95). A `DUMP` of a file above 16 MiB needs a temporary directory (`TMPDIR`, else `/tmp`).
+- `graph` and `graphv` warn and stop drawing at a dash pattern that is negative or all zero, as RRDtool does (GR-24, GR-50, GR-54).
+- `update` on a Holt-Winters file with an unknown consolidation function updates the archives before it, as RRDtool does, and then reports the error (UP-41).
+- Pipe mode, `rrdupdate`, `rrdcreate`, `rrdinfo` and the file names and options of most commands keep bytes that are not UTF-8 (PM-27). What is left is RD-028 in `docs/COMPATIBILITY_DEFECTS.md`.
+
+### Known limitations
+
+- A kill can lose updates that `rrdcached` has answered but not yet written to its journal, and without `-j` every update not yet written to its file, as with RRDtool. A stop with `SIGTERM` loses neither.
+- A kill in the middle of a header write larger than 4 KiB can leave a file that refuses the repeated update. This has been seen only in simulation.
+- PNG text is unhinted, so PNG pixels agree with RRDtool only within the tolerance of `docs/compatibility/graph-png.md` PN-8.
+- `update` refuses Holt-Winters files whose archive links it does not model (ID-006 in `docs/COMPATIBILITY_DEFECTS.md`).
+- `.rrd` files are read and written on 64-bit little-endian targets only.
+- Characters that the graph font lacks can be drawn differently from RRDtool (RD-029), and a few SVG vectors are pending on each platform.
+- `rrdcached` has no socket activation, and its `-o` log format is Rondi's own.
+- There is no `librrd` C ABI, no `rrdcgi` and no RRDProxy daemon.
+- RPM packages are unsigned; verify them with `gh attestation verify`.
 
 ## [0.3.0] - 2026-12-13
 
